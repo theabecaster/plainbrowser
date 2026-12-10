@@ -5,7 +5,14 @@
 
     },
     "${title}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${title}"
+          }
+        }
+      }
     },
     "%@" : {
 
@@ -43,15 +50,53 @@
     "%@ Photos, %@ Videos" : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ Photos, %2$@ Videos"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ Photo, %2$@ Video"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ Photos, %2$@ Videos"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ foto, %2$@ video"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ fotos, %2$@ videos"
+                }
+              }
+            }
           }
         }
       }
     },
     "%@ Short" : {
-      "comment" : "YouTube's short video, by its own name"
+      "comment" : "YouTube's short video, by its own name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Short de %@"
+          }
+        }
+      }
     },
     "%@ Videos" : {
       "localizations" : {
@@ -86,21 +131,101 @@
             "state" : "new",
             "value" : "%1$@ added you and %2$@."
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ te agregó a ti y a %2$@."
+          }
         }
       }
     },
     "%@ added you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ te agregó."
+          }
+        }
+      }
     },
     "%@ addresses" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ address"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ addresses"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ dirección"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ direcciones"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%@ addresses, %@ cards" : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ addresses, %2$@ cards"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ address, %2$@ cards"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ addresses, %2$@ cards"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ dirección, %2$@ tarjetas"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ direcciones, %2$@ tarjetas"
+                }
+              }
+            }
           }
         }
       }
@@ -124,24 +249,82 @@
     "%@ and %lld more · %lld new" : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ and %2$lld more · %3$lld new"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ and %2$lld more · %3$lld new"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ and %2$lld more · %3$lld new"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ y %2$lld más · %3$lld sin leer"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ y %2$lld más · %3$lld sin leer"
+                }
+              }
+            }
           }
         }
       }
     },
     "%@ asks you to sign in, and your password would be sent unencrypted." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ te pide iniciar sesión, y tu contraseña se enviaría sin cifrar."
+          }
+        }
+      }
     },
     "%@ asks you to sign in." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ te pide iniciar sesión."
+          }
+        }
+      }
     },
     "%@ by %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ de %2$@"
+          }
+        }
+      }
     },
     "%@ can't prove who it is, so someone could read or change what you send." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no puede demostrar su identidad, así que alguien podría leer o cambiar lo que envías."
+          }
+        }
+      }
     },
     "%@ can't show this post here." : {
       "localizations" : {
@@ -154,7 +337,44 @@
       }
     },
     "%@ cards" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ card"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ cards"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ tarjeta"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ tarjetas"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%@ changed the group photo." : {
       "localizations" : {
@@ -177,16 +397,44 @@
       }
     },
     "%@ didn't download" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no se descargó"
+          }
+        }
+      }
     },
     "%@ downloaded" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se descargó"
+          }
+        }
+      }
     },
     "%@ hasn't accepted your request yet." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aún no acepta tu solicitud."
+          }
+        }
+      }
     },
     "%@ haven't accepted your request yet." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aún no aceptan tu solicitud."
+          }
+        }
+      }
     },
     "%@ in progress" : {
       "localizations" : {
@@ -235,10 +483,24 @@
       }
     },
     "%@ is in Downloads. Wallet couldn't read it." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está en Descargas. Wallet no pudo leerlo."
+          }
+        }
+      }
     },
     "%@ is nearby." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está cerca."
+          }
+        }
+      }
     },
     "%@ is now the default for websites" : {
       "localizations" : {
@@ -297,10 +559,24 @@
       }
     },
     "%@ post" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Publicación de %@"
+          }
+        }
+      }
     },
     "%@ reel" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reel de %@"
+          }
+        }
+      }
     },
     "%@ removed %@." : {
       "localizations" : {
@@ -345,11 +621,24 @@
             "state" : "new",
             "value" : "%1$@ removed you and %2$@."
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ te quitó a ti y a %2$@."
+          }
         }
       }
     },
     "%@ removed you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ te quitó."
+          }
+        }
+      }
     },
     "%@ scanned your code" : {
       "localizations" : {
@@ -365,9 +654,39 @@
       "comment" : "VoiceOver: the open tabs and the window's profile",
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ tabs, %2$@"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ tab, %2$@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ tabs, %2$@"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ pestaña, %2$@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ pestañas, %2$@"
+                }
+              }
+            }
           }
         }
       }
@@ -399,10 +718,24 @@
       }
     },
     "%@ video" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Video de %@"
+          }
+        }
+      }
     },
     "%@ wants to add you" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ quiere agregarte"
+          }
+        }
+      }
     },
     "%@ were already in Plain." : {
       "localizations" : {
@@ -534,10 +867,26 @@
       }
     },
     "%@, all sites" : {
-      "comment" : "VoiceOver: the page appearance (Dark, Light or Off), the choice for all sites"
+      "comment" : "VoiceOver: the page appearance (Dark, Light or Off), the choice for all sites",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, todos los sitios"
+          }
+        }
+      }
     },
     "%@, this site" : {
-      "comment" : "VoiceOver: the page appearance (Dark, Light or Off), chosen for this site"
+      "comment" : "VoiceOver: the page appearance (Dark, Light or Off), chosen for this site",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, este sitio"
+          }
+        }
+      }
     },
     "%lld Favorites" : {
       "localizations" : {
@@ -621,10 +970,40 @@
     },
     "%lld Items Hidden" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Item Hidden"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Items Hidden"
+                }
+              }
+            }
+          }
+        },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld elementos ocultos"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld elemento oculto"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld elementos ocultos"
+                }
+              }
+            }
           }
         }
       }
@@ -910,7 +1289,45 @@
       }
     },
     "%lld favorites" : {
-      "comment" : "In a sentence: Added 3 favorites."
+      "comment" : "In a sentence: Added 3 favorites.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld favorite"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld favorites"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld favorito"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld favoritos"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld friend requests" : {
       "localizations" : {
@@ -953,7 +1370,45 @@
       }
     },
     "%lld history pages" : {
-      "comment" : "In a sentence: Added 3 history pages."
+      "comment" : "In a sentence: Added 3 history pages.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld history page"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld history pages"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld página del historial"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld páginas del historial"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld items" : {
       "localizations" : {
@@ -1037,10 +1492,40 @@
     },
     "%lld matches" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld match"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld matches"
+                }
+              }
+            }
+          }
+        },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld coincidencias"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld coincidencia"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld coincidencias"
+                }
+              }
+            }
           }
         }
       }
@@ -1086,7 +1571,44 @@
       }
     },
     "%lld mentions" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mention"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mentions"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld mención"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld menciones"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld new messages" : {
       "localizations" : {
@@ -1195,7 +1717,44 @@
       }
     },
     "%lld people nearby." : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld person nearby."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld people nearby."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld persona cerca."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld personas cerca."
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld pop-ups blocked" : {
       "localizations" : {
@@ -1208,7 +1767,45 @@
       }
     },
     "%lld reading list pages" : {
-      "comment" : "In a sentence: Added 3 reading list pages."
+      "comment" : "In a sentence: Added 3 reading list pages.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld reading list page"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld reading list pages"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld página de la Lista de lectura"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld páginas de la Lista de lectura"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld replies" : {
       "localizations" : {
@@ -1251,7 +1848,44 @@
       }
     },
     "%lld sites" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld site"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sites"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sitio"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sitios"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld tabs" : {
       "localizations" : {
@@ -1334,7 +1968,44 @@
       }
     },
     "%lld tabs hidden" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tab hidden"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tabs hidden"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pestaña oculta"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pestañas ocultas"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld trackers" : {
       "localizations" : {
@@ -1377,7 +2048,44 @@
       }
     },
     "%lld trackers blocked" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tracker blocked"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld trackers blocked"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rastreador bloqueado"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rastreadores bloqueados"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld unread" : {
       "localizations" : {
@@ -1520,7 +2228,15 @@
       }
     },
     "8 works." : {
-      "comment" : "A sample reply in the intro's picture of a conversation: eight o'clock suits me"
+      "comment" : "A sample reply in the intro's picture of a conversation: eight o'clock suits me",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A las 8 está bien."
+          }
+        }
+      }
     },
     "@" : {
 
@@ -1539,10 +2255,24 @@
       }
     },
     "@%@ scanned your code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "@%@ escaneó tu código."
+          }
+        }
+      }
     },
     "@%@ wants to add you" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "@%@ quiere agregarte"
+          }
+        }
+      }
     },
     "@%@, commenter" : {
       "localizations" : {
@@ -1585,7 +2315,14 @@
       }
     },
     "A new window can't open here" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí no se puede abrir una ventana nueva"
+          }
+        }
+      }
     },
     "A profile has its own tabs, history, favorites and website logins." : {
       "localizations" : {
@@ -1618,10 +2355,24 @@
       }
     },
     "About" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acerca de"
+          }
+        }
+      }
     },
     "Above" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arriba"
+          }
+        }
+      }
     },
     "Accept" : {
       "localizations" : {
@@ -1634,7 +2385,15 @@
       }
     },
     "Accept %@" : {
-      "comment" : "VoiceOver: a button that accepts this person's or group's request"
+      "comment" : "VoiceOver: a button that accepts this person's or group's request",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aceptar a %@"
+          }
+        }
+      }
     },
     "Accept All" : {
       "localizations" : {
@@ -1657,7 +2416,14 @@
       }
     },
     "Actual Size" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño real"
+          }
+        }
+      }
     },
     "Add" : {
       "localizations" : {
@@ -1670,10 +2436,26 @@
       }
     },
     "Add %@" : {
-      "comment" : "VoiceOver: a button that sends this person a friend request"
+      "comment" : "VoiceOver: a button that sends this person a friend request",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar a %@"
+          }
+        }
+      }
     },
     "Add %@ where the search words go." : {
-      "comment" : "The placeholder is %s, typed as is"
+      "comment" : "The placeholder is %s, typed as is",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrega %@ donde van las palabras de búsqueda."
+          }
+        }
+      }
     },
     "Add @%@" : {
       "localizations" : {
@@ -1756,7 +2538,14 @@
       }
     },
     "Add a letter." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrega una letra."
+          }
+        }
+      }
     },
     "Add a message" : {
       "localizations" : {
@@ -1769,7 +2558,14 @@
       }
     },
     "Add a message…" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrega un mensaje…"
+          }
+        }
+      }
     },
     "Add a note (optional)" : {
       "localizations" : {
@@ -1782,7 +2578,14 @@
       }
     },
     "Add to Favorites" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar a Favoritos"
+          }
+        }
+      }
     },
     "Added %@." : {
       "localizations" : {
@@ -1815,10 +2618,24 @@
       }
     },
     "Added to Reading List" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se agregó a la Lista de lectura"
+          }
+        }
+      }
     },
     "Address" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección"
+          }
+        }
+      }
     },
     "Addresses" : {
       "localizations" : {
@@ -1841,16 +2658,44 @@
       }
     },
     "Ads, trackers and cookie banners stay off every site." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin anuncios, rastreadores ni avisos de cookies en ningún sitio."
+          }
+        }
+      }
     },
     "After 1 Day" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Después de 1 día"
+          }
+        }
+      }
     },
     "After 1 Week" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Después de 1 semana"
+          }
+        }
+      }
     },
     "After 12 Hours" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Después de 12 horas"
+          }
+        }
+      }
     },
     "All History" : {
       "localizations" : {
@@ -1883,22 +2728,64 @@
       }
     },
     "Allow" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir"
+          }
+        }
+      }
     },
     "Allow %@ to use your camera and microphone?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %@ use tu cámara y tu micrófono?"
+          }
+        }
+      }
     },
     "Allow %@ to use your camera?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %@ use tu cámara?"
+          }
+        }
+      }
     },
     "Allow %@ to use your location?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %@ use tu ubicación?"
+          }
+        }
+      }
     },
     "Allow %@ to use your microphone?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %@ use tu micrófono?"
+          }
+        }
+      }
     },
     "Allow %@ to use your motion sensors?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %@ use tus sensores de movimiento?"
+          }
+        }
+      }
     },
     "Allow Pop-ups" : {
       "localizations" : {
@@ -1951,10 +2838,24 @@
       }
     },
     "Apartment, Suite" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Departamento, oficina"
+          }
+        }
+      }
     },
     "App Icon" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ícono de la app"
+          }
+        }
+      }
     },
     "Appearance" : {
       "localizations" : {
@@ -1997,7 +2898,14 @@
       }
     },
     "Archive Tabs" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archivar pestañas"
+          }
+        }
+      }
     },
     "Archived" : {
       "localizations" : {
@@ -2050,7 +2958,14 @@
       }
     },
     "AutoFill" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorrelleno"
+          }
+        }
+      }
     },
     "Available" : {
       "localizations" : {
@@ -2073,7 +2988,14 @@
       }
     },
     "Bass" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bajo"
+          }
+        }
+      }
     },
     "Beside the Page" : {
       "localizations" : {
@@ -2166,13 +3088,35 @@
       }
     },
     "Blocking Everywhere" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqueo en todas partes"
+          }
+        }
+      }
     },
     "Bluff Loop is flat, shaded and short." : {
-      "comment" : "A sample answer; Bluff Loop is a trail's name"
+      "comment" : "A sample answer; Bluff Loop is a trail's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluff Loop es plano, con sombra y corto."
+          }
+        }
+      }
     },
     "Bookmarks" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marcadores"
+          }
+        }
+      }
     },
     "Browse for Me" : {
       "localizations" : {
@@ -2185,13 +3129,36 @@
       }
     },
     "Brushes" : {
-      "comment" : "Drum brushes, an instrument in the music"
+      "comment" : "Drum brushes, an instrument in the music",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escobillas"
+          }
+        }
+      }
     },
     "Built to stay\n*out of your way*" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hecho para\n*no estorbar*"
+          }
+        }
+      }
     },
     "By continuing, you agree to the *Terms of Use* and *Privacy Policy*." : {
-      "comment" : "The two parts between asterisks become links: first the Terms of Use, then the Privacy Policy"
+      "comment" : "The two parts between asterisks become links: first the Terms of Use, then the Privacy Policy",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al continuar, aceptas los *Términos de uso* y la *Política de privacidad*."
+          }
+        }
+      }
     },
     "Camera" : {
       "localizations" : {
@@ -2204,10 +3171,24 @@
       }
     },
     "Camera and mic are off for Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cámara y el micrófono están desactivados para Plain"
+          }
+        }
+      }
     },
     "Camera and mic are restricted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cámara y el micrófono están restringidos"
+          }
+        }
+      }
     },
     "Camera is off for Plain" : {
       "localizations" : {
@@ -2250,7 +3231,14 @@
       }
     },
     "Can't open this photo" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede abrir esta foto"
+          }
+        }
+      }
     },
     "Can't verify this group. Start a new one." : {
       "localizations" : {
@@ -2303,10 +3291,25 @@
       }
     },
     "Cancelled" : {
-      "comment" : "A download's state"
+      "comment" : "A download's state",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelada"
+          }
+        }
+      }
     },
     "Card" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarjeta"
+          }
+        }
+      }
     },
     "Card Number" : {
       "localizations" : {
@@ -2319,7 +3322,14 @@
       }
     },
     "Card •••• %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarjeta •••• %@"
+          }
+        }
+      }
     },
     "Cards" : {
       "localizations" : {
@@ -2332,7 +3342,14 @@
       }
     },
     "Cellular data is off for Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos celulares están desactivados para Plain"
+          }
+        }
+      }
     },
     "Cellular data is off for Plain." : {
       "localizations" : {
@@ -2345,7 +3362,14 @@
       }
     },
     "Cellular data is restricted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos celulares están restringidos"
+          }
+        }
+      }
     },
     "Change" : {
       "localizations" : {
@@ -2388,10 +3412,24 @@
       }
     },
     "Check the card number." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa el número de tarjeta."
+          }
+        }
+      }
     },
     "Check the expiry date." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa la fecha de vencimiento."
+          }
+        }
+      }
     },
     "Checking code" : {
       "localizations" : {
@@ -2474,7 +3512,14 @@
       }
     },
     "Choose a username so friends can find you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un nombre de usuario para que tus amigos te encuentren."
+          }
+        }
+      }
     },
     "Choose a username." : {
       "localizations" : {
@@ -2487,7 +3532,14 @@
       }
     },
     "City" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ciudad"
+          }
+        }
+      }
     },
     "Clear" : {
       "localizations" : {
@@ -2500,7 +3552,14 @@
       }
     },
     "Clear All History" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar todo el historial"
+          }
+        }
+      }
     },
     "Clear History and Data" : {
       "localizations" : {
@@ -2513,10 +3572,24 @@
       }
     },
     "Clear History and Data?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Borrar historial y datos?"
+          }
+        }
+      }
     },
     "Clear Last Hour" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar última hora"
+          }
+        }
+      }
     },
     "Clear List" : {
       "localizations" : {
@@ -2529,16 +3602,44 @@
       }
     },
     "Clear Today" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar hoy"
+          }
+        }
+      }
     },
     "Clear all history?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Borrar todo el historial?"
+          }
+        }
+      }
     },
     "Clear the last hour of history?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Borrar el historial de la última hora?"
+          }
+        }
+      }
     },
     "Clear today's history?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Borrar el historial de hoy?"
+          }
+        }
+      }
     },
     "Clear…" : {
       "localizations" : {
@@ -2651,16 +3752,44 @@
       }
     },
     "Close All Private Tabs" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar todas las pestañas privadas"
+          }
+        }
+      }
     },
     "Close All Tabs" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar todas las pestañas"
+          }
+        }
+      }
     },
     "Close Other Tabs" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar las otras pestañas"
+          }
+        }
+      }
     },
     "Close Pane" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerrar panel"
+          }
+        }
+      }
     },
     "Close Search" : {
       "localizations" : {
@@ -2723,7 +3852,14 @@
       }
     },
     "Code sent to %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Código enviado a %@"
+          }
+        }
+      }
     },
     "Code, 6 digits" : {
       "localizations" : {
@@ -2766,10 +3902,24 @@
       }
     },
     "Company" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empresa"
+          }
+        }
+      }
     },
     "Content Blocking" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqueo de contenido"
+          }
+        }
+      }
     },
     "Continue" : {
       "localizations" : {
@@ -2802,7 +3952,14 @@
       }
     },
     "Cookie Banner Blocking" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloqueo de avisos de cookies"
+          }
+        }
+      }
     },
     "Copied" : {
       "localizations" : {
@@ -2825,7 +3982,14 @@
       }
     },
     "Copy Image" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar imagen"
+          }
+        }
+      }
     },
     "Copy Link" : {
       "localizations" : {
@@ -2848,13 +4012,35 @@
       }
     },
     "Coral" : {
-      "comment" : "An app icon's name"
+      "comment" : "An app icon's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coral"
+          }
+        }
+      }
     },
     "Coral: paper ring on coral, with a blue fold" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coral: anillo de papel sobre coral, con un pliegue azul"
+          }
+        }
+      }
     },
     "Couldn't accept. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo aceptar. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Couldn't add @%@." : {
       "localizations" : {
@@ -2917,10 +4103,24 @@
       }
     },
     "Couldn't check @%@'s code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo verificar el código de @%@."
+          }
+        }
+      }
     },
     "Couldn't delete the account." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo eliminar la cuenta."
+          }
+        }
+      }
     },
     "Couldn't delete." : {
       "localizations" : {
@@ -2933,7 +4133,14 @@
       }
     },
     "Couldn't delete. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo eliminar. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Couldn't like." : {
       "localizations" : {
@@ -2996,10 +4203,24 @@
       }
     },
     "Couldn't open %@. Open your email app to get the code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo abrir %@. Abre tu app de correo para ver el código."
+          }
+        }
+      }
     },
     "Couldn't open this link." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo abrir este enlace."
+          }
+        }
+      }
     },
     "Couldn't post." : {
       "localizations" : {
@@ -3012,10 +4233,24 @@
       }
     },
     "Couldn't save this. Free up space, then try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar. Libera espacio y vuelve a intentarlo."
+          }
+        }
+      }
     },
     "Couldn't save this. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Couldn't save. Allow Plain to add photos in Settings." : {
       "localizations" : {
@@ -3048,22 +4283,64 @@
       }
     },
     "Couldn't send to %@ from here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo enviar a %@ desde aquí."
+          }
+        }
+      }
     },
     "Couldn't send to %@. Free up space, then try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo enviar a %@. Libera espacio y vuelve a intentarlo."
+          }
+        }
+      }
     },
     "Couldn't send to %@: Messages signed out. Open Plain to sign in." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo enviar a %@: se cerró la sesión de Mensajes. Abre Plain para iniciar sesión."
+          }
+        }
+      }
     },
     "Couldn't send to %@: This account can't use Messages." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo enviar a %@: esta cuenta no puede usar Mensajes."
+          }
+        }
+      }
     },
     "Couldn't send to %@: that chat is gone." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo enviar a %@: ese chat ya no existe."
+          }
+        }
+      }
     },
     "Couldn't send to %@: those chats are gone." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo enviar a %@: esos chats ya no existen."
+          }
+        }
+      }
     },
     "Couldn't set up Messages. Try again." : {
       "localizations" : {
@@ -3076,7 +4353,14 @@
       }
     },
     "Couldn't sign in. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo iniciar sesión. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Couldn't unblock %@." : {
       "localizations" : {
@@ -3099,16 +4383,44 @@
       }
     },
     "Couldn’t confirm it’s you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo confirmar tu identidad."
+          }
+        }
+      }
     },
     "Couldn’t confirm it’s you. Card not filled." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo confirmar tu identidad. No se rellenó la tarjeta."
+          }
+        }
+      }
     },
     "Couldn’t save. Try again in Settings." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar. Inténtalo de nuevo en Configuración."
+          }
+        }
+      }
     },
     "Couldn’t save. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Country" : {
       "localizations" : {
@@ -3161,10 +4473,25 @@
       }
     },
     "Dawn" : {
-      "comment" : "An app icon's name"
+      "comment" : "An app icon's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Amanecer"
+          }
+        }
+      }
     },
     "Dawn: paper ring on a blue lagoon, the default" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Amanecer: anillo de papel sobre una laguna azul, el predeterminado"
+          }
+        }
+      }
     },
     "Default Profile" : {
       "localizations" : {
@@ -3297,7 +4624,14 @@
       }
     },
     "Desktop Site" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitio de escritorio"
+          }
+        }
+      }
     },
     "Dictate" : {
       "localizations" : {
@@ -3340,16 +4674,44 @@
       }
     },
     "Don't Allow" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No permitir"
+          }
+        }
+      }
     },
     "Don't Send" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No enviar"
+          }
+        }
+      }
     },
     "Don't end with a period." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No termines con un punto."
+          }
+        }
+      }
     },
     "Don't use two periods in a row." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pongas un punto tras otro."
+          }
+        }
+      }
     },
     "Done" : {
       "localizations" : {
@@ -3382,13 +4744,34 @@
       }
     },
     "Download File" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargar archivo"
+          }
+        }
+      }
     },
     "Downloaded" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargada"
+          }
+        }
+      }
     },
     "Downloads" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargas"
+          }
+        }
+      }
     },
     "Draft" : {
       "localizations" : {
@@ -3411,7 +4794,14 @@
       }
     },
     "Earlier" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes"
+          }
+        }
+      }
     },
     "Earlier version" : {
       "localizations" : {
@@ -3434,7 +4824,14 @@
       }
     },
     "Edit Favorites" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar Favoritos"
+          }
+        }
+      }
     },
     "Edit to change this page's address" : {
       "localizations" : {
@@ -3517,16 +4914,45 @@
       }
     },
     "Enter a full email address, like name@example.com." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingresa una dirección de correo completa, como nombre@ejemplo.com."
+          }
+        }
+      }
     },
     "Enter a web address, like %@." : {
-      "comment" : "An example search address"
+      "comment" : "An example search address",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribe una dirección web, como %@."
+          }
+        }
+      }
     },
     "Enter the 6-digit code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingresa el código de 6 dígitos."
+          }
+        }
+      }
     },
     "Enter the code we emailed you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingresa el código que te enviamos por correo."
+          }
+        }
+      }
     },
     "Enter the code we just emailed you" : {
       "localizations" : {
@@ -3569,13 +4995,35 @@
       }
     },
     "Expired %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Venció %@"
+          }
+        }
+      }
     },
     "Expires" : {
-      "comment" : "A card field: its expiry date"
+      "comment" : "A card field: its expiry date",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vencimiento"
+          }
+        }
+      }
     },
     "Expires %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vence %@"
+          }
+        }
+      }
     },
     "Expires MM/YY" : {
       "localizations" : {
@@ -3598,7 +5046,15 @@
       }
     },
     "Failed" : {
-      "comment" : "A download's state"
+      "comment" : "A download's state",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fallida"
+          }
+        }
+      }
     },
     "Favorite" : {
       "localizations" : {
@@ -3611,7 +5067,14 @@
       }
     },
     "Favorites" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favoritos"
+          }
+        }
+      }
     },
     "Field Notes" : {
       "localizations" : {
@@ -3654,10 +5117,24 @@
       }
     },
     "Files you download show up here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los archivos que descargas aparecen aquí."
+          }
+        }
+      }
     },
     "Fill %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar %@"
+          }
+        }
+      }
     },
     "Fill %@ ending in %lld" : {
       "localizations" : {
@@ -3665,6 +5142,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Fill %1$@ ending in %2$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar %1$@ que termina en %2$lld"
           }
         }
       }
@@ -3676,11 +5159,24 @@
             "state" : "new",
             "value" : "Fill %1$@ ending in %2$lld, on %3$@"
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar %1$@ que termina en %2$lld, en %3$@"
+          }
         }
       }
     },
     "Fill Card ending in %lld" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar tarjeta que termina en %lld"
+          }
+        }
+      }
     },
     "Fill Card ending in %lld, on %@" : {
       "localizations" : {
@@ -3688,6 +5184,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Fill Card ending in %1$lld, on %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar tarjeta que termina en %1$lld, en %2$@"
           }
         }
       }
@@ -3703,7 +5205,14 @@
       }
     },
     "Fill address, %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar dirección, %@"
+          }
+        }
+      }
     },
     "Fill address, %@, %@" : {
       "localizations" : {
@@ -3711,6 +5220,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Fill address, %1$@, %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rellenar dirección, %1$@, %2$@"
           }
         }
       }
@@ -3726,16 +5241,44 @@
       }
     },
     "Find Next" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar siguiente"
+          }
+        }
+      }
     },
     "Find Previous" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar anterior"
+          }
+        }
+      }
     },
     "Find a private tab by its title or address." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca una pestaña privada por su título o dirección."
+          }
+        }
+      }
     },
     "Find an open or archived tab by its title or address." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca una pestaña abierta o archivada por su título o dirección."
+          }
+        }
+      }
     },
     "Find on Page" : {
       "localizations" : {
@@ -3758,10 +5301,25 @@
       }
     },
     "First Name" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre"
+          }
+        }
+      }
     },
     "Fog lifts by noon, so bring a layer." : {
-      "comment" : "A sample answer about coastal trails"
+      "comment" : "A sample answer about coastal trails",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La niebla se disipa al mediodía; lleva un abrigo."
+          }
+        }
+      }
     },
     "For 1 Hour" : {
       "localizations" : {
@@ -3914,7 +5472,15 @@
       }
     },
     "Front" : {
-      "comment" : "The side of the Passport card that shows: its front"
+      "comment" : "The side of the Passport card that shows: its front",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frente"
+          }
+        }
+      }
     },
     "Full Width" : {
       "localizations" : {
@@ -3937,13 +5503,35 @@
       }
     },
     "Go Back" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver"
+          }
+        }
+      }
     },
     "Go on a weekday; lots fill by nine." : {
-      "comment" : "A sample answer about coastal trails: parking lots fill by nine"
+      "comment" : "A sample answer about coastal trails: parking lots fill by nine",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ve entre semana; los estacionamientos se llenan antes de las nueve."
+          }
+        }
+      }
     },
     "Group" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupo"
+          }
+        }
+      }
     },
     "Group Name" : {
       "localizations" : {
@@ -3966,10 +5554,24 @@
       }
     },
     "Guitar" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guitarra"
+          }
+        }
+      }
     },
     "Guitar Hand Noises" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruidos de manos en la guitarra"
+          }
+        }
+      }
     },
     "Half" : {
       "localizations" : {
@@ -4142,7 +5744,14 @@
       }
     },
     "Hide Reader" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar lector"
+          }
+        }
+      }
     },
     "Hide Replies" : {
       "localizations" : {
@@ -4205,7 +5814,14 @@
       }
     },
     "History is also cleared on your other devices using iCloud." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El historial también se borra en tus otros dispositivos con iCloud."
+          }
+        }
+      }
     },
     "Hold it over a tab to show the two side by side." : {
       "localizations" : {
@@ -4328,10 +5944,24 @@
       }
     },
     "In other pane" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el otro panel"
+          }
+        }
+      }
     },
     "In progress" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En curso"
+          }
+        }
+      }
     },
     "Included as context" : {
       "localizations" : {
@@ -4364,10 +5994,24 @@
       }
     },
     "Intro Music" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Música de la introducción"
+          }
+        }
+      }
     },
     "It's saved as a draft in the chat." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se guardó como borrador en el chat."
+          }
+        }
+      }
     },
     "Join" : {
       "localizations" : {
@@ -4380,7 +6024,15 @@
       }
     },
     "Join %@" : {
-      "comment" : "VoiceOver: a button that joins this group"
+      "comment" : "VoiceOver: a button that joins this group",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unirse a %@"
+          }
+        }
+      }
     },
     "Joined" : {
       "localizations" : {
@@ -4403,7 +6055,14 @@
       }
     },
     "Know when friends message you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entérate cuando tus amigos te escriban."
+          }
+        }
+      }
     },
     "Know when the group replies." : {
       "localizations" : {
@@ -4416,7 +6075,14 @@
       }
     },
     "Last 30 Days" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Últimos 30 días"
+          }
+        }
+      }
     },
     "Last Hour" : {
       "localizations" : {
@@ -4429,10 +6095,24 @@
       }
     },
     "Last Name" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apellido"
+          }
+        }
+      }
     },
     "Last Tab" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Última pestaña"
+          }
+        }
+      }
     },
     "Latest message" : {
       "localizations" : {
@@ -4485,13 +6165,34 @@
       }
     },
     "Left" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izquierda"
+          }
+        }
+      }
     },
     "Let Plain *browse* for you" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deja que Plain *navegue* por ti"
+          }
+        }
+      }
     },
     "Let’s Go" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comenzar"
+          }
+        }
+      }
     },
     "Light" : {
       "localizations" : {
@@ -4604,16 +6305,44 @@
       }
     },
     "Location" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ubicación"
+          }
+        }
+      }
     },
     "Location Services are off" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los Servicios de ubicación están desactivados"
+          }
+        }
+      }
     },
     "Location is off for Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ubicación está desactivada para Plain"
+          }
+        }
+      }
     },
     "Location is restricted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ubicación está restringida"
+          }
+        }
+      }
     },
     "Looking for an article…" : {
       "localizations" : {
@@ -4676,10 +6405,24 @@
       }
     },
     "Made for iPhone Duo" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hecho para iPhone Duo"
+          }
+        }
+      }
     },
     "Make Plain your *default*" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz de Plain tu navegador *predeterminado*"
+          }
+        }
+      }
     },
     "Mark Read" : {
       "localizations" : {
@@ -4732,7 +6475,14 @@
       }
     },
     "Member since %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Miembro desde %@"
+          }
+        }
+      }
     },
     "Members" : {
       "localizations" : {
@@ -4765,7 +6515,15 @@
       }
     },
     "Message %@" : {
-      "comment" : "VoiceOver: a button that opens a chat with this person (a verb)"
+      "comment" : "VoiceOver: a button that opens a chat with this person (a verb)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar mensaje a %@"
+          }
+        }
+      }
     },
     "Message @%@" : {
       "localizations" : {
@@ -4778,7 +6536,14 @@
       }
     },
     "Message could not be decrypted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo descifrar el mensaje"
+          }
+        }
+      }
     },
     "Message friends who use Plain." : {
       "localizations" : {
@@ -4791,7 +6556,14 @@
       }
     },
     "Message unsent" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se anuló el envío del mensaje"
+          }
+        }
+      }
     },
     "Messages" : {
       "localizations" : {
@@ -4844,17 +6616,61 @@
       }
     },
     "Messages is on too many devices. Sign out on one you don't use, then try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensajes está en demasiados dispositivos. Cierra sesión en uno que no uses y vuelve a intentarlo."
+          }
+        }
+      }
     },
     "Messages on this %@ are deleted." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminan los mensajes de este %@."
+          }
+        }
+      }
     },
     "Messages on this %@ are deleted. %@ unsent messages are deleted." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Messages on this %1$@ are deleted. %2$@ unsent messages are deleted."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Messages on this %1$@ are deleted. %2$@ unsent message is deleted."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Messages on this %1$@ are deleted. %2$@ unsent messages are deleted."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Se eliminan los mensajes de este %1$@. Se elimina %2$@ mensaje sin enviar."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Se eliminan los mensajes de este %1$@. Se eliminan %2$@ mensajes sin enviar."
+                }
+              }
+            }
           }
         }
       }
@@ -4880,16 +6696,44 @@
       }
     },
     "Messages was set up on another device. Sign in again to use it here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensajes se configuró en otro dispositivo. Vuelve a iniciar sesión para usarlo aquí."
+          }
+        }
+      }
     },
     "Microphone" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micrófono"
+          }
+        }
+      }
     },
     "Microphone is off for Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El micrófono está desactivado para Plain"
+          }
+        }
+      }
     },
     "Microphone is restricted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El micrófono está restringido"
+          }
+        }
+      }
     },
     "More" : {
       "localizations" : {
@@ -4932,7 +6776,14 @@
       }
     },
     "Motion" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimiento"
+          }
+        }
+      }
     },
     "Move and Scale" : {
       "localizations" : {
@@ -5043,7 +6894,14 @@
       }
     },
     "Name and Photo" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre y foto"
+          }
+        }
+      }
     },
     "Name on Card" : {
       "localizations" : {
@@ -5096,7 +6954,14 @@
       }
     },
     "Never" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nunca"
+          }
+        }
+      }
     },
     "New Group" : {
       "localizations" : {
@@ -5159,13 +7024,34 @@
       }
     },
     "New Window" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva ventana"
+          }
+        }
+      }
     },
     "New accounts are paused for now." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por ahora no se pueden crear cuentas nuevas."
+          }
+        }
+      }
     },
     "New accounts are paused for now. Try again tomorrow." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por ahora no se pueden crear cuentas nuevas. Vuelve a intentarlo mañana."
+          }
+        }
+      }
     },
     "New accounts can post links after a week. Remove the link to post now." : {
       "localizations" : {
@@ -5178,10 +7064,24 @@
       }
     },
     "New code sent. Use the newest email." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se envió un código nuevo. Usa el correo más reciente."
+          }
+        }
+      }
     },
     "New friend request" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva solicitud de amistad"
+          }
+        }
+      }
     },
     "New in Plain" : {
       "localizations" : {
@@ -5194,16 +7094,44 @@
       }
     },
     "New message" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo mensaje"
+          }
+        }
+      }
     },
     "New private tab, closed tabs and archived tabs are a long press on Tabs away." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén presionado Pestañas para abrir una pestaña privada, las pestañas cerradas o las archivadas."
+          }
+        }
+      }
     },
     "New tab, new private tab, closed tabs and archived tabs are a long press on Tabs away." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén presionado Pestañas para abrir una pestaña nueva o privada, las pestañas cerradas o las archivadas."
+          }
+        }
+      }
     },
     "Next" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siguiente"
+          }
+        }
+      }
     },
     "Next Paragraph" : {
       "localizations" : {
@@ -5216,13 +7144,35 @@
       }
     },
     "Next Tab" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestaña siguiente"
+          }
+        }
+      }
     },
     "Night" : {
-      "comment" : "An app icon's name"
+      "comment" : "An app icon's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noche"
+          }
+        }
+      }
     },
     "Night: paper ring on deep blue, with a moonrise" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noche: anillo de papel sobre azul profundo, con la luna saliendo"
+          }
+        }
+      }
     },
     "No Thanks" : {
       "localizations" : {
@@ -5255,13 +7205,34 @@
       }
     },
     "No account uses that. Sign in the way you did before." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ninguna cuenta usa eso. Inicia sesión como lo hiciste antes."
+          }
+        }
+      }
     },
     "No app opened this link." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ninguna app abrió este enlace."
+          }
+        }
+      }
     },
     "No archived tabs." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay pestañas archivadas."
+          }
+        }
+      }
     },
     "No comments yet." : {
       "localizations" : {
@@ -5274,7 +7245,14 @@
       }
     },
     "No connection. Not sent to %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin conexión. No se envió a %@."
+          }
+        }
+      }
     },
     "No conversations match." : {
       "localizations" : {
@@ -5297,7 +7275,14 @@
       }
     },
     "No history, and their site data goes when you close them." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin historial, y sus datos de sitios se borran al cerrarlas."
+          }
+        }
+      }
     },
     "No longer available" : {
       "localizations" : {
@@ -5360,13 +7345,35 @@
       }
     },
     "No results to read for this search." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta búsqueda no tiene resultados para leer."
+          }
+        }
+      }
     },
     "No trackers blocked in the last 30 days." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se bloquearon rastreadores en los últimos 30 días."
+          }
+        }
+      }
     },
     "No. %lld" : {
-      "comment" : "A member number on the Passport card: short for Number"
+      "comment" : "A member number on the Passport card: short for Number",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "N.º %lld"
+          }
+        }
+      }
     },
     "None" : {
       "localizations" : {
@@ -5379,10 +7386,24 @@
       }
     },
     "None of the results could be read in time." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer ningún resultado a tiempo."
+          }
+        }
+      }
     },
     "Not Allowed Here" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No permitido aquí"
+          }
+        }
+      }
     },
     "Not Now" : {
       "localizations" : {
@@ -5405,7 +7426,14 @@
       }
     },
     "Not a Plain code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es un código de Plain."
+          }
+        }
+      }
     },
     "Not delivered to %@" : {
       "localizations" : {
@@ -5500,7 +7528,14 @@
       }
     },
     "Nothing to fill here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay nada que rellenar aquí."
+          }
+        }
+      }
     },
     "Notifications" : {
       "localizations" : {
@@ -5543,7 +7578,14 @@
       }
     },
     "Off in Settings" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactivado en Configuración"
+          }
+        }
+      }
     },
     "Offensive" : {
       "localizations" : {
@@ -5596,7 +7638,14 @@
       }
     },
     "Open ${url} in Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir ${url} en Plain"
+          }
+        }
+      }
     },
     "Open %@" : {
       "localizations" : {
@@ -5609,10 +7658,24 @@
       }
     },
     "Open Anyway" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir de todos modos"
+          }
+        }
+      }
     },
     "Open Blocked Pages" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir páginas bloqueadas"
+          }
+        }
+      }
     },
     "Open Copied Link" : {
       "localizations" : {
@@ -5675,10 +7738,24 @@
       }
     },
     "Open Plain full screen to scan." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Plain en pantalla completa para escanear."
+          }
+        }
+      }
     },
     "Open Plain to load your friends." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Plain para cargar tus amigos."
+          }
+        }
+      }
     },
     "Open Settings" : {
       "localizations" : {
@@ -5761,13 +7838,34 @@
       }
     },
     "Open in New Window" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en ventana nueva"
+          }
+        }
+      }
     },
     "Open in Other Pane" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en el otro panel"
+          }
+        }
+      }
     },
     "Open in Private Tab" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en pestaña privada"
+          }
+        }
+      }
     },
     "Open links from every app in Plain, with blocking on." : {
       "localizations" : {
@@ -5780,13 +7878,34 @@
       }
     },
     "Open this link in another app?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Abrir este enlace en otra app?"
+          }
+        }
+      }
     },
     "Opened in background" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abrió en segundo plano"
+          }
+        }
+      }
     },
     "Opens Plain with the search field ready." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Plain con el campo de búsqueda listo."
+          }
+        }
+      }
     },
     "Opens Safari's export in Settings" : {
       "localizations" : {
@@ -5799,19 +7918,54 @@
       }
     },
     "Opens a new tab with the search field ready." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre una pestaña nueva con el campo de búsqueda listo."
+          }
+        }
+      }
     },
     "Opens a private tab in Plain." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre una pestaña privada en Plain."
+          }
+        }
+      }
     },
     "Opens a private tab: no history, and nothing kept after you close it." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre una pestaña privada: sin historial y sin guardar nada al cerrarla."
+          }
+        }
+      }
     },
     "Opens a web page in a new tab." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre una página web en una pestaña nueva."
+          }
+        }
+      }
     },
     "Opens one of your favorites in a new tab." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre uno de tus favoritos en una pestaña nueva."
+          }
+        }
+      }
     },
     "Opens the Downloads folder in the Files app" : {
       "localizations" : {
@@ -5864,16 +8018,44 @@
       }
     },
     "Or swipe the bar left" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O desliza la barra a la izquierda"
+          }
+        }
+      }
     },
     "Or swipe the bar right" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O desliza la barra a la derecha"
+          }
+        }
+      }
     },
     "Or swipe the card up" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O desliza la tarjeta hacia arriba"
+          }
+        }
+      }
     },
     "Or swipe up on the bar" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O desliza la barra hacia arriba"
+          }
+        }
+      }
     },
     "Original" : {
       "localizations" : {
@@ -5906,7 +8088,14 @@
       }
     },
     "Other Windows" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otras ventanas"
+          }
+        }
+      }
     },
     "Others see when you've read their messages. Turn it off to hide yours; then you won't see theirs either." : {
       "localizations" : {
@@ -5969,16 +8158,45 @@
       }
     },
     "Pages you visit show up here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las páginas que visitas aparecen aquí."
+          }
+        }
+      }
     },
     "Paper" : {
-      "comment" : "An app icon's name"
+      "comment" : "An app icon's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Papel"
+          }
+        }
+      }
     },
     "Paper: ink ring on cream paper" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Papel: anillo de tinta sobre papel crema"
+          }
+        }
+      }
     },
     "Passkeys aren't available in Plain yet. Use your password." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llaves de acceso aún no están disponibles en Plain. Usa tu contraseña."
+          }
+        }
+      }
     },
     "Passport" : {
       "localizations" : {
@@ -5991,10 +8209,25 @@
       }
     },
     "Password" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraseña"
+          }
+        }
+      }
     },
     "Paste a search results address with %@ where the search words go." : {
-      "comment" : "The placeholder is %s, typed as is"
+      "comment" : "The placeholder is %s, typed as is",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pega la dirección de una página de resultados con %@ donde van las palabras de búsqueda."
+          }
+        }
+      }
     },
     "Pause" : {
       "localizations" : {
@@ -6017,10 +8250,24 @@
       }
     },
     "People you message see your name and username." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las personas a quienes escribes ven tu nombre y tu nombre de usuario."
+          }
+        }
+      }
     },
     "People you message see your name." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las personas a quienes escribes ven tu nombre."
+          }
+        }
+      }
     },
     "Personal" : {
       "localizations" : {
@@ -6033,7 +8280,14 @@
       }
     },
     "Phone" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teléfono"
+          }
+        }
+      }
     },
     "Photo" : {
       "localizations" : {
@@ -6056,10 +8310,24 @@
       }
     },
     "Photos is off for Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos está desactivado para Plain"
+          }
+        }
+      }
     },
     "Photos is restricted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos está restringido"
+          }
+        }
+      }
     },
     "Photos, videos, files and links in this chat stay covered until you show them." : {
       "localizations" : {
@@ -6082,7 +8350,14 @@
       }
     },
     "Pick your *icon*" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige tu *ícono*"
+          }
+        }
+      }
     },
     "Pin" : {
       "localizations" : {
@@ -6135,10 +8410,24 @@
       }
     },
     "Plain can send links and text." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain puede enviar enlaces y texto."
+          }
+        }
+      }
     },
     "Plain can't find this site." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no encuentra este sitio."
+          }
+        }
+      }
     },
     "Plain can't find “%@”." : {
       "localizations" : {
@@ -6161,16 +8450,44 @@
       }
     },
     "Plain couldn't change your favorites. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cambiar tus favoritos. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Plain couldn't change your history. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cambiar tu historial. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Plain couldn't change your reading list. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cambiar tu lista de lectura. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Plain couldn't clear everything. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo borrar todo. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Plain couldn't finish the import. Try again." : {
       "localizations" : {
@@ -6183,19 +8500,54 @@
       }
     },
     "Plain couldn't load the Privacy Report." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cargar el Informe de privacidad."
+          }
+        }
+      }
     },
     "Plain couldn't load your archived tabs." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cargar tus pestañas archivadas."
+          }
+        }
+      }
     },
     "Plain couldn't load your favorites." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cargar tus favoritos."
+          }
+        }
+      }
     },
     "Plain couldn't load your history." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cargar tu historial."
+          }
+        }
+      }
     },
     "Plain couldn't load your reading list." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo cargar tu lista de lectura."
+          }
+        }
+      }
     },
     "Plain couldn't open Safari's export. In Settings, open Apps, then Safari, then Export Browsing Data." : {
       "localizations" : {
@@ -6218,19 +8570,54 @@
       }
     },
     "Plain couldn't open this page." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo abrir esta página."
+          }
+        }
+      }
     },
     "Plain couldn't read the search results." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo leer los resultados de búsqueda."
+          }
+        }
+      }
     },
     "Plain couldn't read your settings. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo leer tu configuración. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Plain couldn't save that change. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no pudo guardar ese cambio. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "Plain doesn't open pages on this port." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no abre páginas en este puerto."
+          }
+        }
+      }
     },
     "Plain gets these %@ messages and %@ messages near them, so it can see what happened. Tap a nearby message to report it too." : {
       "localizations" : {
@@ -6329,7 +8716,14 @@
       }
     },
     "Plain needs to check a new key before it sends to %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain debe verificar una nueva clave antes de enviar a %@."
+          }
+        }
+      }
     },
     "Plain reads every report within 24 hours." : {
       "localizations" : {
@@ -6342,7 +8736,14 @@
       }
     },
     "Plain's ad and tracker blocking stopped this page." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El bloqueo de anuncios y rastreadores de Plain detuvo esta página."
+          }
+        }
+      }
     },
     "Play" : {
       "localizations" : {
@@ -6425,7 +8826,14 @@
       }
     },
     "Post View" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista de publicación"
+          }
+        }
+      }
     },
     "Posting…" : {
       "localizations" : {
@@ -6458,7 +8866,14 @@
       }
     },
     "Previous Tab" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestaña anterior"
+          }
+        }
+      }
     },
     "Print" : {
       "localizations" : {
@@ -6481,7 +8896,14 @@
       }
     },
     "Privacy Report" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Informe de privacidad"
+          }
+        }
+      }
     },
     "Private" : {
       "localizations" : {
@@ -6494,13 +8916,34 @@
       }
     },
     "Private Address" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección privada"
+          }
+        }
+      }
     },
     "Private Browsing is Locked" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La navegación privada está bloqueada"
+          }
+        }
+      }
     },
     "Private Page" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Página privada"
+          }
+        }
+      }
     },
     "Private Tab" : {
       "localizations" : {
@@ -6543,10 +8986,24 @@
       }
     },
     "Private tabs hidden" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestañas privadas ocultas"
+          }
+        }
+      }
     },
     "Private tabs show up here, and Plain keeps no history of them." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas privadas aparecen aquí, y Plain no guarda su historial."
+          }
+        }
+      }
     },
     "Private, %@" : {
       "localizations" : {
@@ -6599,28 +9056,84 @@
       }
     },
     "Reacted %@ to a message" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a un mensaje"
+          }
+        }
+      }
     },
     "Reacted %@ to your link" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tu enlace"
+          }
+        }
+      }
     },
     "Reacted %@ to your message" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tu mensaje"
+          }
+        }
+      }
     },
     "Reacted %@ to your photo" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tu foto"
+          }
+        }
+      }
     },
     "Reacted %@ to your photos" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tus fotos"
+          }
+        }
+      }
     },
     "Reacted %@ to your photos and videos" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tus fotos y videos"
+          }
+        }
+      }
     },
     "Reacted %@ to your video" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tu video"
+          }
+        }
+      }
     },
     "Reacted %@ to your videos" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %@ a tus videos"
+          }
+        }
+      }
     },
     "Reacted %@ to “%@”" : {
       "localizations" : {
@@ -6628,6 +9141,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Reacted %1$@ to “%2$@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reaccionó con %1$@ a “%2$@”"
           }
         }
       }
@@ -6643,7 +9162,14 @@
       }
     },
     "Read Later" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leer después"
+          }
+        }
+      }
     },
     "Read Receipts" : {
       "localizations" : {
@@ -6686,7 +9212,14 @@
       }
     },
     "Reading List" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista de lectura"
+          }
+        }
+      }
     },
     "Reading, %lld pages left…" : {
       "localizations" : {
@@ -6769,7 +9302,14 @@
       }
     },
     "Reload Page" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a cargar página"
+          }
+        }
+      }
     },
     "Reload Without Cache" : {
       "localizations" : {
@@ -6782,7 +9322,14 @@
       }
     },
     "Reload to send the form again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a cargar para enviar el formulario de nuevo."
+          }
+        }
+      }
     },
     "Remove" : {
       "localizations" : {
@@ -6835,13 +9382,34 @@
       }
     },
     "Remove Video" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar video"
+          }
+        }
+      }
     },
     "Remove from Favorites" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar de Favoritos"
+          }
+        }
+      }
     },
     "Remove from Reading List" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar de la Lista de lectura"
+          }
+        }
+      }
     },
     "Removes the rows. The files stay in Files." : {
       "localizations" : {
@@ -6954,7 +9522,14 @@
       }
     },
     "Reply not sent" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se envió la respuesta"
+          }
+        }
+      }
     },
     "Replying to @%@" : {
       "localizations" : {
@@ -7087,10 +9662,25 @@
       }
     },
     "Resend in %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reenviar en %@"
+          }
+        }
+      }
     },
     "Restricted" : {
-      "comment" : "A site permission's value: Screen Time doesn't allow it"
+      "comment" : "A site permission's value: Screen Time doesn't allow it",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restringido"
+          }
+        }
+      }
     },
     "Retry" : {
       "localizations" : {
@@ -7133,10 +9723,25 @@
       }
     },
     "Right" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derecha"
+          }
+        }
+      }
     },
     "Room" : {
-      "comment" : "The recording room's sound (reverb) in the music"
+      "comment" : "The recording room's sound (reverb) in the music",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sala"
+          }
+        }
+      }
     },
     "SPONSORED" : {
       "localizations" : {
@@ -7149,10 +9754,54 @@
       }
     },
     "Sample page with blocking off: a banner ad, a sponsored box, a video ad, a cookie wall and %lld trackers." : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Sample page with blocking off: a banner ad, a sponsored box, a video ad, a cookie wall and %lld tracker."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Sample page with blocking off: a banner ad, a sponsored box, a video ad, a cookie wall and %lld trackers."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Página de ejemplo sin bloqueo: un anuncio de banner, un recuadro patrocinado, un anuncio de video, un muro de cookies y %lld rastreador."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Página de ejemplo sin bloqueo: un anuncio de banner, un recuadro patrocinado, un anuncio de video, un muro de cookies y %lld rastreadores."
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "Sample page with blocking on: just the article." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Página de ejemplo con bloqueo: solo el artículo."
+          }
+        }
+      }
     },
     "Save" : {
       "localizations" : {
@@ -7165,16 +9814,44 @@
       }
     },
     "Save %@ and this address?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Guardar %@ y esta dirección?"
+          }
+        }
+      }
     },
     "Save %@?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Guardar %@?"
+          }
+        }
+      }
     },
     "Save Image" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar imagen"
+          }
+        }
+      }
     },
     "Save PDF to Files" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar PDF en Archivos"
+          }
+        }
+      }
     },
     "Save as PDF" : {
       "localizations" : {
@@ -7197,7 +9874,14 @@
       }
     },
     "Save this address?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Guardar esta dirección?"
+          }
+        }
+      }
     },
     "Saved" : {
       "localizations" : {
@@ -7210,7 +9894,14 @@
       }
     },
     "Saved to AutoFill" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardado en Autorrelleno"
+          }
+        }
+      }
     },
     "Saved to Photos." : {
       "localizations" : {
@@ -7223,7 +9914,14 @@
       }
     },
     "Saved. Open Plain to send it." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardado. Abre Plain para enviarlo."
+          }
+        }
+      }
     },
     "Saving" : {
       "localizations" : {
@@ -7246,10 +9944,24 @@
       }
     },
     "Saving to Photos is off for Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar en Fotos está desactivado para Plain"
+          }
+        }
+      }
     },
     "Saving to Photos is restricted" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar en Fotos está restringido"
+          }
+        }
+      }
     },
     "Scan Again" : {
       "localizations" : {
@@ -7262,7 +9974,14 @@
       }
     },
     "Scan Card" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escanear tarjeta"
+          }
+        }
+      }
     },
     "Scan Code" : {
       "localizations" : {
@@ -7295,7 +10014,14 @@
       }
     },
     "Screen" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantalla"
+          }
+        }
+      }
     },
     "Search" : {
       "localizations" : {
@@ -7308,10 +10034,24 @@
       }
     },
     "Search Archive" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar en el archivo"
+          }
+        }
+      }
     },
     "Search Engine" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscador"
+          }
+        }
+      }
     },
     "Search History" : {
       "localizations" : {
@@ -7344,7 +10084,14 @@
       }
     },
     "Search Reading List" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar en la Lista de lectura"
+          }
+        }
+      }
     },
     "Search Tabs" : {
       "localizations" : {
@@ -7387,10 +10134,24 @@
       }
     },
     "Search or enter an address. Long press for page actions." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca o escribe una dirección. Mantén presionado para ver las acciones de la página."
+          }
+        }
+      }
     },
     "Search the web or open a favorite." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca en la web o abre un favorito."
+          }
+        }
+      }
     },
     "Searched instead." : {
       "localizations" : {
@@ -7403,7 +10164,14 @@
       }
     },
     "Searches the web in a new tab, with your search engine." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca en la web en una pestaña nueva, con tu buscador."
+          }
+        }
+      }
     },
     "Searching %@…" : {
       "localizations" : {
@@ -7486,7 +10254,14 @@
       }
     },
     "Send Later from Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar más tarde desde Plain"
+          }
+        }
+      }
     },
     "Send To" : {
       "localizations" : {
@@ -7509,13 +10284,34 @@
       }
     },
     "Send in Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar por Plain"
+          }
+        }
+      }
     },
     "Send separately to %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar por separado a %@"
+          }
+        }
+      }
     },
     "Send the form again?" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Enviar el formulario de nuevo?"
+          }
+        }
+      }
     },
     "Send to %@" : {
       "localizations" : {
@@ -7608,7 +10404,14 @@
       }
     },
     "Sent to %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se envió a %@."
+          }
+        }
+      }
     },
     "Sent to %lld conversations" : {
       "localizations" : {
@@ -7631,7 +10434,14 @@
       }
     },
     "Set a passcode to save cards." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un código para guardar tarjetas."
+          }
+        }
+      }
     },
     "Set as Default Browser" : {
       "localizations" : {
@@ -7674,7 +10484,14 @@
       }
     },
     "Settings…" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuración…"
+          }
+        }
+      }
     },
     "Sexual content sent to people who did not ask for it" : {
       "localizations" : {
@@ -7687,7 +10504,14 @@
       }
     },
     "Shaker and Vibraphone" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shaker y vibráfono"
+          }
+        }
+      }
     },
     "Share" : {
       "localizations" : {
@@ -7740,7 +10564,14 @@
       }
     },
     "Show %@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar %@"
+          }
+        }
+      }
     },
     "Show All" : {
       "localizations" : {
@@ -7763,7 +10594,14 @@
       }
     },
     "Show All Tabs" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar todas las pestañas"
+          }
+        }
+      }
     },
     "Show Archived Tabs" : {
       "localizations" : {
@@ -7776,10 +10614,24 @@
       }
     },
     "Show Code" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar código"
+          }
+        }
+      }
     },
     "Show Front" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar frente"
+          }
+        }
+      }
     },
     "Show Hidden Items" : {
       "localizations" : {
@@ -7812,7 +10664,14 @@
       }
     },
     "Show Original" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar original"
+          }
+        }
+      }
     },
     "Show Page" : {
       "localizations" : {
@@ -7825,7 +10684,14 @@
       }
     },
     "Show Reader" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar lector"
+          }
+        }
+      }
     },
     "Show Side Pane" : {
       "localizations" : {
@@ -7988,7 +10854,14 @@
       }
     },
     "Shows the toolbar." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra la barra de herramientas."
+          }
+        }
+      }
     },
     "Shows this open tab" : {
       "localizations" : {
@@ -8011,7 +10884,14 @@
       }
     },
     "Shows your open tabs." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra tus pestañas abiertas."
+          }
+        }
+      }
     },
     "Side Pane" : {
       "localizations" : {
@@ -8034,7 +10914,14 @@
       }
     },
     "Sign In" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciar sesión"
+          }
+        }
+      }
     },
     "Sign In to Comment" : {
       "localizations" : {
@@ -8057,7 +10944,14 @@
       }
     },
     "Sign in again in Plain to send." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a iniciar sesión en Plain para enviar."
+          }
+        }
+      }
     },
     "Sign in again to use Messages." : {
       "localizations" : {
@@ -8070,7 +10964,14 @@
       }
     },
     "Sign in to Messages in Plain to send." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicia sesión en Mensajes de Plain para enviar."
+          }
+        }
+      }
     },
     "Sign out of Messages on a device you don't use, then try again." : {
       "localizations" : {
@@ -8129,7 +11030,14 @@
       }
     },
     "Site Settings" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuración del sitio"
+          }
+        }
+      }
     },
     "Sites" : {
       "localizations" : {
@@ -8278,16 +11186,44 @@
       }
     },
     "Spotify album" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Álbum de Spotify"
+          }
+        }
+      }
     },
     "Spotify episode" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Episodio de Spotify"
+          }
+        }
+      }
     },
     "Spotify playlist" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playlist de Spotify"
+          }
+        }
+      }
     },
     "Spotify song" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canción de Spotify"
+          }
+        }
+      }
     },
     "Stack" : {
       "localizations" : {
@@ -8360,7 +11296,14 @@
       }
     },
     "Start with a letter or number." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empieza con una letra o un número."
+          }
+        }
+      }
     },
     "Start with a search or an address in %@." : {
       "localizations" : {
@@ -8383,10 +11326,26 @@
       }
     },
     "Starting…" : {
-      "comment" : "A download that has not received data yet"
+      "comment" : "A download that has not received data yet",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciando…"
+          }
+        }
+      }
     },
     "State" : {
-      "comment" : "An address field: the state or province"
+      "comment" : "An address field: the state or province",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estado"
+          }
+        }
+      }
     },
     "Step %@ of %lld" : {
       "localizations" : {
@@ -8435,7 +11394,14 @@
       }
     },
     "Stop Loading" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detener carga"
+          }
+        }
+      }
     },
     "Stop hiding this message." : {
       "localizations" : {
@@ -8448,19 +11414,54 @@
       }
     },
     "Street" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calle"
+          }
+        }
+      }
     },
     "Summaries are busy right now." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los resúmenes están ocupados en este momento."
+          }
+        }
+      }
     },
     "Summaries aren't available right now." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los resúmenes no están disponibles en este momento."
+          }
+        }
+      }
     },
     "Summaries don't support this language yet." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los resúmenes aún no admiten este idioma."
+          }
+        }
+      }
     },
     "Summaries don't support this page's language yet." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los resúmenes aún no admiten el idioma de esta página."
+          }
+        }
+      }
     },
     "Summarize" : {
       "localizations" : {
@@ -8473,7 +11474,14 @@
       }
     },
     "Summarize Page" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resumir página"
+          }
+        }
+      }
     },
     "Summary" : {
       "localizations" : {
@@ -8506,7 +11514,14 @@
       }
     },
     "Swap Panes" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intercambiar paneles"
+          }
+        }
+      }
     },
     "Swap Sides" : {
       "localizations" : {
@@ -8529,7 +11544,14 @@
       }
     },
     "Swipe right to rename, left to delete. Tap Edit to reorder." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desliza a la derecha para renombrar y a la izquierda para eliminar. Toca Editar para reordenar."
+          }
+        }
+      }
     },
     "Switch to Tab" : {
       "localizations" : {
@@ -8562,7 +11584,14 @@
       }
     },
     "System" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistema"
+          }
+        }
+      }
     },
     "Tab %@ of %lld" : {
       "localizations" : {
@@ -8571,14 +11600,34 @@
             "state" : "new",
             "value" : "Tab %1$@ of %2$lld"
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestaña %1$@ de %2$lld"
+          }
         }
       }
     },
     "Tab %lld" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestaña %lld"
+          }
+        }
+      }
     },
     "Tab Layout" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disposición de pestañas"
+          }
+        }
+      }
     },
     "Tab closed" : {
       "localizations" : {
@@ -8601,7 +11650,14 @@
       }
     },
     "Tabs Tidy Themselves" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestañas que se ordenan solas"
+          }
+        }
+      }
     },
     "Tabs closed" : {
       "localizations" : {
@@ -8614,7 +11670,14 @@
       }
     },
     "Tabs here are deleted after 30 days." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas de aquí se eliminan después de 30 días."
+          }
+        }
+      }
     },
     "Tabs in %@ show up here, with %@'s own logins and history." : {
       "localizations" : {
@@ -8633,16 +11696,44 @@
       }
     },
     "Tabs you haven't opened in 12 hours move here and are deleted after 30 days." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas que no abres en 12 horas pasan aquí y se eliminan después de 30 días."
+          }
+        }
+      }
     },
     "Tabs you haven't opened in a day move here and are deleted after 30 days." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas que no abres en un día pasan aquí y se eliminan después de 30 días."
+          }
+        }
+      }
     },
     "Tabs you haven't opened in a week move here and are deleted after 30 days." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas que no abres en una semana pasan aquí y se eliminan después de 30 días."
+          }
+        }
+      }
     },
     "Tabs you leave for a day move to a searchable archive." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las pestañas que dejas un día pasan a un archivo donde puedes buscarlas."
+          }
+        }
+      }
     },
     "Take Photo" : {
       "localizations" : {
@@ -8685,10 +11776,24 @@
       }
     },
     "Tap More on a page, then Favorite." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca Más en una página y luego Favorito."
+          }
+        }
+      }
     },
     "Tap More on a page, then Read Later." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca Más en una página y luego Leer después."
+          }
+        }
+      }
     },
     "Tap to load" : {
       "localizations" : {
@@ -8731,19 +11836,54 @@
       }
     },
     "That address doesn't work. Try another." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esa dirección no funciona. Prueba otra."
+          }
+        }
+      }
     },
     "That code didn't match. Try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese código no coincide. Inténtalo de nuevo."
+          }
+        }
+      }
     },
     "That code didn't match. Try the newest email." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese código no coincide. Prueba con el correo más reciente."
+          }
+        }
+      }
     },
     "That code has expired. Tap Delete Account for a new one." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese código venció. Toca Eliminar cuenta para recibir uno nuevo."
+          }
+        }
+      }
     },
     "That code has expired. Tap Resend Code for a new one." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese código venció. Toca Reenviar código para recibir uno nuevo."
+          }
+        }
+      }
     },
     "That didn't go through. Try again." : {
       "localizations" : {
@@ -8776,16 +11916,44 @@
       }
     },
     "That user name or password didn't work." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese nombre de usuario o contraseña no funcionó."
+          }
+        }
+      }
     },
     "That username isn't available. Try another." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese nombre de usuario no está disponible. Prueba otro."
+          }
+        }
+      }
     },
     "That window is gone" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esa ventana ya no está"
+          }
+        }
+      }
     },
     "That's @%@'s code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es el código de @%@."
+          }
+        }
+      }
     },
     "That's you." : {
       "localizations" : {
@@ -8798,16 +11966,44 @@
       }
     },
     "That's your code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es tu código."
+          }
+        }
+      }
     },
     "That’s as many as Plain keeps. Delete one first." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no guarda más. Elimina una primero."
+          }
+        }
+      }
     },
     "The camera is in use by another app." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra app está usando la cámara."
+          }
+        }
+      }
     },
     "The camera isn't available right now." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cámara no está disponible en este momento."
+          }
+        }
+      }
     },
     "The conversation with %@ is deleted from your devices. Others keep their copies." : {
       "localizations" : {
@@ -8850,7 +12046,14 @@
       }
     },
     "The page, minus the *junk*" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La página, sin *basura*"
+          }
+        }
+      }
     },
     "The photo changes once it's sent." : {
       "localizations" : {
@@ -8883,25 +12086,74 @@
       }
     },
     "The site isn't answering." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sitio no responde."
+          }
+        }
+      }
     },
     "The site refused the connection." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sitio rechazó la conexión."
+          }
+        }
+      }
     },
     "The site sent something Plain can't show." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sitio envió algo que Plain no puede mostrar."
+          }
+        }
+      }
     },
     "The site took too long to answer." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sitio tardó demasiado en responder."
+          }
+        }
+      }
     },
     "The summary couldn't be written." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo escribir el resumen."
+          }
+        }
+      }
     },
     "The summary took too long." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El resumen tardó demasiado."
+          }
+        }
+      }
     },
     "The web, *plainly*." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La web, *sin más*."
+          }
+        }
+      }
     },
     "They arrive on their own from a device that shares your iCloud Keychain." : {
       "localizations" : {
@@ -8964,7 +12216,14 @@
       }
     },
     "This Week" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta semana"
+          }
+        }
+      }
     },
     "This account can't use Messages." : {
       "localizations" : {
@@ -8977,16 +12236,44 @@
       }
     },
     "This address doesn't work." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta dirección no funciona."
+          }
+        }
+      }
     },
     "This card is no longer saved." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta tarjeta ya no está guardada."
+          }
+        }
+      }
     },
     "This code doesn't match @%@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este código no coincide con @%@."
+          }
+        }
+      }
     },
     "This code no longer works." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este código ya no funciona."
+          }
+        }
+      }
     },
     "This comment can't be posted. Change it and try again." : {
       "localizations" : {
@@ -9009,23 +12296,74 @@
       }
     },
     "This connection isn't private" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conexión no es privada"
+          }
+        }
+      }
     },
     "This deletes %lld open tabs, archived tabs, history, favorites, website logins and site data in %@. This can't be undone." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "This deletes %1$lld open tabs, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This deletes %1$lld open tab, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This deletes %1$lld open tabs, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Esto elimina %1$lld pestaña abierta, las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %2$@. No se puede deshacer."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Esto elimina %1$lld pestañas abiertas, las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %2$@. No se puede deshacer."
+                }
+              }
+            }
           }
         }
       }
     },
     "This deletes archived tabs, history, favorites, website logins and site data in %@. This can't be undone." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto elimina las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %@. No se puede deshacer."
+          }
+        }
+      }
     },
     "This device was removed from your account. Sign in again to use Messages here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este dispositivo se quitó de tu cuenta. Vuelve a iniciar sesión para usar Mensajes aquí."
+          }
+        }
+      }
     },
     "This file has nothing Plain can import." : {
       "localizations" : {
@@ -9108,16 +12446,44 @@
       }
     },
     "This page came from a form, and loading it sends what you entered again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta página viene de un formulario y, si la cargas, se volverá a enviar lo que escribiste."
+          }
+        }
+      }
     },
     "This page can't be summarized." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta página no se puede resumir."
+          }
+        }
+      }
     },
     "This page couldn't be saved as a PDF" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar esta página como PDF"
+          }
+        }
+      }
     },
     "This page couldn't be translated" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo traducir esta página"
+          }
+        }
+      }
     },
     "This page has no article to read." : {
       "localizations" : {
@@ -9130,7 +12496,14 @@
       }
     },
     "This page has no text to summarize." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta página no tiene texto para resumir."
+          }
+        }
+      }
     },
     "This page is in %@" : {
       "localizations" : {
@@ -9143,28 +12516,84 @@
       }
     },
     "This page is too long to summarize." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta página es demasiado larga para resumirla."
+          }
+        }
+      }
     },
     "This page stopped working." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta página dejó de funcionar."
+          }
+        }
+      }
     },
     "This page took too long to read." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta página tardó demasiado en leerse."
+          }
+        }
+      }
     },
     "This screen is too narrow for a tab list." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta pantalla es demasiado estrecha para una lista de pestañas."
+          }
+        }
+      }
     },
     "This search can't be summarized." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta búsqueda no se puede resumir."
+          }
+        }
+      }
     },
     "This site is restricted on this device." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sitio está restringido en este dispositivo."
+          }
+        }
+      }
     },
     "This site keeps redirecting." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sitio redirige una y otra vez."
+          }
+        }
+      }
     },
     "This site's connection isn't private." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La conexión de este sitio no es privada."
+          }
+        }
+      }
     },
     "This site's owner turned off Site Comments." : {
       "localizations" : {
@@ -9207,10 +12636,25 @@
       }
     },
     "Timing" : {
-      "comment" : "The music's timing, measured from a data set"
+      "comment" : "The music's timing, measured from a data set",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ritmo"
+          }
+        }
+      }
     },
     "Title or Address" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Título o dirección"
+          }
+        }
+      }
     },
     "To" : {
       "localizations" : {
@@ -9223,7 +12667,14 @@
       }
     },
     "To delete your account, confirm it's you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para eliminar tu cuenta, confirma que eres tú."
+          }
+        }
+      }
     },
     "To find more people nearby, allow Local Network in Settings." : {
       "localizations" : {
@@ -9236,7 +12687,14 @@
       }
     },
     "To start fresh on this %@, confirm it's you." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para empezar de cero en este %@, confirma que eres tú."
+          }
+        }
+      }
     },
     "Today" : {
       "localizations" : {
@@ -9249,10 +12707,24 @@
       }
     },
     "Too many searches. Try again in %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiadas búsquedas. Vuelve a intentarlo en %@."
+          }
+        }
+      }
     },
     "Too many tries. Try again in %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiados intentos. Vuelve a intentarlo en %@."
+          }
+        }
+      }
     },
     "Too many tries. Try again in a few minutes." : {
       "localizations" : {
@@ -9315,7 +12787,14 @@
       }
     },
     "Translate Page" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducir página"
+          }
+        }
+      }
     },
     "Translated" : {
       "localizations" : {
@@ -9368,7 +12847,14 @@
       }
     },
     "Turn On Apple Intelligence" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar Apple Intelligence"
+          }
+        }
+      }
     },
     "Turn On Notifications" : {
       "localizations" : {
@@ -9441,7 +12927,14 @@
       }
     },
     "URL" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL"
+          }
+        }
+      }
     },
     "Unavailable" : {
       "localizations" : {
@@ -9484,7 +12977,14 @@
       }
     },
     "Undo Close Tab" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deshacer cerrar pestaña"
+          }
+        }
+      }
     },
     "Undo Send" : {
       "localizations" : {
@@ -9497,7 +12997,14 @@
       }
     },
     "Unfold for two pages side by side." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Despliégalo para ver dos páginas lado a lado."
+          }
+        }
+      }
     },
     "Unhide" : {
       "localizations" : {
@@ -9520,19 +13027,54 @@
       }
     },
     "Unlock" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear"
+          }
+        }
+      }
     },
     "Unlock with Face ID" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear con Face ID"
+          }
+        }
+      }
     },
     "Unlock with Optic ID" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear con Optic ID"
+          }
+        }
+      }
     },
     "Unlock with Touch ID" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear con Touch ID"
+          }
+        }
+      }
     },
     "Unlock your private tabs." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquea tus pestañas privadas."
+          }
+        }
+      }
     },
     "Unmute" : {
       "localizations" : {
@@ -9585,7 +13127,14 @@
       }
     },
     "Untitled" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin título"
+          }
+        }
+      }
     },
     "Up to 10 photos and videos go in one message." : {
       "localizations" : {
@@ -9598,7 +13147,14 @@
       }
     },
     "Update Plain" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizar Plain"
+          }
+        }
+      }
     },
     "Update Plain to see this message." : {
       "localizations" : {
@@ -9671,10 +13227,24 @@
       }
     },
     "Use at least 3 characters." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa al menos 3 caracteres."
+          }
+        }
+      }
     },
     "Use at most 20 characters." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa como máximo 20 caracteres."
+          }
+        }
+      }
     },
     "Use for All Sites" : {
       "localizations" : {
@@ -9687,10 +13257,24 @@
       }
     },
     "Use letters, numbers, periods or underscores." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa letras, números, puntos o guiones bajos."
+          }
+        }
+      }
     },
     "User Name" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre de usuario"
+          }
+        }
+      }
     },
     "Username" : {
       "localizations" : {
@@ -9749,6 +13333,12 @@
             "state" : "new",
             "value" : "Version %1$@ (%2$@)"
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versión %1$@ (%2$@)"
+          }
         }
       }
     },
@@ -9783,7 +13373,14 @@
       }
     },
     "Visit Anyway" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visitar de todos modos"
+          }
+        }
+      }
     },
     "Waiting" : {
       "localizations" : {
@@ -9846,7 +13443,14 @@
       }
     },
     "We couldn't send your code. Try again in a moment." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pudimos enviar tu código. Vuelve a intentarlo en un momento."
+          }
+        }
+      }
     },
     "We value your privacy" : {
       "localizations" : {
@@ -9859,7 +13463,14 @@
       }
     },
     "We'll email you a 6-digit code." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te enviaremos un código de 6 dígitos por correo."
+          }
+        }
+      }
     },
     "Went to %@" : {
       "localizations" : {
@@ -9902,7 +13513,14 @@
       }
     },
     "Which web page? Plain opens addresses like apple.com." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Qué página web? Plain abre direcciones como apple.com."
+          }
+        }
+      }
     },
     "Why are you reporting this?" : {
       "localizations" : {
@@ -9915,7 +13533,14 @@
       }
     },
     "Wi-Fi is off for Plain." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Wi-Fi está desactivado para Plain."
+          }
+        }
+      }
     },
     "Wider Side Pane" : {
       "localizations" : {
@@ -10098,13 +13723,34 @@
       }
     },
     "You can add more people in %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás agregar más personas en %@."
+          }
+        }
+      }
     },
     "You can create more groups in %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás crear más grupos en %@."
+          }
+        }
+      }
     },
     "You can message more new people in %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás escribir a más personas nuevas en %@."
+          }
+        }
+      }
     },
     "You can post again in %@." : {
       "localizations" : {
@@ -10127,7 +13773,14 @@
       }
     },
     "You can send more reports tomorrow. Couldn't block %@." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás enviar más reportes mañana. No se pudo bloquear a %@."
+          }
+        }
+      }
     },
     "You can send more reports tomorrow. You can still block." : {
       "localizations" : {
@@ -10280,7 +13933,14 @@
       }
     },
     "You're in" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya estás dentro"
+          }
+        }
+      }
     },
     "You're offline." : {
       "localizations" : {
@@ -10293,7 +13953,14 @@
       }
     },
     "You're offline. Check your connection, then try again." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No tienes conexión a internet. Revísala y vuelve a intentarlo."
+          }
+        }
+      }
     },
     "You're offline. Looking starts again when you're connected." : {
       "localizations" : {
@@ -10326,7 +13993,14 @@
       }
     },
     "Your Passport, username and messages are deleted. Friends keep their copies." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminan tu Passport, tu nombre de usuario y tus mensajes. Tus amigos conservan sus copias."
+          }
+        }
+      }
     },
     "Your Profile" : {
       "localizations" : {
@@ -10369,13 +14043,34 @@
       }
     },
     "Your account was deleted from another device." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu cuenta se eliminó desde otro dispositivo."
+          }
+        }
+      }
     },
     "Your card" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu tarjeta"
+          }
+        }
+      }
     },
     "Your card, @%@" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu tarjeta, @%@"
+          }
+        }
+      }
     },
     "Your code" : {
       "localizations" : {
@@ -10388,10 +14083,24 @@
       }
     },
     "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán tu historial, la lista de Descargas, las cookies y los datos de sitios web. Se conservan los archivos descargados, las pestañas abiertas, los favoritos y tu lista de lectura."
+          }
+        }
+      }
     },
     "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay. History is also cleared on your other devices using iCloud." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán tu historial, la lista de Descargas, las cookies y los datos de sitios web. Se conservan los archivos descargados, las pestañas abiertas, los favoritos y tu lista de lectura. El historial también se borra en tus otros dispositivos con iCloud."
+          }
+        }
+      }
     },
     "Your note was shortened to fit." : {
       "localizations" : {
@@ -10404,22 +14113,67 @@
       }
     },
     "Your open tabs show up here." : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus pestañas abiertas aparecen aquí."
+          }
+        }
+      }
     },
     "ZIP" : {
-      "comment" : "An address field: the postal code"
+      "comment" : "An address field: the postal code",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Código postal"
+          }
+        }
+      }
     },
     "Zoom In" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acercar"
+          }
+        }
+      }
     },
     "Zoom Out" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alejar"
+          }
+        }
+      }
     },
     "Zoom, %@" : {
-      "comment" : "VoiceOver: the page's zoom, a percentage"
+      "comment" : "VoiceOver: the page's zoom, a percentage",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom, %@"
+          }
+        }
+      }
     },
     "Zoom, %@, Actual Size" : {
-      "comment" : "VoiceOver: the page's zoom, a percentage; a tap goes back to 100%"
+      "comment" : "VoiceOver: the page's zoom, a percentage; a tap goes back to 100%",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom, %@, Tamaño real"
+          }
+        }
+      }
     },
     "addFriends.message" : {
       "comment" : "Button: opens a chat with this person (a verb)",
@@ -10428,6 +14182,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Message"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje"
           }
         }
       }
@@ -10451,10 +14211,40 @@
     },
     "and %@ more tabs" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "and %@ more tab"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "and %@ more tabs"
+                }
+              }
+            }
+          }
+        },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "y %@ más"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "y %@ pestaña más"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "y %@ pestañas más"
+                }
+              }
+            }
           }
         }
       }
@@ -10480,7 +14270,15 @@
       }
     },
     "free to use" : {
-      "comment" : "A license: the sounds are free to use"
+      "comment" : "A license: the sounds are free to use",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uso libre"
+          }
+        }
+      }
     },
     "gallery.private" : {
       "comment" : "The tab switcher's side that lists the private tabs (plural in Spanish)",
@@ -10489,6 +14287,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Private"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privadas"
           }
         }
       }
@@ -10551,6 +14355,12 @@
             "state" : "new",
             "value" : "Private"
           }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privada"
+          }
         }
       }
     },
@@ -10589,7 +14399,15 @@
       }
     },
     "quiet trails near the coast" : {
-      "comment" : "A sample search typed in the intro's demo"
+      "comment" : "A sample search typed in the intro's demo",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "senderos tranquilos cerca de la costa"
+          }
+        }
+      }
     },
     "readingList.row.read" : {
       "comment" : "VoiceOver value: this page has been read",
@@ -10649,6 +14467,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Allowed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitido"
           }
         }
       }

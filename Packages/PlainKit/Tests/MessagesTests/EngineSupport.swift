@@ -102,11 +102,11 @@ extension MessagesEngine {
         try await eventually("the loops' own work to end") { await self.loopsWorkEnded }
     }
 
-    /// No history read or upload, account-data sync (settings, profile, history), profile sync or
-    /// snapshot write under way.
+    /// No history read or upload, account-data sync (settings, profile, history), profile sync,
+    /// connect work (unread counts, receipts) or snapshot write under way.
     var loopsWorkEnded: Bool {
         !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !settingsSyncing && !snapshotWriting
-            && accountDataSyncs == 0
+            && accountDataSyncs == 0 && connectWorks == 0
     }
 }
 

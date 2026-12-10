@@ -242,6 +242,8 @@ actor MessagesEngine: MessagesBackend {
     var profileSyncing = false
     /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
     var accountDataSyncs = 0
+    /// `didConnect` passes under way (as `accountDataSyncs`).
+    var connectWorks = 0
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.

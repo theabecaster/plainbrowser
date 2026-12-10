@@ -16,7 +16,11 @@ extension MessagesEngine {
         await requeueUnanswered()
         // Copies owed to people left out of a message whose key was taken since: off the
         // connect's path, which waits for none of it.
-        Task { await self.resendOwedExclusions() }
+        connectWorks += 1
+        Task {
+            await self.resendOwedExclusions()
+            self.connectWorks -= 1
+        }
         if let pushToken, pushSentKey != pushKey(pushToken.token, sandbox: pushToken.sandbox) {
             await registerPushToken(pushToken.token, sandbox: pushToken.sandbox)
         }

@@ -84,7 +84,11 @@ extension MessagesEngine {
                     wakeOutbox()
                     connects += 1
                     let reconnect = connects > 1
-                    Task { await self.didConnect(reconnect: reconnect) }
+                    connectWorks += 1
+                    Task {
+                        await self.didConnect(reconnect: reconnect)
+                        self.connectWorks -= 1
+                    }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()

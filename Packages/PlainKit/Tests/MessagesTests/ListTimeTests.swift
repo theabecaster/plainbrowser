@@ -178,6 +178,7 @@ import Testing
         await server.useClock(clock)
         return await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            // The engine's own backoff waits, made short (as in the other engine suites).
             sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { [clock] in clock.now }
         )
     }
@@ -266,6 +267,13 @@ import Testing
         _ = await cat.send("hi ana", in: withCat)
         try await eventually("ana has cat's") { await ana.texts(in: withCat) == ["hi cat", "hi ana"] }
         try await eventually("ana's history is up") { await server.historyCount("ana") >= 4 }
+        // The list comes as events, after the store's write the transcript reads: under load it
+        // still showed "hi cat"'s time when a test took it as the first phone's (a full run,
+        // 2026-12-09). The first phone's times are taken once its list shows its last messages.
+        try await eventually("ana's list follows her messages") {
+            let listed = await times(ana), last = (try? await lastMessageTimes(ana)) ?? [:]
+            return listed.count == 2 && listed[withBen] == last[withBen] && listed[withCat] == last[withCat]
+        }
         return (ana, ben, cat, withBen, withCat)
     }
 
@@ -370,6 +378,8 @@ import Testing
         await ben.engine.setTyping(true, conversationID: withBen)
         _ = try await ana.engine.renameGroup(conversationID: group, name: "Trip 2")
         try await eventually("ben has the rename") { await ben.probe.conversations.first { $0.id == group }?.title == "Trip 2" }
+        // Nothing should happen: a short pause before checking that nothing moved (a slow Mac
+        // makes this pass, never fail).
         try await Task.sleep(for: .milliseconds(300))
 
         let after = await times(ana)
@@ -381,6 +391,7 @@ import Testing
 
     /// Ana's new phone without the account key, Set Up Again, active, on this suite's clock.
     static func startFresh(server: FakeServer, clock: TestClock) async throws -> TestDevice {
+        // The engine's own backoff waits, made short.
         let phone = await TestDevice.make(
             transport: server, baseURL: base, secret: "x", sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }
         )

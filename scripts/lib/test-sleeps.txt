@@ -38,6 +38,7 @@
 4 Packages/PlainKit/Tests/MessagesTests/GroupSeenTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/HeldSendTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/HiddenMessagesEngineTests.swift
+3 Packages/PlainKit/Tests/MessagesTests/ListTimeTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/LiveMediaTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/LiveRoundTripTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/MediaTests.swift

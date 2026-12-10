@@ -15003,6 +15003,16 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
   claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
   top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
+  that could not show (a sheet came up, or Plain left the front, while it answered) is held and
+  shows at the next free open with no second claim; Notices or the ban notice showing first drops
+  it. The open's toast looks up to `noticesToastPages` (3) pages deep while the server counts
+  unseen entries not yet read, so fifty quiet entries can't bury a removal. An appeal's 404 is
+  checked against the list: routes turned off keep the words for when Notices return; only an
+  entry that really went drops them. Left as they are: two devices of one account opening in the
+  same second can both show one toast (the `seen` route grants no exclusive claim; the server
+  would have to answer which device told it), and the arrow is on while offline until a send
+  says "You're offline." (no reachability watch for one rare field).
 - **Matrix sheets are auto-oriented:** the Duo open's screenshots are a portrait buffer marked
   RightTop; `pick_shots` now applies the mark (`magick -auto-orient`), so the duo-inner sheets
   are upright for every lane.

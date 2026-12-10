@@ -115,8 +115,11 @@ final class MentionsTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainMessagesDesign", "mentions", "-PlainMessagesOpen", "conversation:\(index)"]
             app.launch()
-            let cancel = app.buttons["search.cancel"].firstMatch
-            if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+            // A wide screen launches with the address field focused over the pane: close it.
+            if app.keyboards.firstMatch.waitFor(timeout: 3) {
+                app.closeSearchSheet()
+                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+            }
             if bubble("Abe, can you bring the map?", in: app).waitFor(timeout: 8) {
                 pause(1)
                 shot("mention-of-me")

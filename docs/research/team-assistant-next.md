@@ -52,22 +52,23 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
     - version: "To check this for your version, can I see these details?"
     - screen: "It depends on your device. Can I see these details?"
     - problem: "To look into this, can I see these details?"
-  - Rows (the report card's `TeamDeviceFacts`, already shown on Send to Abe): "Plain 1.3 (2612101200)", "iOS 27.2", "iPhone, small screen", "English".
+  - Rows: "Plain 1.3 (2612101200)", "iOS 27.2", "iPhone 17 Pro", "English". The model comes from the hardware identifier (`utsname.machine`, or `SIMULATOR_MODEL_IDENTIFIER` in the simulator) and a table of identifiers read from Xcode 27.2's device list (`TeamDeviceModels.swift`); an identifier not in the table shows as itself ("iPhone19,9").
   - Buttons: "Share", "Not Now".
   - After a choice the card folds into a small capsule: a check and "Shared", or "Not shared". Reduce Motion crossfades instead.
   - The details are never shown as a message.
-- **Not in the list:** the exact iPhone model, any identifier, location, the page, messages, settings. The model is an owner choice: it is more useful for hardware bugs, and it narrows who the person is.
+- **The exact model is in the list** (owner, 2026-12-10): it helps most with hardware bugs, and it narrows who the person is a little. **Not in the list:** location, the page, messages, settings, any account or device id.
 - **Wire.**
-  - Share sends `team_device {v, in_reply_to, version, build, ios, device, lang}`, encrypted.
+  - Share sends `team_device {v, in_reply_to, version, build, ios, model, device, lang}`, encrypted. `device` (phone-small, phone-large, tablet) is not a row of its own: the model row says it.
   - Not Now sends `team_device {v, in_reply_to, declined: true}`.
-  - The server checks closed formats: version `^\d{1,2}\.\d{1,2}(\.\d{1,2})?$`, build `^\d{10}$` and at most the newest shipped build, ios `^\d{2}\.\d{1,2}(\.\d{1,2})?$`, device in {phone-small, phone-large, tablet}, lang in {en, es}. Anything else is dropped. The details are kept only with the thread (24 h) and treated as data in a tagged block.
+  - The server checks closed formats: version `^\d{1,2}\.\d{1,2}(\.\d{1,2})?$`, build `^\d{10}$` and at most the newest shipped build, ios `^\d{2}\.\d{1,2}(\.\d{1,2})?$`, device in {phone-small, phone-large, tablet}, lang in {en, es}, model one of the app's table's names or `^(iPhone|iPad)\d{1,2},\d{1,2}$`. A body counts only for an ask the server sent to that account and device, in its thread, once. Anything else is dropped and counted (`device:invalid`). The details are kept only with the thread (24 h) and treated as data in a tagged block.
   - Either choice triggers one more call for the waiting question. With details, the model answers with them. Declined, it says once what it cannot check and tries another way.
-- **Wider sharing with OpenAI.** Draft sentences for the owner:
-  - Consent card, added: "If you tap Share when it asks, it also gets your Plain and iOS versions and your kind of device."
-  - Privacy, added after "…the help they need;": "if you tap Share when it asks, also your version of Plain, your iOS version and your kind of device (never the model), kept with that chat for a day;"
+- **Wider sharing with OpenAI.** Draft sentences for the owner, **pending approval (2026-12-10)**. Not in the app or in docs/privacy.md until he approves them:
+  - Consent card, added: "If you tap Share when it asks, it also gets your Plain and iOS versions and your iPhone or iPad model."
+  - Privacy, added after "…the help they need;": "if you tap Share when it asks, also your version of Plain, your iOS version and your iPhone or iPad model (for example iPhone 17 Pro), kept with that chat for a day;"
 - **Cost.** One more call for each Share or Not Now: about $0.0005. The details add about 40 tokens. A new cap counter is needed; no new service.
-- **Apple setup.** None: the details come from `UIDevice.systemVersion`, the bundle and the screen width.
-- **Variables.** `PLAIN_TEAM_DEVICE_ASK=on|off`: dev on, production off until the owner approves.
+- **Apple setup.** None: the details come from `UIDevice.systemVersion`, the bundle, the window width and the hardware identifier.
+- **Variables.** `PLAIN_TEAM_DEVICE_ASK=on|off`, off by default and when unset: production stays off until the owner approves. Off, kind `device` is not in the schema and the prompt is byte-for-byte what it was.
+- **Built (2026-12-10, branch tfd-device-ask).** Server: `assist/device.go` (the cap, the formats, the fixed lines, `assist_asks` kept with the thread), `team.go` `onDevice`; counts `device:ask`, `device:shared`, `device:declined`, `device:invalid`, `device:capped`. App: `TeamDeviceCard` in `TeamChat.swift`, `TeamDeviceCardView` in `TeamCardView.swift`, signpost `team.device`. Strings pending approval, all in `TeamWording`: the three ask lines (English and Spanish), "Share", "Not Now", "Shared", "Not shared". Evals: `tools/plain-friends/eval/cases/device.jsonl` (35 rows; they gate nothing, since the feature is off by default).
 - **Evals.**
   - It asks only when useful: a plain how-to never asks.
   - It never asks twice in a row, and a refusal is respected.

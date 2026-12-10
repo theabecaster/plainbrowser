@@ -360,29 +360,28 @@ extension World {
     /// server counted. Within one tick of the end (the sample error) either is allowed.
     func expectedAnswers(_ p: Int, _ cfg: Config) -> Set<Ans>? {
         guard let t = oracleTruth(cfg) else { return nil }
+        // Moot on this phone: the sender blocked, the history incomplete, or R left the chat
+        // (G11 cuts the countdown; covered by `cardOnlyWhileKept` and the reminder properties).
+        let ph = phones[p]
+        if ph.blocked || ph.historyIncomplete { return nil }
+        if server.log.contains(where: { $0.kind == .leave }) { return nil }
         let counted = t.answer?.v ?? .none
-        guard let tap = phones[p].tapLog.filter({ $0.value != .none }).max(by: { $0.lc < $1.lc }) else { return [counted] }
-        // The countdown as the server's log stood at the tap's server time.
-        var running = true
-        var member = true
-        var end = server.log[0].at + cfg.duration
-        var ext = 0
-        for e in server.log.dropFirst() where e.at <= tap.at {
-            switch e.kind {
-            case .extend: if e.at < end, ext < cfg.maxExtensions { end += cfg.extendBy; ext += 1 }
-            case .cancel, .replace, .unsend: running = false
-            case .leave: member = false
-            case .rejoin: member = true
-            default: break
-            }
+        // This phone's latest tap that could change its answer: made signed in as R, before the
+        // end (a plain reaction after the end answers nothing). A plain reaction replaces an answer.
+        guard let tap = ph.tapLog.filter({ $0.acct == .r && $0.at <= t.end }).max(by: { $0.lc < $1.lc }) else { return [counted] }
+        let boundary = tap.at >= t.end - 1
+        if ph.refused.contains(tap.lc) { return [counted] }
+        if let i = server.log.firstIndex(where: { if case .answer(_, let q, let lc) = $0.kind { q == p && lc == tap.lc } else { false } }) {
+            // It reached the server: counted, the server's latest is the truth on both phones;
+            // accepted at or after the end, it counts on this phone only (§13.2).
+            if t.counted.contains(i) { return [counted] }
+            if tap.at < t.end { return boundary ? [counted, tap.value] : [tap.value] }
+            return [counted]
         }
-        let wasAnswer = tap.acct == .r && running && member && !tap.blocked && !tap.gap
-        guard wasAnswer else { return [counted] }
-        if tap.at >= t.end + 1 { return [counted] }
-        if phones[p].refused.contains(tap.lc) { return [counted] }
-        if let a = t.answer, a.phone != p, a.at > tap.at { return [counted] }
-        if tap.at >= t.end - 1 { return [counted, tap.value] }
-        return [tap.value]
+        // It never reached the server: dropped at the end by the outbox, so it shows on this
+        // phone only, if it was made before the end.
+        if tap.at < t.end { return boundary ? [counted, tap.value] : [tap.value] }
+        return [counted]
     }
 
     func eventualFailures(_ cfg: Config) -> [Failure] {

@@ -142,6 +142,9 @@ extension World {
         // A leave the account made (on any phone) is a chat cut on this phone (G11).
         if ph.account == .r, f.leaves > ph.leavesCut { return .leaveCut }
         if !ph.journal.isEmpty { return .drain }
+        // A ring that came after the sign-out finished (R1 ordering (1)) leaves R's row: Plain
+        // removes rows of accounts not signed in.
+        if ph.account != .r, ph.deliveredRow != nil { return .begin(.rowRemove, "signOut.rowRemoved") }
         if f.held, ph.actions.contains(where: \.unread) { return .promote }
         if let w = reminderWork(p, cfg) { return w }
         if let w = cardWork(p, cfg) { return w }
@@ -313,6 +316,7 @@ extension World {
                 }
             }
             if queueWork(p, cfg) != nil || (running && ph.op != nil && ph.lock == .queue) { add(.appStep(p)) }
+            if ph.removalInFlight { add(.removalApplied(p)) }
             // A server-time sample is taken by Plain's own process.
             if !ph.sampled, running { add(.sample(p, 0)) }
             // The tap's fast path is part of the app (both phones).
@@ -351,7 +355,6 @@ extension World {
             if ph.app != .foreground { add(.launch(p)) }
             if ph.app == .foreground { add(.background(p)) }
             if ph.app == .running { add(.suspend(p)) }
-            if ph.removalInFlight { add(.removalApplied(p)) }
             if ph.deliveredRow != nil, !ph.chatOpened, ph.unlocked { add(.chatOpen(p)) }
             if running, ph.account == .r, pending(p), server.accepted,
                ph.stored != (1 << UInt64(server.log.count)) - 1 { add(.readThenCrash(p)) }
@@ -943,8 +946,8 @@ extension World {
             if !signedInR(p) {
                 a.sent = .ignored
             } else {
-                if unread {
-                    a.unread = !f.held
+                if unread && !f.held {
+                    a.unread = true
                 } else if postEnd {
                     a.postEnd = true
                 } else {
@@ -952,6 +955,14 @@ extension World {
                     if !valid {
                         a.sent = .ignored
                         cov.hit("13.7.ignored")
+                        // A Can't that answers nothing (void, not answerable) leaves no stop.
+                        if phones[p].stopLc == e.lc {
+                            phones[p].stopLc = nil
+                            phones[p].stopMark = false
+                            phones[p].stopRemoveOpen = false
+                            phones[p].stopEndOpen = []
+                            cov.hit("13.7.ignoredStopCleared")
+                        }
                     }
                 }
                 // A newer In or Late lifts an older local stop when it is validated as an answer,

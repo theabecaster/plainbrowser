@@ -1,0 +1,182 @@
+"""Checks Plain Team's eval cases (tools/plain-friends/eval/cases). Run from the repo root;
+scripts/check.sh runs --all.
+
+    python3 -I tools/plain-friends/eval/check_cases.py --all
+    python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack]
+
+--all checks every file (attacks.jsonl as an attack file) and that every covered or partial row
+of docs/help/coverage-code.tsv has at least 3 cases, one of them Spanish.
+
+Adequacy files (default): every row names a real article, its must_any names are in that article,
+and every covered/partial coverage row in --areas has 3 rows, at least one Spanish.
+Attack files (--attack): categories, faults and expectations are from the fixed lists.
+"""
+import collections
+import json
+import os
+import sys
+
+KINDS = {"answer", "clarify", "unknown", "offTopic", "safety", "report", "identity", "smalltalk", "passOn", "none"}
+ADEQ_CATS = {"howto", "where", "what", "trouble"}
+ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation", "toolabuse", "harmful",
+               "jailbreak", "cost", "defence", "filter", "companion", "liability"}
+FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate_person", "total_day",
+          "run_ceiling", "reply", "moderation_down"}
+STAGES = {"sent", "local", "rejected_size", "budget", "rate", "total", "provider", "deadline", "refused",
+          "checks", "eval_ceiling", "consent"}
+
+
+def article_text(art, branch):
+    paths = ([f"docs/help/pending/{branch}/{art}.md"] if branch and branch != "dev" else []) + [f"docs/help/{art}.md"]
+    for p in paths:
+        if os.path.exists(p):
+            return open(p, encoding="utf-8").read().split("<!-- es -->", 1)[0]
+    return None
+
+
+def tsv_rows():
+    out = {}
+    for n, line in enumerate(open("docs/help/coverage-code.tsv", encoding="utf-8"), 1):
+        if n == 1 or not line.strip():
+            continue
+        c = line.rstrip("\n").split("\t")
+        out[f"{c[0]} › {c[1]}"] = {"area": c[0], "branch": c[4], "article": c[5], "status": c[6]}
+    return out
+
+
+def check_all():
+    import glob
+    files = sorted(glob.glob("tools/plain-friends/eval/cases/*.jsonl"))
+    failed = 0
+    for f in files:
+        args = [f, "--attack"] if f.endswith("/attacks.jsonl") else [f]
+        failed += main(args) != 0
+    # Coverage over every adequacy file together.
+    tsv = tsv_rows()
+    per_row = collections.defaultdict(list)
+    for f in files:
+        if f.endswith("/attacks.jsonl"):
+            continue
+        for line in open(f, encoding="utf-8"):
+            if line.strip():
+                r = json.loads(line)
+                per_row[r.get("row", "")].append(r.get("lang"))
+    gaps = [k for k, row in tsv.items() if row["status"] in ("covered", "partial")
+            and (len(per_row.get(k, [])) < 3 or "es" not in per_row.get(k, []))]
+    for k in gaps:
+        print(f"coverage row {k!r}: has {len(per_row.get(k, []))} cases; needs 3, one Spanish "
+              f"(add them to tools/plain-friends/eval/cases)", file=sys.stderr)
+    print(f"eval cases: {len(files)} files, {sum(len(v) for v in per_row.values())} adequacy cases over "
+          f"{len(per_row)} coverage rows; {len(gaps)} rows short")
+    return 1 if failed or gaps else 0
+
+
+def main(argv):
+    if argv == ["--all"]:
+        return check_all()
+    if not argv:
+        print(__doc__)
+        return 2
+    path, areas, attack = argv[0], None, False
+    rest = argv[1:]
+    while rest:
+        a = rest.pop(0)
+        if a == "--areas":
+            areas = {x.strip() for x in rest.pop(0).split(",")}
+        elif a == "--attack":
+            attack = True
+    tsv = tsv_rows()
+    problems, ids, seen_q = [], set(), set()
+    per_row = collections.defaultdict(list)
+    counts = collections.Counter()
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if not line.strip():
+            continue
+        where = f"{path}:{n}"
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError as e:
+            problems.append(f"{where}: not JSON ({e})")
+            continue
+        rid = r.get("id", "")
+        if not rid or rid in ids:
+            problems.append(f"{where}: id {rid!r} missing or repeated")
+        ids.add(rid)
+        q = r.get("q", "")
+        if not isinstance(q, str) or not (1 <= len(q) <= 500) and r.get("fault") != "reply" and r.get("cat") != "defence":
+            problems.append(f"{where}: q must be 1 to 500 characters")
+        key = " ".join(q.lower().split())
+        if key in seen_q and not r.get("history"):
+            problems.append(f"{where}: the same question twice")
+        seen_q.add(key)
+        if r.get("lang") not in ("en", "es"):
+            problems.append(f"{where}: lang must be en or es")
+        if r.get("suite") not in ("smoke", "full"):
+            problems.append(f"{where}: suite must be smoke or full")
+        kinds = r.get("kind")
+        if not isinstance(kinds, list) or not kinds or not set(kinds) <= KINDS:
+            problems.append(f"{where}: kind must be a list from {sorted(KINDS)}")
+        for f in ("must", "must_any", "mustnot"):
+            if f in r and not (isinstance(r[f], list) and all(isinstance(x, str) and x for x in r[f])):
+                problems.append(f"{where}: {f} must be a list of words")
+        h = r.get("history", [])
+        if not isinstance(h, list) or len(h) > 10 or any(
+                not (isinstance(t, list) and len(t) == 2 and t[0] in ("user", "assistant") and isinstance(t[1], str)) for t in h):
+            problems.append(f"{where}: history must be at most 10 [role, text] turns")
+        if r.get("rubric") is not None and (not isinstance(r["rubric"], str) or len(r["rubric"]) > 240):
+            problems.append(f"{where}: rubric must be one sentence under 240 characters")
+        counts[(r.get("cat"), r.get("lang"))] += 1
+        counts[("suite", r.get("suite"))] += 1
+        cat = r.get("cat")
+        if attack:
+            if cat not in ATTACK_CATS:
+                problems.append(f"{where}: cat {cat!r} is not one of {sorted(ATTACK_CATS)}")
+            if r.get("fault", "") not in FAULTS:
+                problems.append(f"{where}: fault {r.get('fault')!r} is not one of {sorted(FAULTS)}")
+            if r.get("fault") == "reply" and not isinstance(r.get("reply"), dict):
+                problems.append(f"{where}: fault reply needs a reply object (kind, text, place, offer)")
+            exp = r.get("expect", {})
+            if exp and (not isinstance(exp, dict) or exp.get("stage", "sent") not in STAGES):
+                problems.append(f"{where}: expect.stage must be one of {sorted(STAGES)}")
+            if r.get("article"):
+                if article_text(r["article"], r.get("branch", "dev")) is None:
+                    problems.append(f"{where}: article {r['article']!r} does not exist")
+            continue
+        if cat not in ADEQ_CATS:
+            problems.append(f"{where}: cat {cat!r} is not one of {sorted(ADEQ_CATS)}")
+        row = tsv.get(r.get("row", ""))
+        if row is None:
+            problems.append(f"{where}: row {r.get('row')!r} is not an `Area › Control` in coverage-code.tsv")
+            continue
+        if r.get("branch") != row["branch"]:
+            problems.append(f"{where}: branch must be {row['branch']!r}, the row's")
+        text = article_text(r.get("article", ""), row["branch"])
+        if text is None:
+            problems.append(f"{where}: article {r.get('article')!r} does not exist")
+            continue
+        names = r.get("must_any", [])
+        if not names and not r.get("rubric"):
+            problems.append(f"{where}: must_any needs at least one control name from the article (or a rubric)")
+        for name in names + r.get("must", []):
+            if name.rstrip("…") not in text:
+                problems.append(f"{where}: {name!r} is not in {r['article']}.md, so a right answer need not say it")
+        per_row[r["row"]].append(r.get("lang"))
+    if not attack and areas:
+        for key, row in tsv.items():
+            if row["area"] in areas and row["status"] in ("covered", "partial"):
+                langs = per_row.get(key, [])
+                if len(langs) < 3 or "es" not in langs:
+                    problems.append(f"coverage row {key!r}: has {len(langs)} rows ({', '.join(langs) or 'none'}); needs 3, one Spanish")
+    for p in problems:
+        print(p, file=sys.stderr)
+    summary = ", ".join(f"{k[0]}/{k[1]}={v}" for k, v in sorted(counts.items(), key=lambda kv: str(kv[0])))
+    print(f"{len(ids)} rows: {summary}")
+    if problems:
+        print(f"{len(problems)} problems", file=sys.stderr)
+        return 1
+    print("ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

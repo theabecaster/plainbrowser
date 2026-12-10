@@ -481,7 +481,7 @@ log (`railway variables set --service plain-team <NAME> --skip-deploys`):
 |---|---|
 | `PLAIN_TEAM_AI_PROVIDER` | `openai`, `anthropic` or `gemini` (unset: layer 2 off) |
 | `PLAIN_TEAM_AI_MODEL` | optional; default `gpt-6-luna`, `claude-haiku-5-5`, `gemini-3.1-flash-lite` |
-| `PLAIN_TEAM_AI_KEY` | the key (secret) |
+| `PLAIN_TEAM_AI_KEY` | the key (secret); absent, the bot runs with cloud answers off (articles and Send to Abe only) |
 | `PLAIN_TEAM_AI` | `off` stops every provider call at once (the kill switch) |
 | `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | optional; defaults 0.50 and 10 (the bot's own wall, under the provider's) |
 | `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | optional; defaults 4 calls at once (1 to 16) and 1,000 answers a day (1 to 20,000); raise for a 10x launch (§8.5) |

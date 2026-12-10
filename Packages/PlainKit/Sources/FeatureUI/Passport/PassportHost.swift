@@ -105,10 +105,22 @@ public final class PassportHost {
     public var isInstalled: Bool { service != nil }
 
     /// Runs once the Passport's sheet is up and settled (at once when it already shows): where a
-    /// Plain Team card's mark goes out (`PassportCoordinator.placeMark`).
+    /// Plain Team card's mark goes out (`PassportCoordinator.placeMark`). A sheet on its way out
+    /// is not shown: the action waits for the next one, and goes with it if that never comes
+    /// (`onGone` clears it).
     public func whenShown(_ action: @escaping () -> Void) {
-        if presented?.presentingViewController != nil, presented?.isBeingPresented == false { return action() }
+        if let presented, presented.presentingViewController != nil, !presented.isBeingPresented, !presented.isBeingDismissed {
+            return action()
+        }
         afterShown = action
+    }
+
+    /// The Passport is up on its first screen with nothing over it and nothing coming or going:
+    /// a Plain Team card's mark can go on it as it is.
+    public var isShownAtHome: Bool {
+        guard let presented, let coordinator, presented.presentingViewController != nil, !presented.isBeingPresented,
+              !presented.isBeingDismissed, presented.presentedViewController == nil else { return false }
+        return coordinator.path.isEmpty && coordinator.entry == nil && coordinator.found == nil && !coordinator.showsScanner
     }
 
     private var afterShown: (() -> Void)?
@@ -230,6 +242,8 @@ public final class PassportHost {
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
+            // A mark waiting for a sheet that went (or never came up) never fires on a later one.
+            self?.afterShown = nil
             coordinator?.home.closing()
             if let self, let coordinator {
                 self.emailDraft = coordinator.flow.emailDraft

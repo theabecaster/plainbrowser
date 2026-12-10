@@ -46,13 +46,17 @@ extension BrowserViewController: HelpPlaceOpening {
         switch place {
         case .settingsSearchEngine: return data.searchEngine.name
         case .settingsArchiveTabs: return data.archiveAfter?.title
-        case .settingsTabLayout: return data.tabLayout?.title
+        case .settingsTabLayout: return duo.layout?.tabLayoutAvailable == true ? data.tabLayout?.title : nil
         case .settingsAppearance: return data.appearance?.title
         case .settingsPageAppearance: return data.pageAppearance.map { ($0 ?? .off).settingsTitle }
         case .settingsAppIcon: return AppIcons.isSupported ? AppIcons.current.title : nil
         case .settingsAutofill: return sheets.autoFillModel?.summary
-        case .pageZoom: return currentTab.map { "\($0.zoomPercent)%" }
-        case .pageDesktopSite: return currentTab.map { $0.contentMode == .desktop ? onWord : offWord }
+        case .pageZoom:
+            guard let tab = currentTab, pageAddress != nil else { return nil }
+            return "\(tab.zoomPercent)%"
+        case .pageDesktopSite:
+            guard let tab = currentTab, pageAddress != nil else { return nil }
+            return tab.contentMode == .desktop ? onWord : offWord
         case .pageContentBlocking:
             guard let tab = currentTab, let url = pageAddress else { return nil }
             return session.isBlockingEnabled(for: url, isPrivate: tab.isPrivate) ? onWord : offWord
@@ -63,7 +67,7 @@ extension BrowserViewController: HelpPlaceOpening {
             default: return onWord
             }
         case .pageAppearance:
-            guard let tab = currentTab, let site = tab.siteKey else { return nil }
+            guard let tab = currentTab, pageAddress != nil, let site = tab.siteKey else { return nil }
             return AddressPill.title(tab.pageAppearanceChoices.appearance(for: site))
         default: return nil
         }
@@ -115,15 +119,37 @@ extension BrowserViewController: HelpPlaceOpening {
         case .pageSheet, .siteSettings, .pageAppearance, .tabs, .places:
             // A page's place opens on the page: on a phone Messages goes first, with the motion
             // of its own button; beside the page (the side pane) it stays, narrowed if it had the
-            // whole width.
+            // whole width and the place is on the page or its bars (a list's sheet rises over
+            // both and leaves the pane as it was). The narrowing plays out before the place
+            // opens, so a popover, a menu or an on-screen check reads the page where it settles.
             clearSheetsForPlace(generation) { [weak self] in
                 guard let self, self.helpPlacesUI.generation == generation else { return }
-                if self.isMessagesInPane, self.sidePaneUI.takesOver { self.messagesMakeWayForPage() }
+                let narrows = self.isMessagesInPane && self.sidePaneUI.takesOver && Self.isOnThePage(place)
+                if narrows { self.messagesMakeWayForPage() }
                 self.hideMessagesSurface(animated: true) { [weak self] in
                     guard let self, self.helpPlacesUI.generation == generation else { return }
-                    self.openPagePlace(place, generation: generation)
+                    // Messages could not leave (a post's zoom holds it): nothing opens behind it.
+                    guard !self.messagesUI.isSurfaceShown else {
+                        Haptic.nothingThere.play(in: self.view)
+                        return self.finishPlace(.missing, generation: generation)
+                    }
+                    if narrows {
+                        self.afterPlaceSettles(generation) { [weak self] in self?.openPagePlace(place, generation: generation) }
+                    } else {
+                        self.openPagePlace(place, generation: generation)
+                    }
                 }
             }
+        }
+    }
+
+    /// A place on the page or its bars (the page sheet, Site Settings, the pill, the tabs button,
+    /// the switcher), where the pane makes way; not a sheet that rises over everything.
+    private static func isOnThePage(_ place: HelpPlace) -> Bool {
+        switch place.area {
+        case .pageSheet, .siteSettings, .pageAppearance: true
+        case .tabs: place != .tabsArchived
+        case .places, .settings, .messages: false
         }
     }
 
@@ -139,7 +165,8 @@ extension BrowserViewController: HelpPlaceOpening {
 
     #if DEBUG
     /// UI tests read how the last Open ended (`helpPlace.outcome`), on the window itself so no
-    /// sheet or surface hides it from them.
+    /// sheet or surface hides it from them; its label says where Messages is (`messages` in the
+    /// side pane, `messages-full` taking the whole width, `none`).
     private func noteOutcomeForTests(_ outcome: String) {
         guard PlaceMark.leavesProbe, let window = view.window else { return }
         let id = "helpPlace.outcome"
@@ -153,44 +180,55 @@ extension BrowserViewController: HelpPlaceOpening {
             return made
         }()
         probe.accessibilityValue = outcome
+        probe.accessibilityLabel = isMessagesInPane ? (sidePaneUI.takesOver ? "messages-full" : "messages") : "none"
     }
     #endif
 
-    /// A sheet over the window (not the page sheet the place may open) closes first. One already
-    /// going still holds `presentedViewController` until its dismissal ends, so a sheet presented
-    /// meanwhile would be refused: the place waits for the end, then looks again. A later Open
-    /// (`generation` moved on) stops every step here before it dismisses anything, so a waiter
-    /// left from an earlier card never closes the newer card's place; one whose sheet never
-    /// finished closing ends `missing` and presents nothing.
-    private func clearSheetsForPlace(_ generation: Int, waits: Int = 0, then open: @escaping () -> Void) {
+    /// Every sheet over the window closes first, and the place opens once none is left. One
+    /// coming up or going away holds `presentedViewController` until its transition ends (a
+    /// dismissal asked mid-presentation is dropped by UIKit, a sheet presented mid-dismissal is
+    /// refused): the place waits for that end, then looks again. Each close is asked of this
+    /// controller, so a sheet and whatever is over it (Share, an alert on the page sheet) go
+    /// together. A later Open (`generation` moved on) stops every step here before it dismisses
+    /// anything, so a waiter left from an earlier card never closes the newer card's place; one
+    /// whose sheets never finished closing (about two seconds of looks) ends `missing` and
+    /// presents nothing.
+    private func clearSheetsForPlace(_ generation: Int, looks: Int = 0, then open: @escaping () -> Void) {
         guard helpPlacesUI.generation == generation else { return }
         if isEditingAddress { endAddressEditing() }
         guard let sheet = presentedViewController else { return open() }
-        if sheet.isBeingDismissed {
-            guard waits < 8 else { return finishPlace(.missing, generation: generation) }
+        guard looks < Self.sheetLooks else { return finishPlace(.missing, generation: generation) }
+        let again = { [weak self] in self?.clearSheetsForPlace(generation, looks: looks + 1, then: open) }
+        if sheet.isBeingDismissed || sheet.isBeingPresented {
             if let transition = sheet.transitionCoordinator {
-                transition.animate(alongsideTransition: nil) { [weak self] _ in
-                    self?.clearSheetsForPlace(generation, waits: waits + 1, then: open)
-                }
+                transition.animate(alongsideTransition: nil) { _ in again() }
             } else {
-                // Between the dismissal's start and its coordinator: the next turn of the loop.
-                Task { @MainActor [weak self] in self?.clearSheetsForPlace(generation, waits: waits + 1, then: open) }
+                // Between the transition's start and its coordinator: a frame or so later.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(Self.sheetLookMs))
+                    again()
+                }
             }
             return
         }
         if sheet === pageSheet {
-            sheet.dismiss(animated: true, completion: open)
+            dismiss(animated: true) { again() }
         } else {
-            closeSheet(then: open)
+            closeSheet { again() }
         }
     }
+
+    /// How often, and how far apart without a transition to wait on, the sheets are looked at
+    /// before an Open gives up: 40 looks of 50 ms, two seconds, longer than any sheet's motion.
+    private static let sheetLooks = 40
+    private static let sheetLookMs = 50
 
     // MARK: Settings and the Passport: sheets over the chat
 
     /// Settings, scrolled to the row, the row pulsing. On a phone it rises over Messages, and
     /// Done comes back to the chat as it was; beside the page it rises over both.
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
-        let mark = PlaceMarkRequest(target: place.id, windowWidth: view.bounds.width)
+        let mark = PlaceMarkRequest(target: place.id)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
         clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
@@ -208,25 +246,36 @@ extension BrowserViewController: HelpPlaceOpening {
     }
 
     /// The Passport over Messages (a sheet over the chat; Done comes back to it), its row pulsing.
+    /// Already up on its first screen, it stays and takes the mark; any other sheet (or the
+    /// Passport on another of its screens, or with a sheet over it) closes first, so the
+    /// Passport never stacks over an unrelated sheet and its mark never goes under one.
     private func openPassportPlace(_ place: HelpPlace, generation: Int) {
         let host = PassportHost.shared
-        guard let coordinator = host.present() else { return finishPlace(.missing, generation: generation) }
-        guard place != .passport else {
-            host.whenShown { [weak self] in
-                guard let self else { return }
-                if let top = self.topPresented { PlaceMark.noteShown(in: top.view, place: place.id) }
-                self.finishPlace(.shown, generation: generation)
+        let open = { [weak self] in
+            guard let self, self.helpPlacesUI.generation == generation else { return }
+            guard let coordinator = host.present() else { return self.finishPlace(.missing, generation: generation) }
+            guard place != .passport else {
+                host.whenShown { [weak self] in
+                    guard let self, self.helpPlacesUI.generation == generation else { return }
+                    guard let top = self.topPresented else { return self.finishPlace(.missing, generation: generation) }
+                    PlaceMark.noteShown(in: top.view, place: place.id)
+                    UIAccessibility.post(notification: .screenChanged, argument: top.view)
+                    self.finishPlace(.shown, generation: generation)
+                }
+                return
             }
-            return
+            // Delete Account is the footer under Sign Out: the list scrolls to Sign Out's row, top
+            // first, and the words under it come into view with it.
+            let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
+            mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
+            coordinator.placeMark = mark
+            host.whenShown { [weak self] in
+                guard self?.helpPlacesUI.generation == generation else { return }
+                mark.fire()
+            }
         }
-        // Delete Account is the footer under Sign Out: the list scrolls to Sign Out's row, top
-        // first, and the words under it come into view with it.
-        let mark = PlaceMarkRequest(
-            target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil, windowWidth: view.bounds.width
-        )
-        mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
-        coordinator.placeMark = mark
-        host.whenShown { mark.fire() }
+        if host.isShownAtHome { return open() }
+        clearSheetsForPlace(generation, then: open)
     }
 
     /// Messages itself: its list, New Message or Add Friends marked in its header. The chat's own
@@ -244,6 +293,10 @@ extension BrowserViewController: HelpPlaceOpening {
             }
             self.afterPlaceSettles(generation) { [weak self] in
                 guard let self else { return }
+                // Messages closed meanwhile: the Open ends, nothing announced.
+                guard self.shownMessages === messages, messages.view.window != nil else {
+                    return self.finishPlace(.missing, generation: generation)
+                }
                 guard let identifier else {
                     PlaceMark.noteShown(in: messages.view, place: place.id)
                     UIAccessibility.post(notification: .screenChanged, argument: messages.view)
@@ -263,6 +316,13 @@ extension BrowserViewController: HelpPlaceOpening {
     // MARK: The page's places
 
     private func openPagePlace(_ place: HelpPlace, generation: Int) {
+        guard helpPlacesUI.generation == generation else { return }
+        // Checked again once the sheets and Messages have gone: the tab may have closed or left
+        // its page meanwhile.
+        guard place.availability(in: helpPlaceContext()) == .available else {
+            Haptic.nothingThere.play(in: view)
+            return finishPlace(.unavailable, generation: generation)
+        }
         switch place.area {
         case .pageSheet: openPageSheetPlace(place, generation: generation)
         case .siteSettings: openSiteSettingsPlace(place, generation: generation)
@@ -355,6 +415,7 @@ extension BrowserViewController: HelpPlaceOpening {
             afterPlaceSettles(generation) { [weak self] in self?.noteShownOnTop(place, generation: generation) }
         case .tabsMenu:
             guard let tabs = Self.findView("tabs", in: view) as? UIButton, Self.isOnScreen(tabs) else {
+                Haptic.nothingThere.play(in: view)
                 return finishPlace(.missing, generation: generation)
             }
             // Nothing closed: no Reopen Closed Tab in the menu. The button pulses, the menu stays
@@ -372,6 +433,7 @@ extension BrowserViewController: HelpPlaceOpening {
                 guard let gallery = self.tabsUI.gallery else { return self.finishPlace(.missing, generation: generation) }
                 guard place == .tabsPrivate else {
                     PlaceMark.noteShown(in: gallery.view, place: place.id)
+                    UIAccessibility.post(notification: .screenChanged, argument: gallery.view)
                     return self.finishPlace(.shown, generation: generation)
                 }
                 guard let side = Self.findView("galleryPrivate", in: gallery.view) as? UIControl else {
@@ -388,11 +450,11 @@ extension BrowserViewController: HelpPlaceOpening {
         }
     }
 
-    /// History, Reading List, Favorites and Downloads, as sheets. Beside the chat in the pane,
-    /// History opens as a sheet too: the pane keeps Messages.
+    /// History, Reading List, Favorites and Downloads, as sheets. History too where it would
+    /// open in the side pane: the pane keeps Messages, and the place is where the card said.
     private func openListPlace(_ place: HelpPlace, generation: Int) {
         switch place {
-        case .history: showHistory(asSheet: isMessagesInPane)
+        case .history: showHistory(asSheet: true)
         case .readingList: showReadingList()
         case .favorites: showFavoritesEditor()
         case .downloads: showDownloads()
@@ -405,15 +467,17 @@ extension BrowserViewController: HelpPlaceOpening {
 
     /// The page sheet, then `body` once it has settled (at once when it is up already).
     private func withPageSheet(_ generation: Int, _ body: @escaping (PageSheetController) -> Void) {
-        if let sheet = pageSheet, sheet.view.window != nil, !sheet.isBeingPresented { return body(sheet) }
-        helpPlacesUI.onPageSheetSettled = { [weak self] in
-            guard let self, self.helpPlacesUI.generation == generation, let sheet = self.pageSheet else { return }
-            body(sheet)
-        }
+        if let sheet = pageSheet, sheet.view.window != nil, !sheet.isBeingPresented, !sheet.isBeingDismissed { return body(sheet) }
         // From More where it is on screen (the bar's button, the top bar's item), else the pill,
         // as its long press opens it: a popover needs a source in the window.
         let more = Self.findView("more", in: view).flatMap { Self.isOnScreen($0) ? $0 : nil }
-        showPageSheet(from: more ?? pill)
+        guard let source = more ?? (Self.isOnScreen(pill) ? pill : nil) else { return finishPlace(.missing, generation: generation) }
+        helpPlacesUI.onPageSheetSettled = { [weak self] in
+            guard let self, self.helpPlacesUI.generation == generation else { return }
+            guard let sheet = self.pageSheet else { return self.finishPlace(.missing, generation: generation) }
+            body(sheet)
+        }
+        showPageSheet(from: source)
         // The sheet reads the page's marks first (off the main thread), so it comes a moment
         // later. One that never came (a sheet still going, the switcher up): the place says so.
         Task { [weak self] in
@@ -449,23 +513,31 @@ extension BrowserViewController: HelpPlaceOpening {
     }
 
     private func mark(_ target: UIView, place: HelpPlace, generation: Int) {
-        // A full-width row grows past its card's margins: its tint alone (`PlaceMark.show`).
-        let scales = target.bounds.width < view.bounds.width * FixedChoices.helpPlaceMarkScalesBelow
-        PlaceMark.show(target, place: place.id, scales: scales) { [weak self] in
-            self?.finishPlace(.marked, generation: generation)
-        }
+        // A row as wide as its list (its sheet's, its popover's) grows past its card's margins:
+        // its tint alone (`PlaceMark.show`).
+        let scales = !PlaceMark.isTooWideToGrow(target, fraction: FixedChoices.helpPlaceMarkScalesBelow)
+        PlaceMark.show(target, place: place.id, scales: scales, wanted: { [weak self] in
+            self?.helpPlacesUI.generation == generation
+        }, marked: { [weak self] shown in
+            self?.finishPlace(shown ? .marked : .missing, generation: generation)
+        })
     }
 
-    /// Opens `control`'s menu, then marks `identifier` in it once the menu is up. A menu that
-    /// didn't open, or has no such item, leaves the control itself pulsing.
+    /// Brings `control` into view (a row below the page sheet's fold at the large text sizes),
+    /// opens its menu, then marks `identifier` in it once the menu is up. A menu that didn't
+    /// open, or has no such item, leaves the control itself pulsing.
     private func openMenu(of control: UIControl, marking identifier: String, place: HelpPlace, generation: Int) {
-        PlaceMark.openMenu(of: control)
-        afterPlaceSettles(generation) { [weak self] in
-            guard let self else { return }
-            if PlaceMark.markMenuItem(identifier, of: control, place: place.id) {
-                self.finishPlace(.marked, generation: generation)
-            } else {
-                self.mark(control, place: place, generation: generation)
+        PlaceMark.reveal(control, wanted: { [weak self] in self?.helpPlacesUI.generation == generation }) { [weak self] shown in
+            guard let self, self.helpPlacesUI.generation == generation else { return }
+            guard shown, Self.isOnScreen(control) else { return self.finishPlace(.missing, generation: generation) }
+            PlaceMark.openMenu(of: control)
+            self.afterPlaceSettles(generation) { [weak self] in
+                guard let self else { return }
+                if PlaceMark.markMenuItem(identifier, of: control, place: place.id) {
+                    self.finishPlace(.marked, generation: generation)
+                } else {
+                    self.mark(control, place: place, generation: generation)
+                }
             }
         }
     }
@@ -484,16 +556,26 @@ extension BrowserViewController: HelpPlaceOpening {
         return top
     }
 
+    /// The first view with `identifier` that can show: a hidden or faded-out branch (a bar
+    /// collapsed after a scroll, the bottom bar where the top bar has the buttons) is skipped.
     static func findView(_ identifier: String, in root: UIView) -> UIView? {
-        if root.accessibilityIdentifier == identifier, !root.isHidden { return root }
+        guard !root.isHidden, root.alpha > 0.01 else { return nil }
+        if root.accessibilityIdentifier == identifier { return root }
         for subview in root.subviews {
             if let found = findView(identifier, in: subview) { return found }
         }
         return nil
     }
 
+    /// In a window, with a size, shown by itself and by every view it sits in, and inside the
+    /// window's bounds.
     private static func isOnScreen(_ view: UIView) -> Bool {
-        guard let window = view.window, !view.isHidden, view.alpha > 0.01 else { return false }
+        guard let window = view.window, !view.bounds.isEmpty else { return false }
+        var next: UIView? = view
+        while let shown = next, shown !== window {
+            if shown.isHidden || shown.alpha <= 0.01 { return false }
+            next = shown.superview
+        }
         return window.bounds.intersects(view.convert(view.bounds, to: window))
     }
 
@@ -520,36 +602,77 @@ extension BrowserViewController: HelpPlaceOpening {
     // MARK: UI tests
 
     #if DEBUG
-    /// `-PlainHelpPlace <id>` (Debug builds): once launch has settled (and the page of `-PlainOpen`
-    /// has loaded), Messages opens as a person would read Plain Team there, and the place opens
-    /// through Messages' own `helpPlaces`, as a card's Open does. Each mark leaves a probe.
+    /// `-PlainHelpPlace <id>` (Debug builds): once launch has settled and the page of `-PlainOpen`
+    /// has loaded and been read (a page's places show only after its language and article checks,
+    /// which come after the load), Messages opens as a person would read Plain Team there, and,
+    /// once it is up and still, the place opens through Messages' own `helpPlaces`, as a card's
+    /// Open does. Each mark leaves a probe. Every wait is for a state, never a fixed time; each is
+    /// bounded, and a place that never applies (a not-opened test) opens after its bound to end
+    /// `unavailable`.
     func startHelpPlaceIfRequested() {
         guard let id = DesignPrototypes.value(after: "-PlainHelpPlace") else { return }
         PlaceMark.leavesProbe = true
         if let speed = Self.debugAnimationSpeed { PlaceMark.debugSlowdown = 1 / Double(speed) }
-        let slow = PlaceMark.debugSlowdown
+        let arguments = ProcessInfo.processInfo.arguments
         Task { [weak self] in
+            guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }
             // The page asked for, loaded (at most 15 s).
-            for _ in 0..<150 {
-                guard let self else { return }
-                let waitsForPage = ProcessInfo.processInfo.arguments.contains("-PlainOpen")
-                if !waitsForPage || (self.currentTab?.isLoading == false && self.pageAddress != nil) { break }
-                try? await Task.sleep(for: .milliseconds(100))
+            if arguments.contains("-PlainOpen") {
+                await self?.waitForTests(seconds: 15) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
             }
-            try? await Task.sleep(for: .seconds(1))
-            guard let self else { return }
             // `-PlainHelpPlaceClosesTab`: a tab closed first, so Reopen Closed Tab is in the tabs menu.
-            if ProcessInfo.processInfo.arguments.contains("-PlainHelpPlaceClosesTab"), let tab = self.currentTab {
+            if arguments.contains("-PlainHelpPlaceClosesTab"), let self, let tab = self.currentTab {
                 self.closeTab(tab, offer: .undoOnly)
-                try? await Task.sleep(for: .seconds(1))
+                await self.waitForTests(seconds: 5) { $0.currentTab !== tab && $0.currentRules().menuReopenClosedTab }
             }
+            // `-PlainHelpPlaceWaitsForPopup`: the page's own pop-up held first, so Site Settings has Pop-ups.
+            if arguments.contains("-PlainHelpPlaceWaitsForPopup") {
+                await self?.waitForTests(seconds: 10) { controller in
+                    guard let tab = controller.currentTab else { return false }
+                    return controller.session.pool.heldPopups(in: tab) > 0
+                }
+            }
+            // `-PlainHelpPlaceDarkPage`: Dark picked for the page's site (its pill menu's way), so the
+            // pill shows its Page Appearance control.
+            if arguments.contains("-PlainHelpPlaceDarkPage"), let self, let tab = self.currentTab {
+                self.choosePageAppearance(.dark, for: tab, source: "indicator")
+                await self.waitForTests(seconds: 10) { controller in
+                    guard let control = Self.findView("pill.pageAppearance", in: controller.pill) else { return false }
+                    return Self.isOnScreen(control)
+                }
+            }
+            // The page read: the place applies (at most 8 s; one that never does goes on as it is).
+            await self?.waitForTests(seconds: 8) { place.availability(in: $0.helpPlaceContext()) == .available }
+            guard let self else { return }
             self.showMessages()
-            try? await Task.sleep(for: .seconds(1.2 * slow))
-            guard let place = HelpPlace(id: id) else { return self.noteOutcomeForTests("unknown id") }
+            // Messages up and still: its arrival played out.
+            await self.waitForTests(seconds: 10) { controller in
+                guard let messages = controller.shownMessages, messages.helpPlaces != nil, let window = messages.view.window else { return false }
+                return Self.isStill(messages.view, in: window)
+            }
             guard let messages = self.shownMessages else { return self.noteOutcomeForTests("no messages") }
             guard let opener = messages.helpPlaces else { return self.noteOutcomeForTests("no opener") }
             opener.openHelpPlace(place)
         }
+    }
+
+    /// Polls `ready` every 50 ms until it holds or `seconds` (slowed with the window) pass.
+    private func waitForTests(seconds: Double, _ ready: (BrowserViewController) -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(seconds * PlaceMark.debugSlowdown)
+        while ContinuousClock.now < deadline, !ready(self) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// No animation running on `view` or any view it sits in, up to the window.
+    private static func isStill(_ view: UIView, in window: UIWindow) -> Bool {
+        var next: UIView? = view
+        while let shown = next {
+            if !(shown.layer.animationKeys() ?? []).isEmpty { return false }
+            if shown === window { return true }
+            next = shown.superview
+        }
+        return true
     }
     #endif
 }

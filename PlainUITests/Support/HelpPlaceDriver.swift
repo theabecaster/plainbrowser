@@ -10,10 +10,23 @@ import XCTest
 struct HelpPlaceDriver {
     let server: TestServer
     let test: XCTestCase
+    /// The Wide plan: Messages is the side pane, and a place on the page leaves it there,
+    /// narrowed (never full width, never closed).
+    var wide = false
+
+    /// A case of a place with its own state first: `page.popups+held` (the page's own pop-up
+    /// held, so Site Settings lists Pop-ups), `page.permissions+asked` (the site was answered for
+    /// the camera), `page.appearance+pill` (Dark picked for the site, so the pill shows its control).
+    /// The part before `+` is the place's id.
+    static func placeID(_ id: String) -> String { String(id.split(separator: "+")[0]) }
 
     /// The page a place needs, and the app's stand-ins for what the simulator can't do.
     private func setup(for id: String) -> (pages: [String], extra: [String]) {
         switch id {
+        case "page.popups+held": return (["/popper"], ["-PlainHelpPlaceWaitsForPopup"])
+        case "page.permissions+asked":
+            return (["/a"], ["-PlainSystemAccess", "camera=allowed", "-PlainSeedSitePermissions", "http://localhost:\(server.port)", "camera=true"])
+        case "page.appearance+pill": return (["/article"], ["-PlainHelpPlaceDarkPage"])
         case "page.reader", "page.listen", "page.find", "page.share", "page.favorite", "page.readLater", "page.send",
              "page.menu", "page.siteSettings", "page.contentBlocking", "page.cookieBanners", "page.zoom", "page.popups",
              "page.desktopSite", "page.permissions", "page.appearance":
@@ -34,13 +47,14 @@ struct HelpPlaceDriver {
     func open(_ id: String, timeout: TimeInterval = 30) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
-        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainPassport", "installed", "-PlainHelpPlace", id] + extra
+        let place = Self.placeID(id)
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainPassport", "installed", "-PlainHelpPlace", place] + extra
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
         var found: XCUIElement?
         waitUntil(timeout: timeout) {
-            found = (0..<probes.count).lazy.map { probes.element(boundBy: $0) }.first { ($0.value as? String) == id }
+            found = (0..<probes.count).lazy.map { probes.element(boundBy: $0) }.first { ($0.value as? String) == place }
             return found != nil
         }
         return (app, found)
@@ -49,10 +63,15 @@ struct HelpPlaceDriver {
     /// What each id must mark, written here apart from the app's routes so a wrong route or a
     /// fallback (the control pulsing in place of its item) fails: the element's identifier (a
     /// trailing dot: any identifier that starts with it), the place's own id for a SwiftUI row,
-    /// or "screen" for a place with nothing in it to mark. Several: the first is the item, the
-    /// rest the fallbacks the test data can honestly need (a page with no pop-up, no permission).
+    /// or "screen" for a place with nothing in it to mark. One per case: where the item is not on
+    /// this page (no pop-up tried, no permission asked, nothing applied to the page's colors), the
+    /// Site Settings row itself, and the case with that state (`page.popups+held` and so on) marks
+    /// the item.
     static func expectedTargets(for id: String) -> [String] {
         switch id {
+        case "page.popups+held": ["menu.popups"]
+        case "page.permissions+asked": ["menu.permission.camera"]
+        case "page.appearance+pill": ["pageAppearance."]
         case "page.reader": ["menu.reader"]
         case "page.translate": ["menu.translate"]
         case "page.summarize": ["menu.summarize"]
@@ -65,12 +84,12 @@ struct HelpPlaceDriver {
         case "page.listen": ["menu.listen", "menu.listenControls"]
         case "page.siteSettings": ["menu.siteSettings"]
         case "page.contentBlocking": ["menu.blocking"]
-        case "page.cookieBanners": ["menu.cookieBanners", "menu.siteSettings"]
-        case "page.zoom": ["menu.zoomReset", "menu.siteSettings"]
-        case "page.popups": ["menu.popups", "menu.siteSettings"]
+        case "page.cookieBanners": ["menu.cookieBanners"]
+        case "page.zoom": ["menu.zoomReset"]
+        case "page.popups": ["menu.siteSettings"]
         case "page.desktopSite": ["menu.desktopSite"]
-        case "page.permissions": ["menu.permission.", "menu.siteSettings"]
-        case "page.appearance": ["pageAppearance.", "menu.pageAppearance"]
+        case "page.permissions": ["menu.siteSettings"]
+        case "page.appearance": ["menu.pageAppearance"]
         case "tabs.private": ["galleryPrivate"]
         case "tabs.menu": ["menu.reopenClosedTab"]
         case "messages.new", "messages.addFriends": [id]
@@ -78,6 +97,28 @@ struct HelpPlaceDriver {
             ["screen"]
         default: [id] // Settings' and the Passport's rows: the row's own place id.
         }
+    }
+
+    /// What shows for a place with nothing in it to mark: an element's identifier, or a sheet's
+    /// title (`title:`).
+    static func screen(for id: String) -> String? {
+        switch id {
+        case "page.menu": "pageSheet"
+        case "tabs.switcher": "galleryDone"
+        case "tabs.archived": "title:Archived Tabs"
+        case "history": "title:History"
+        case "readingList": "title:Reading List"
+        case "favorites": "title:Favorites"
+        case "downloads": "title:Downloads"
+        case "messages": "messages.list"
+        case "passport": "passportSheet"
+        default: nil
+        }
+    }
+
+    /// A place on the page or its bars: on a wide screen Messages stays beside it, narrowed.
+    static func isOnThePage(_ id: String) -> Bool {
+        id.hasPrefix("page.") || (id.hasPrefix("tabs.") && id != "tabs.archived")
     }
 
     /// The accessibility identifier of the SwiftUI row a Settings or Passport id marks (the mark's
@@ -101,11 +142,23 @@ struct HelpPlaceDriver {
     func expectMarked(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let (app, probe) = open(id)
         defer { app.terminate() }
+        let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
         guard let probe else {
             test.attachEveryScreen("\(id)-no-mark")
-            let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
             let said = outcome.exists ? (outcome.value as? String ?? "?") : "none"
             return XCTFail("\(id): no mark (outcome: \(said))", file: file, line: line)
+        }
+        // How the Open ended, and on a wide screen where Messages is (the outcome's label).
+        XCTAssertTrue(outcome.waitFor(timeout: 10), "\(id): the Open ended", file: file, line: line)
+        let ended = outcome.value as? String
+        XCTAssertTrue(ended == "marked" || ended == "shown", "\(id): ended \(ended ?? "nil")", file: file, line: line)
+        if wide {
+            let pane = outcome.label
+            if Self.isOnThePage(Self.placeID(id)) {
+                XCTAssertEqual(pane, "messages", "\(id): Messages stays beside the page, narrowed", file: file, line: line)
+            } else {
+                XCTAssertTrue(pane.hasPrefix("messages"), "\(id): Messages stays in the pane (\(pane))", file: file, line: line)
+            }
         }
         let target = probe.label
         let expected = Self.expectedTargets(for: id)
@@ -116,13 +169,22 @@ struct HelpPlaceDriver {
         } else {
             Self.rowIdentifier(for: id)
         }
+        if target == "screen", let screen = Self.screen(for: Self.placeID(id)) {
+            let element = screen.hasPrefix("title:")
+                ? app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", String(screen.dropFirst(6)))).firstMatch
+                : app.descendants(matching: .any)[screen].firstMatch
+            XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(screen) shows", file: file, line: line)
+        }
         if let shown {
-            // On screen: at least half its frame lies in the window. Not `isHittable`: it read
-            // false for every marked target of a phone run (menu items, sheet rows, header
-            // buttons) right as the mark played, while the screenshots show each one in view.
+            // On screen: at least half its frame, across and down, lies in the window. Not
+            // `isHittable`: it read false for every marked target of a phone run (menu items,
+            // sheet rows, header buttons) right as the mark played, while the screenshots show
+            // each one in view.
             let element = app.descendants(matching: .any)[shown].firstMatch
             let window = app.windows.firstMatch.frame
-            let onScreen = element.exists && !element.frame.isEmpty && window.intersection(element.frame).height >= element.frame.height / 2
+            let inside = window.intersection(element.frame)
+            let onScreen = element.exists && !element.frame.isEmpty && inside.height >= element.frame.height / 2
+                && inside.width >= element.frame.width / 2
             XCTAssertTrue(onScreen, "\(id): \(shown) is on screen", file: file, line: line)
         }
         test.attachEveryScreen(id)
@@ -130,11 +192,13 @@ struct HelpPlaceDriver {
 
     /// A place that does not apply on this screen opens nothing (its card says why).
     func expectNotOpened(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
-        let (app, probe) = open(id, timeout: 8)
+        // The app waits up to 8 s for the place to apply before it opens it anyway.
+        let (app, probe) = open(id, timeout: 20)
         defer { app.terminate() }
         XCTAssertNil(probe, "\(id) opened where it does not apply", file: file, line: line)
         // It ended as unavailable, not by a crash, a hang or a missing route.
         let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
-        XCTAssertEqual(outcome.exists ? outcome.value as? String : nil, "unavailable", "\(id): how the Open ended", file: file, line: line)
+        XCTAssertTrue(outcome.waitFor(timeout: 10), "\(id): the Open ended", file: file, line: line)
+        XCTAssertEqual(outcome.value as? String, "unavailable", "\(id): how the Open ended", file: file, line: line)
     }
 }

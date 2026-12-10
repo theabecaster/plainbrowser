@@ -473,8 +473,23 @@ func TestNewRefusesUnpricedModel(t *testing.T) {
 	if err == nil {
 		t.Fatal("unpriced model accepted")
 	}
-	if _, err := New(openDB(t), Config{Provider: ProviderOpenAI, Key: ""}, nil); err == nil {
-		t.Fatal("missing key accepted")
+}
+
+// No key (PLAIN_TEAM_AI_KEY absent): the bot still starts, with cloud
+// answers off; nothing is sent and Status says so.
+func TestNewWithoutKeyRunsOff(t *testing.T) {
+	c := newClock()
+	s, err := New(openDB(t), Config{Provider: ProviderOpenAI, Key: "", Help: SeedSource{H: seedHelp(t)}, Logf: func(string, ...any) {}}, c.Now)
+	if err != nil {
+		t.Fatalf("no key refused the start: %v", err)
+	}
+	consent(t, s, "acct", 1)
+	if out, err := s.Handle(context.Background(), question(c, "acct", "where are my favorites")); err != nil || out.Send {
+		t.Fatalf("answered without a key: %+v %v", out, err)
+	}
+	st, err := s.Status(context.Background())
+	if err != nil || st.State != "unset" {
+		t.Fatalf("status %+v %v", st, err)
 	}
 }
 

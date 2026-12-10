@@ -223,6 +223,11 @@ func New(db *sql.DB, cfg Config, now func() time.Time) (*Service, error) {
 	switch {
 	case cfg.Answerer != nil:
 		s.ans = cfg.Answerer
+	case cfg.Provider != "" && cfg.Key == "":
+		// No key yet (the owner adds it after the eval): the bot runs with cloud
+		// answers off, Status says "unset", and the help chat keeps its articles
+		// and Send to Abe. Never a failed start that takes the human path down.
+		cfg.Logf("assist: %s named without PLAIN_TEAM_AI_KEY: cloud answers off", cfg.Provider)
 	case cfg.Provider != "":
 		a, err := NewAnswerer(cfg.Provider, cfg.Model, cfg.Key, cfg.BaseURL)
 		if err != nil {

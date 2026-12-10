@@ -10,7 +10,7 @@ final class HelpPlaceWideTests: XCTestCase {
     override func setUp() async throws {
         try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
-        driver = HelpPlaceDriver(server: try startTestServer(), test: self)
+        driver = HelpPlaceDriver(server: try startTestServer(), test: self, wide: true)
     }
 
     func testSettingsSearchEngine() { driver.expectMarked("settings.searchEngine") }
@@ -42,9 +42,15 @@ final class HelpPlaceWideTests: XCTestCase {
     func testPageCookieBanners() { driver.expectMarked("page.cookieBanners") }
     func testPageZoom() { driver.expectMarked("page.zoom") }
     func testPagePopups() { driver.expectMarked("page.popups") }
+    /// The page tried a pop-up: Pop-ups is in Site Settings, marked.
+    func testPagePopupsHeld() { driver.expectMarked("page.popups+held") }
     func testPageDesktopSite() { driver.expectMarked("page.desktopSite") }
     func testPagePermissions() { driver.expectMarked("page.permissions") }
+    /// The site was answered for the camera: its row in Site Settings, marked.
+    func testPagePermissionsAsked() { driver.expectMarked("page.permissions+asked") }
     func testPageAppearance() { driver.expectMarked("page.appearance") }
+    /// Dark picked for the site: the pill's own control, its current choice marked.
+    func testPageAppearanceInThePill() { driver.expectMarked("page.appearance+pill") }
 
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
     func testTabsPrivate() { driver.expectMarked("tabs.private") }

@@ -232,6 +232,8 @@ public final class TeamChat {
     /// never queued (`stillWanted`).
     @ObservationIgnored private var consentGeneration = 0
     @ObservationIgnored private var lastTrustCheck: Date?
+    /// How many reads of the trust and the kill switch have finished (tests wait for the first).
+    @ObservationIgnored private(set) var refreshes = 0
 
     /// - Parameters:
     ///   - helpData: the bundled help (`help.json`), read off the main thread.
@@ -297,6 +299,7 @@ public final class TeamChat {
             provider = await transport.assistProvider().flatMap { TeamProviders.info($0) == nil ? nil : $0 }
         }
         answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
+        refreshes += 1
         if entries.contains(where: { $0.reportState == .sending }) { Task { await followReports() } }
     }
 

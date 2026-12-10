@@ -18,6 +18,8 @@ import Testing
         var sentIDs: [String] = []
         var onAnswer: (@MainActor (TeamAnswer) -> Void)?
         var failSends = false
+        /// Every report reads as still on its way (the test decides its fate once it has seen it).
+        var holdsAll = false
 
         func isTrusted() async -> Bool { trusted }
         func assistProvider() async -> String? { provider }
@@ -29,7 +31,9 @@ import Testing
             return id
         }
         func states(_ ids: [String]) async -> [String: TeamSendState] {
-            Dictionary(uniqueKeysWithValues: ids.map { ($0, pendingIDs.contains($0) ? .pending : refusedIDs.contains($0) ? .refused : .taken) })
+            Dictionary(uniqueKeysWithValues: ids.map {
+                ($0, holdsAll || pendingIDs.contains($0) ? .pending : refusedIDs.contains($0) ? .refused : .taken)
+            })
         }
         func kinds() -> [String] { sent.compactMap { $0["t"] as? String } }
     }
@@ -62,17 +66,29 @@ import Testing
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
             logURL: nil, helpData: { Self.data() }
         )
-        await settle()
+        await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat
     }
 
-    func settle(_ ms: Int = 150) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    /// Waits until `condition` holds, and fails naming `what` when it never does. The deadline
+    /// (30 s) guards against a hang; a pass returns as soon as the condition holds.
+    func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return Issue.record("never: \(what)", sourceLocation: sourceLocation) }
+            // The poll's interval: the file's one sleep, never a guess at how long a step takes.
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// The chat's last entry is an answer (not the question just asked).
+    func answered(_ chat: TeamChat) -> Bool { chat.entries.last?.role == .assistant }
 
     @Test func aHelpAnswerShowsAtOnceWithItsPlaceAndNothingLeaves() async {
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the answer") { answered(chat) }
         #expect(chat.entries.count == 2)
         #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
         #expect(chat.entries.last?.places == ["settings.autofill"])
@@ -87,7 +103,7 @@ import Testing
         chat.ask("someone said they will hurt me")
         chat.ask("tell Abe the share sheet is slow")
         chat.ask("thanks")
-        await settle(400)
+        await until("three answers") { chat.entries.filter { $0.role == .assistant }.count == 3 }
         // Each is decided off the main thread: under load they may land in any order.
         let answers = chat.entries.filter { $0.role == .assistant }
         #expect(Set(answers.map(\.text)) == [HelpLine.safety.fallback, HelpLine.passOn.fallback, HelpLine.thanks.fallback])
@@ -100,7 +116,7 @@ import Testing
     @Test func aProblemWithNoArticleOffersTheReportCard() async {
         let chat = await make(Recorder())
         chat.ask("the page goes blank when I rotate")
-        await settle()
+        await until("the answer") { answered(chat) }
         let answer = chat.entries.last
         #expect(answer?.text == HelpLine.sorry.fallback)
         #expect(answer?.report?.subject == "The page goes blank when I rotate")
@@ -111,10 +127,10 @@ import Testing
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
-        await settle()
+        await until("the report card") { chat.entries.last?.report != nil }
         let card = chat.entries.last!
         chat.sendReport(entry: card.id, subject: "Blank page", words: "It goes blank on every site.")
-        await settle(800)
+        await until("the card says sent") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
         #expect(recorder.kinds() == ["team_report"])
         let body = recorder.sent[0]
         #expect(body["subject"] as? String == "Blank page")
@@ -122,9 +138,8 @@ import Testing
         #expect(body["build"] as? Int == 7 && body["device"] as? String == "phone-large")
         #expect(chat.entries.first { $0.id == card.id }?.reportState == .sent)
         #expect(chat.entries.last?.text == HelpLine.sent.fallback)
-        // A second tap on the same card sends nothing.
+        // A second tap on the same card sends nothing (refused before anything is queued).
         chat.sendReport(entry: card.id, subject: "x", words: "y")
-        await settle()
         #expect(recorder.sent.count == 1)
     }
 
@@ -134,11 +149,10 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
-        await settle()
+        await until("the answer") { answered(chat) }
         // Layer 1 still answers; no consent card while the key is not the shipped one.
         #expect(chat.entries.last?.report != nil)
         chat.sendReport(entry: chat.entries.last!.id, subject: "a", words: "b")
-        await settle()
         #expect(recorder.sent.isEmpty)
         #expect(chat.entries.last?.text == HelpLine.cantReach.fallback)
     }
@@ -148,11 +162,13 @@ import Testing
         let chat = await make(recorder)
         for i in 0..<6 {
             chat.ask("it is broken number \(i)")
-            await settle()
-            chat.sendReport(entry: chat.entries.last { $0.report != nil }!.id, subject: "s\(i)", words: "w\(i)")
-            await settle()
+            await until("report card \(i)") { answered(chat) && chat.entries.last?.report != nil }
+            let card = chat.entries.last!
+            chat.sendReport(entry: card.id, subject: "s\(i)", words: "w\(i)")
+            await until("report \(i) sent or refused") {
+                chat.entries.first { $0.id == card.id }?.reportState == .sent || chat.entries.last?.text == HelpLine.tooMany.fallback
+            }
         }
-        await settle(800)
         #expect(recorder.kinds().count == 5)
         #expect(chat.entries.contains { $0.text == HelpLine.tooMany.fallback })
     }
@@ -162,7 +178,7 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the consent card") { answered(chat) }
         let card = chat.entries.last
         #expect(card?.consent?.provider == "openai")
         #expect(card?.consent?.question == "can I save my credit card")
@@ -174,16 +190,17 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the consent card") { chat.entries.last?.consent != nil }
         chat.answerConsent(false, entry: chat.entries.last!.id)
-        await settle(300)
+        await until("the phone's answer and the word sent") { chat.entries.last?.text == "Yes, in Settings › AutoFill." && !recorder.sent.isEmpty }
         #expect(recorder.kinds() == ["team_consent"])
         #expect(recorder.sent[0]["state"] as? String == "no")
         #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
         #expect(!chat.answersWithAI)
         // No card comes back by itself.
+        let asked = chat.entries.count
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the second answer") { chat.entries.count == asked + 2 }
         #expect(chat.entries.last?.consent == nil)
         #expect(recorder.kinds() == ["team_consent"])
     }
@@ -193,9 +210,9 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the consent card") { chat.entries.last?.consent != nil }
         chat.answerConsent(true, entry: chat.entries.last!.id)
-        await settle(300)
+        await until("the consent and the question sent") { recorder.sent.count == 2 }
         #expect(recorder.kinds() == ["team_consent", "team_q"])
         #expect(chat.answersWithAI)
         #expect(chat.label == "Answers with AI")
@@ -205,7 +222,6 @@ import Testing
         // An answer to some other question is dropped.
         recorder.onAnswer?(TeamAnswer(inReplyTo: "someone-else", kind: "answer", text: "Nope"))
         recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", place: "settings.autofill"))
-        await settle()
         #expect(chat.entries.last?.text == "That's AutoFill.")
         #expect(chat.entries.last?.layer == 2)
         #expect(!chat.entries.contains { $0.text == "Nope" })
@@ -217,15 +233,15 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the consent card") { chat.entries.last?.consent != nil }
         chat.answerConsent(true, entry: chat.entries.last!.id)
-        await settle(300)
+        await until("the question sent") { recorder.sent.count == 2 }
         let id = recorder.sent[1]["id"] as! String
-        try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait + .milliseconds(300))
-        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
+        // No answer: the wait (`teamCloudAnswerWait`) runs out and the phone answers.
+        await until("the phone's answer after the wait") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
         #expect(chat.entries.last?.layer == 1)
+        #expect(!chat.isWriting)
         recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: "answer", text: "Late"))
-        await settle()
         #expect(!chat.entries.contains { $0.text == "Late" })
     }
 
@@ -234,16 +250,18 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the consent card") { chat.entries.last?.consent != nil }
         chat.answerConsent(true, entry: chat.entries.last!.id)
-        await settle(300)
+        await until("the question sent") { recorder.sent.count == 2 }
         chat.setAIAnswers(false)
-        await settle()
+        await until("the off word sent") { recorder.sent.count == 3 }
         #expect(recorder.sent.last?["state"] as? String == "off")
         #expect((recorder.sent.last?["epoch"] as? Int ?? 0) > (recorder.sent[0]["epoch"] as? Int ?? 0))
         let before = recorder.sent.count
+        let asked = chat.entries.count
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the phone's answer") { chat.entries.count == asked + 2 }
+        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
         #expect(recorder.sent.count == before)
         // On again: the card first, before anything is sent.
         chat.setAIAnswers(true)
@@ -255,15 +273,14 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the consent card") { chat.entries.last?.consent != nil }
         chat.answerConsent(true, entry: chat.entries.last!.id)
-        await settle(300)
+        await until("the question sent") { recorder.sent.count == 2 }
         let id = recorder.sent[1]["id"] as! String
         chat.setAIAnswers(false)
         #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
         #expect(!chat.isWriting)
         recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: "answer", text: "Late"))
-        await settle()
         #expect(!chat.entries.contains { $0.text == "Late" })
     }
 
@@ -272,14 +289,13 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("first question about my credit card")
-        await settle()
+        await until("the consent card") { chat.entries.last?.consent != nil }
         chat.answerConsent(true, entry: chat.entries.last!.id)
-        await settle(300)
+        await until("the first question sent") { recorder.sent.count == 2 }
         let first = recorder.sent[1]["id"] as! String
         chat.ask("second question about history")
-        await settle(300)
+        await until("the second question sent") { recorder.sent.count == 3 }
         recorder.onAnswer?(TeamAnswer(inReplyTo: first, kind: "answer", text: "Sorry about that.", offer: "report"))
-        await settle()
         #expect(chat.entries.last?.report?.words == "first question about my credit card")
     }
 
@@ -287,19 +303,16 @@ import Testing
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
-        await settle()
+        await until("the report card") { chat.entries.last?.report != nil }
         let card = chat.entries.last!
-        recorder.pendingIDs = []
-        recorder.failSends = false
-        // Refused: everything sent is refused.
-        let refuse = Task { @MainActor in
-            for _ in 0..<20 where recorder.sentIDs.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
-            recorder.refusedIDs = Set(recorder.sentIDs)
-        }
+        // Refused: on its way until the test has seen it queued, then refused, so no look at its
+        // state ever finds it taken.
+        recorder.holdsAll = true
         chat.sendReport(entry: card.id, subject: "a", words: "b")
-        await refuse.value
-        await settle(800)
-        #expect(chat.entries.first { $0.id == card.id }?.reportState == .ready)
+        await until("the report queued") { !recorder.sentIDs.isEmpty }
+        recorder.refusedIDs = Set(recorder.sentIDs)
+        recorder.holdsAll = false
+        await until("the card ready again") { chat.entries.first { $0.id == card.id }?.reportState == .ready }
         #expect(!chat.entries.contains { $0.text == HelpLine.sent.fallback })
     }
 
@@ -307,13 +320,13 @@ import Testing
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask(String(repeating: "blank page ", count: 300))
-        await settle()
+        await until("the report card") { chat.entries.last?.report != nil }
         let card = chat.entries.last!
         #expect((card.report?.words.unicodeScalars.count ?? 0) <= 2000)
         // The window changes after the card showed: the card's own facts still go.
         chat.update(facts: TeamDeviceFacts(version: "9.9", build: 99, ios: "28.0", device: "tablet", lang: "es"))
         chat.sendReport(entry: card.id, subject: "", words: "")
-        await settle(800)
+        await until("the report queued") { !recorder.sent.isEmpty }
         #expect(recorder.sent[0]["build"] as? Int == 7)
         #expect(recorder.sent[0]["device"] as? String == "phone-large")
         #expect(recorder.sent[0]["words"] as? String == card.report?.words)
@@ -323,10 +336,9 @@ import Testing
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await settle()
+        await until("the answer") { answered(chat) }
         chat.close()
         chat.ask("anything")
-        await settle()
         #expect(chat.entries.isEmpty)
         #expect(recorder.sent.isEmpty)
     }
@@ -343,7 +355,7 @@ import Testing
             logURL: url, helpData: { Self.data() }
         )
         chat.ask("thanks")
-        await settle(300)
+        await until("the log read and the answer") { chat.entries.first?.text == "earlier" && answered(chat) }
         #expect(chat.entries.first?.text == "earlier")
         #expect(chat.entries.contains { $0.text == "thanks" })
         let values = try folder.resourceValues(forKeys: [.isExcludedFromBackupKey])

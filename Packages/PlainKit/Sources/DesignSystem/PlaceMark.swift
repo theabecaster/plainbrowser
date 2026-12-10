@@ -12,6 +12,7 @@ import UIKit
 /// starts from what is on screen.
 @MainActor
 public enum PlaceMark {
+    #if DEBUG
     /// Debug builds' UI tests: each mark leaves a probe on its target's window (`probeIdentifier`,
     /// value the place's id, label the target's identifier), so a test can read what was marked.
     public static var leavesProbe = false
@@ -19,6 +20,11 @@ public enum PlaceMark {
     /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's
     /// animations run, so SwiftUI's marks and the waits between steps slow with them.
     public static var debugSlowdown: Double = 1
+    #else
+    /// Release: no probes, nothing slowed.
+    public static let leavesProbe = false
+    public static let debugSlowdown: Double = 1
+    #endif
 
     /// `animation` slowed for a frame strip; itself otherwise.
     public static func slowed(_ animation: Animation) -> Animation {
@@ -29,22 +35,41 @@ public enum PlaceMark {
     public static var tint: UIColor { Palette.pressed }
 
     /// Brings `target` into view in its nearest scroll view (a `content` spring; at once under
-    /// Reduce Motion), then pulses it. `marked` runs as the pulse begins: the mark is on screen.
+    /// Reduce Motion), then pulses it. `marked` runs as the pulse begins with `true` (the mark is
+    /// on screen), or with `false` and no pulse when the target is not in a window, before or
+    /// after the scroll, or `wanted` says the mark is no longer asked for (a newer Open).
     /// - Parameter scales: false for a target too wide to grow (a full-width row's card would
     ///   overflow its margins): the tint alone, as under Reduce Motion.
-    public static func show(_ target: UIView, place id: String, scales: Bool = true, marked: @escaping () -> Void = {}) {
-        guard target.window != nil else { return marked() }
-        if let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) {
-            Motion.animate(Motion.content, changes: {
-                scroll.contentOffset = offset
-            }, completion: {
-                pulse(target, place: id, scales: scales)
-                marked()
-            })
-        } else {
+    public static func show(
+        _ target: UIView, place id: String, scales: Bool = true, wanted: @escaping () -> Bool = { true },
+        marked: @escaping (Bool) -> Void = { _ in }
+    ) {
+        reveal(target, wanted: wanted) { shown in
+            guard shown else { return marked(false) }
             pulse(target, place: id, scales: scales)
-            marked()
+            marked(true)
         }
+    }
+
+    /// Brings `target` into view in its nearest scroll view (a `content` spring; at once under
+    /// Reduce Motion), then `done(true)`; `done(false)` when it is not in a window before or
+    /// after the scroll, or `wanted` turned false meanwhile. A target in view: `done` at once.
+    public static func reveal(_ target: UIView, wanted: @escaping () -> Bool = { true }, done: @escaping (Bool) -> Void) {
+        guard target.window != nil, wanted() else { return done(false) }
+        guard let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) else { return done(true) }
+        Motion.animate(Motion.content, changes: {
+            scroll.contentOffset = offset
+        }, completion: {
+            done(target.window != nil && wanted())
+        })
+    }
+
+    /// The width a target's mark compares with: its scroll view's (a sheet's list, a popover's
+    /// grid), else its window's. A target wider than `fraction` of it would grow past its card's
+    /// margins: it keeps the tint alone.
+    public static func isTooWideToGrow(_ target: UIView, fraction: Double) -> Bool {
+        let container = enclosingScroll(of: target)?.bounds.width ?? target.window?.bounds.width ?? 0
+        return container <= 0 || target.bounds.width >= container * fraction
     }
 
     /// A pulse playing on a target: its wash and the transform it rests at. A second pulse on the
@@ -103,7 +128,6 @@ public enum PlaceMark {
 
     /// A place opened with nothing in it to mark (a screen, a list): the debug probe only.
     public static func noteShown(in view: UIView, place id: String) {
-        guard leavesProbe else { return }
         leaveProbe(beside: view, place: id, target: "screen")
     }
 
@@ -111,19 +135,23 @@ public enum PlaceMark {
 
     /// Marks `identifier` in the menu `control` shows now: its glyph in the accent while the menu
     /// is open. UIKit draws menus, so an item can't move or fade; the accent is the mark it can
-    /// carry. A submenu with that identifier is marked the same way. Returns whether the item
-    /// was in the menu.
+    /// carry. A submenu with that identifier is marked the same way. VoiceOver reads the item.
+    /// Returns whether the item was in the menu with a glyph to carry the mark; false (an item
+    /// with no glyph, nothing would change) leaves the caller to pulse the control instead.
     @discardableResult
     public static func markMenuItem(_ identifier: String, of control: UIControl, place id: String) -> Bool {
         guard let interaction = control.contextMenuInteraction else { return false }
-        var found = false
+        var found: String?
         interaction.updateVisibleMenu { menu in
-            let (marked, didFind) = marking(identifier, in: menu)
-            found = didFind
+            let (marked, title) = marking(identifier, in: menu)
+            found = title
             return marked
         }
-        if found { leaveProbe(beside: control, place: id, target: identifier) }
-        return found
+        guard let title = found else { return false }
+        // The accent is the mark the eye gets; VoiceOver gets the item's name.
+        UIAccessibility.post(notification: .announcement, argument: title)
+        leaveProbe(beside: control, place: id, target: identifier)
+        return true
     }
 
     /// Opens `control`'s menu, as a tap does (`performPrimaryAction`). A control whose menu opens
@@ -137,29 +165,32 @@ public enum PlaceMark {
         control.showsMenuAsPrimaryAction = wasPrimary
     }
 
-    static func marking(_ identifier: String, in menu: UIMenu) -> (UIMenu, Bool) {
-        var found = false
+    /// `menu` with the item `identifier` accented, and the item's title; the title is nil when
+    /// the item is not there or has no glyph to carry the accent (then `menu` is as it was).
+    static func marking(_ identifier: String, in menu: UIMenu) -> (UIMenu, String?) {
+        var found: String?
         let children = menu.children.map { element -> UIMenuElement in
             if let submenu = element as? UIMenu {
-                if submenu.accessibilityIdentifier == identifier {
-                    found = true
+                if submenu.accessibilityIdentifier == identifier, submenu.image != nil {
+                    found = submenu.title
                     return accented(submenu)
                 }
-                let (marked, didFind) = marking(identifier, in: submenu)
-                found = found || didFind
+                let (marked, title) = marking(identifier, in: submenu)
+                found = found ?? title
                 return marked
             }
             // A copy in the menu on screen: the control's own menu keeps its item as it was, so
             // the accent goes when the menu closes.
-            if let action = element as? UIAction, action.accessibilityIdentifier == identifier, let copy = action.copy() as? UIAction {
-                found = true
-                copy.image = action.image.map(accented)
+            if let action = element as? UIAction, action.accessibilityIdentifier == identifier, let image = action.image,
+               let copy = action.copy() as? UIAction {
+                found = action.title
+                copy.image = accented(image)
                 copy.accessibilityIdentifier = action.accessibilityIdentifier
                 return copy
             }
             return element
         }
-        return (found ? menu.replacingChildren(children) : menu, found)
+        return (found != nil ? menu.replacingChildren(children) : menu, found)
     }
 
     private static func accented(_ image: UIImage) -> UIImage {
@@ -216,6 +247,7 @@ public enum PlaceMark {
     }
 
     private static func leaveProbe(beside view: UIView, place id: String, target: String?) {
+        #if DEBUG
         // On the window itself: a menu or a modal surface hides its siblings from accessibility.
         guard leavesProbe, let parent = view.window ?? view.superview else { return }
         let probe = parent.subviews.first { $0.accessibilityIdentifier == probeIdentifier } ?? {
@@ -229,6 +261,7 @@ public enum PlaceMark {
         }()
         probe.accessibilityValue = id
         probe.accessibilityLabel = target ?? ""
+        #endif
     }
 }
 

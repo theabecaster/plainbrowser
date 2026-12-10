@@ -21,20 +21,15 @@ public final class PlaceMarkRequest {
     /// The row that pulsed, for the debug probe.
     fileprivate(set) var marked: String?
     @ObservationIgnored fileprivate var hasReported = false
-    /// The window's width when the card was tapped: a row wider than
-    /// `FixedChoices.helpPlaceMarkScalesBelow` of it keeps the tint and does not scale (its card
-    /// would grow past its margins). 0: unknown, the row scales.
-    public let windowWidth: CGFloat
 
     /// The row the list scrolls to: the target, or a row next to it when the target is not a
     /// row of its own (a footer's words, made only once in view: scrolled to with the row's top
     /// at the list's top).
     public let scrollTarget: String?
 
-    public init(target: String, scrollTo row: String? = nil, windowWidth: CGFloat = 0) {
+    public init(target: String, scrollTo row: String? = nil) {
         self.target = target
         self.scrollTarget = row
-        self.windowWidth = windowWidth
     }
 
     /// What the screen's triggers follow: the request itself and its token, so a new request
@@ -61,6 +56,10 @@ public final class PlaceMarkRequest {
 
 extension EnvironmentValues {
     @Entry var placeMark: PlaceMarkRequest?
+    /// The width of the list the marked rows sit in (its sheet's, its popover's): a row wider
+    /// than `FixedChoices.helpPlaceMarkScalesBelow` of it keeps the tint and does not scale, as
+    /// its card would grow past its margins. 0 until measured.
+    @Entry var placeMarkListWidth: CGFloat = 0
 }
 
 extension View {
@@ -95,10 +94,14 @@ private struct PlaceMarkScrolling: ViewModifier {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * PlaceMark.debugSlowdown) { request.report(false) }
     }
 
+    @State private var listWidth: CGFloat = 0
+
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             content
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
                 .environment(\.placeMark, request)
+                .environment(\.placeMarkListWidth, listWidth)
                 // `initial`: a request fired before this screen's first frame still runs.
                 .onChange(of: request?.scrollTrigger, initial: true) { _, trigger in
                     // A request set but not fired yet (token 0) waits for its `fire()`.
@@ -120,6 +123,7 @@ private struct PlaceMarkScrolling: ViewModifier {
                         }
                     }
                 }
+                #if DEBUG
                 .overlay(alignment: .topLeading) {
                     if PlaceMark.leavesProbe, let marked = request?.marked {
                         Color.clear.frame(width: 1, height: 1)
@@ -129,6 +133,7 @@ private struct PlaceMarkScrolling: ViewModifier {
                             .accessibilityValue(marked)
                     }
                 }
+                #endif
         }
     }
 }
@@ -137,11 +142,14 @@ private struct PlaceMarkRow: ViewModifier {
     let id: String
     let isRow: Bool
     @Environment(\.placeMark) private var request
+    @Environment(\.placeMarkListWidth) private var listWidth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sheetIsNight) private var isNight
     @State private var tint: Double = 0
     @State private var scale: CGFloat = 1
     @State private var width: CGFloat = 0
+    /// Bumped by each pulse: an earlier pulse's return leaves a later one's growth alone.
+    @State private var pulses = 0
     @AccessibilityFocusState private var focused: Bool
 
     private var wash: Color { Color(uiColor: PlaceMark.tint).opacity(tint) }
@@ -182,12 +190,16 @@ private struct PlaceMarkRow: ViewModifier {
         request.marked = id
         request.report(true)
         focused = true
-        // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's.
-        let scales = !reduceMotion && (request.windowWidth <= 0 || (width > 0 && width < request.windowWidth * FixedChoices.helpPlaceMarkScalesBelow))
+        // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's; so does
+        // one not measured yet, or in a list not measured yet: never a growth past the margins.
+        let scales = !reduceMotion && width > 0 && listWidth > 0 && width < listWidth * FixedChoices.helpPlaceMarkScalesBelow
+        pulses += 1
+        let this = pulses
         withAnimation(PlaceMark.slowed(Motion.quick)) {
             tint = 1
-            if scales { scale = Motion.pulseScale }
+            scale = scales ? Motion.pulseScale : 1
         } completion: {
+            guard pulses == this else { return }
             withAnimation(PlaceMark.slowed(Motion.zoomReturn)) { scale = 1 }
             withAnimation(PlaceMark.slowed(Motion.content)) { tint = 0 }
         }

@@ -310,7 +310,11 @@ func TestTeamIgnoresEverythingElse(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()
 	for _, raw := range []string{`{"t":"reaction","target":"` + proto.NewV4().String() + `","target_author":"` + p.id.String() + `","emoji":"x","remove":false}`,
-		`{"t":"media","items":[]}`, `{"t":"something_new"}`} {
+		// A photo, as the app's strict bodies have it (one item at least).
+		`{"t":"media","items":[{"id":"01a23e59-d788-77ed-85e7-19a7d552df44","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",` +
+			`"sha256":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","size":10,"type":"image/jpeg","w":2,"h":3,"duration_ms":0,` +
+			`"expires_at":1799222400000,"thumb":"AAAA"}]}`,
+		`{"t":"something_new"}`} {
 		if err := fx.deliver(p, raw); err != nil {
 			t.Fatal(err)
 		}

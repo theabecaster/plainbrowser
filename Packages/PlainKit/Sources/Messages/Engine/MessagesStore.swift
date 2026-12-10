@@ -276,6 +276,17 @@ final class MessagesStore: Sendable {
         m.registerMigration("m14.mentions") { db in
             try db.execute(sql: "ALTER TABLE message ADD COLUMN mentions TEXT; ALTER TABLE draft ADD COLUMN mentions TEXT")
         }
+        m.registerMigration("m15.list-time") { db in
+            // The list's time was the later of the time this phone wrote a conversation and its
+            // newest message, so every chat restored from the history log after a reinstall
+            // showed the time of the restore, in the order they were restored (owner,
+            // 2026-12-09). Every conversation with messages takes its latest one's time again
+            // (`MessagesEngine.listTime`); one with none keeps its own. Once, in the migration's
+            // transaction, before the list reads anything. First, any message whose server
+            // place is known takes it (`repairThreadOrder`): the list's time reads that order.
+            try MessagesEngine.repairThreadOrder(in: db)
+            try MessagesEngine.repairListTimes(in: db)
+        }
         return m
     }
 

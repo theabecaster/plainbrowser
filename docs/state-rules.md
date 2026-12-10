@@ -643,7 +643,7 @@ can get annoying"; `docs/research/lobby-music.md`).
 | Can't find plaintest.com. Searched instead. | A typed or pasted address whose site can't be found and that no likely site matches: what was typed went to the person's engine instead of the error page. Where it would take more than two lines: "Searched instead." Never cut. Never for private or local names (`.local`, `.lan`, an IP address, a port), which keep the error page. |
 | Download finished / failed — Show | Shows on the page or the start screen. While the gallery or a sheet is up, the newest one waits and shows when it closes (a toast over them could not open Downloads). It names the file as saved ("notes 2.txt" when "notes.txt" was taken). |
 | While the gallery is up | The shell's toast hides; the gallery has its own Reopen toast. |
-| N tabs archived — Show (the switcher) | After an archive pass moved tabs of a profile (idle a week, Settings > Archive Tabs): the next time the switcher opens on that profile's regular list, or at once when the pass ends while it is up. Once per pass: taking the count clears it, so opening the switcher again says nothing; passes before it opens add up. Never in the private list (private tabs are never archived; the count waits for the regular one). In the Reopen toast's place, the same capsule; not a modal. Gone after 8 s (`FixedChoices.archiveNoticeDuration`), with a swipe down on it, or with any action in the switcher but a scroll (a close's Reopen toast takes its place). Show opens Archived Tabs over the switcher. D5 of docs/research/tab-model-2026-11-30.md. |
+| N tabs archived — Show (the switcher) | After an archive pass moved tabs of a profile (idle a day by default, Settings > Archive Tabs): the next time the switcher opens on that profile's regular list, or at once when the pass ends while it is up. Once per pass: taking the count clears it, so opening the switcher again says nothing; passes before it opens add up. Never in the private list (private tabs are never archived; the count waits for the regular one). In the Reopen toast's place, the same capsule; not a modal. Gone after 8 s (`FixedChoices.archiveNoticeDuration`), with a swipe down on it, or with any action in the switcher but a scroll (a close's Reopen toast takes its place). Show opens Archived Tabs over the switcher. D5 of docs/research/tab-model-2026-11-30.md. |
 | Camera / Microphone / Location is off for Plain — Settings | The page on screen asked for a feature iOS has off for Plain (WebKit denied it without asking). Once per site until the switch changes, in memory only; never right after the user said no in iOS's own prompt (that page was already loaded without the watch). "Location Services are off" when they are off for the phone. Screen Time: "… is restricted", no button. Never for background tabs. |
 | Saving to Photos is off for Plain — Settings | Save Image while Photos is off for Plain: every time (the user's own action), with the "nothing there" haptic. Screen Time: no button. |
 | Page Appearance suggestion (a card: "Page Appearance", "Show every website dark, even ones made only in light?", No Thanks / Use Dark; in Plain's light colors over a dark-only page the mirror: "Show every website light, even ones made only in dark?", No Thanks / Use Light) | The page on screen could be converted (`available`): made only in light while Plain's colors are dark, or made only in dark while they are light (never a page that is dark for what it shows: a player, a map, a gallery, an editor), no page appearance chosen yet, 2 s after it was checked, if still the same page, the bar whole, the settings read, a regular tab, nothing else up (keyboard, sheet, gallery, reader, Find, another toast). Above the pill at the bottom, under it in the top bar. Gone after 8 s (not while VoiceOver runs), or at once on a navigation, a tab or pane-focus change, a sheet, the keyboard, the bar collapsing, a layout change or another toast. Use Dark (or Use Light) makes it the default page appearance and never touches Plain's own Appearance; No Thanks is final, for both wordings; untouched, it shows again on another site in a later session. Any page appearance chosen anywhere also ends it. `DarkPagesSuggestion`. |
@@ -709,6 +709,33 @@ Rules: docs/decisions.md, "Messages: typing indicators". Code: `ChatTypingView`,
 |---|---|---|
 | Typing bubble (three dots, under the last message, the other side's edge) | Someone in the conversation is writing now: from their first keystroke until they stop, send, or 10 s pass with no new signal. A group shows the faces of who, up to three | In a request (either direction), from a blocked person, from someone whose key change waits for Accept, in a conversation this account left, with Read Receipts off, without a connection. No names, no sound, no haptic, no notification, no unread count |
 | "Typing…" / "Ana is typing…" (a list row's line; a pinned person's name line) | The same, in place of the last message, a draft or a send state, while it lasts | The same |
+
+### Messages: list order (2026-12-09, messages-list-polish)
+
+Rules: docs/decisions.md, "Messages: the list's order and time". Code: `MessagesEngine.listTime`, `ConversationListViewController.ordered`.
+
+| Event | Moves the conversation to the top / changes its time | Never |
+|---|---|---|
+| A message received, or sent by the user (any of their phones) | Yes: its time is the server's time for the message; the user's own message leads at once, at the time it was sent, and takes the server's time when it is taken | Dated by when this phone stored it (a restore, a reinstall, a new phone, Start Fresh, the queue catching up) |
+| A message arriving late, older than the newest | No | Pushes the row up or down |
+| Reaction, edit, unsend, read receipt, typing, draft, mute, a group's rename, photo or member change | No: the row keeps the time of its latest message ("Message unsent" keeps its place) | Moves the row |
+| A failed or held own message | Yes, once, when it was sent | Moves again on its own |
+| The newest message deleted for me, or a send that never left taken back | The row takes the time of the message before it | Keeps a time no message on this phone has |
+| Pinned | Stays in the pinned grid in pin order; past the grid's room, first among the rows | Reordered by activity |
+| Muted | Orders like any other | Sinks |
+| A new conversation with no message yet (a friend, an accepted request, a group just made) | Its creation time here | |
+| The person scrolling, or a row's swipe actions out | The order holds; it moves once their hands are off (`messages.listReorder` "waits", then "moved") | Rows jumping under the finger |
+| Search results | Same order (newest first) | |
+
+### Messages: thread order (2026-12-09, messages-list-polish)
+
+Rules: docs/decisions.md, "Messages: the list's order and time" (its thread order point). Code: `message.sort_key`, `MessagesEngine.repairThreadOrder`. Tests: `ThreadOrderTests`, `LiveThreadOrderTests`.
+
+| Message | Its place in the thread | Never |
+|---|---|---|
+| Taken by the server (anyone's, from any phone, restored from the log) | The server's sequence: the same place on every phone | Placed by a phone's clock or by when it arrived |
+| The user's own, on its way | Last, until the server takes it; then its sequence's place | Kept last once the server has taken it |
+| Written while a request waits (after the request's one message) | Last, marked as waiting, until the accept reaches this phone; then the place the server gives it, after anything sent before it went, on both phones | A different place on the other phone |
 
 ### Messages: who has read a group message (2026-12-09, group-seen)
 

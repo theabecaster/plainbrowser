@@ -342,7 +342,8 @@ replies are, and only for a person who said yes to AI answers.
 Every command writes an audit row (`chat_audit`: time, `--operator`, account, `list` | `show` |
 `reply`), kept 1 year; a deleted account's rows stay without its id. At most 60 `show` and 30
 `reply` an hour, refused with `<n> shows in the last hour, the most allowed: try again later`.
-There is no export. `<account>` is the account id or the short id (its first 8 characters) that
+There is no export. Each command first deletes what is past its time, as the maintenance pass
+does, so a stopped bot never shows a chat older than 30 days. `<account>` is the account id or the short id (its first 8 characters) that
 `list` shows, when only one kept chat starts with it. `--operator <name>` (1 to 32 of
 `A-Z a-z 0-9 . _ -`, `-` when absent) names who ran it.
 

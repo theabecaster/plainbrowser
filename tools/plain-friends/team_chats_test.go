@@ -234,9 +234,27 @@ func TestChatLogOfAnsweredQuestions(t *testing.T) {
 	if len(got) != 2 || got[0] != (chatTurn{"person", "how do I make sites dark"}) || got[1] != (chatTurn{"ai", "That's Page Appearance."}) {
 		t.Fatalf("log %+v", got)
 	}
-	// The app showed its own answer after all (too late for the AI's): it joins.
+	// The AI's answer came too late and the app showed its own: that replaces it,
+	// so the log holds what the person saw.
 	fx.deliver(p, logBody(id, "how do I make sites dark", "Plain's own colors, or websites?", fx.clock.now().Unix()))
-	if got := chatTurns(t, fx, p); len(got) != 3 || got[2].role != "automatic" {
+	if got := chatTurns(t, fx, p); len(got) != 2 || got[1] != (chatTurn{"automatic", "Plain's own colors, or websites?"}) {
+		t.Fatalf("log %+v", got)
+	}
+	// And an answer the bot queues after the phone's word is not kept.
+	tx, _ := fx.team.db.Begin()
+	if err := fx.team.logAnswer(tx, p.id.String(), id, "late", "", true); err != nil {
+		t.Fatal(err)
+	}
+	tx.Commit()
+	if got := chatTurns(t, fx, p); len(got) != 2 {
+		t.Fatalf("log %+v", got)
+	}
+	fx.team.db.Exec(`DELETE FROM chat_log WHERE role = 'automatic'`)
+	fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, 'ai', 'That''s Page Appearance.', '', 1, 1)`,
+		p.id.String(), id)
+	fx.deliver(p, logBody(proto.NewV4().String(), "where is reader", "More › Reader.", fx.clock.now().Unix()))
+	// Another question's word leaves this one's answer alone.
+	if got := chatTurns(t, fx, p); len(got) != 4 || got[1].role != "ai" || got[3].role != "automatic" {
 		t.Fatalf("log %+v", got)
 	}
 	// A fixed line from the bot is "automatic".
@@ -244,7 +262,7 @@ func TestChatLogOfAnsweredQuestions(t *testing.T) {
 	fx.deliver(p, loggedQuestion(proto.NewV4().String(), "tell me a joke", exp, true))
 	for fx.team.answerOne(fx.ctx) {
 	}
-	if got := chatTurns(t, fx, p); len(got) != 5 || got[4].role != "automatic" {
+	if got := chatTurns(t, fx, p); len(got) != 6 || got[5].role != "automatic" {
 		t.Fatalf("log %+v", got)
 	}
 }
@@ -555,3 +573,32 @@ func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 }
 
 var _ = api.Row{}
+
+// The commands delete what is past its time first: a stopped bot (no
+// maintenance pass) never lets them show a chat older than 30 days.
+func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
+	fx := newTeamFixture(t)
+	old, recent := proto.NewV4().String(), proto.NewV4().String()
+	now := time.Now()
+	for _, r := range []struct {
+		account string
+		created int64
+	}{{old, now.Add(-31 * 24 * time.Hour).UnixMilli()}, {recent, now.Add(-29 * 24 * time.Hour).UnixMilli()}} {
+		if _, err := fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, 'q', 'person', 'hi', '', ?, ?)`,
+			r.account, r.created, r.created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', '', 'show')`, now.Add(-366*24*time.Hour).UnixMilli())
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on"}
+	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
+	if code != 0 || strings.Contains(out, short(old)) || !strings.Contains(out, short(recent)) {
+		t.Fatalf("list %d %s %s", code, out, e)
+	}
+	if _, e, code := runChats(t, fx, on, "chats", "show", old, "--json"); code != 1 {
+		t.Fatalf("an old chat showed: %s", e)
+	}
+	if fx.count(`SELECT count(*) FROM chat_log WHERE account = ?`, old) != 0 || fx.count(`SELECT count(*) FROM chat_audit WHERE operator = 'abe'`) != 0 {
+		t.Fatal("past its time and kept")
+	}
+}

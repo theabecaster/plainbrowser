@@ -1233,6 +1233,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             composer.reset()
             model.setDraft("", in: conversationID)
             team.update(facts: deviceFacts())
+            // The welcome on screen while this was written counts as shown (TeamChat+Log.swift).
+            noteTeamNotice()
             team.ask(text)
             return
         }

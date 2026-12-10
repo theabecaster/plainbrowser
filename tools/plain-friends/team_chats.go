@@ -211,8 +211,13 @@ func (t *Team) onLog(f *Friend, in *Incoming) error {
 	if t.overLogLimit(tx, account) {
 		return skip("team_log: over the day's limit")
 	}
+	// The phone showed this answer: it replaces one the bot queued that came
+	// too late to show (kept when it was queued, logAnswer).
+	if _, err := tx.Exec(`DELETE FROM chat_log WHERE account = ? AND qid = ? AND role IN ('ai', 'automatic')`, account, e.ID); err != nil {
+		return t.fail(f, "team_log", err)
+	}
 	for _, r := range [][3]string{{"person", e.Q, ""}, {"automatic", e.A, e.Place}} {
-		// A turn already kept (the bot had the question, or the row came again) stays as it is.
+		// A question already kept (the bot had it, or the row came again) stays as it is.
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			account, e.ID, r[0], r[1], r[2], e.At, t.ms()); err != nil {
 			return t.fail(f, "team_log", err)
@@ -246,7 +251,7 @@ func (t *Team) logQuestion(in *Incoming, q *teamQBody, eval bool) error {
 
 // logAnswer keeps the answer the bot sent to a question it keeps, in the
 // transaction that queues it: "ai" for the model's own words, "automatic"
-// for a fixed line.
+// for a fixed line. Not when the phone already said what it showed instead.
 func (t *Team) logAnswer(tx *sql.Tx, account, qid, text, place string, ai bool) error {
 	if !t.cfg.ChatRead {
 		return nil
@@ -256,8 +261,9 @@ func (t *Team) logAnswer(tx *sql.Tx, account, qid, text, place string, ai bool) 
 		role = "ai"
 	}
 	_, err := tx.Exec(`INSERT OR IGNORE INTO chat_log (account, qid, role, text, place, at, created)
-		SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chat_log WHERE account = ? AND qid = ? AND role = 'person')`,
-		account, qid, role, text, place, t.ms(), t.ms(), account, qid)
+		SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chat_log WHERE account = ? AND qid = ? AND role = 'person')
+		AND NOT EXISTS (SELECT 1 FROM chat_log WHERE account = ? AND qid = ? AND role IN ('ai', 'automatic'))`,
+		account, qid, role, text, place, t.ms(), t.ms(), account, qid, account, qid)
 	return err
 }
 
@@ -290,6 +296,17 @@ func (t *Team) ownerTurns(account string, epoch int64) []string {
 // past 30 days, the audit past a year and sent replies past a day go; with
 // reading on, the next notices are queued.
 func (t *Team) chatMaintain() error {
+	if err := t.chatPrune(); err != nil {
+		return err
+	}
+	_, err := t.chatNotices()
+	return err
+}
+
+// chatPrune deletes what is past its time: the log past 30 days, the audit
+// past a year, sent replies past a day. The maintenance pass runs it, and so
+// does every chats command first, so a stopped bot never shows an old chat.
+func (t *Team) chatPrune() error {
 	now := t.ms()
 	day := (24 * time.Hour).Milliseconds()
 	for _, s := range []struct {
@@ -304,8 +321,7 @@ func (t *Team) chatMaintain() error {
 			return err
 		}
 	}
-	_, err := t.chatNotices()
-	return err
+	return nil
 }
 
 // purgeChats is the reading log's part of an account's purge, in its
@@ -394,6 +410,9 @@ func (t *Team) cmdChats(o *cliOut, c cliArgs) error {
 	}
 	if !t.cfg.ChatRead {
 		return errors.New("reading chats is off (PLAIN_TEAM_CHAT_READ=on turns it on)")
+	}
+	if err := t.chatPrune(); err != nil {
+		return err
 	}
 	operator := c.flags["operator"]
 	if operator == "" {
@@ -491,6 +510,9 @@ func (t *Team) chatsShow(o *cliOut, operator, account string) error {
 		turns = append(turns, map[string]any{"role": role, "text": safe(text), "place": place, "at": msTime(at)})
 	}
 	rows.Close()
+	if len(turns) == 0 {
+		return fmt.Errorf("no chat kept for %s", account)
+	}
 	more := len(turns) > chatShowMax
 	if more {
 		turns = turns[1:]

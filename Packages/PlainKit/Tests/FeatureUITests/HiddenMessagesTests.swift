@@ -1,4 +1,5 @@
 import BrowserCore
+import DesignSystem
 import Foundation
 import Testing
 @testable import FeatureUI
@@ -326,25 +327,58 @@ import UIKit
             > ChatRowLayout.coverSize(ChatFonts(category: .small)).height)
     }
 
-    /// In the narrow pane beside the page (the Duo's inner screen), the header's word stays on
-    /// one line and the title gives way (duo-inner capture, 2026-12-10).
-    @Test @MainActor func theHeadersWordStaysOnOneLineInANarrowPane() throws {
-        let header = ChatHeaderView()
-        let title = UILabel()
-        title.text = "A conversation with a name long enough to take the whole row"
-        header.setLeading(symbol: "chevron.backward", label: "Back", identifier: "back") {}
-        header.setTitleView(title)
-        header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.showAll") {}
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
-        window.addSubview(header)
-        header.frame = CGRect(x: 0, y: 0, width: 300, height: 120)
-        header.layoutIfNeeded()
-        let word = try #require(header.trailingControl as? UIButton)
-        let line = UIFont.preferredFont(forTextStyle: .headline).lineHeight
-        let label = try #require(word.titleLabel)
-        #expect(label.frame.height < line * 1.5, "one line: \(label.frame.height) against \(line)")
-        #expect(word.frame.width >= word.intrinsicContentSize.width - 0.5)
-        #expect(title.frame.maxX <= word.frame.minX, "the title gives way")
+    /// In the narrow pane beside the page (the Duo's inner screen), the header's controls keep
+    /// their words on one line, inside the header, at every text size the header allows, and the
+    /// title gives way (duo-inner capture, 2026-12-10; Codex code round 14).
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityMedium, .accessibilityExtraExtraExtraLarge])
+    @MainActor func theHeadersWordsStayOnOneLineInANarrowPane(_ size: UIContentSizeCategory) throws {
+        func lay(_ header: ChatHeaderView) -> UIWindow {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+            window.traitOverrides.preferredContentSizeCategory = size
+            window.addSubview(header)
+            header.frame = CGRect(x: 0, y: 0, width: 300, height: 140)
+            window.layoutIfNeeded()
+            header.layoutIfNeeded()
+            return window
+        }
+        func check(_ control: UIView, in header: ChatHeaderView) throws {
+            let frame = control.convert(control.bounds, to: header)
+            #expect(frame.width >= 44 && frame.minX >= 0 && frame.maxX <= header.bounds.width, "inside: \(frame)")
+            guard let button = control as? UIButton, button.configuration?.title != nil else { return }
+            let label = try #require(button.titleLabel)
+            let line = label.font.lineHeight
+            #expect(label.frame.height > 0 && label.frame.height < line * 1.5, "one line: \(label.frame.height) against \(line)")
+            #expect(button.frame.width >= button.intrinsicContentSize.width - 0.5)
+        }
+
+        // The conversation: back, the person's avatar and name, and Hide Again.
+        let conversation = ChatHeaderView()
+        let title = ConversationTitleButton()
+        title.show(ChatSummary(
+            id: MessagesFixtureModel.id(990), title: "A name long enough to take the whole row and more",
+            isGroup: false, people: [], preview: "", date: Date()
+        ))
+        conversation.setLeading(symbol: "chevron.backward", label: "Back", identifier: "back") {}
+        conversation.setTitleView(title)
+        conversation.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.showAll") {}
+        let window = lay(conversation)
+        defer { withExtendedLifetime(window) {} }
+        try check(conversation.trailingControl, in: conversation)
+        let titleFrame = title.convert(title.bounds, to: conversation)
+        #expect(titleFrame.width > 0 && titleFrame.maxX <= conversation.trailingControl.frame.minX + 0.5, "the title gives way: \(titleFrame)")
+
+        // The list beside the page: New Message, Add Friends, the Passport and Done.
+        let list = ChatHeaderView()
+        list.setLeading(symbol: "square.and.pencil", label: MessagesWording.newMessage, identifier: "messages.new") {}
+        list.addLeading(symbol: Glyph.addFriend.rawValue, label: MessagesWording.addFriend, identifier: "messages.addFriends") {}
+        list.setTrailing(title: MessagesWording.done, identifier: "messages.done") {}
+        _ = list.addTrailingAvatar(label: MessagesWording.passport, identifier: "messages.passport") {}
+        let listWindow = lay(list)
+        defer { withExtendedLifetime(listWindow) {} }
+        func all(_ view: UIView) -> [UIView] { view.subviews + view.subviews.flatMap(all) }
+        let controls = all(list).compactMap { $0 as? UIButton }.filter { !$0.isHidden }
+        #expect(controls.count >= 4)
+        for control in controls { try check(control, in: list) }
     }
     #endif
 }

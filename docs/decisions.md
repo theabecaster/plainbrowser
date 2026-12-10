@@ -14405,8 +14405,18 @@ thing", and "research how to do this properly and fix it properly"
   the shield's own press and lift, since XCUITest waits for an idle app; UIKit's own delivery
   of that touch is not exercised); Show Website pressed while the post viewer still fades in
   (`testShowWebsiteWhileTheViewerOpens`, on the local stand-in for the platform). Each run: the last intent won, button = state = screen, at rest and at every
-  frame, no frame where Messages moves against the state (`pops`, a turn included), and the
-  page takes touches once Messages is gone.
+  frame, no pop (below), and the page takes touches once Messages is gone.
+- **What counts as a pop** (`DebugDrawnMotion`, Codex rounds 12 to 16). A first measure, one
+  share of the window per frame moving against the state, could not tell a jump from a spring
+  turning around: it flagged legitimate carry-on past a turn and missed jumps. Each view of
+  Messages (the surface; the pane on Messages) is now read from the presentation tree only,
+  within its mask, each edge held inside the window so the history runs on off screen, from
+  before the run's first tap, with the display link's real frame times. A pop is a view that
+  comes into or goes out of sight in place, an opacity faster than the fades, or an edge whose
+  speed or change of speed is beyond what the fastest spring that moves Messages can produce
+  (0.32 s, ω = 2π / 0.32, over the view's travel). Its resolution is stated in the code: a
+  departure of about 1.1·ω²·L·dt² + 2 pt (≈ 37 pt for a 300 pt pane at 60 Hz); motion inside
+  the bound every frame is what a spring can do. Frame strips remain the eye's check.
 
 ## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
 

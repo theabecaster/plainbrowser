@@ -179,7 +179,7 @@ func TestCommentMovesLogInTheirTransaction(t *testing.T) {
 	ev = e.commentEvent(c)
 	e.seen(ana, ev.ID, ev.Rev)
 	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", itoa(ev.Rev), "--mistake")
-	got := e.str(`SELECT string_agg(command, ',' ORDER BY at) FROM ops_log WHERE command LIKE 'comments %' AND note LIKE $1 || '%'`, c.String())
+	got := e.str(`SELECT string_agg(command, ',' ORDER BY at, id) FROM ops_log WHERE command LIKE 'comments %' AND note LIKE $1 || '%'`, c.String())
 	if got != "comments hold,comments remove,comments restore" {
 		t.Fatalf("log: %s", got)
 	}

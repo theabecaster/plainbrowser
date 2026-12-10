@@ -10,6 +10,7 @@ import (
 
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ops"
 )
 
@@ -388,14 +389,61 @@ func TestAppealsReverseBucketOnlyForBans(t *testing.T) {
 }
 
 // A comment or appeal log row naming an account that is gone (a previous
-// build's Delete Account, or one written beside a deletion after its
-// clearing): the hourly job clears it; a ban's row keeps the account.
+// build's Delete Account): the daily job clears it; a ban's row keeps the
+// account.
 func TestTheJobClearsAGoneAccountFromTheLog(t *testing.T) {
 	e := newEnv(t)
 	gone := ids.NewV4()
 	e.exec(`INSERT INTO ops_log (at, command, account_id, note) VALUES ($1, 'comments hold', $2, 'x'), ($1, 'appeals show', $2, 'y'), ($1, 'ban', $2, 'z')`, e.clock.Now(), gone)
-	e.runJob("expire_limits")
+	e.runJob("expire_mod_events")
 	if e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1`, gone) != 1 || e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1 AND command = 'ban'`, gone) != 1 {
 		t.Fatal("the log still names a gone account outside its ban")
+	}
+}
+
+// A log row written beside a Delete Account, committed after the
+// deletion's clearing would have read the log: the deletion waits for it
+// (the log lock, its last) and clears it.
+func TestADeletionClearsALogRowWrittenBesideIt(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	ctx := context.Background()
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	// What logRowIn does for a comment or appeal row: the shared log lock,
+	// then the row, the account still there.
+	if err := modevents.LockLogShared(ctx, tx, ana.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, note) VALUES ($1, 'appeals show', $2, 'x')`, e.clock.Now(), ana.id); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.app.Auth.DeleteWithoutSession(context.Background(), ana.id, true, nil, nil) }()
+	for i := 0; e.blockers(pid) == 0; i++ {
+		select {
+		case err := <-deleted:
+			t.Fatalf("the deletion did not wait for the log row: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if i == 1000 {
+			t.Fatal("the deletion neither waited nor finished")
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1 AND command LIKE 'appeals %'`, ana.id); n != 0 {
+		t.Fatal("the row written beside the deletion still names the account")
 	}
 }

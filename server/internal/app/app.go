@@ -588,9 +588,6 @@ func (a *App) buildAuth() error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err
 		}
-		if err := modevents.ClearGoneAccounts(ctx, a.Pool); err != nil {
-			return err
-		}
 		return ratelimit.Sweep(ctx, a.Pool, deps.Clock.Now())
 	}})
 	a.deps = deps

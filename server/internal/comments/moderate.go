@@ -257,7 +257,13 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 		}
 		why := fmt.Sprintf("%s: %d reporters (accounts %d+ days old, active, not banned, not blocked by the author)",
 			c.ID, len(reports), int(rule.MinAge/(24*time.Hour)))
-		if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, note) VALUES ($1, $2, $3, $4)`, now, AutoHoldCommand, *c.Account, why); err != nil {
+		// The author named only while the account exists; the log lock last,
+		// as the operator's log rows do (modevents.LockLogShared).
+		if err := modevents.LockLogShared(ctx, tx, *c.Account); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, note)
+			VALUES ($1, $2, (SELECT a.id FROM accounts a WHERE a.id = $3), $4)`, now, AutoHoldCommand, *c.Account, why); err != nil {
 			return err
 		}
 		held = true

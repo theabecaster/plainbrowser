@@ -252,8 +252,12 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if err := modevents.DeleteAccount(ctx, tx, a.ID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`)
-	return err
+	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`); err != nil {
+		return err
+	}
+	// Last, its lock the deletion's last: the log's comment and appeal rows
+	// no longer name the account, one written beside this one included.
+	return modevents.ClearAccountLog(ctx, tx, a.ID)
 }
 
 // DeleteWithoutSession deletes an account no session asked to delete:

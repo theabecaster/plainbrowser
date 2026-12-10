@@ -863,24 +863,33 @@ func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) 
 // account goes, with its appeals, holds and pending notices (by the
 // tables' cascade). The ban record (tombstones, sanctions, the banned/
 // object) is not here and stays.
-// ClearGoneAccounts clears the account from comment and appeal log rows
-// whose account no longer exists: one written beside a Delete Account
-// after its clearing read the log, or left by a previous build's deletion.
-// The hourly job runs it.
-func ClearGoneAccounts(ctx context.Context, q db.Querier) error {
-	_, err := q.Exec(ctx, `UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
-		AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`)
+// logLock is the advisory lock class of an account's log rows: a comment
+// or appeal row naming the account takes it shared, as the last lock of
+// its transaction; Delete Account's clearing takes it exclusive, as the
+// last lock of the deletion. Whichever commits first, the other sees it:
+// a row written first is cleared, a row written after names nobody.
+const logLock = 31031
+
+// LockLogShared is the shared side, before a log row naming account.
+func LockLogShared(ctx context.Context, q db.Querier, account ids.ID) error {
+	_, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, hashtext($2::text))`, logLock, account)
+	return err
+}
+
+// ClearAccountLog is Delete Account's last step: the operator's log of
+// comment decisions and appeals keeps its ids and rules, never the account
+// once it is gone (the privacy policy keeps only the log of bans with the
+// account).
+func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, logLock, account); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account)
 	return err
 }
 
 func DeleteAccount(ctx context.Context, tx pgx.Tx, account ids.ID) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account); err != nil {
-		return err
-	}
-	// The operator's log of comment decisions and appeals keeps its ids and
-	// rules, never the account once it is gone (the privacy policy keeps
-	// only the log of bans with the account).
-	_, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account)
+	_, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account)
 	return err
 }
 
@@ -1434,6 +1443,10 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 	for _, s := range []string{
 		`DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`,
+		// A Delete Account by a previous build left its comment and appeal
+		// log rows naming the account: they lose it, as ClearAccountLog does.
+		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
+			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`,
 		// A reporter's entry goes with its report's own time: 90 days from
 		// when the report arrived, seen or not.
 		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,

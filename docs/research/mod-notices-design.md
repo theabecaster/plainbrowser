@@ -838,9 +838,10 @@ Where the build differs from the text above, and why:
   from its first delivery (`first_pushed_at`), and a row some device took ends `sent` (`partial`)
   whatever stops it later.
 - Reviews 16 to 23: a retraction moves the revision (a command read before it is refused); Delete
-  Account clears the account from the log's comment and appeal rows, a log row names an account
-  only while it exists, and an hourly job clears any row a deletion beside it or a previous
-  build's deletion left; a reporter's entry lives 90 days from its report's arrival and
+  Account clears the account from the log's comment and appeal rows as its last step, under an
+  advisory lock per account that every such row takes last too (whichever commits first, the
+  other sees it: a row written first is cleared, one written after names nobody), and the daily
+  job clears rows a previous build's deletion left; a reporter's entry lives 90 days from its report's arrival and
   none is written for an older report; `seen_by` says which session's acknowledgment counted a
   revision (`claimed`), so of two phones only one shows the toast; the purge job repairs the
   decisions before it purges, so a ban a previous build made holds its report first; every appeal

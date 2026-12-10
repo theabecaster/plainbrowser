@@ -568,7 +568,7 @@ func (e *Env) reportsShow(ctx context.Context, id, kind string) error {
 }
 
 func (e *Env) logRow(ctx context.Context, command string, account, report *ids.ID, rule *int, note string) error {
-	return e.logRowIn(ctx, e.Pool, command, account, report, rule, note)
+	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error { return e.logRowIn(ctx, tx, command, account, report, rule, note) })
 }
 
 // logRowIn is logRow in a transaction (or the pool).
@@ -581,10 +581,13 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 		n = &note
 	}
 	if account != nil && (strings.HasPrefix(command, "comments ") || strings.HasPrefix(command, "appeals ")) {
-		// A comment or appeal row names the account only while it exists
-		// (no lock: the command's own lock order stays as it is). A row
-		// written beside a Delete Account that missed its clearing is
-		// cleared within the hour (modevents.ClearGoneAccounts).
+		// A comment or appeal row names the account only while it exists.
+		// The log lock (shared) is this transaction's last lock, as the
+		// deletion's clearing takes it last (modevents.ClearAccountLog):
+		// whichever commits first, the other sees it.
+		if err := modevents.LockLogShared(ctx, q, *account); err != nil {
+			return err
+		}
 		_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
 			VALUES ($1, $2, (SELECT a.id FROM accounts a WHERE a.id = $3), $4, $5, $6)`,
 			e.Clock.Now(), command, account, report, rule, n)

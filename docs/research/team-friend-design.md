@@ -1371,10 +1371,12 @@ dev bot's Railway variables: no key on a Mac, in CI or in the repository.
 **Release-block rule.** A TestFlight or App Store build whose Plain Team prompt, model or help
 differs from what the last passing release run recorded is not shipped. A release run whose
 `prompt_hash`, model or `help_hash` differ from `gates.json` exits 3 (STALE); after a full release
-run passes, `-record` writes the new hashes. On the way to `dev`, `scripts/check.sh --merge`
-compares `plain-team-eval hashes` with `tools/plain-friends/eval/last-smoke.json` when a change
-touches the prompt, the model or the help, and fails until a smoke run on dev
-(`-suite smoke -record-smoke`) passes and records them.
+run passes, `-record` writes the new hashes. The dev bot serves only what is deployed on dev,
+so the live eval runs after the merge. `scripts/check.sh --merge` says when a change touches the
+prompt, the model or the help. Once dev is deployed, a smoke run (`-suite smoke -record-smoke`)
+records the hashes in `tools/plain-friends/eval/last-smoke.json`. `scripts/testflight.sh` refuses
+a build until `plain-team-eval hashes` matches that file. The offline gates (retrieval, help-eval)
+run on every check.
 
 ## 13. Build plan
 

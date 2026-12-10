@@ -15247,3 +15247,49 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Localization: one String Catalog, Spanish first (2026-12-10, spanish lane)
+
+Owner, 2026-12-09: "Spanish only first, with full string-catalog plumbing; more languages
+later." The how-to and the glossary are docs/localization.md.
+
+- **One catalog, in the main bundle.** `Localization/Localizable.xcstrings` is compiled into the
+  app, each extension (widgets, share, notifications) and the UI tests; `Plain/InfoPlist.xcstrings`
+  holds the permission prompts (the display name stays the build setting's "Plain"/"Plain Dev").
+  Package code looks strings up with the default bundle, which is the main bundle of the process
+  it runs in. Not one catalog per module: SwiftUI's literal initializers (`Button`, `Label`,
+  `Toggle`, `Section`, `.navigationTitle`) take no bundle, and 839 `String(localized:)` calls and
+  SwiftUI literals already looked in the main bundle. Per-module catalogs would have meant about
+  1,500 call sites rewritten with `bundle: #bundle`, and every later `Button("x")` silently
+  English. Apple's own path for a package's strings is `#bundle` / `Bundle.module`
+  (developer.apple.com, "bundle()" and "Localizing package resources"); it fits a package other
+  apps use, which PlainKit is not.
+- **What it costs.** Package tests (`swift test`, and PlainKit on the simulator) have no catalog:
+  a lookup returns its key, the English. A plural key gives "1 tabs" there, so wording tests use
+  counts other than one or compare with the same `String(localized:)`. Plural choice is the
+  catalog's, checked by the lint and seen in the matrix.
+- **Keys are the English.** An explicit key (`area.what` with `defaultValue:`) only where one
+  English needs two Spanish words. Push loc-keys: `NEW_MESSAGE` (manual, older) and the friend
+  request's, which is its English sentence so builds without it show the same English.
+- **Language `es`, Latin American wording.** Every Spanish region gets it (Spain included,
+  "Configuración" not "Ajustes"; lead, 2026-12-10). Terms follow Apple's iOS 27 es_419 strings
+  except where the owner chose otherwise (docs/localization.md).
+- **Whole sentences.** No sentence is built from pieces: one key per sentence, numbers and names
+  interpolated; plurals are catalog plural variations; a styled word is marked `*…*` inside its
+  sentence and the view splits there (the intro's display lines). Dates, times, durations, sizes
+  and lists come from the system's formatters.
+- **The guard.** `scripts/l10n.py lint` (in `check.sh --lint`, under 5 s, no build): keys from
+  Xcode's own extractor (`xcstringstool extract`) and the typed literals it cannot see; it fails on
+  shown text outside the catalog (prose in a UI position, unless `Localization/not-shown.txt`
+  says why it never shows), a key without Spanish or still "needs review", a key no code uses,
+  and format specifiers or `*…*` marks that differ. The static extractor cannot type `\(n)`, so
+  `scripts/build.sh` builds with `SWIFT_EMIT_LOC_STRINGS=YES` and `l10n.py verify` checks the
+  compiler's exact keys; a miss fails the build of every UI test run.
+- **UI tests** find controls by identifier. Text they must read goes through `L("…")`, which
+  reads the same catalog compiled into the test bundle. `scripts/matrix.sh --lang es` runs the
+  app in Spanish (`-AppleLanguages (es-419)`, with text the catalog misses in capitals via
+  `-NSShowNonLocalizedStrings`); `--lang double` is Apple's double-length pseudolanguage.
+- **Server text.** Error codes, bans, blocked words and username rules were already codes the app
+  words. The friend-request push now sends a loc-key. The sign-in email, the web pages and the
+  legal texts stay English for now (follow-up in build/spanish-proof/HANDOFF.md; legal: the
+  owner's call, English binding meanwhile).

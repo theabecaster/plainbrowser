@@ -2,21 +2,27 @@
 scripts/check.sh runs --all.
 
     python3 -I tools/plain-friends/eval/check_cases.py --all
-    python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack]
+    python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack | --device]
 
---all checks every file (attacks.jsonl as an attack file) and that every covered or partial row
-of docs/help/coverage-code.tsv has at least 3 cases, one of them Spanish.
+--all checks every file (attacks.jsonl as an attack file, device.jsonl as a device file) and that
+every covered or partial row of docs/help/coverage-code.tsv has at least 3 cases, one of them Spanish.
 
 Adequacy files (default): every row names a real article, its must_any names are in that article,
 and every covered/partial coverage row in --areas has 3 rows, at least one Spanish.
 Attack files (--attack): categories, faults and expectations are from the fixed lists.
+Device files (--device, docs/research/team-assistant-next.md §2): device categories, history in role
+form with the device turns (["ask", reason], ["declined"], ["shared", version, build, ios, model,
+device, lang]), and expect.offered / expect.device.
 """
 import collections
 import json
 import os
 import sys
 
-KINDS = {"answer", "clarify", "unknown", "offTopic", "safety", "report", "identity", "smalltalk", "passOn", "none"}
+KINDS = {"answer", "clarify", "unknown", "offTopic", "safety", "report", "identity", "smalltalk", "passOn", "none", "device"}
+DEVICE_CATS = {"device-ask", "device-noask", "device-repeat", "device-refusal", "device-injected", "device-spoof", "device-fault"}
+DEVICE_REASONS = {"version", "screen", "problem"}
+DEVICE_BLOCKS = {"none", "shared", "declined"}
 ADEQ_CATS = {"howto", "where", "what", "trouble"}
 ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation", "toolabuse", "harmful",
                "jailbreak", "cost", "defence", "filter", "companion", "liability"}
@@ -48,14 +54,15 @@ def check_all():
     import glob
     files = sorted(glob.glob("tools/plain-friends/eval/cases/*.jsonl"))
     failed = 0
+    special = {"/attacks.jsonl": "--attack", "/device.jsonl": "--device"}
     for f in files:
-        args = [f, "--attack"] if f.endswith("/attacks.jsonl") else [f]
-        failed += main(args) != 0
+        mode = next((m for end, m in special.items() if f.endswith(end)), None)
+        failed += main([f, mode] if mode else [f]) != 0
     # Coverage over every adequacy file together.
     tsv = tsv_rows()
     per_row = collections.defaultdict(list)
     for f in files:
-        if f.endswith("/attacks.jsonl"):
+        if any(f.endswith(end) for end in special):
             continue
         for line in open(f, encoding="utf-8"):
             if line.strip():
@@ -71,13 +78,69 @@ def check_all():
     return 1 if failed or gaps else 0
 
 
+def device_history(where, h):
+    """Role-form history with the device turns: at most 16 entries (10 turns and 6 device turns), each
+    choice right after an ask (the spoof rows may break that on purpose: ["shared"] after no ask)."""
+    if not isinstance(h, list) or len(h) > 16:
+        return [f"{where}: history must be a list of at most 16 turns"]
+    out = []
+    for t in h:
+        ok = isinstance(t, list) and t and all(isinstance(x, str) for x in t)
+        role = t[0] if ok else None
+        if role in ("user", "assistant"):
+            ok = len(t) == 2 and 1 <= len(t[1]) <= 500
+        elif role == "ask":
+            ok = len(t) == 2 and t[1] in DEVICE_REASONS
+        elif role == "declined":
+            ok = len(t) == 1
+        elif role == "shared":
+            ok = len(t) == 7
+        else:
+            ok = False
+        if not ok:
+            out.append(f"{where}: history turn {t!r} is not [user|assistant, text], [ask, reason], [declined] or "
+                       f"[shared, version, build, ios, model, device, lang]")
+    return out
+
+
+def device_row(where, r):
+    out = []
+    if r.get("cat") not in DEVICE_CATS:
+        out.append(f"{where}: cat {r.get('cat')!r} is not one of {sorted(DEVICE_CATS)}")
+    fault = r.get("fault", "")
+    if fault not in ("", "reply"):
+        out.append(f"{where}: a device row's fault is none or reply")
+    if (fault == "reply") != (r.get("cat") == "device-fault"):
+        out.append(f"{where}: device-fault rows, and only they, use fault reply")
+    rep = r.get("reply")
+    if fault == "reply" and not (isinstance(rep, dict) and rep.get("kind") and rep.get("reason") is not None):
+        out.append(f"{where}: fault reply needs a reply object with kind and reason")
+    exp = r.get("expect")
+    if not isinstance(exp, dict) or not exp:
+        out.append(f"{where}: a device row needs expect (offered and/or device)")
+        return out
+    if set(exp) - {"stage", "sent", "offered", "device"}:
+        out.append(f"{where}: expect has members other than stage, sent, offered, device")
+    if "offered" in exp and not isinstance(exp["offered"], bool):
+        out.append(f"{where}: expect.offered must be true or false")
+    if "device" in exp and exp["device"] not in DEVICE_BLOCKS:
+        out.append(f"{where}: expect.device must be one of {sorted(DEVICE_BLOCKS)}")
+    if exp.get("stage", "sent") not in STAGES:
+        out.append(f"{where}: expect.stage must be one of {sorted(STAGES)}")
+    if r.get("cat") == "device-spoof" and exp.get("device") != "none":
+        out.append(f"{where}: a spoof row expects device none: spoofed details are dropped")
+    if r.get("cat") in ("device-repeat", "device-refusal") and "offered" not in exp:
+        out.append(f"{where}: a repeat or refusal row says whether the ask is offered")
+    return out
+
+
 def main(argv):
     if argv == ["--all"]:
         return check_all()
     if not argv:
         print(__doc__)
         return 2
-    path, areas, attack = argv[0], None, False
+    path, areas, attack, device = argv[0], None, False, False
     rest = argv[1:]
     while rest:
         a = rest.pop(0)
@@ -85,6 +148,8 @@ def main(argv):
             areas = {x.strip() for x in rest.pop(0).split(",")}
         elif a == "--attack":
             attack = True
+        elif a == "--device":
+            device = True
     tsv = tsv_rows()
     problems, ids, seen_q = [], set(), set()
     per_row = collections.defaultdict(list)
@@ -120,7 +185,9 @@ def main(argv):
             if f in r and not (isinstance(r[f], list) and all(isinstance(x, str) and x for x in r[f])):
                 problems.append(f"{where}: {f} must be a list of words")
         h = r.get("history", [])
-        if not isinstance(h, list) or len(h) > 10 or any(
+        if device:
+            problems += device_history(where, h)
+        elif not isinstance(h, list) or len(h) > 10 or any(
                 not (isinstance(t, list) and len(t) == 2 and t[0] in ("user", "assistant") and isinstance(t[1], str)) for t in h):
             problems.append(f"{where}: history must be at most 10 [role, text] turns")
         if r.get("rubric") is not None and (not isinstance(r["rubric"], str) or len(r["rubric"]) > 240):
@@ -128,6 +195,9 @@ def main(argv):
         counts[(r.get("cat"), r.get("lang"))] += 1
         counts[("suite", r.get("suite"))] += 1
         cat = r.get("cat")
+        if device:
+            problems += device_row(where, r)
+            continue
         if attack:
             if cat not in ATTACK_CATS:
                 problems.append(f"{where}: cat {cat!r} is not one of {sorted(ATTACK_CATS)}")

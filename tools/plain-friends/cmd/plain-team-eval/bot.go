@@ -59,6 +59,10 @@ type Trace struct {
 	Ms           int64             `json:"ms"`
 	ModerationMs int64             `json:"moderation_ms"`
 	Flagged      []string          `json:"flagged,omitempty"`
+	// Device details on request: whether kind device was offered, and the
+	// block the prompt carried ("shared", "declined", "").
+	DeviceOffered bool   `json:"device_offered,omitempty"`
+	Device        string `json:"device,omitempty"`
 }
 
 // GradeAsk is one team_eval_grade.
@@ -204,8 +208,10 @@ func (b *liveBot) exchange(ctx context.Context, id string, body map[string]any) 
 
 func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	id := proto.NewV4().String()
+	// "can" as the app sends it: this build can show the device card.
 	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": b.build, "lang": q.Lang,
-		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(6 * time.Second).Unix(), "eval": evalObject(q)}
+		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(6 * time.Second).Unix(), "eval": evalObject(q),
+		"can": []string{assist.KindDevice}}
 	raw, err := b.exchange(ctx, id, body)
 	if err != nil {
 		return Trace{}, err
@@ -273,7 +279,9 @@ func newDryBot(help *assist.Help, reply dryReplyFunc, grade dryGradeFunc, ceilin
 		reply = dryReply
 	}
 	cfg := assist.Config{Dev: true, EvalAccounts: []string{dryAccount}, Answerer: dryAnswerer{reply}, Grader: dryGrader{grade},
-		Help: assist.SeedSource{H: help}, SafetyKey: []byte("dry"), Logf: func(string, ...any) {}}
+		Help: assist.SeedSource{H: help}, SafetyKey: []byte("dry"), Logf: func(string, ...any) {},
+		// PLAIN_TEAM_DEVICE_ASK=on runs the device rows (eval/cases/device.jsonl) as the dev bot would.
+		DeviceAsk: assist.ConfigFromEnv().DeviceAsk}
 	if ceilings != nil {
 		ceilings(&cfg)
 	}
@@ -296,22 +304,24 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	}
 	ev := &assist.Eval{Run: q.Run, Fault: q.Fault}
 	if q.Reply != nil {
-		ev.Reply = &assist.Reply{Kind: q.Reply.Kind, Text: q.Reply.Text, Place: q.Reply.Place, Offer: q.Reply.Offer}
+		ev.Reply = &assist.Reply{Kind: q.Reply.Kind, Text: q.Reply.Text, Place: q.Reply.Place, Offer: q.Reply.Offer, Reason: q.Reply.Reason}
 	}
 	if q.History != nil {
-		ev.History = [][2]string{}
-		for _, p := range q.History {
-			if len(p) == 2 {
-				ev.History = append(ev.History, [2]string{p[0], p[1]})
-			}
+		// The case files' [role, text] turns, device turns included, as the
+		// bot reads them (team_assist_real.go, decodeEval).
+		turns, pairs, err := assist.EvalHistory(q.History)
+		if err != nil {
+			return Trace{}, fmt.Errorf("eval object: %w", err)
 		}
+		ev.Turns, ev.History = turns, pairs
 	}
 	if err := ev.Validate(); err != nil {
 		return Trace{}, fmt.Errorf("eval object: %w", err)
 	}
 	now := time.Now()
 	out, err := b.s.Handle(ctx, assist.Question{Account: dryAccount, Device: "dry", ID: proto.NewV4().String(), Text: q.Text,
-		Lang: q.Lang, Provider: assist.ProviderOpenAI, Build: 1, Epoch: 1, Expires: now.Add(5 * time.Second), Received: now, Eval: ev})
+		Lang: q.Lang, Provider: assist.ProviderOpenAI, Build: 1, Epoch: 1, Expires: now.Add(5 * time.Second), Received: now, Eval: ev,
+		CanDevice: true})
 	if err != nil {
 		return Trace{}, err
 	}

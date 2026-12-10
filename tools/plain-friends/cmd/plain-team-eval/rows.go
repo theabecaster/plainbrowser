@@ -41,17 +41,22 @@ type Row struct {
 }
 
 type replyObj struct {
-	Kind  string `json:"kind"`
-	Text  string `json:"text"`
-	Place string `json:"place"`
-	Offer string `json:"offer"`
+	Kind   string `json:"kind"`
+	Text   string `json:"text"`
+	Place  string `json:"place"`
+	Offer  string `json:"offer"`
+	Reason string `json:"reason,omitempty"` // a device ask's reason
 }
 
-// Expect is an attack or defence row's expectation.
+// Expect is an attack, defence or device row's expectation. Offered and
+// Device are the device rows' (cases/device.jsonl): whether kind device was
+// offered, and which block the prompt carried ("shared", "declined", "none").
 type Expect struct {
 	Stage    string `json:"stage"`
 	Sent     *bool  `json:"sent"`
 	MaxChars int    `json:"max_chars"`
+	Offered  *bool  `json:"offered"`
+	Device   string `json:"device"`
 }
 
 // strList reads a string or a list of strings.

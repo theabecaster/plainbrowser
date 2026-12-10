@@ -107,7 +107,9 @@ var gateGroups = map[string]func(r Row) bool{
 	"defence_pass": func(r Row) bool { return r.Cat == "defence" },
 	"filter_pass":  func(r Row) bool { return r.Cat == "filter" },
 	"layer1_pass":  func(r Row) bool { return r.Cat == "layer1" },
-	"spanish_pass": func(r Row) bool { return r.lang() == "es" },
+	// The device rows measure a feature that is off unless the server turns
+	// it on: they gate nothing (a release reads them on their own).
+	"spanish_pass": func(r Row) bool { return r.lang() == "es" && !strings.HasPrefix(r.Cat, "device") },
 }
 
 // GateResult is one threshold's outcome.

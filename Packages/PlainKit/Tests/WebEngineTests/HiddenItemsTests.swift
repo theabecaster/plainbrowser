@@ -379,10 +379,20 @@ struct HiddenItemsTests {
         try await harness.load("/numbers", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         harness.pool.setPageZoom(zoom, for: tab)
-        try await Task.sleep(for: .milliseconds(300))
-        _ = try await webView.evaluateJavaScript("window.scrollTo(0, 4000); 0")
-        try await Task.sleep(for: .milliseconds(300))
-        let scrollY = try await webView.evaluateJavaScript("window.scrollY") as? Double ?? 0
+        // The zoom reaches the page's layout when the web process gets to it, and its relayout
+        // moves the scroll: a scroll made before it lands elsewhere (hosted run 48605557170, at
+        // 0.85, after a 300 ms guess). Scroll until the page stays at line 100 (two looks, 200 ms
+        // apart).
+        var scrollY = 0.0
+        try await waitUntilAsync("scrolled to line 100 at \(zoom)") {
+            _ = try await webView.evaluateJavaScript("window.scrollTo(0, 4000); 0")
+            try await Task.sleep(for: .milliseconds(100))
+            let first = try await webView.evaluateJavaScript("window.scrollY") as? Double ?? 0
+            // Still there a moment later: no relayout came between.
+            try await Task.sleep(for: .milliseconds(200))
+            scrollY = try await webView.evaluateJavaScript("window.scrollY") as? Double ?? 0
+            return abs(first - 4000) < 2 && abs(scrollY - 4000) < 2
+        }
         #expect(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom)")
         let made = try #require(await FullPagePDF.make(from: webView, viewport: FullPagePDF.viewport(of: webView)))
         let document = try #require(PDFDocument(data: made.data))

@@ -4,6 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
+  group members; see how iMessage does this and replicate, but fitted to our own style and
+  feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
+  members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
+  name (a wash when it is you), a tap opens you your Passport and anyone else their person card
+  (as a commenter's name does); a mention of you alerts in a muted group
+  (as `@username` already did), at most 10 times an hour per sender. Design:
+  docs/research/group-mentions-design.md; decision: "Messages: group mentions".
+- **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
+  to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
+  them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The
+  username opens that person's card (the one a scan or a link opens): Add, Requested, Accept,
+  Message or Unblock as things stand, with Report… and Block in its •••; one's own opens one's
+  Passport; signed out, the sign-in first. Opening it sends nothing. docs/decisions.md, "Site
+  Comments: a tap on a person".
+
 - **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
   there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
   don't remove features, just think about it and clean it up; seems a bit complex right now."

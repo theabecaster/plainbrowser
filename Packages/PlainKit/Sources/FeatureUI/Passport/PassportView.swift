@@ -694,16 +694,29 @@ struct MyCodeView: View {
 
 // MARK: - Person card
 
-/// The person card (add-friends-redesign §3.4): a scanned code's or a link's person, big, and one
-/// button. Add answers on the card ("Requested", then Message). No seal: a scan verifies
-/// underneath, and a code that doesn't match never offers Add.
+/// Where a person card opened outside the Passport's sheet goes (a commenter in Site Comments):
+/// Message's conversation, and the header's ••• for the person, Report… and Block, as a
+/// request's ••• has them.
+struct FoundCardOutside {
+    var openConversation: (String) -> Void
+    /// Report… for what the person was met through (their comment); nil leaves it out.
+    var report: (() -> Void)?
+    /// Block @ana; nil leaves it out.
+    var block: (() -> Void)?
+}
+
+/// The person card (add-friends-redesign §3.4): a scanned code's, a link's or a commenter's
+/// person, big, and one button. Add answers on the card ("Requested", then Message). No seal: a
+/// scan verifies underneath, and a code that doesn't match never offers Add.
 struct FoundCardView: View {
     @Bindable var model: PassportFoundModel
-    var coordinator: PassportCoordinator
+    /// The Passport the card is over; nil for a card opened from elsewhere (`outside`).
+    var coordinator: PassportCoordinator?
     /// The scanned code's one-time number, sent back with the action (a scan only).
     var n: String?
     /// Scan Again on a code that doesn't match: back to the camera.
     var onScanAgain: (() -> Void)?
+    var outside: FoundCardOutside?
 
     @State private var height: CGFloat = 320
     @State private var linkAnchor = PassportShareAnchor()
@@ -741,7 +754,7 @@ struct FoundCardView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .paperSheet()
-            .sheetTitle("", onDone: { dismiss() })
+            .sheetTitle("", onDone: { dismiss() }) { personMenu }
         }
         .presentationDetents([.height(height + 64)])
         .onDisappear { model.dismissed() }
@@ -763,7 +776,8 @@ struct FoundCardView: View {
                     Task { await model.check() }
                 default:
                     Task {
-                        if let conversation = await model.act(n: n) { coordinator.open(conversation: conversation) }
+                        guard let conversation = await model.act(n: n) else { return }
+                        if let outside { outside.openConversation(conversation) } else { coordinator?.open(conversation: conversation) }
                     }
                 }
             } label: {
@@ -785,7 +799,7 @@ struct FoundCardView: View {
                 .accessibilityIdentifier("foundTryAgain")
         } else if model.offersInvite {
             Button {
-                guard let link = coordinator.home.myLink else { return }
+                guard let coordinator, let link = coordinator.home.myLink else { return }
                 linkAnchor.share(link, title: "@" + (coordinator.home.handle ?? ""), kind: "link")
             } label: {
                 Label(AddFriendsWording.shareMyLink, glyph: .share).font(.body.weight(.semibold))
@@ -794,6 +808,32 @@ struct FoundCardView: View {
             .frame(minHeight: Metrics.tapTarget)
             .background { PassportShareAnchorView(anchor: linkAnchor) }
             .accessibilityIdentifier("foundInvite")
+        }
+    }
+}
+
+extension FoundCardView {
+    /// The header's ••• on a card opened from elsewhere: Report… and Block for the person, the
+    /// two a request's ••• has (Delete is the request's own). Left out once they are blocked:
+    /// the card's button is Unblock then, and there is nothing to report from here.
+    @ViewBuilder fileprivate var personMenu: some View {
+        if let outside, outside.report != nil || outside.block != nil, model.action != .unblock, model.phase != .checking {
+            Menu {
+                if let report = outside.report {
+                    Button { report() } label: { Label(AddFriendsWording.report, glyph: .report) }
+                        .accessibilityIdentifier("foundReport")
+                }
+                // An account that is gone has nobody to block; its comment can still be reported.
+                if let block = outside.block, model.action != nil {
+                    Button(role: .destructive) { block() } label: { Label(AddFriendsWording.block(model.handle), glyph: .block) }
+                        .accessibilityIdentifier("foundBlock")
+                }
+            } label: {
+                Label(String(localized: "More"), glyph: .more).labelStyle(.iconOnly)
+            }
+            .menuStyle(.button)
+            .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
+            .accessibilityIdentifier("foundMore")
         }
     }
 }

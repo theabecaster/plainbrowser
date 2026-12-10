@@ -166,7 +166,8 @@ import Testing
         let w = try World()
         let real = try w.seal(Self.text("@me are you in?", mentions: [w.me.id]), from: w.ana, in: w.group, notify: .ping)
         let p = try plan(await w.decide(w.push(real, k: "p", conversation: w.group, n: 2)))
-        #expect(p.mentionsMe && !p.replyToMe && p.sound && !p.passive && p.subtitle == "2 mentions" && p.body == "Ana: @me are you in?")
+        // A typed @username reads as the person's name, as the bubble shows it (group mentions).
+        #expect(p.mentionsMe && !p.replyToMe && p.sound && !p.passive && p.subtitle == "2 mentions" && p.body == "Ana: me are you in?")
 
         // A ping the text does not back: shown, lowered to passive and silent, no flag.
         let forged = try w.seal(Self.text("hello all"), from: w.ana, in: w.group, notify: .ping)
@@ -177,6 +178,56 @@ import Testing
         let reply = try w.seal(Self.text("yes"), from: w.ana, in: w.group, notify: .ping, reply: ReplyTarget(clientID: .random(), senderAccount: w.me.id))
         let r = try plan(await w.decide(w.push(reply, k: "p", conversation: w.group)))
         #expect(r.replyToMe && !r.mentionsMe && r.sound)
+    }
+
+    // MARK: Group mentions (docs/research/group-mentions-design.md)
+
+    static func ranged(_ t: String, _ ranges: [(ID16, Int, Int)]) -> String {
+        let list = ranges.map { #"{"a":"\#($0.0.uuidString)","s":\#($0.1),"l":\#($0.2)}"# }.joined(separator: ",")
+        return #"{"t":"text","text":""# + t + #"","mention_ranges":["# + list + "]}"
+    }
+
+    @Test func aNameMentionBreaksAGroupsMuteAndReadsAsTheName() async throws {
+        let w = try World(groupMutedUntil: Self.now + 60_000)
+        // "me" is this account's bare username (no name set): the words name it.
+        let sealed = try w.seal(Self.ranged("me, you in?", [(w.me.id, 0, 2)]), from: w.ana, in: w.group, notify: .ping)
+        let p = try plan(await w.decide(w.push(sealed, k: "p", conversation: w.group)))
+        #expect(p.mentionsMe && p.sound && !p.passive && p.body == "Ana: me, you in?")
+    }
+
+    @Test func aRangeOverOtherWordsNeverAlertsAndKeepsItsWords() async throws {
+        let w = try World(groupMutedUntil: Self.now + 60_000)
+        let sealed = try w.seal(Self.ranged("pay now please", [(w.me.id, 0, 7)]), from: w.ana, in: w.group, notify: .ping)
+        let p = try plan(await w.decide(w.push(sealed, k: "p", conversation: w.group)))
+        #expect(!p.mentionsMe && !p.sound && p.passive && p.body == "Ana: pay now please")
+        // Invisible words are never a range at all.
+        let hidden = try w.seal(Self.ranged("hi\\u200B", [(w.me.id, 2, 1)]), from: w.ana, in: w.group, notify: .ping)
+        let h = try plan(await w.decide(w.push(hidden, k: "p", conversation: w.group)))
+        #expect(!h.mentionsMe && !h.sound)
+    }
+
+    @Test func aDMsMentionsNeverAlert() async throws {
+        let w = try World()
+        let ranged = try w.seal(Self.ranged("me look", [(w.me.id, 0, 2)]), from: w.ana, in: w.dm, notify: .ping)
+        let p = try plan(await w.decide(w.push(ranged, k: "p", conversation: w.dm)))
+        // Not a mention, and not made quieter than the DM message it is: the server's level.
+        #expect(!p.mentionsMe && p.sound && !p.passive && p.body == "me look")
+        // An older sender's @username in a DM: the same, a DM message as any other.
+        let typed = try w.seal(Self.text("@me look", mentions: [w.me.id]), from: w.ana, in: w.dm, notify: .ping)
+        let t = try plan(await w.decide(w.push(typed, k: "p", conversation: w.dm)))
+        #expect(!t.mentionsMe && t.sound && !t.passive)
+    }
+
+    @Test func someoneElsesMentionReadsAsTheirCurrentName() async throws {
+        let w = try World()
+        // Ben set no name: "@ben" names him and reads as "ben"; "Benjamin" does not, and stays.
+        let sealed = try w.seal(Self.ranged("@ben and Benjamin", [(w.ben.id, 0, 4), (w.ben.id, 9, 8)]), from: w.ana, in: w.group)
+        let p = try plan(await w.decide(w.push(sealed, k: "m", conversation: w.group)))
+        #expect(p.body == "Ana: ben and Benjamin" && !p.mentionsMe)
+        // A mention inside an address is no mention; the address stays whole.
+        let link = try w.seal(Self.ranged("https://youtube.com/@me", [(w.me.id, 20, 3)]), from: w.ana, in: w.group, notify: .ping)
+        let l = try plan(await w.decide(w.push(link, k: "p", conversation: w.group)))
+        #expect(!l.mentionsMe && l.body == "Ana: https://youtube.com/@me")
     }
 
     @Test func muteIsRespected() async throws {

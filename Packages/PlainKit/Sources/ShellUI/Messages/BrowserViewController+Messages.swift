@@ -306,6 +306,10 @@ extension BrowserViewController {
         }
         // Check Code on a key change row: the Passport's scanner (its found card accepts a match).
         controller.onCheckCode = { _ in PassportHost.shared.presentScanner() }
+        // A mention of someone else tapped (group mentions, docs/research/group-mentions-design.md
+        // §3.4): their person card, from this phone's own lists, as a commenter's name opens it;
+        // no request. Nil until the Passport is installed: the group's Info instead.
+        controller.makePersonCard = { account, handle in PassportHost.shared.commenterCard(accountID: account, handle: handle) }
         return controller
     }
 

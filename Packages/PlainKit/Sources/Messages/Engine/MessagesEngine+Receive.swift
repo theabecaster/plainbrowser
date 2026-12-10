@@ -783,6 +783,8 @@ extension MessagesEngine {
         func membership(conversation: ID16, version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict {
             chain?.check(version: version, hash: hash, sender: sender, seq: seq) ?? .notMember
         }
+
+        func isGroup(conversation: ID16) -> Bool { chain?.kind == .group }
     }
 
     private func handleEnvelope(_ row: Wire.EnvelopeRow) async throws -> ID16? {
@@ -845,7 +847,7 @@ extension MessagesEngine {
 
         func check() -> OpenOutcome {
             Opening.check(
-                plaintext, row: row.fields, own: own, prekeyID: prekeyID, nowMs: now,
+                plaintext, row: row.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now,
                 context: OpeningState(pin: trust[sender], replayed: replayed, chain: chain, nowMs: now)
             )
         }
@@ -1193,7 +1195,7 @@ extension MessagesEngine {
             // Bindings were checked when the row came; the re-check starts at step 5.
             func check(_ chain: MembershipChain) -> OpenOutcome {
                 Opening.check(
-                    p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own, prekeyID: h.prekeyID, nowMs: now,
+                    p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
                     context: OpeningState(pin: pin, replayed: replayed, chain: chain, nowMs: now)
                 )
             }

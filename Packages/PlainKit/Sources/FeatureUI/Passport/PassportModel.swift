@@ -195,6 +195,8 @@ public protocol PassportService: AnyObject, Observable {
     var requests: [FriendRequest] { get }
     /// People with an accepted DM (not waiting for an accept either way).
     var friends: [Friend] { get }
+    /// Every account this one blocked, friends or not. Compare ids without case.
+    var blockedAccountIDs: Set<String> { get }
     /// `k` of this account's key (22 base64url characters); nil before the keys are published.
     var codeFingerprint: String? { get }
     var signInMethod: SignInMethod? { get }
@@ -426,6 +428,8 @@ public final class PassportFixtureService: PassportService {
     public private(set) var profile = MessagesProfile()
     public var requests: [FriendRequest] = []
     public var friends: [Friend] = []
+    /// The people this account blocked: the script's blocked people at first.
+    public var blockedAccountIDs: Set<String> = []
     public private(set) var codeFingerprint: String?
     public private(set) var signInMethod: SignInMethod?
     public var unsentCount = 0
@@ -457,6 +461,7 @@ public final class PassportFixtureService: PassportService {
         person(8, "newbie", nil, .notReady)
         person(9, "max", "Max", .blocked, blocked: true)
         script.people = people
+        blockedAccountIDs = Set(people.values.filter(\.friend.isBlocked).map(\.friend.id))
     }
 
     /// A signed-in fixture, as the captures show it.
@@ -718,6 +723,7 @@ public final class PassportFixtureService: PassportService {
 
     public func unblock(accountID: String) async throws {
         try await step("unblock")
+        blockedAccountIDs.remove(accountID)
         for (handle, var person) in script.people where person.friend.id == accountID {
             person.friend.isBlocked = false
             person.state = .contact

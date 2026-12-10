@@ -670,11 +670,14 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Join.swift",
         "PlainShare/**"
       ],
       "classes": [
         "NewDeviceJoinTests",
+        "MentionsTests",
+        "MentionsPerfTests",
         "GroupPhotoTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
@@ -691,7 +694,9 @@
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",
-        "PostPreviewCaptureTests"
+        "PostPreviewCaptureTests",
+        "CommentPersonTests",
+        "CommentPersonCaptureTests"
       ]
     },
     "autofill": {

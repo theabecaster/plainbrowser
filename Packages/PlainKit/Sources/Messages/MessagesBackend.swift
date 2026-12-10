@@ -176,7 +176,8 @@ protocol MessagesBackend: Sendable {
     /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
     func retry(messageID: String, conversationID: String) async
-    func edit(messageID: String, conversationID: String, text: String) async throws
+    /// `mentions`: the new text's picked names (group mentions), in `text`'s UTF-16 units.
+    func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws
     func unsend(messageID: String, conversationID: String) async throws
     func react(emoji: String?, messageID: String, conversationID: String) async throws
     func deleteLocally(messageID: String, conversationID: String) async
@@ -186,7 +187,7 @@ protocol MessagesBackend: Sendable {
 
     // Conversation state.
     func draft(conversationID: String) async -> String
-    func setDraft(_ text: String, conversationID: String) async
+    func setDraft(_ text: String, mentions: [OutgoingMention], conversationID: String) async
     func markRead(conversationID: String) async
     /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
     func setVisible(_ visible: Bool, conversationID: String) async

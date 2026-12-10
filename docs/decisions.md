@@ -14289,6 +14289,75 @@ before and after contact sheets, counts.md).
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
 
+## Site Comments: a tap on a person (2026-12-09, comment-person lane)
+
+Owner, 2026-12-09, testing as an App Review reviewer: "I should be able to tap on a person in Site
+Comments and it opens Messages or Passport appropriately to request them as a friend."
+
+- **What existed:** a comment shows "@ana" and the age, no avatar (a thread is for reading). The
+  row has no tap of its own; its menu (long press, •••, VoiceOver's actions) had Reply, Like, Copy
+  Text, Send in Messages, "Add @ana" (Add Friends over the sheet with Ana looked up) or "Message
+  @ana" (a friend), Report and "Block @ana". The person card (`FoundCardView`, add-friends-redesign
+  §3.4) was what a scan or a link opens: picture, name, "@username", one button.
+- **The username is a button** (`SiteCommentRow.author`, `SiteCommentsModel.authorTap`): it opens
+  the person card over the thread, the same card a scan or a link opens, never a new screen. By
+  state: a stranger, Add (the card then says Requested, with Message); a request already sent,
+  Requested with Message (no second Add); they asked you, Accept (then Friends, with Message); a
+  friend, their name and Message, which closes the thread for the conversation; blocked, "You
+  blocked @ana." and Unblock (blocked wins over their request); one's own username, one's own
+  Passport; signed out, the Passport's sign-in, then the card; this phone still setting up
+  Messages, the Passport, which says where it stands (Start Fresh when the account key is not on
+  this phone, as "Finish Setting Up to Comment" opens it). Not a button on a deleted comment, a
+  comment still posting, for a banned reader, or in a window without Messages.
+- **The card opens from the phone's own lists, with no request** (`PassportFoundModel(commenter:)`):
+  the comment carries the author's account id and username; friends, requests and blocks are on
+  the phone. So a tap tells the server nothing, and the card is there at once (no "Checking…").
+  Only the card's button reaches the server, with the same calls Add Friends makes for a typed
+  username: a lookup by username (60 an hour) right before Add, then the ordinary request (one
+  hidden message, 20 new people a day in an account's first week and 50 after, one quiet
+  notification per person). The lookup must find
+  the commenter's own account: a username that changed hands since the thread loaded is refused
+  ("No account found for @ana."), never added. An account gone since the thread loaded reads the
+  same line, calm, with no button and no Share My Link.
+- **What the server learns:** nothing at the tap. At Add, what it learns from Add by username:
+  this account looked up that username, then asked that person. The request carries no host, no
+  comment and no sign of where they met. Honest limit, as for "Add @ana" before: the lookup is
+  signed in and the thread's read is not, so the server could guess from the timing that an
+  account read a thread its new contact wrote in.
+- **No faster way to find people:** a card shows only who the thread already shows (its author's
+  username), opening one sends nothing, and the lookups and requests keep the server's limits.
+- **Blocks hold both ways:** the card reads Messages' blocks (`PassportService.blockedAccountIDs`,
+  new on the seam) live, so a block from anywhere turns its button to Unblock at once; a person
+  who blocked you meets the server's refusal ("Couldn't add @ana."), as by username.
+- **Report and Block stay one tap away on the card**, in the header's ••• (the one a request's row
+  has): Report… reports the comment the person was met through, on the comment's own report sheet,
+  once the card has gone (Plain reports content, never a profile: moderation §14); Block @ana is
+  the comment menu's Block. The ••• is left out once they are blocked. The comment's own menu is
+  unchanged, except that its "Add @ana" now opens the same card (one way to a person): Add Friends
+  would turn People Nearby on and look the name up before any tap.
+- **A 44 pt target without a second tap target on the row:** the username sits at the foot of a
+  44 pt tall, at least 44 wide button that takes the row's top margin (the row is 14 pt taller);
+  the text stays right under it. The row itself still has no tap.
+- **VoiceOver:** the username is its own element, "@ana, commenter", a button with the hint
+  "Double-tap to open."; the comment's element after it reads the age, the text, likes and
+  replies (the username no longer repeats there). The username follows Dynamic Type, so it needs
+  no Large Content Viewer.
+- **Motion:** the system sheet's own (UIKit's, never re-timed; its Reduce Motion form); the card's
+  answers in place as on a scan's card. A phone's half-height thread first takes its full height
+  (as when the field takes the caret): over a half-height sheet the card hid the thread (design
+  review 1). The ••• leaves out Block for an account that is gone; Report stays for its comment.
+- **Signposts:** `comments.person` (the tap to the card's first frame; its message says where the
+  tap went: card, own, signIn, setup) and `comments.person.action` (the card's button until it
+  answers).
+- **No setting to refuse strangers' requests**, as decided for Messages ("No 'who can add me'"):
+  a commenter's username was already public in the thread and already reachable from its menu.
+  For the owner: if comments bring unwanted requests, the lever is the server's (a lower daily
+  limit for requests to people met nowhere else, or no push for them), not a switch.
+- **Tests:** `CommentPersonTests` (FeatureUITests: the card's action for each relation and what
+  each sends, the tap's route for each reader), `CommentPersonTests` and
+  `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
+  `-PlainPassport comments`: the scripted reader Robin and one commenter per state).
+
 ## Open Copied Link's Paste button is whole (2026-12-09)
 
 - **The bug:** on the owner's Duo the copied link's row ended in "a weird cut out piece of a
@@ -14533,6 +14602,79 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
   against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
   stream.
+
+## Messages: group mentions (2026-12-09, group-mentions lane)
+
+Owner, 2026-12-09: "in group chats I should be able to tag group members; see how iMessage does
+this and replicate, but fitted to our own style and feel." Design, sources and the three review
+rounds: docs/research/group-mentions-design.md.
+
+- **`@` opens the suggestions, never a bare name.** A name typed in a sentence stays a sentence;
+  iMessage's grey-name tap is hard to find. `@` at a word's start (never in an address) lists the
+  group's members but the user and anyone blocked, those who wrote last first, filtered by every
+  word of the name and the username without case or accents. Up to 4 rows, at most 40% of the
+  conversation's height, then it scrolls (`FixedChoices.messagesMentionRows`,
+  `messagesMentionListShare`). Hardware keys: ↑ ↓, Return or Tab picks, Escape closes it for that
+  `@`. VoiceOver hears "3 people".
+- **A pick is one unit.** The `@query` becomes the person's name and a space (one Undo step). The
+  name is an attribute on its characters in the field's text storage, unique per pick; any edit
+  that changes its words turns it back to plain text. Backspace at its end takes it whole; a caret
+  never rests inside it (an arrow crosses it, a tap goes to its nearer edge). Drafts keep their
+  names (`draft.mentions`); Edit loads the message as shown, its names as units.
+- **On the wire, ranges inside the encrypted body.** `mention_ranges` (UTF-16 offsets, as Signal
+  and Telegram count them, the unit of every text view Plain and a future Android build use) on
+  every message kind that has text, and on edits. The text always holds the words, so builds before
+  this one read the same sentence; they ignore the member.
+- **One accepted set.** The same function decides the app's ping, the NSE's ping, the notification
+  text and the bubble: ranges validated in a fixed order (bounds, grapheme edges, visible words, no
+  `https://` address, no overlap), plus an older sender's typed `@handle`s. A mention that alerts is
+  always a mention that shows.
+- **A mention alerts only when its words are the reader's name.** A range alerts its person only
+  when it covers their current shown name, bare username or `@username`, as the `@handle` rule
+  always required: hidden or unrelated words under a range never alert. Only such a named range is
+  drawn as the person's current name later (a rename shows); other words stay as sent, styled.
+- **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
+  text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
+  of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  shown.
+- **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
+  its count. No "Ana mentioned you" line: the mark says it.
+- **Notifications:** unchanged rules, widened check. A mention of you alerts in a muted group, as
+  `@username` already did; the body reads as the bubble ("Ana: Robin, are you in?"). In a DM no
+  mention pings any more (the message is already to you). The server's cap gains 10 an hour per
+  sender per conversation beside 3 a minute (`devices/bundles.go` `pingsPerHour`), so one member
+  breaks a mute for a reader at most 10 times a clock hour.
+- **What the server learns:** nothing new. The ranges are sealed; `ping` per recipient existed
+  and stays the server's only signal (without the filtering entitlement mute must be decided by the
+  server). It now also marks a mention in a caption.
+- **Old builds:** they show the words; a name mention reaches them as a quiet row (they cannot see
+  `@handle` in it). Accepted (lead decision D5, 2026-12-09).
+- **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); mentions in quotes, edit
+  history and the list's line (sent words, plain).
+- **Lead decisions (2026-12-09, design §9):** D1 no switch for mentions in muted chats (the hourly
+  cap bounds a noisy member; Leave and Block remain); D2 `@` only; D3 the `@` mark in the list; D4
+  no privacy-policy change (the server learns nothing new); D5 quiet notifications on older builds
+  accepted.
+- **Undo, paste and a hardware keyboard keep a name one unit.** A name taken out (Backspace, an
+  edit over it) keeps its person until the field is emptied, so Undo puts it back as a name, not
+  words. Pasted words are words, a pasted copy of a name too (the field pastes no attributes); a
+  pasted `@username` becomes a mention only at send, by the engine's `@handle` rule. A photo pasted
+  or dropped while the suggestions show closes them for that `@`, as Escape does.
+- **A tap asks the server nothing** (who the user looked at is theirs; even opening a chat with
+  them would say it, by its read position and visible signal): one's own name opens the Passport,
+  anyone else's their person card (comment-person's, `PassportHost.commenterCard` through
+  `MessagesViewController.makePersonCard`), shown from the phone's own lists as a commenter's is:
+  Add, Requested, Accept, Message or Unblock as things stand. Message opens their chat. No Report
+  or Block on it (a mention is no content of theirs; both stay in the chat and Info). Without a
+  Passport or a username, the group's Info, where they are listed.
+- **DMs:** the composer offers no one, the engine sends no range and no `ping` for a typed
+  `@username`, and a DM's Mentions row from an older sender keeps the server's level (a DM's
+  message is to the reader anyway).
+- **Signposts:** `messages.mention.suggest` (interval, keystroke to the list at rest),
+  `messages.mention.pick`, `messages.mention.open`; `messages.send` as before.
+- **Numbers (iPhone 17 simulator, 2026-12-09):** `messages.mention.suggest` 0.48 s from the `@`
+  keystroke to the list at rest (5 runs, within 2 ms; the spring is 0.32 s). The hitch metric
+  reports nothing on a simulator: the device pass measures it (`MentionsPerfTests`).
 
 ## The word list is private configuration; refusals are limited (2026-12-09, private-tuning)
 

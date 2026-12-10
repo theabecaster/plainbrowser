@@ -130,9 +130,37 @@ public enum NotificationComposer {
     public static func plan(
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
     ) -> NotificationPlan {
-        guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID),
-              let shown = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID))
-                  : bodyText(opened.body, me: snapshot.accountID)
+        guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID)
+        else { return .generic }
+        // A group's mentions read as the bubble shows them: each person's current name
+        // (docs/research/group-mentions-design.md §3.4), from the same accepted ranges the
+        // `ping` rule used. Members at the envelope's version (the snapshot's, step 5).
+        var ranges = [MentionRange]()
+        var mentioned: String?
+        if conversation.kind == .group, let words = opened.body.messageText {
+            var listed = [ID16]()
+            if case .text(_, let mentions) = opened.body { listed = mentions }
+            ranges = MessageMentions.ofMembers(
+                MessageMentions.readerRanges(
+                    supplied: MessageMentions.ranges(inBody: opened.plaintext.body), text: words, listed: listed,
+                    handles: { account in account == snapshot.accountID ? snapshot.selfHandle : snapshot.contact(account)?.handle }
+                ),
+                members: Set(conversation.members.map(\.account)), sender: opened.header.senderAccount
+            )
+            if !ranges.isEmpty {
+                // A range is named only when its words named that person (their name or
+                // @username); otherwise its words show as sent (design §3.4).
+                mentioned = MentionDisplay.make(text: words, ranges: ranges) { range, sent in
+                    let person: (name: String?, handle: String?) = range.account == snapshot.accountID
+                        ? (snapshot.selfName, snapshot.selfHandle)
+                        : (snapshot.contact(range.account).map { ShownName.of(name: $0.name, handle: $0.handle) }, snapshot.contact(range.account)?.handle)
+                    return MessageMentions.wordsName(sent, name: person.name, handle: person.handle)
+                        ? MentionDisplay.mentionName(name: person.name, handle: person.handle) : nil
+                }.text
+            }
+        }
+        guard let shown = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID, words: mentioned))
+            : bodyText(opened.body, me: snapshot.accountID, words: mentioned)
         else { return .generic }
         // A message marked hidden (on any device of the account) says only that.
         let marked = conversation.hiddenMessages.contains(opened.header.clientID)
@@ -150,7 +178,9 @@ public enum NotificationComposer {
         // reaction never interrupts.
         let pingStands = info.k == .mentions && opened.notify == .ping
         var lowered = false
-        if info.k == .mentions, !pingStands { lowered = true }
+        // In a DM no mention stands (group mentions), but a DM's message is to the reader
+        // anyway: an older sender's `@handle` row keeps the server's level there.
+        if info.k == .mentions, !pingStands, isGroup { lowered = true }
         if muted, !(isGroup && pingStands) { lowered = true }
         if case .reaction = opened.body { lowered = true }
 
@@ -180,8 +210,11 @@ public enum NotificationComposer {
         if pingStands {
             // Each flag only when its own check passes (§6).
             if let reply = h.reply, reply.senderAccount == snapshot.accountID { plan.replyToMe = true }
-            if case .text(let t, let mentions) = opened.body, mentions.contains(snapshot.accountID),
-               MessageText.mentions(handle: snapshot.selfHandle, in: t) { plan.mentionsMe = true }
+            // Only from the one accepted set (the old `@handle` rule is in it), never a raw scan.
+            if let words = opened.body.messageText,
+               MessageMentions.mentionsReader(ranges, text: words, account: snapshot.accountID, name: snapshot.selfName, handle: snapshot.selfHandle) {
+                plan.mentionsMe = true
+            }
         }
         return plan
     }
@@ -219,13 +252,14 @@ public enum NotificationComposer {
     }
 
     /// §8 Wording. Nil: a kind that is never shown. `me`: this account, for a reaction's target.
-    static func bodyText(_ body: Body, me: ID16?) -> String? {
+    /// - Parameter words: the message's text as shown (its mentions named), when it has any.
+    static func bodyText(_ body: Body, me: ID16?, words: String? = nil) -> String? {
         switch body {
-        case .text(let text, _): clipped(text)
-        case .card(_, let text): firstLine(text) ?? "Sent a link"
-        case .media(let items, let text): firstLine(text) ?? Self.mediaLine(items)
+        case .text(let text, _): clipped(words ?? text)
+        case .card(_, let text): firstLine(words ?? text) ?? "Sent a link"
+        case .media(let items, let text): firstLine(words ?? text) ?? Self.mediaLine(items)
         // The file's name, without an emoji of Plain's (§8: "no emoji added by Plain").
-        case .file(let file, let text): firstLine(text) ?? clipped(file.name)
+        case .file(let file, let text): firstLine(words ?? text) ?? clipped(file.name)
         // The extension cannot read the target today (it holds no history; notifications spec
         // §8 "Reaction quotes"), so a reaction to this account's message says "your message".
         case .reaction: reactionText(body, me: me, target: nil)

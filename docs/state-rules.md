@@ -753,6 +753,24 @@ Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.sh
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
 `messages.hidden.ask` (interval).
 
+### Messages: mentions (2026-12-09, group-mentions lane)
+
+Rules: docs/decisions.md, "Messages: group mentions"; docs/research/group-mentions-design.md.
+Code: `MentionSuggestions`, `ChatComposerView+Mentions`, `ComposerMentionList`, `MessagesCore/Mentions.swift`.
+
+| What | Shows when | Never |
+|---|---|---|
+| The suggestions (above the field) | A group, the field writable, the caret right after `@` at a word's start and at most 32 characters, something matches; up to 4 rows, then they scroll | A DM; a read-only chat; inside a name already picked; after a line break; in an address; once 32 names are picked; after Escape for that `@` |
+| A row | A current member, not the user, not someone blocked; their picture, name, @username | Someone who left |
+| A picked name in the field (semibold, accent) | Its words are exactly the name it was picked as | Once edited: plain text |
+| A mention in a bubble (semibold; accent on others' bubbles) | An accepted range naming a current member | In a DM; a person who left (plain words); quotes, earlier versions, the list's line |
+| The wash behind a name | A mention of the user in someone else's bubble | The user's own bubbles |
+| The current name in place of the sent words | The words named that person when the message came | Words that did not (they stay as sent) |
+| `@` in a list row | A group with an unread mention of the user or reply to them | A DM; once read |
+
+Signposts: `messages.mention.suggest` (interval), `messages.mention.pick`, `messages.mention.open`
+(events).
+
 ### Messages: group photos (2026-12-09, group-photo lane)
 
 Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,
@@ -985,7 +1003,10 @@ tab leaves, or Safari's empty tab overview text. The rules above do not depend o
 | Setup line | This phone is still setting up | The screen's parts |
 | New Message's "Add @x" | A typed valid username no friend has | Left out |
 | Add People's requested people | Someone asked has not answered: pickable, "@x · Requested" | — |
-| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend | Left out |
+| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend (opens the conversation); Add opens the commenter's person card | Left out |
+| A commenter's username (a button) | A visible comment, not posting, with its author's account: someone else's opens their person card; one's own, one's own Passport; signed out, the sign-in, then the card; setting up, the Passport (Start Fresh when the key is not here). `SiteCommentsModel.authorTap` | Plain words, no target: a deleted comment, a banned reader, a window without Messages |
+| A commenter's card's button | From the phone's own lists, no lookup to open it: Add (a stranger), then Requested · Message; Message (asked, no second Add; a friend); Accept (they asked), then Friends · Message; Unblock ("You blocked @x.", over any request of theirs) | "No account found for @x." and no button (the account went since the thread loaded, or its username changed hands); a limit, offline or not ready in the line, the button stays |
+| A commenter's card's ••• (Report…, Block @x) | The card is open and they are not blocked | Left out |
 | Share Plain (Settings > About) | Always | — |
 ## Site Comments (2026-12-05, site-comments lane)
 
@@ -1013,6 +1034,8 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
 - **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
   (signed out, or an account without a handle or session); "Commenting is paused right now."
   (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **The username** is a button that opens the person (docs/decisions.md, "Site Comments: a tap
+  on a person"; the rows in "Add Friends" above).
 - **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
   screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
   phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on

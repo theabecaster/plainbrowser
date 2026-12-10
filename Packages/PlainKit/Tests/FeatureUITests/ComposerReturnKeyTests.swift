@@ -26,7 +26,7 @@ import UIKit
     @Test func returnSendsAndShiftOrOptionReturnMakeANewLine() throws {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 60))
         var sent: [String] = []
-        composer.onSend = { text, _ in sent.append(text) }
+        composer.onSend = { message, _ in sent.append(message.text) }
         let view = composer.textView
         let send = try command(view, [])
         let shift = try command(view, .shift)

@@ -127,10 +127,12 @@ members are ignored):
 - `mention` (object, optional): its presence says "this card tells you that you were mentioned".
 - `page` (optional string): **the page, only as the author saw and kept it.** No address can be
   proven safe to share by rules alone (a path or a page's own canonical tag can hold a secret), so
-  the author sees it before Post: while the draft holds at least one mention, a capsule above the
-  field, in the reply capsule's style, shows the page as comment links show an address (the host,
-  then the path cut to 24 characters with "…", `nytimes.com/2026/12/09/tech…`) with `xmark` to
-  leave it out. Kept: `page` is the tab's address as Send in Plain would send it
+  the author sees it **whole** before Post: while the draft holds at least one mention, a capsule
+  above the field, in the reply capsule's style, shows the exact address that will be sent (scheme
+  left out, everything else as sent, query included, wrapping to at most 3 lines in footnote) with
+  `xmark` to leave it out. An address too long to show whole in 3 lines at the current width and
+  text size is never sent (no capsule; the friend gets the site's home): nothing leaves unseen.
+  Kept: `page` is the tab's address as Send in Plain would send it
   (`LinkTracking.cleaned(_, for: .sharing)`, no fragment, no user name or password), `http` or
   `https`, at most 2,048 bytes, and its `CommentHost.key` equal to the comment's host; with Reader
   open, the article's address. Removed, or failing any rule: no `page`, and the friend opens
@@ -170,46 +172,52 @@ local table in the Messages database (an app storage migration; nothing on the s
 comment_mention (comment_id, host, page, created_at,
                  recipient_account, conversation_id, client_id, state,
                  primary key (comment_id, recipient_account))
-  state: waiting → queued (terminal) | dropped (terminal)
+  state: waiting ⇄ idle;  waiting → queued (terminal);  any but queued → cancelled (terminal)
 ```
+
+`waiting`: a post of this comment may have landed and is not reconciled. `idle`: the last word was
+"not there" (a refusal, or `not_found`); a later post attempt with the same comment id rearms it.
+`queued`: its card is in the outbox, never rearmed. `cancelled`: removed for safety or by the
+author's edit, never rearmed.
 
 1. **At Post, the recipients freeze.** Before the post is sent, the model hands the engine the
    comment id (the post's retry key, chosen on the phone and reused by Try Again), the host, the
    kept page and the **account ids the field showed as mentions at that moment** (section 1.1). The
    engine **upserts** one row per recipient: a row that exists for `(comment_id, recipient)` keeps
    its `client_id` and state; a new one gets a fresh UUIDv7 `client_id`, `waiting`. Try Again with
-   the same comment id therefore reuses every row; a recipient no longer in the field's set at a
-   retry is `dropped`. The draft's words are never written down (privacy text: drafts live in
+   the same comment id therefore reuses every row and rearms `idle` ones to `waiting`; a
+   recipient no longer in the field's set at a retry is `cancelled`. The draft's words are never written down (privacy text: drafts live in
    memory only).
 2. **On the server's answer** (`201`, or a retry's `201` with the stored comment), in one
    transaction, each `waiting` row of the comment is checked for **safety only**: still a friend,
    not blocked by you, and the stored text still spells their current handle by section 1.1's
-   step 1. A row that fails is `dropped`; nobody is ever added or promoted (a sixth person never
+   step 1. A row that fails is `cancelled`; nobody is ever added or promoted (a sixth person never
    replaces a dropped fifth). The daily limit is not checked again here: the row itself is the
    reservation that the field's count already granted (2.3). Each row that passes becomes one
    outbox card with **its row's `client_id`** (`queued`). The outbox sends as it sends every
    message, independent of any sheet. An outbox row already holding that `client_id` is never added
    twice, and the recipient's replay record drops a repeat of the same `client_id`, so no path sends
    two cards for one row.
-3. **A refusal** (any `4xx` the post's failure lines name): the rows stay `waiting` while the draft
-   is in the field (Try Again or an edited Post upserts them again, step 1); when the draft is
-   cleared, the sheet closes without a post, or the app quits, they are `dropped` at the next
-   engine run unless step 4 finds the comment.
+3. **A refusal** (any `4xx` the post's failure lines name): the rows go `idle`. Try Again or an
+   edited Post with the same id rearms them (step 1).
 4. **An unknown outcome** (the app was killed, the answer was lost, offline, the sheet closed
    before the answer): the rows stay `waiting`. When the engine next runs with a network and no
    post of that id is in flight in this process, it asks `one(comment_id, host)` (no account, as
    any read): found and written by this account (the answer's author id) → step 2 with the returned
-   text; absent (`not_found`) once the row is over 10 minutes old → `dropped`. Absence means either
+   text; absent (`not_found`) once the row is over 10 minutes old → `idle`. Absence means either
    the post never landed or the comment is no longer readable (deleted, held, removed, expired, or
-   its thread off); either way there is nothing to point a friend at, so no card is sent. A failed
-   read → try again on the next run. Rows still `waiting` after 7 days are `dropped`: the NSE shows
-   no alert older than that (protocol §8, NSE rule 7), and a week-old "mentioned you" is no longer
-   news. Delete Account, Sign Out and Clear History and Data remove the table's rows.
+   its thread off); either way there is nothing to point a friend at now, so no card goes, and a
+   later successful Try Again of the same id rearms it. A failed read → try again on the next run.
+   `waiting` rows have **no expiry**: they stay until reconciled, however long the author stays
+   away (alert freshness is the NSE's own rule, protocol §8 NSE rule 7: an old card arrives in the
+   chat without an alert). `idle` rows from an earlier run of the app are deleted at the engine's
+   start: the draft that could retry them lived only in that run's memory. Delete Account, Sign
+   Out and Clear History and Data remove the table's rows.
 
 ### 2.3 The 24-hour limit is a local throttle
 
 The count of mention cards to one friend in the last 24 hours is this device's own rows (`waiting`
-and `queued`, other comments' only) plus the mention cards from this account it holds in that DM
+, `idle` and `queued`, other comments' only) plus the mention cards from this account it holds in that DM
 (self copies from the account's other devices). A comment's own rows are its reservations: they
 never count against itself. Unsent, failed and retried cards count. It is approximate by design:
 two of the author's devices can each send the fifth at once, and a new install counts only what
@@ -245,32 +253,37 @@ when valid, `plain.pg` = the page.
    conversation, message, and the row's `plain.cm`), before anything else: one at a time (a newer
    tap replaces it), no deadline (today's `openFromNotification` gives up after 10 s when no window
    exists; this route never drops a tap, the chat fallback included). It is cancelled when the
-   signed-in account changes or signs out. It runs when the front window exists, its saved tabs
-   are loaded, and the engine has finished its first catch-up since launch (the queue fetched and
-   applied once; a catch-up that fails ends the wait with "unknown"); it goes to whichever window
-   is front then, so a scene change in between changes nothing.
-3. **Revalidate immediately before navigating**, in the same main-actor turn that opens the tab
-   (the row may be older than a later Hide, Unsend, Block, Hide Media or sign-out, and any of them
-   can happen during the wait). The route looks the message up by conversation and message id in
+   signed-in account changes or signs out. At the tap, it asks the engine for a **fresh catch-up
+   made after the tap**: the queue fetched and applied to its end, and the account's settings
+   (where hides and Hide Media live, protocol §9B) fetched and applied, warm or cold alike; an
+   earlier catch-up never counts. The route runs when that catch-up is done, the front window
+   exists and its saved tabs are loaded; a catch-up that fails (offline, an error) ends with
+   "unknown". It goes to whichever window is front then, so a scene change in between changes
+   nothing.
+3. **Revalidate last.** Covers go first (step 4) and the mode change finishes first (step 5);
+   then, in the one main-actor turn that opens the tab, the route revalidates (the row may be
+   older than a later Hide, Unsend, Block, Hide Media or sign-out, and any of them can happen
+   during the wait). It looks the message up by conversation and message id in
    the store: the same account is signed in; the message exists, is not unsent, hidden or covered
    by Hide Media; the conversation is still an accepted DM; the sender is not blocked. All true →
-   step 4 with the **stored** card's host, comment and page (never the row's copy). The message
-   not stored yet → the route keeps waiting for it while the engine runs (a stored or dropped
-   envelope ends it). Anything false, the catch-up "unknown", or the message dropped → the chat
-   path: the chat if it exists and is allowed, else Messages (or the Passport, signed out), through
-   the same pending route. Remote changes not yet received (a Hide made on another device whose
-   sync has not arrived) are the one accepted gap: the catch-up has applied everything the server
-   had delivered.
+   the tab with the **stored** card's host, comment and page (never the row's copy). The message
+   not in the store after the fresh catch-up (deleted here, its envelope expired, or never
+   delivered), anything false, or the catch-up "unknown" → the chat path at once, never a further
+   wait: the chat if it exists and is allowed, else Messages (or the Passport, signed out),
+   through the same pending route. Local restrictions (a Hide or Block made on this phone and not
+   yet synced) are read from the store, so they always count. The one accepted gap is a change
+   made on another device in the moment between the catch-up and the tap's turn.
 4. Whatever covers the window gives way first (a sheet, the gallery, the Messages surface), as a
-   link from another app does. The revalidation and the opening happen after it, in one turn.
-5. **A regular tab** loads the page, as content arriving from outside Plain:
+   link from another app does.
+5. **A regular tab** (after step 3's check passes) loads the page, as content arriving from outside Plain:
    `tabForArrivingContent(private: false)`, which fills the window's own fallback tab (the empty
    one Plain shows when no tab is open) and otherwise opens a new tab (it never fills an empty
    tab the person opened). **No opener**: Back has nothing to return to; closing it shows the tab
    before it. From the private side the window changes to the regular side first
    (`Motion.modeChange`): Site Comments has no private thread.
 6. Over it, the Site Comments sheet for the card's host opens at the comment: the existing
-   `openSiteComments` path with `openAt` (one `one` read, no account) and the shared-comment
+   `showSiteComments(host:openAt:)` (the sheet only; not `openSiteComments`, which makes its own
+   child tab), with one `one` read, no account, and the shared-comment
    behavior (scrolled to it, its ground in the accent at 12 % for 1 s then faded, VoiceOver focus
    on it; a reply under its parent with its sub-thread opened to it). New: the reader's own
    `@handle` in that comment, where section 1.1's step 1 finds it in the server's text, carries the
@@ -322,7 +335,7 @@ a build before this one the card tap opens the host root (it ignores `mention`).
   phone nothing new. A block after a card was sent: the server already stops what is not yet
   delivered.
 - **No longer a friend** (their request pending again, the DM gone): never a recipient; a row still
-  `waiting` for them is dropped at step 2.
+  `waiting` for them is `cancelled` at step 2.
 - **"Site Comments off" for the mentioned person:** Plain has no per-person switch for Site
   Comments (by design). The cases that exist: the thread is off (host, opted out, global): the tap
   shows that state; the person has no signed-in device: the card waits in the queue as any message;
@@ -343,7 +356,7 @@ a build before this one the card tap opens the host root (it ignores `mention`).
 | Where | Text |
 |---|---|
 | Notification body | `Mentioned you on nytimes.com: “<first line>”`; without a caption `Mentioned you on nytimes.com` |
-| Page capsule | the address as comment links show it (`nytimes.com/2026/12/09/tech…`), no label; VoiceOver "Page, nytimes.com/2026/12/09/tech" |
+| Page capsule | the whole address to be sent, scheme left out (`nytimes.com/2026/12/09/tech/x.html`), no label; VoiceOver "Page, " and the address |
 | Page capsule's `xmark` (VoiceOver) | "Leave Out Page" |
 
 Everything else exists: the strip's rows (name, `@username`), the VoiceOver count ("3 people"),
@@ -411,7 +424,7 @@ keeps today's behavior: prompt, growth to 5 lines or a quarter of the sheet, Ret
 | Mention cards to one friend in 24 h | 5 | sender, approximate (2.3) | Bounds what one friend's mentions cost the other; above it the words still publish |
 | Who can be mentioned | Active-DM friends, not blocked by you | sender; recipient requires an accepted DM | Owner's words; the only people with an encrypted channel |
 | DM messages per sender | 30 a minute (existing) | server | The only bound on a modified client |
-| `waiting` rows | dropped after 24 h; `not_found` after 10 min | sender | A post that never landed sends nothing |
+| `waiting` rows | no expiry; `not_found` after 10 min makes them `idle` | sender | An accepted post is never forgotten; a post that is not there sends nothing |
 | Strip rows, share, query length | 4 rows, 40 %, 32 characters (existing `messagesMention*`) | app | Same strip |
 | `page` length | 2,048 bytes | sender, recipient | The card `url`'s own limit |
 
@@ -423,20 +436,24 @@ New `FixedChoices`: `commentMentionsPerComment = 5`, `commentMentionsPerFriendPe
 ```
 Author's phone (sheet)
   Draft ──@──▶ Strip ──pick──▶ Draft(tokens; styling = recipients(text))
-  Draft ──Post──▶ engine writes comment_mention rows (waiting) ──▶ Posting
+  Draft ──Post / Try Again──▶ engine upserts frozen rows (new → waiting, idle → waiting,
+                              left out → cancelled) ──▶ Posting
 Author's phone (engine, independent of the sheet)
-  waiting ──201 / retry 201──▶ recipients(stored text) ──▶ queued (outbox card, row's client_id)
-  waiting ──refused──▶ dropped
-  waiting ──unknown──▶ next run: one(id) ──found, mine──▶ queued
-                                         ├─not_found, >10 min──▶ dropped
-                                         └─failed──▶ waiting  (dropped at 24 h)
+  waiting ──201 / retry 201──▶ safety check per row ──pass──▶ queued (outbox card, row's client_id)
+                                                    └─fail──▶ cancelled   (nobody promoted)
+  waiting ──refused──▶ idle   (rearmed by the next Post of the same id)
+  waiting ──unknown──▶ next run: one(id) ──found, mine──▶ safety check ──▶ queued | cancelled
+                                         ├─not_found, >10 min──▶ idle
+                                         └─failed──▶ waiting  (no expiry)
+  idle from an earlier app run ──engine start──▶ deleted
   queued ──▶ Sent ──▶ Delivered / Read (existing) | Not sent (existing mark, Try Again in the DM)
 
 Friend's device
   Envelope ──▶ muted DM: no row, card in chat · blocked: nothing
            ──▶ NSE: DM accepted ∧ valid link ∧ mention ──▶ mention row (msg.cm, userInfo)
                     otherwise ──▶ ordinary card row / generic / "Link" / "Hidden message"
-  Tap(mention row) ──▶ pending route ──▶ revalidate in store ──fail──▶ chat path
+  Tap(mention row) ──▶ pending route ──▶ fresh catch-up (queue + settings) ──▶ covers go, mode change
+                   ──▶ revalidate in store ──fail / missing / unknown──▶ chat path
                                                    └─ok──▶ clear covers ──▶ regular tab(page|host root)
                    ──▶ sheet at comment ──▶ found (hold + wash) | gone (notice) | off | failed (retry)
   Tap(other row)   ──▶ chat (existing) ──card tap──▶ child tab(page|host root) + sheet at comment
@@ -460,13 +477,16 @@ Friend's device
 | 10b | Six handles shown, first five frozen; the first friend blocked before the answer | Four cards; the sixth is never promoted | engine |
 | 10c | Try Again after a refusal with the same draft | The same rows and `client_id`s reused | engine |
 | 11 | Friend renamed between pick and Post | Plain, no card | unit |
-| 12 | Post refused, then the draft cleared or the sheet closed | Rows dropped, no card; Try Again or an edited Post reuses the rows | engine |
+| 12 | Post refused | Rows `idle`, no card; Try Again or an edited Post rearms the same rows and `client_id`s | engine |
 | 13 | Post offline, Try Again succeeds | Cards once, after the `201` | engine |
 | 14 | App killed after sending the post, before the answer | Next run: `one` finds it, cards go | engine with a fake client |
-| 15 | Post never landed, or the comment is no longer readable | `not_found` after 10 min: rows dropped; still `waiting` after 7 days: dropped | engine |
+| 15 | Post never landed, or the comment is no longer readable | `not_found` after 10 min: rows `idle`, no card | engine |
+| 15a | Offline post, `not_found` reconcile, then Try Again succeeds with the same id | Rows rearmed, cards go once | engine |
+| 15b | Author away for two weeks with a `waiting` row, then online | Reconciled; the card goes (no alert if the NSE's 7-day rule applies) | engine |
+| 15c | `idle` rows from an earlier run | Deleted at engine start | engine |
 | 16 | Answer lost, retry returns the stored comment | One card per recipient (same `client_id`) | engine |
 | 17 | Sheet closed while posting | Delivery continues in the engine | engine |
-| 18 | Recipients recomputed from the stored text | Matches the field's styling for the same text | unit |
+| 18 | Safety check at the answer | Only frozen rows; a row whose handle is gone from the stored text, or who is blocked or no longer a friend, is `cancelled`; nobody added | engine |
 | 19 | Card body | `url` comment link, `caption` = stored text, `mention.page` = the kept page, cleaned for sharing, same host key, no fragment, no credentials | unit, encoder |
 | 20 | Page capsule removed; page on another host key; over 2,048 bytes | `page` left out; no capsule when it fails a rule | unit, model |
 | 21 | Reader open | `page` = the article's address | unit |
@@ -480,6 +500,9 @@ Friend's device
 | 29 | Tap before the message is stored | Waits for it, then the tab | app route unit |
 | 30 | Tap, warm | Regular tab on the page, sheet at the comment, hold, wash on own handle | UI test (fixtures) |
 | 31 | Tap, cold launch, slow window and slow engine (over 10 s) | The pending route opens when the window, tabs and catch-up are ready; restore does not replace it; a fallback to the chat is never dropped | UI test |
+| 31a | Warm tap with an old launch catch-up | A fresh catch-up runs first; a Hide synced from another device is applied before the check | app route unit |
+| 31b | Message absent after the fresh catch-up, or catch-up fails (offline) | Chat path at once, no further wait | app route unit |
+| 31c | Exactly one tab made by a mention tap | The arriving tab; the sheet only, no second child tab | unit, route |
 | 32 | Tap from the private side | Mode change, regular tab | UI test |
 | 33 | Tap with a sheet, the gallery or the Messages surface up | They give way, then the tab | UI test |
 | 34 | Window's fallback tab on screen / a user's empty tab on screen | Fallback filled / new tab beside the user's | unit, route |
@@ -567,10 +590,11 @@ Nothing else changes: a read still names only the site, never the page.
   friend's phone (recommended) · the friend's name · nothing visible.
 - **D2. How the friend is told:** a card in your end-to-end encrypted chat with them, the server
   stores nothing new (recommended) · a server mention record and push (migration 0045).
-- **D3. What the tap opens:** the page you were on, shown to you above the field with one tap to
-  leave it out (recommended: "that page", and nothing is shared unseen) · always the site's home
-  (no capsule) · the page's canonical address, unseen (refused by review: a page's own tag can
-  hold a secret).
+- **D3. What the tap opens:** the page you were on, its whole address shown above the field and
+  sent unless you tap × (recommended: his words "that page", and nothing leaves unseen) · the
+  site's home unless you tap the capsule to add the page (Codex's preference: no address goes by
+  default, at the cost of a tap for "that page") · always the site's home (no capsule). A page's
+  canonical address sent unseen was refused in review (a page's own tag can hold a secret).
 - **D4. A way to refuse mentions:** none; mute or block that friend (recommended) · a switch.
 - **D5. Deleting the comment:** the card stays as a copy (recommended, as Send in Messages) · also
   unsend cards still within 2 minutes.
@@ -580,4 +604,5 @@ Nothing else changes: a read still names only the site, never the page.
 | Round | Reviewer | Blocking | Handling |
 |---|---|---|---|
 | 1 | Codex | 9 (+5 minor) | All taken: the page is the site's canonical address or the host root, never the address bar's (D3); delivery moved from the sheet to the engine with a local `comment_mention` table, ids fixed before the post, reconcile by `one` after an unknown outcome; the 24-hour limit stated as an approximate local throttle and what counts; mention semantics only in an accepted DM (a group or request is an ordinary card), and the claim that comment limits bind a modified client removed; the tap revalidates the stored message, account and chat before opening, else the chat path; the tap marks nothing read; one recipients rule from the stored text, the field styled by the same rule; `mention.page` carried through store, UI model and snapshot; privacy table separates secrecy from inference, names history copies and the site visit. Minors: reverse blocks are the server's, a mention row has no inline Reply (`msg.cm`), old and new tap paths separated and `plain.pg` optional, malformed tolerance only inside valid JSON, `tabForArrivingContent` described as it is and the pending route has no deadline |
-| 2 | Codex | 4 still open + 2 new (+3 minor) | Closed in round 2: quota convergence, group/request abuse, read marking, persistence. Taken: the page is shown above the field with one tap to leave it out, never sent unseen (canonical dropped: a page's own tag can hold a secret); rows upserted by `(comment, recipient)` with fixed `client_id`s reused by Try Again, unresolved rows kept until reconciled (dropped after 7 days, the NSE's alert age); recipients frozen at Post, only safety removals after, nobody promoted; a comment's own rows are its reservations, never counted against it; the tap is owned at once by a deadline-free pending route (the chat fallback too), cancelled on an account change, and revalidated in the same turn that navigates, after the engine's first catch-up; privacy claims qualified for reports. Minors: `mention` vs `page` wrong types split; the recipient checks only what it can verify, never fetches; `not_found` means no readable comment, either way no card |
+| 2 | Codex | 5 still open (R1-1, 2, 5, 7, 9) + 2 new (+3 minor) | Closed in round 2: quota convergence, group/request abuse, read marking, persistence. Taken: the page is shown above the field with one tap to leave it out, never sent unseen (canonical dropped: a page's own tag can hold a secret); rows upserted by `(comment, recipient)` with fixed `client_id`s reused by Try Again, unresolved rows kept until reconciled (dropped after 7 days, the NSE's alert age); recipients frozen at Post, only safety removals after, nobody promoted; a comment's own rows are its reservations, never counted against it; the tap is owned at once by a deadline-free pending route (the chat fallback too), cancelled on an account change, and revalidated in the same turn that navigates, after the engine's first catch-up; privacy claims qualified for reports. Minors: `mention` vs `page` wrong types split; the recipient checks only what it can verify, never fetches; `not_found` means no readable comment, either way no card |
+| 3 | Codex (last allowed round) | 3 still open (R2-1 secret URLs, R2-2 delivery expiry, R2-3 stale tap) + 2 new (+3 minor); closed: R2-4, 5, 6, 7 | Fixed after the round, **not re-reviewed by Codex** (rounds stop at three): the capsule shows the whole address to be sent, and an address too long to show whole is never sent (the reviewer still prefers the home page by default with the page opt-in: D3 holds both); `waiting` rows never expire, and refusal or absence makes rows `idle`, rearmed by a later Post of the same id; the tap gets a fresh queue and settings catch-up made after the tap, covers and the mode change go first, the check runs last in the opening turn, and a message still missing after the catch-up takes the chat path at once. Minors: §6 regenerated from §2.2, findings counted by id, the tap uses `showSiteComments` (the sheet only), never `openSiteComments` (its own child tab) |

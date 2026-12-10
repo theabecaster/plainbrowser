@@ -370,8 +370,9 @@ extension BrowserViewController {
 }
 
 /// When a frame's drawing was made: inside its UI update, from the update's start (or its model
-/// time, if earlier: SpringDriver steps on it) to the read just after its commit (Core Animation
-/// computes a presentation for the moment it is read; UIKit runs its springs during the update).
+/// time, if earlier: SpringDriver steps on it) to the read, at the start of the next update
+/// (Core Animation computes a presentation for the moment it is read; UIKit runs its springs
+/// during the update).
 private struct DebugFrameTime {
     var began: CFTimeInterval
     var model: CFTimeInterval
@@ -387,12 +388,15 @@ private struct DebugFrameTime {
     }
 }
 
-/// Calls `each` once per UI update, right after the update's Core Animation commit: the layer
-/// tree as it goes on screen with that update, every mover of the update done with it.
+/// Calls `each` once per UI update with the frame the update before committed, read at the start
+/// of this update, before any of its movers run: the layer tree as that frame drew it. (Read right
+/// after its own commit, an animation added in that update has not begun yet: it begins at the
+/// frame's presentation, so the surface's per-frame hold read as no offset at all.)
 @MainActor
 private final class DebugFrameWatch: NSObject {
     private var link: UIUpdateLink?
-    private var began: CFTimeInterval = 0
+    /// The update whose frame is read at the next update's start: its start and model time.
+    private var pending: (began: CFTimeInterval, model: CFTimeInterval)?
     private var last: CFTimeInterval = 0
     private(set) var frames = 0
     private(set) var late = 0
@@ -401,20 +405,20 @@ private final class DebugFrameWatch: NSObject {
     init(view: UIView, each: @escaping (DebugFrameTime) -> Void) {
         super.init()
         let link = UIUpdateLink(view: view)
-        link.addAction(to: .beforeEventDispatch) { [weak self] _, _ in
-            self?.began = CACurrentMediaTime()
-        }
-        link.addAction(to: .afterCATransactionCommit) { [weak self] _, info in
+        link.addAction(to: .beforeEventDispatch) { [weak self] _, info in
             guard let self else { return }
-            let model = info.modelTime
-            if last > 0 {
-                let waited = model - last
-                frames += 1
-                if waited > 0.025 { late += 1 }
-                worst = max(worst, waited)
+            let now = CACurrentMediaTime()
+            if let pending {
+                if last > 0 {
+                    let waited = pending.model - last
+                    frames += 1
+                    if waited > 0.025 { late += 1 }
+                    worst = max(worst, waited)
+                }
+                last = pending.model
+                each(DebugFrameTime(began: pending.began, model: pending.model, read: now))
             }
-            last = model
-            each(DebugFrameTime(began: began > 0 ? began : model, model: model, read: CACurrentMediaTime()))
+            pending = (now, info.modelTime)
         }
         link.preferredFrameRateRange = SpringDriver.frameRateRange
         link.requiresContinuousUpdates = true
@@ -438,8 +442,8 @@ private final class DebugFrameWatch: NSObject {
 ///
 /// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
 /// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
-/// surface; the pane's slide or the divider's span for the pane). Each frame is read once per UI
-/// update, after its commit, and was made inside that update (`DebugFrameTime`): two frames lie
+/// surface; the pane's slide or the divider's span for the pane). Each frame is read once, at the
+/// start of the UI update after the one that made it (`DebugFrameTime`): two frames lie
 /// between `short` (the earlier's read to the later's start) and `long` (the earlier's start to
 /// the later's read) apart, a spread of twice an update's own work (a few milliseconds when
 /// updates run on time, more when one stalls, and no bound at all when they run back to back).

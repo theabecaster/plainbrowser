@@ -14411,8 +14411,9 @@ thing", and "research how to do this properly and fix it properly"
   turning around. Reading from the main thread at an unknown point of each frame then made every
   timing guess wrong somewhere: a stalled main thread read as a jump, and padding every interval
   let a 400 pt jump through. Each view of Messages (the surface; the pane on Messages) is now read
-  once per UI update right after its Core Animation commit (`UIUpdateLink`,
-  `afterCATransactionCommit`), from the presentation tree only, within its mask, each edge held
+  once per UI update, at the start of the next one before its movers run (`UIUpdateLink`,
+  `beforeEventDispatch`; read right after the commit, an animation added in that update had not
+  begun, and the surface read as fully up for frames on the SE), from the presentation tree only, within its mask, each edge held
   inside the window, from before the run's first tap. Each frame carries its update's window
   (its start or model time to the read), and every check takes the timing in that spread that is
   kindest to the motion. A pop is a view that comes into or goes out of sight in place, an opacity

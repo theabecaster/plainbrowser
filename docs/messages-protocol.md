@@ -442,7 +442,10 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    that moment is signed by it (another phone may have started fresh since the server's yes);
    a newer key another phone wrote meanwhile keeps its own item, and the list says which serves.
    A pending key that does not sign the list is sent again until the server says which it is:
-   refused as retired (`bad_signature` on the device's own list), it goes and a new key is made.
+   refused as retired (`bad_signature` on the device's own list), it goes and a new key is made,
+   but only when the lists prove it retired (the history holds a list it signed, and the head,
+   newer, is signed by another key): the refusal is not signed, and the key may be the account's
+   only copy, so without that proof it stays pending.
    A Start Fresh whose answer was lost, or came
    after Sign Out, is settled by the sign-out with its token before the session ends: the key
    that signs the list goes to iCloud Keychain, and without an answer the sign-out waits for its
@@ -455,7 +458,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
-   is dropped, and setup asks again; if iCloud Keychain holds the same key, the list is refused.
+   is not used, and setup asks again; the key stays (a replay proves nothing against a key the
+   scan sealed), so the real list later sets the phone up with it, with no new scan. If iCloud
+   Keychain holds the same key, the list is refused.
    The checkpoint stays with the session either way, kept with the key it came for, and is
    checked whenever enrollment signs with that key, however it came; only a newer scan replaces
    it. Enrollment builds on no list it cannot check: a head not signed by the key it names, or

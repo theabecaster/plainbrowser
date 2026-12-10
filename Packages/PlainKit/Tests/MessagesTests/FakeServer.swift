@@ -255,6 +255,10 @@ actor FakeServer: MessagesTransport {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
     }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
+    /// The life a new join's answer and event state (`expires_in_s`), whatever the server keeps:
+    /// a server lying about it. Nil: the real 600.
+    private var statedJoinLife: Int?
+    func stateJoinLife(_ seconds: Int?) { statedJoinLife = seconds }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
     /// The same, for the requests one client made (its `Plain-Client` header): the Share
@@ -761,8 +765,8 @@ actor FakeServer: MessagesTransport {
             if mine.count >= 2 { joins[mine[0].key] = nil }
             joinCounter += 1
             joins[id] = Join(name: session.name, session: auth, kind: kind, commit: commit, expires: nowMs() + 600_000, created: joinCounter)
-            publish("join", ["join_id": id, "kind": kind, "expires_in_s": 600], to: me.devices.keys)
-            return (201, ["expires_in_s": 600])
+            publish("join", ["join_id": id, "kind": kind, "expires_in_s": statedJoinLife ?? 600], to: me.devices.keys)
+            return (201, ["expires_in_s": statedJoinLife ?? 600])
         case ("GET", "account") where path == "/v1/account/joins/mine/blob":
             guard session.device == nil else { return error(403, "forbidden") }
             guard let (id, j) = joins.filter({ $0.value.session == auth && $0.value.blob != nil && $0.value.expires > nowMs() })

@@ -551,9 +551,16 @@ extension MessagesEngine {
                     }
                 } catch let error as APIError where error.code == "bad_signature" && newKey == pendingKey {
                     // The list is this device's own, signed as it should be: the server refuses
-                    // only the key, which it retired (devices.go), for good. The key goes from
-                    // this device, and this Start Fresh runs again with a new one (the refusal
-                    // already cleared the request's device and idempotency key).
+                    // only the key, which it retired (devices.go), for good. An error answer is
+                    // not signed, and the key may be the account's only copy (taken, its answer
+                    // lost): it goes only when the lists prove it retired, a list it signed
+                    // followed by a newer one signed by another key. Then this Start Fresh runs
+                    // again with a new one (the refusal already cleared the request's device and
+                    // idempotency key); else it stays pending and the next look settles it.
+                    try stillCurrent(epoch, token)
+                    guard try await accountKeyWasRetired(newKey.publicKey, account: account, token: token) else {
+                        throw MessagesError.server(code: "key_unconfirmed")
+                    }
                     try stillCurrent(epoch, token)
                     try? config.secrets.deletePendingAccountKey(account)
                     if let held = try? config.secrets.localAccountKey(account), held.key == newKey { try? config.secrets.deleteLocalAccountKey(account) }
@@ -1647,9 +1654,11 @@ extension MessagesEngine {
     /// from (a scan, iCloud Keychain, a wait for it): a head signed by a key a scan brought must
     /// be the list sealed with it or chain from it, so a server replaying an older list, or one
     /// it made up, is refused (protocol §6A step 4). True: no checkpoint, or it holds. False:
-    /// it fails and this phone's copy was all there was; that copy goes and setup asks again
-    /// (a scan, or Start Fresh). Throws when iCloud Keychain holds the key too: the server is
-    /// refused and tried again later. The checkpoint stays either way.
+    /// it fails and this phone's copy was all there was: setup asks again (a scan, or Start
+    /// Fresh), and the copy stays, since a replay proves nothing against a key the scan brought
+    /// sealed: a later look at the real list sets the phone up with it, with no new scan. Throws
+    /// when iCloud Keychain holds the key too: the server is refused and tried again later. The
+    /// checkpoint stays either way.
     private func headPassesJoinCheckpoint(
         _ head: SignedDeviceList, key: AccountKey, account: ID16, token: String, epoch: Int
     ) async throws -> Bool {
@@ -1661,14 +1670,36 @@ extension MessagesEngine {
             return true
         } catch is JoinRefusal {
             try stillCurrent(epoch, token)
-            if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined, local.key == key {
-                try? config.secrets.deleteLocalAccountKey(account)
-            }
             if (try? config.secrets.accountKey(account, signing: key.publicKey)) != nil {
                 throw MessagesError.server(code: "join_checkpoint")
             }
             return false
         }
+    }
+
+    /// Whether the lists prove `key` retired: the server's history holds a list `key` signed, for
+    /// this account, and its head, newer than that list, is signed by another key. An error
+    /// answer alone (`bad_signature`) is not signed and proves nothing. Throws when the lists
+    /// could not be read: nothing is decided then.
+    func accountKeyWasRetired(_ key: Bytes32, account: ID16, token: String) async throws -> Bool {
+        let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+        guard let head = try current.list?.parsed(), head.isSignedByOwnKey, head.list.accountID == account,
+              head.list.accountKey != key
+        else { return false }
+        var after: UInt64 = 0
+        while after < head.list.version {
+            let page: Wire.ListHistoryResponse = try await api.call(
+                "GET", "/v1/accounts/\(account.uuidString)/devices/history?after=\(after)&limit=100", token: token
+            )
+            guard !page.lists.isEmpty else { return false }
+            for item in page.lists {
+                let list = try item.parsed()
+                guard list.list.version > after, list.list.version < head.list.version else { return false }
+                after = list.list.version
+                if list.list.accountKey == key, list.list.accountID == account, list.isSignedByOwnKey { return true }
+            }
+        }
+        return false
     }
 
     /// `eraseLocal` without a suspension point, for callers that must erase exactly the account

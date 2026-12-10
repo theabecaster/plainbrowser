@@ -1,6 +1,7 @@
 package flowtest_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -156,7 +157,7 @@ func TestStartFreshNoticeGoesWithTheAccount(t *testing.T) {
 }
 
 // The daily send budget spent: Start Fresh still works, its notice is
-// skipped and logged, and nothing waits to be sent later.
+// held back and logged, and it goes once the budget has room again.
 func TestStartFreshWithTheEmailBudgetSpent(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.restart(func(c *config.Config) { c.MailDailyBudget = 1 })
@@ -181,8 +182,71 @@ func TestStartFreshWithTheEmailBudgetSpent(t *testing.T) {
 	if !strings.Contains(e.logs.String(), `"for":"start_fresh"`) {
 		t.Fatal("the skipped notice was not logged")
 	}
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 1 {
+		t.Fatalf("%d notices wait for the budget, want 1", n)
+	}
+	// The next day the budget has room: the notice goes, once.
+	e.clock.Advance(25 * time.Hour)
+	e.run("start_fresh_mail")
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before+2 {
+		t.Fatalf("%d notices sent once the budget had room, want 1", len(e.mail.Sent())-before-1)
+	}
 	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
-		t.Fatalf("%d notices wait for tomorrow", n)
+		t.Fatalf("%d notices left after the send", n)
+	}
+}
+
+// A send that fails (the mail provider down) is never the end of the
+// notice: it waits, is never tried again at once, and goes on a later run.
+func TestAFailedStartFreshNoticeIsSentLater(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	_, r := ana.replaceKey(e.freshSignIn("ana@example.com"))
+	e.want(r, 200, "")
+	before := len(e.mail.Sent())
+	e.mail.SetFail(errors.New("provider down"))
+	e.run("start_fresh_mail")
+	e.mail.SetFail(nil)
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 1 {
+		t.Fatalf("%d notices kept after a failed send, want 1", n)
+	}
+	// Never at once: the next run within the wait sends nothing.
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before {
+		t.Fatal("tried again before its wait")
+	}
+	e.clock.Advance(11 * time.Minute)
+	e.run("start_fresh_mail")
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before+1 {
+		t.Fatalf("%d notices sent after the wait, want 1", len(e.mail.Sent())-before)
+	}
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
+		t.Fatalf("%d notices left after the send", n)
+	}
+}
+
+// A notice that never goes is dropped after its tries, and logged: the
+// queue never grows with it.
+func TestAStartFreshNoticeIsDroppedAfterItsTries(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	_, r := ana.replaceKey(e.freshSignIn("ana@example.com"))
+	e.want(r, 200, "")
+	e.mail.SetFail(errors.New("provider down"))
+	defer e.mail.SetFail(nil)
+	runs := 0
+	for e.count(`SELECT count(*) FROM start_fresh_mail`) > 0 && runs < 20 {
+		e.run("start_fresh_mail")
+		e.clock.Advance(48 * time.Hour)
+		runs++
+	}
+	if runs != 9 {
+		t.Fatalf("dropped after %d tries, want 9", runs)
+	}
+	if !strings.Contains(e.logs.String(), "start fresh mail dropped") {
+		t.Fatal("the dropped notice was not logged")
 	}
 }
 

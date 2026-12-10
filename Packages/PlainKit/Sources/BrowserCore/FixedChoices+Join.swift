@@ -9,6 +9,10 @@ extension FixedChoices {
     /// A new code is shown this long before the server's 10 minutes end, so the code on screen is
     /// always live; the one it replaced stays readable, so a scan made just before still lands.
     public static let messagesJoinRenewEarly: TimeInterval = 30
+    /// A code's life as the server states it is held to this range: never past the protocol's
+    /// 10 minutes (a server answering a longer life, or one the arithmetic cannot hold, gets
+    /// the 10), and never under a minute, so renewing early still leaves a code to scan.
+    public static let messagesJoinLifeRange: ClosedRange<Int> = 60...600
     /// Enrollment tries after the key arrived (network, server): the key is already here, so a
     /// failure retries instead of asking the person to scan again.
     public static let messagesJoinEnrollTries = 3

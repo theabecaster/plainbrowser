@@ -8,11 +8,16 @@ SET LOCAL lock_timeout = '3s';
 -- written in the replacing transaction, so a replayed request never writes
 -- a second one. The start_fresh_mail job sends one short email to the
 -- account's address (never a review address), counted against the daily
--- send budget. A row is deleted just before its own send, so it is sent at
--- most once: the notice is best effort, never retried into a storm.
+-- send budget. A row stays until its email is sent (or cannot be: no address,
+-- a review address, the account gone): a send that fails (the budget, the
+-- mail provider, a restart mid-send) is tried again later, each wait twice
+-- the last, a few times, never in a storm. next_at: when it may be tried
+-- (NULL: now); attempts: tries so far.
 CREATE TABLE start_fresh_mail (
     account_id uuid NOT NULL,
     started_at timestamptz NOT NULL,
+    attempts int NOT NULL DEFAULT 0,
+    next_at timestamptz,
     PRIMARY KEY (account_id, started_at)
 );
 

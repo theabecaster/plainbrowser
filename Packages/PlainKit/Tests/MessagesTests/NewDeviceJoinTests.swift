@@ -468,9 +468,10 @@ struct NewDeviceJoinTests {
     }
 
     /// A scan brought the key and its checkpoint, and enrollment has not finished when the
-    /// server shows a list older than the checkpoint: the phone's copy goes and setup asks again;
-    /// iCloud Keychain bringing the same key later is refused the same way, and nothing is ever
-    /// enrolled on that list.
+    /// server shows a list older than the checkpoint: nothing is enrolled on that list and setup
+    /// asks again, but the phone keeps the key the scan brought (a replay proves nothing against
+    /// it); iCloud Keychain bringing the same key later is refused the same way. Once the server
+    /// shows the real list, the phone sets up with that key, with no new scan.
     @Test func aJoinedKeysCheckpointHoldsHoweverTheKeyComes() async throws {
         let server = FakeServer()
         let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
@@ -500,9 +501,8 @@ struct NewDeviceJoinTests {
         let joined = try #require(try new.secrets.localAccountKey(account)).key
         await server.restoreList(of: "ana", shown: true)
         await new.engine.setActive(true)
-        try await eventually("the copy gone, the ask again") {
-            await new.probe.setupStep == .keyMissing && (try? new.secrets.localAccountKey(account)) == nil
-        }
+        try await eventually("the ask again") { await new.probe.setupStep == .keyMissing }
+        #expect(try new.secrets.localAccountKey(account)?.key == joined, "a replayed list cost the phone the key the scan brought")
 
         // iCloud Keychain brings the same key: the older list is still refused. Once two tries
         // began after it came, every enrollment after that came from a try that read the older
@@ -515,6 +515,12 @@ struct NewDeviceJoinTests {
         try await eventually("two more tries") { await server.count(devices) >= reads + 4 }
         #expect(await server.exact("POST /v1/devices") == enrollments, "tried to enroll on a list older than the checkpoint")
         #expect(await !new.probe.account.isReady)
+
+        // The server shows the real list again: the key the scan brought sets the phone up.
+        await server.showRealList(of: "ana")
+        await server.fail("/v1/devices", times: 0)
+        await new.engine.retrySetup()
+        try await eventually("ready with the key the scan brought") { await new.probe.account.isReady }
     }
 
     /// A scan brought the key and its checkpoint, iCloud Keychain brings the same key before
@@ -661,6 +667,31 @@ struct NewDeviceJoinTests {
         #expect(try newCloud.accountKey(account, signing: head) != nil)
     }
 
+    /// Start Fresh's key is taken but its answer lost, then the server shows the list before it
+    /// and refuses the key sent again as retired (`bad_signature`), with nothing signed to show
+    /// that it was: the phone keeps the key, the account's only copy, and once the server shows
+    /// the real list it sets up with it.
+    @Test func aRefusalWithoutProofNeverCostsStartFreshsKey() async throws {
+        let server = FakeServer()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.rememberList(of: "ana")
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+
+        await server.restoreList(of: "ana", shown: true)
+        await server.refuse("/v1/account/identity/replace", times: 1, status: 400, code: "bad_signature")
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        #expect(try new.secrets.pendingAccountKey(account)?.key == taken, "an unsigned refusal cost the account its key")
+
+        await server.showRealList(of: "ana")
+        await new.engine.retrySetup()
+        try await eventually("ready with the key the server took") { await new.probe.account.isReady }
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+    }
+
     /// A returning phone holds a key it made (it signs the list) and starts fresh again; the
     /// answer times out while the server still runs it, and Sign Out reads the list before it
     /// lands. Promoting the key that signs the list keeps the newer one, which then becomes the
@@ -786,6 +817,25 @@ struct NewDeviceJoinTests {
         _ = try await shownCode(new)
         let code = try #require(await new.engine.joins.active.first)
         #expect(code.expiresAtMs <= sent + 600_000 + 2_000, "the code outlives the server's")
+    }
+
+    /// A server states a code's life far past the protocol's 10 minutes (as far as an Int goes):
+    /// the phone holds it to 10 minutes and never traps on it, and the old phone's row lives no
+    /// longer either.
+    @Test func aCodesLifeTheServerStretchesIsHeldToTenMinutes() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
+        await server.stateJoinLife(Int.max)
+        let before = await new.engine.nowMs
+        await new.engine.startJoinCode(isPad: false)
+        _ = try await shownCode(new)
+        let code = try #require(await new.engine.joins.active.first)
+        #expect(code.expiresAtMs <= before + 600_000 + 2_000, "the code outlives the protocol's 10 minutes")
+        try await eventually("the Scan Code row") { await !old.probe.pendingJoins.isEmpty }
+        let row = try #require(await old.probe.pendingJoins.first)
+        #expect(row.expiresAt <= Date().addingTimeInterval(601), "the row outlives the protocol's 10 minutes")
     }
 
     /// Ready by Start Fresh: the phone tells the server at once that it scans codes.

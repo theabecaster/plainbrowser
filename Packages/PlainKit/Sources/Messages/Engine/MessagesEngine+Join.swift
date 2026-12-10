@@ -257,7 +257,7 @@ extension MessagesEngine {
             try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(code.join.bytes))?reason=cancelled", token: token)
             return
         }
-        let life = UInt64(max(60, started.expiresInS)) * 1000
+        let life = UInt64(Self.joinLifeSeconds(started.expiresInS)) * 1000
         joins.active.append(ActiveJoin(
             code: code, privateKey: privateKey,
             renewAtMs: sent + life - UInt64(FixedChoices.messagesJoinRenewEarly * 1000), expiresAtMs: sent + life
@@ -443,18 +443,31 @@ extension MessagesEngine {
             let now = Date(timeIntervalSince1970: TimeInterval(sent) / 1000)
             joins.pending = Dictionary(live.joins.map {
                 let id = Base64URL.encode($0.joinID.data)
-                return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval($0.expiresInS))))
+                return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(Self.joinRowSeconds($0.expiresInS))))
             }, uniquingKeysWith: { _, new in new })
             emitPendingJoins()
             return
         }
     }
 
+    /// The life the server gave a code this device registered, held to the protocol's range
+    /// (`messagesJoinLifeRange`): a server never stretches a code past 10 minutes, nor overflows
+    /// the arithmetic built on it.
+    static func joinLifeSeconds(_ stated: Int) -> Int {
+        min(max(stated, FixedChoices.messagesJoinLifeRange.lowerBound), FixedChoices.messagesJoinLifeRange.upperBound)
+    }
+
+    /// What is left of another device's code, as the server states it: at most 10 minutes, and
+    /// none when it says it is past.
+    static func joinRowSeconds(_ stated: Int) -> TimeInterval {
+        TimeInterval(min(max(stated, 0), FixedChoices.messagesJoinLifeRange.upperBound))
+    }
+
     func noteJoinEvent(_ event: Wire.JoinEvent) {
         let id = Base64URL.encode(event.joinID)
         let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
         joins.pendingChanges += 1
-        joins.pending[id] = PendingJoin(id: id, isPad: event.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval(event.expiresInS)))
+        joins.pending[id] = PendingJoin(id: id, isPad: event.kind == 2, expiresAt: now.addingTimeInterval(Self.joinRowSeconds(event.expiresInS)))
         emitPendingJoins()
     }
 

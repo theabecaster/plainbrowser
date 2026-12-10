@@ -218,7 +218,10 @@ enum SheetDragTrace {
     }
 
     private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat)) {
-        let run = frames.dropLast(stillFrames)
+        // `run`: the frames that moved (its length and late frames). `all`: those and the still
+        // quarter second after them, whose work (a relayout as the finger lifts) counts too.
+        let all = frames
+        let run = all.dropLast(stillFrames)
         frames = []
         stillFrames = 0
         stillSince = nil
@@ -228,24 +231,24 @@ enum SheetDragTrace {
         var late = 0
         var previous: Frame?
         var text = "t_ms,frame_ms,sheet_y,scroll_y,content_h,busy_ms,bodies,layouts\n"
-        for frame in run {
+        for (index, frame) in all.enumerated() {
             if let previous {
                 if abs(frame.contentHeight - previous.contentHeight) > 0.5 { heightChanges += 1 }
-                if frame.time - previous.time > 1.5 * max(previous.frameLength, 1.0 / 120) { late += 1 }
+                if index < run.count, frame.time - previous.time > 1.5 * max(previous.frameLength, 1.0 / 120) { late += 1 }
             }
-            text += String(format: "%.1f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", (frame.time - run.first!.time) * 1000,
+            text += String(format: "%.1f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", (frame.time - all[0].time) * 1000,
                            frame.frameLength * 1000, Double(frame.sheetY), Double(frame.scrollY), Double(frame.contentHeight), frame.busyMs,
                            frame.bodies, frame.layouts)
             previous = frame
         }
-        let busy = run.map(\.busyMs).sorted()
-        let names = run.reduce(into: [String: Int]()) { total, frame in total.merge(frame.names, uniquingKeysWith: +) }
-        let sheetTravel = run.map { abs($0.sheetY - rest.sheetY) }.max() ?? 0
-        let scrollTravel = run.map { abs($0.scrollY - rest.scrollY) }.max() ?? 0
+        let busy = all.map(\.busyMs).sorted()
+        let names = all.reduce(into: [String: Int]()) { total, frame in total.merge(frame.names, uniquingKeysWith: +) }
+        let sheetTravel = all.map { abs($0.sheetY - rest.sheetY) }.max() ?? 0
+        let scrollTravel = all.map { abs($0.scrollY - rest.scrollY) }.max() ?? 0
         let byName = names.keys.sorted().map { "\($0):\(names[$0] ?? 0)" }.joined(separator: ",")
         let summary = String(
             format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f sheetTravel=%.0f scrollTravel=%.0f ms=%.0f which=%@",
-            runs, run.count, heightChanges, run.map(\.bodies).reduce(0, +), run.map(\.layouts).reduce(0, +), late,
+            runs, run.count, heightChanges, all.map(\.bodies).reduce(0, +), all.map(\.layouts).reduce(0, +), late,
             busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), Double(sheetTravel), Double(scrollTravel), ((run.last?.time ?? 0) - (run.first?.time ?? 0)) * 1000, (byName.isEmpty ? "-" : byName) as NSString
         )
         NSLog("PLAINSHEETTRACE %@", summary)

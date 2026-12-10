@@ -65,6 +65,14 @@ New items go under "Open" or "New".
   and no body. A guess, not checked: the trace reads the presented view's presentation layer and
   converts it into the window's model layer, and on an iPad's form sheet the layer that moves
   may be another. Find what moves there before the iPad joins the test's screens.
+- **The sheet trace can call a settled sheet's keyboard move a moving one.** `SheetDragTrace`
+  (2026-12-10, signin-sheet-stutter; Codex r23 minor): when the sheet's last frame back at rest
+  and the keyboard's note come on the same tick (sparse frames on a loaded Mac), `keyboardMoved`
+  reads 2 and `SheetDragTests` fails a good drag. Not seen in any run so far. Three rules from
+  the sheet's positions alone were tried and each also passed a moving sheet (Codex r24 to r26: a
+  spring crossing rest, a last step under 0.5 pt, a finger turning back at rest), so the reviewed
+  rule stays. The fix needs the state at the note itself: the sheet's pan gesture (began or
+  changed) and a running animation on the presented view.
 
 ### UI test stalls (2026-12-10, signin-sheet-stutter)
 

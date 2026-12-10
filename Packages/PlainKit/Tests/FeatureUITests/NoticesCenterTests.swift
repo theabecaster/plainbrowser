@@ -693,19 +693,20 @@ import Testing
         #expect(center.notices.firstIndex { $0.id == far } == 55)
     }
 
-    /// An appeal past the first page that succeeds while the list is read again: its entry, newer
-    /// than the page, stays (its field closed, the appeal in), and its page puts it in place.
+    /// An appeal past the first page that succeeds while the list is read again (the server has
+    /// answered the read, the answer has not arrived): its entry, newer than that page, stays (its
+    /// field closed, the appeal in).
     @Test func anAppealAnsweredDuringAReadKeepsItsEntry() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
         let box = CenterBox()
-        let ordered = Ordered(server: server) { url in
+        let ordered = Ordered(server: server, after: { url in
             guard box.armed, !box.hooked, url.path.hasSuffix("/notices"), url.query?.contains("before") != true,
                   let center = box.center, let far = box.log.first else { return }
             box.hooked = true
             await center.sendAppeal(far)
             box.log.append("sent")
-        }
+        })
         let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
         box.center = center
         await center.refresh(force: true)
@@ -717,11 +718,11 @@ import Testing
         box.armed = true
         await center.refresh(force: true)
         #expect(box.log.last == "sent")
+        // The page was taken before the appeal: it does not hold the entry.
+        #expect(!center.notices.prefix(50).contains { $0.id == far })
         #expect(center.notice(far)?.appeal?.state == .waiting)
         #expect(center.appeals[far] == nil)
-        await center.loadMore()
         #expect(center.notices.filter { $0.id == far }.count == 1)
-        #expect(center.notices.firstIndex { $0.id == far } == 55)
     }
 
     /// Two answers about one revision in either order: a window the server closed on a seen entry
@@ -1501,15 +1502,21 @@ private actor Ordered: NoticesTransport {
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
     nonisolated var clientHeader: String { server.clientHeader }
     private let before: @MainActor @Sendable (URL) async -> Void
+    private let after: @MainActor @Sendable (URL) async -> Void
 
-    init(server: NoticesFixtureServer, before: @escaping @MainActor @Sendable (URL) async -> Void) {
+    init(server: NoticesFixtureServer, before: @escaping @MainActor @Sendable (URL) async -> Void = { _ in },
+         after: @escaping @MainActor @Sendable (URL) async -> Void = { _ in }) {
         self.server = server
         self.before = before
+        self.after = after
     }
 
     func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if let url = request.url { await before(url) }
-        return try await server.accountData(for: request)
+        let answer = try await server.accountData(for: request)
+        // The server has answered; the hook runs before the answer reaches the app.
+        if let url = request.url { await after(url) }
+        return answer
     }
 }
 

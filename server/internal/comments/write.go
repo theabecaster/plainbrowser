@@ -129,6 +129,9 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		ParentID *ids.ID `json:"parent_id"`
 		ReplyTo  *ids.ID `json:"reply_to"`
 		Body     string  `json:"body"`
+		// Mentions of friends (mentions.go): ignored while the feature is
+		// off.
+		Mentions []mentionIn `json:"mentions"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		return err
@@ -138,9 +141,19 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	body, bodyOK := CleanBody(req.Body)
 	hash := contentHash(req.Host, req.ParentID, req.ReplyTo, body)
 	links := ParseLinks(body)
+	var mentions []mentionIn
+	if s.Mentions && bodyOK {
+		if mentions, err = checkMentions(req.Body, body, req.Mentions); err != nil {
+			return err
+		}
+	}
 	var out *Comment
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
+		// The mentioned accounts first, before the guard (mentions.go).
+		if err := lockMentioned(ctx, tx, mentions); err != nil {
+			return err
+		}
 		me, err := s.enter(ctx, tx, sess, now)
 		if err != nil {
 			return err
@@ -154,8 +167,10 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 			if owner == nil || *owner != sess.Account || !bodyOK || !bytes.Equal(stored, hash) {
 				return errIDReused
 			}
-			out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID))
-			return err
+			if out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID)); err != nil {
+				return err
+			}
+			return s.attachMentions(ctx, tx, out)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -274,8 +289,17 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID))
-		return err
+		kept, err := s.filterMentionNames(ctx, tx, now, sess.Account, mentions)
+		if err != nil {
+			return err
+		}
+		if err := storeMentions(ctx, tx, req.ID, sess.Account, body, kept); err != nil {
+			return err
+		}
+		if out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID)); err != nil {
+			return err
+		}
+		return s.attachMentions(ctx, tx, out)
 	})
 	if err != nil {
 		if db.IsUnique(err, "comments_pkey") {
@@ -376,8 +400,10 @@ func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row) error {
 		// Its author no longer sees it. The text goes; the state stays
 		// hidden for good, so a deletion never loosens moderation. The
 		// report keeps its copy.
-		_, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID); err != nil {
+			return err
+		}
+		return dropClearedMentions(ctx, tx, &c.ID)
 	}
 	if c != root {
 		// A visible reply goes.
@@ -406,8 +432,10 @@ func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM comment_likes WHERE comment_id = $1`, c.ID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE comments SET state = 'deleted', body = NULL, like_count = 0 WHERE id = $1`, c.ID)
-	return err
+	if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'deleted', body = NULL, like_count = 0 WHERE id = $1`, c.ID); err != nil {
+		return err
+	}
+	return dropClearedMentions(ctx, tx, &c.ID)
 }
 
 // HandleLike is PUT /v1/comments/{id}/like. A repeat changes nothing.
@@ -595,8 +623,12 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "report", reportsPerDay, 1, ratelimit.Day); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, note, host, author, body_copy, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, req.ReportID, c.ID, sess.Account, req.Category, req.Note, c.Host, *c.Account, *c.Body, now)
+		copied, err := mentionsCopy(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, note, host, author, body_copy, mentions_copy, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, req.ReportID, c.ID, sess.Account, req.Category, req.Note, c.Host, *c.Account, *c.Body, copied, now)
 		if db.IsUnique(err, "comment_reports_pkey") {
 			return errIDReused
 		}

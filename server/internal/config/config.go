@@ -48,6 +48,10 @@ type Config struct {
 	// under its CF-Connecting-IP (httpx.Middleware). Off, the header is
 	// never read.
 	TrustCloudflare bool
+	// CommentMentions is PLAIN_COMMENT_MENTIONS=1: Site Comments mentions of
+	// friends (docs/research/comment-mentions-design.md), off by default
+	// until the owner approves its privacy text.
+	CommentMentions bool
 	// LogLevel is debug, info, warn or error.
 	LogLevel string
 	// ShutdownGrace is how long in-flight requests get at shutdown.
@@ -266,6 +270,7 @@ func Load(get Getenv) (Config, error) {
 		LogLevel:         def(get("PLAIN_LOG_LEVEL"), "info"),
 		TrustProxyHeader: get("PLAIN_TRUST_PROXY") == "1",
 		TrustCloudflare:  get("PLAIN_TRUST_CLOUDFLARE") == "1",
+		CommentMentions:  get("PLAIN_COMMENT_MENTIONS") == "1",
 		DBMaxConns:       20,
 		ShutdownGrace:    20 * time.Second,
 	}

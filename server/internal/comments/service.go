@@ -91,6 +91,10 @@ type Service struct {
 	// ReportStored is called after a report commits (the alert job's
 	// wake). It must not block. Nil: nothing.
 	ReportStored func()
+	// Mentions turns on mentions of friends (mentions.go,
+	// PLAIN_COMMENT_MENTIONS=1). Off: a post's mentions are ignored and
+	// answers carry none.
+	Mentions bool
 
 	mu           sync.RWMutex
 	words        *wordlist.Filter    // the word filter

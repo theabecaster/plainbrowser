@@ -123,7 +123,11 @@ func DeleteAccountTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 		AND NOT EXISTS (SELECT 1 FROM comments x WHERE x.parent_id = r.id)`, account); err != nil {
 		return err
 	}
-	// With replies they stay, without author, tag, text or likes.
+	// With replies they stay, without author, tag, text, likes or
+	// mentions: no name stays without the words it stood for.
+	if _, err := tx.Exec(ctx, `DELETE FROM comment_mentions WHERE comment_id IN (SELECT id FROM comments WHERE account_id = $1)`, account); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE account_id = $1)`, account); err != nil {
 		return err
 	}
@@ -134,8 +138,12 @@ func DeleteAccountTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	}
 	// A "Deleted comment" of someone else that just lost its last reply
 	// holds no place for anyone: it goes too.
-	_, err = tx.Exec(ctx, `DELETE FROM comments r WHERE r.id = ANY($1) AND r.state = 'deleted'
-		AND NOT EXISTS (SELECT 1 FROM comments x WHERE x.parent_id = r.id)`, roots)
+	if _, err = tx.Exec(ctx, `DELETE FROM comments r WHERE r.id = ANY($1) AND r.state = 'deleted'
+		AND NOT EXISTS (SELECT 1 FROM comments x WHERE x.parent_id = r.id)`, roots); err != nil {
+		return err
+	}
+	// Mentions of the account, in anyone's comment, go (mentions.go).
+	_, err = tx.Exec(ctx, `DELETE FROM comment_mentions WHERE account_id = $1`, account)
 	return err
 }
 

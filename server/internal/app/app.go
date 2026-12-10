@@ -488,6 +488,7 @@ func (a *App) buildAuth() error {
 	// Site Comments: the same binary and database (site-comments §11).
 	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
+	a.Cmts.Mentions = cfg.CommentMentions
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.

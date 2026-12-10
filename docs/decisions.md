@@ -14506,6 +14506,11 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     - A page arriving from outside closes a post beside the pane, as another tab does, also
       when it fills the tab on screen (second round 4). Open as Tab's picture of the viewer
       keeps the viewer's place under the bar (Codex r33).
+    - The pane's switch to Messages waits while the surface still holds it, so the chat lands
+      before it shows (Codex r34, second round 5: the layout's own section switch ran first).
+      Messages leaving the pane (another section, the pane closed) takes a post beside it,
+      with its Close fade; before, the post filled the window over whatever was there. A page
+      arriving mid-resize clears Full Width in the state, and the resize's layout draws it.
     Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
     with a pane left at the whole width), which lays the window out narrow until the post opens
     (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.

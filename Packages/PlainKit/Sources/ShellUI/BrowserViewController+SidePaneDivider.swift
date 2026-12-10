@@ -748,7 +748,15 @@ extension BrowserViewController {
             : sidePaneDividerMayAct
         // Full Width still on its way counts: the page asked for now must not end covered.
         let takesOver = sidePaneUI.takesOver || (arriving && sidePaneUI.divider?.isSettlingToTakeOver == true)
-        guard sidePaneUI.isRequested, takesOver, mayAct else { return }
+        guard sidePaneUI.isRequested, takesOver else { return }
+        if arriving, duo.isResizing, sidePaneUI.takesOver {
+            // Mid-resize the divider cannot move: the state gives the page its room now, and the
+            // resize's own layout draws it, with no spring of its own (second round 5).
+            sidePaneUI.takesOver = false
+            saveSidePaneState()
+            return
+        }
+        guard mayAct else { return }
         sidePaneUI.divider?.move(to: .rest(sidePaneUI.restWidth))
     }
 

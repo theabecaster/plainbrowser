@@ -241,7 +241,13 @@ extension BrowserViewController {
         // What the pane shows is the state's section: a section asked for while the pane was out
         // of sight (Messages opened on the folded phone) is the one it comes back on. Before it
         // shows, so it is simply there.
-        if sidePaneUI.isRequested, controller.section != sidePaneUI.section { controller.show(sidePaneUI.section) }
+        // Not Messages while the surface still holds it (an unfold, before Messages follows the
+        // layout): `messagesFollowLayout` lands the surface's chat in the pane first, then shows
+        // it, so the chat the pane held before the fold is never marked on screen, nor read.
+        if sidePaneUI.isRequested, controller.section != sidePaneUI.section,
+           !(sidePaneUI.section == .messages && messagesSurfaceHoldsMessages) {
+            controller.show(sidePaneUI.section)
+        }
         controller.view.isHidden = false
         if let span = sidePaneUI.divider?.activeSpan, sidePaneUI.dragColumn != nil {
             // The divider is moving: the pane is a card as wide as the pages, laid out once and slid

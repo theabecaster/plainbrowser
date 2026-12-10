@@ -326,6 +326,13 @@ extension BrowserViewController {
     /// where the side pane can show, over the whole window elsewhere.
     var messagesShowsInPane: Bool { duo.layout?.sidePaneAvailable == true }
 
+    /// The full-window surface is still Messages' place on screen: up, or still drawn (a zoom
+    /// left it there, or the window widened and Messages has not followed yet).
+    var messagesSurfaceHoldsMessages: Bool {
+        guard let surface = messagesUI.surface else { return false }
+        return messagesUI.surfaceTarget || !surface.view.isHidden
+    }
+
     /// Messages is open and fills the window (a phone, the Duo closed).
     var isMessagesSurfaceOpen: Bool { isMessagesOpen && duo.layout != nil && !messagesShowsInPane }
 
@@ -362,6 +369,8 @@ extension BrowserViewController {
         guard isViewLoaded, duo.layout != nil else { return }
         renderMessagesSurface()
         if messagesShowsInPane {
+            // Messages left the pane (another section, the pane closed): a post beside it goes.
+            if !isMessagesOpen, isShowingPostViewer { postViewerLeavesWithMessages() }
             // The pane is moving: only the button's face, so nothing else lays out under the
             // spring (its end redraws the bar, `setSidePane`).
             rules = currentRules()
@@ -625,9 +634,10 @@ extension BrowserViewController {
                 setSidePane(open: true, flicked: false, animated: false)
                 acted = true
             } else if isMessagesOpen, surfaceLeft {
-                // The layout already showed the pane again (`applySidePaneLayout`), but its Messages
-                // went out of sight with the fold (`paneWillHide`): its life resumes now, after the
-                // surface kept its draft, so the draft and what counts as read follow the chat.
+                // The layout already showed the pane again (`applySidePaneLayout`) but left its
+                // Messages out of sight while the surface held it: it shows now, after the surface
+                // kept its draft and the chat landed, so the draft and what counts as read follow
+                // the chat.
                 sidePaneUI.controller?.show(.messages)
             }
             if isMessagesOpen, let carried { sidePaneUI.controller?.messages?.open(carried, animated: false) }

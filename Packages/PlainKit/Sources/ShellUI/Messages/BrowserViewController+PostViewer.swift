@@ -338,13 +338,32 @@ extension BrowserViewController {
         }
     }
 
+    /// Messages left the screen beside the page (the pane shows another section, or closed): a
+    /// post beside the chat is Messages', and goes with it, as Done takes it on a phone. At rest
+    /// it fades as its Close does; still fading in, it goes at once; already closing, it runs on.
+    func postViewerLeavesWithMessages() {
+        let viewer = viewerUI
+        guard viewer.placement == .pageArea else { return }
+        switch viewer.rules.phase {
+        case .closed, .closing: return
+        case .shown: closePostViewer()
+        case .opening: dismissPostViewer()
+        }
+    }
+
     /// The window was laid out: the viewer follows its place (a fold, a divider's move).
     func layoutPostViewer() {
         updatePostViewerAccessibility()
         let viewer = viewerUI
         guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
         if viewer.placement == .pageArea, !isMessagesInPane {
-            // The pane closed: nothing holds the viewer beside it, and it is the screen again.
+            guard isMessagesSurfaceOpen else {
+                // Messages left the screen beside the page (the pane shows another section, or
+                // closed): the post goes with it (`postViewerLeavesWithMessages`). Before, it
+                // filled the window over whatever was there (second round 5).
+                return postViewerLeavesWithMessages()
+            }
+            // A fold: Messages is over the window now, and the post with it is the screen again.
             viewer.placement = .overMessages
             viewerView.accessibilityViewIsModal = true
             stackPostViewer(viewerView, .overMessages)

@@ -1687,11 +1687,14 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
 - **A change the phone never got** (no network and no push, or a lost push) rings at the old end
   too. That is not R1: no process on this phone knew it (model `unknownChangeRings`).
 - **Option B, for the owner: the server rings.** The server would send the reminder as an alert
-  push at zero, only if the countdown still runs and R's answer is In or Late. A push needs no Plain
-  process and carries the end state, so R1 closes for every change the server knows. Its cost: no
+  push at zero, only if the countdown still runs. The server cannot read answers (they are
+  end-to-end encrypted, §14 V2), so it would push to every recipient, and each phone's NSE would
+  drop the push unless this account's answer is In or Late, which needs the filtering entitlement
+  for every ring, not only for an offline Can't (or the answer sent to the server in the clear, a
+  privacy change this plan does not make). A push needs no Plain process and carries the end
+  state, so R1 closes for every change the server knows. Its cost: no
   ring at zero without network (APNs holds one push, and `apns-expiration` at the late grace drops
-  it); APNs delay, usually under a second but not promised; and a Can't not yet sent (offline)
-  still rings unless the NSE drops the push, which needs the filtering entitlement
+  it); APNs delay, usually under a second but not promised; and the filtering entitlement
   (`com.apple.developer.usernotifications.filtering`, requested from Apple, pending). The model
   holds option A (the local reminder with bracketed removals). Recommended: A, because a reminder
   that rings offline at the exact moment matters more than a wrong ring in a window of
@@ -1955,7 +1958,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | S11 | No Dynamic Island, iPad | The Lock Screen card (system) | `DEV C6` |
 | S12 | Apple Watch, CarPlay, StandBy | Mirrored by the system; CarPlay disables buttons | `DEV C6` |
 | S13 | Notification buttons on a locked phone, previews hidden | The row says "New message"; In, Late, Can't answer without unlocking (`options: []`, as Reply) | `CN.categoryButtonsOptions`, `DEV C10` |
-| S14 | The NSE out of time or memory | The generic passive row, no buttons; a cancel it missed leaves the old reminder, as does Plain killed between a stalled add returning and its removal after the NSE gave up (§13.3). It removes a reminder only after every check it can make: the change body is valid, its reply names the target, the target's key equals the reminder's, same account, sender and chat as in the verification record (§13.3), the pushed row's `seq` above the countdown `seq` stored there, and the change's server `at` before the end stored there (the fold's own condition, §13.1; an end stored before an extension Plain has not processed yet makes the NSE skip a valid late cancel: the stated best effort, the reminder may then ring, and Plain's next pass removes it if it has not); it checks this record whether or not a request is pending, and marks before it removes; a field missing, no removal (L1 for a replacement) | `CN.fallbackHasNoButtons`, `CN.cancelRemovesOnlyMatching` |
+| S14 | The NSE out of time or memory | The generic passive row, no buttons; a cancel it missed leaves the old reminder, as does Plain killed between a stalled add returning and its removal after the NSE gave up (§13.3). It removes a reminder only after every check it can make: the change body is valid, its reply names the target, the target's key equals the reminder's, same account, sender and chat as in the verification record (§13.3), the pushed row's `seq` above the countdown `seq` stored there, and the change's server `at` before the end stored there (the fold's own condition, §13.1; an end stored before an extension Plain has not processed yet makes the NSE skip a valid late cancel: the stated best effort, the reminder may then ring, and Plain's next pass removes it if it has not); it checks this record whether or not a request is pending, and removes, then marks, then removes again under the lock (§13.3); a field missing, no removal (L1 for a replacement) | `CN.fallbackHasNoButtons`, `CN.cancelRemovesOnlyMatching` |
 | S15 | A push-to-start that never arrives (C) | That phone got only the passive row (the message's push was passive for it, §5.3; stated). If the person answers In or Late, Plain starts a local card at its next foreground (`CardStartable`); unanswered, no card | `CR.localStartWhenNoPushedActivity` (C) |
 | S16 | Token missing, stale, rotated (C) | Sent at every yield, at sign-in and at device registration; `null` when off; a 410 clears it only if the stored token is still the one that failed | `GO.tokenLifecycle` (C) |
 | S17 | APNs sandbox vs production (C) | The activity token follows its device's push environment | `GO.tokenFollowsEnvironment` (C) |

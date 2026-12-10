@@ -422,8 +422,9 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	if got := e.str(`SELECT state || ':' || restored::text FROM mod_events WHERE id::text = $1`, first.ID); got != "reversed:true" {
 		t.Fatalf("the first hold's decision: %s", got)
 	}
+	// Revisions count per comment: the first decision's 1 and its reversal's 2, then 3.
 	var now event
-	if now = e.eventOf(`comment_id = $1 AND kind = 'comment' AND state = 'active'`, c); now.ID == "" || now.ID == first.ID || now.Phase != "hidden" || now.Rev != 1 {
+	if now = e.eventOf(`comment_id = $1 AND kind = 'comment' AND state = 'active'`, c); now.ID == "" || now.ID == first.ID || now.Phase != "hidden" || now.Rev != 3 {
 		t.Fatalf("the hold in force: %+v", now)
 	}
 	if e.count(`SELECT count(*) FROM mod_events WHERE id::text = $1 AND at = $2`, now.ID, held) != 1 {

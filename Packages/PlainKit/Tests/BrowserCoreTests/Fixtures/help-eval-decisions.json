@@ -1090,7 +1090,7 @@
   "line": "which",
   "articles": [
    "share",
-   "send-page"
+   "post-view"
   ]
  },
  {
@@ -1118,11 +1118,9 @@
   "id": "G20",
   "q": "take me to Send in Plain",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
-  "articles": [
-   "send-page"
-  ]
+  "kind": "notSure",
+  "line": "notSure",
+  "articles": []
  },
  {
   "id": "G21",
@@ -1153,7 +1151,7 @@
   "line": "which",
   "articles": [
    "site-settings",
-   "desktop-site"
+   "permissions"
   ]
  },
  {
@@ -1232,10 +1230,11 @@
   "id": "G31",
   "q": "show me all my tabs",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "tab-switcher"
+   "tab-switcher",
+   "post-view"
   ]
  },
  {
@@ -1365,10 +1364,11 @@
   "id": "G44",
   "q": "take me to message notifications",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "notifications"
+   "notifications",
+   "notification-reply"
   ]
  },
  {
@@ -1683,8 +1683,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "message-not-sent",
-   "edit-unsend"
+   "read-receipts",
+   "message-not-sent"
   ]
  },
  {

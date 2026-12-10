@@ -518,13 +518,20 @@
      "delete chat",
      "delete conversation",
      "mark unread",
-     "archive chat"
+     "archive chat",
+     "chat info",
+     "unmute",
+     "long press chat",
+     "touch and hold chat"
     ],
     "es": [
      "fijar chat",
      "silenciar",
      "borrar chat",
-     "marcar como no leído"
+     "marcar como no leído",
+     "mantener pulsado",
+     "info del chat",
+     "quitar silencio"
     ]
    },
    "place": "messages",
@@ -532,11 +539,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Swipe a chat in Messages: right for Pin and Mark Unread, left for Mute and Delete. Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.",
-    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete."
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) están Mute y Delete Conversation."
    },
    "body": {
-    "en": "Swipe a chat in Messages: right for Pin and Mark Unread, left for Mute and Delete. Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.",
-    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete."
+    "en": "Swipe a chat in Messages: right for Pin and Mark Unread, left for Mute and Delete. Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.\n\nTouch and hold a chat for the same actions as a menu. Inside a chat, tap its name for the info: Mute is there, and in a one-to-one chat Delete Conversation too. A group has Leave Group instead.",
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) están Mute y Delete Conversation."
    },
    "changed": []
   },
@@ -847,13 +854,20 @@
      "delete sent message",
      "typo",
      "fix message",
-     "take back message"
+     "take back message",
+     "edited",
+     "earlier versions",
+     "edit history",
+     "see what it said before"
     ],
     "es": [
      "editar mensaje",
      "deshacer envío",
      "borrar mensaje enviado",
-     "error al escribir"
+     "error al escribir",
+     "editado",
+     "versiones anteriores",
+     "historial de ediciones"
     ]
    },
    "place": null,
@@ -861,11 +875,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
-    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos."
+    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores."
    },
    "body": {
-    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
-    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos."
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.\n\nAn edited message says Edited under it. Tap Edited to see the earlier versions above it, and tap Hide Edits to put them away.",
+    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores."
    },
    "changed": []
   },
@@ -980,6 +994,43 @@
    "changed": []
   },
   {
+   "id": "group-mentions",
+   "title": "Mention someone with @",
+   "titles": {
+    "en": "Mention someone with @",
+    "es": "Mencionar a alguien con @"
+   },
+   "keys": {
+    "en": [
+     "mention",
+     "at mention",
+     "tag someone",
+     "@",
+     "@name",
+     "notify one person"
+    ],
+    "es": [
+     "mencionar",
+     "mención",
+     "etiquetar",
+     "arroba",
+     "avisar a alguien"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In a group chat, type @ in the message field. The group's people show above it: tap one, or keep typing to narrow the list. Their name goes into your message.",
+    "es": "En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan."
+   },
+   "body": {
+    "en": "In a group chat, type @ in the message field. The group's people show above it: tap one, or keep typing to narrow the list. Their name goes into your message.\n\nA muted group still notifies you of mentions and replies to you. Mentions work only in groups.",
+    "es": "En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan."
+   },
+   "changed": []
+  },
+  {
    "id": "groups",
    "title": "Group chats",
    "titles": {
@@ -993,12 +1044,20 @@
      "new group",
      "add people",
      "group name",
-     "group photo"
+     "group photo",
+     "add photo",
+     "change photo",
+     "remove photo",
+     "group picture",
+     "group icon"
     ],
     "es": [
      "grupo",
      "chat de grupo",
-     "nuevo grupo"
+     "nuevo grupo",
+     "foto del grupo",
+     "cambiar foto",
+     "quitar foto"
     ]
    },
    "place": "messages.new",
@@ -1006,11 +1065,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name if you like, and tap Create.",
-    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create."
+    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
    },
    "body": {
-    "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for its info: anyone can change the name and photo, its admin can Add People or Remove them, and Leave Group is there too.",
-    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create."
+    "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for its info: anyone can change the name and photo, its admin can Add People or Remove them, and Leave Group is there too.\n\nTo set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.",
+    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
    },
    "changed": []
   },
@@ -1063,12 +1122,17 @@
      "hide media",
      "cover",
      "secret message",
-     "private photos"
+     "private photos",
+     "show all",
+     "hide again",
+     "uncover"
     ],
     "es": [
      "ocultar mensaje",
      "ocultar fotos",
-     "mensaje oculto"
+     "mensaje oculto",
+     "mostrar todo",
+     "volver a ocultar"
     ]
    },
    "place": null,
@@ -1076,11 +1140,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.",
-    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código."
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código. Show All los muestra hasta que sales del chat; Hide Again, arriba a la derecha, los vuelve a tapar."
    },
    "body": {
-    "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Hide Again covers them all at once. Unhide takes a message's cover off on all your devices.",
-    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código."
+    "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Hide Again covers them all at once. Unhide takes a message's cover off on all your devices.\n\nTo see the hidden messages for now, touch and hold a covered one and tap Show All (Until you leave). Hide Again, at the top right of the chat, covers them again.",
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código. Show All los muestra hasta que sales del chat; Hide Again, arriba a la derecha, los vuelve a tapar."
    },
    "changed": []
   },
@@ -1272,6 +1336,44 @@
    "changed": []
   },
   {
+   "id": "link-preview",
+   "title": "Link previews when you send",
+   "titles": {
+    "en": "Link previews when you send",
+    "es": "Vista previa de enlaces al enviar"
+   },
+   "keys": {
+    "en": [
+     "link preview",
+     "preview card",
+     "remove preview",
+     "paste link",
+     "send link as text",
+     "card",
+     "post card"
+    ],
+    "es": [
+     "vista previa",
+     "tarjeta",
+     "quitar vista previa",
+     "pegar enlace",
+     "enviar enlace como texto"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Paste a link to a post, like Instagram or TikTok, in a chat's field and a small preview card shows above it. Send, and your friend gets the card.",
+    "es": "Pega el enlace de una publicación en el campo de un chat y aparece una tarjeta de vista previa. Para enviar solo el enlace, toca la × de la tarjeta antes de enviar."
+   },
+   "body": {
+    "en": "Paste a link to a post, like Instagram or TikTok, in a chat's field and a small preview card shows above it. Send, and your friend gets the card.\n\nTo send only the link as text, tap the × on the card (Remove Preview) before you send.",
+    "es": "Pega el enlace de una publicación en el campo de un chat y aparece una tarjeta de vista previa. Para enviar solo el enlace, toca la × de la tarjeta antes de enviar."
+   },
+   "changed": []
+  },
+  {
    "id": "listen",
    "title": "Listen to a page",
    "titles": {
@@ -1324,13 +1426,21 @@
      "stuck sending",
      "offline",
      "sends when",
-     "hasn't accepted"
+     "hasn't accepted",
+     "delete failed message",
+     "cellular data is off",
+     "can't be reached",
+     "no connection",
+     "no internet"
     ],
     "es": [
      "no se envió",
      "mensaje fallido",
      "no se manda",
-     "reintentar"
+     "reintentar",
+     "borrar mensaje fallido",
+     "sin datos móviles",
+     "sin conexión"
     ]
    },
    "place": null,
@@ -1338,11 +1448,11 @@
    "since": 2612091530,
    "answer": {
     "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.",
-    "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver."
+    "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa."
    },
    "body": {
-    "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.\n\nSends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Not delivered, with Review, means a key change is waiting for your Accept.",
-    "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver."
+    "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.\n\nSends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Not delivered, with Review, means a key change is waiting for your Accept.\n\nTo drop a message that didn't send, touch and hold it and tap Delete.\n\nThe line at the top of Messages says what's wrong: You're offline., Cellular data is off for Plain., or Messages can't be reached right now. Turn cellular data on for Plain in your iPhone's Settings, or try again later.",
+    "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa."
    },
    "changed": []
   },
@@ -1399,14 +1509,23 @@
      "chat",
      "username",
      "sign in",
-     "join messages"
+     "join messages",
+     "email code",
+     "6-digit code",
+     "code didn't arrive",
+     "new code",
+     "spam"
     ],
     "es": [
      "mensajes",
      "crear cuenta",
      "registrarse",
      "iniciar sesión",
-     "nombre de usuario"
+     "nombre de usuario",
+     "código por correo",
+     "código de 6 dígitos",
+     "no llega el código",
+     "código nuevo"
     ]
    },
    "place": "messages",
@@ -1414,11 +1533,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.",
-    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username."
+    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "body": {
-    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account.",
-    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username."
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account.\n\nWith Continue with Email, we send a 6-digit code. Type it in. Not there? Look in spam (No email? Check your spam folder.), tap Open Email App, or ask for a new code with the button under the field.",
+    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "changed": []
   },
@@ -1510,14 +1629,18 @@
      "lost messages",
      "start fresh",
      "restore messages",
-     "reinstall"
+     "reinstall",
+     "too many devices",
+     "try again",
+     "device limit"
     ],
     "es": [
      "teléfono nuevo",
      "iphone nuevo",
      "mensajes perdidos",
      "empezar de cero",
-     "reinstalar"
+     "reinstalar",
+     "demasiados dispositivos"
     ]
    },
    "place": "passport",
@@ -1525,11 +1648,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).",
-    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores."
+    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores. Si ves Messages is on too many devices, cierra sesión en Messages en un dispositivo que no uses y toca Try Again."
    },
    "body": {
-    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).\n\nIf they can't, Start Fresh sets up this iPhone without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks before it does that.",
-    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores."
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).\n\nIf they can't, Start Fresh sets up this iPhone without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks before it does that.\n\nIf you see Messages is on too many devices, sign out of Messages on a device you don't use, then tap Try Again.",
+    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores. Si ves Messages is on too many devices, cierra sesión en Messages en un dispositivo que no uses y toca Try Again."
    },
    "changed": []
   },
@@ -1782,6 +1905,41 @@
    "changed": []
   },
   {
+   "id": "notification-reply",
+   "title": "Reply from a notification",
+   "titles": {
+    "en": "Reply from a notification",
+    "es": "Responder desde una notificación"
+   },
+   "keys": {
+    "en": [
+     "reply from notification",
+     "quick reply",
+     "answer from lock screen",
+     "reply without opening",
+     "notification reply"
+    ],
+    "es": [
+     "responder desde la notificación",
+     "respuesta rápida",
+     "responder sin abrir",
+     "pantalla de bloqueo"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold a message notification, then tap Reply. Type your answer and tap Send. It goes to that chat without opening Plain.",
+    "es": "Mantén pulsada una notificación de mensaje y toca Reply. Escribe tu respuesta y toca Send: llega a ese chat sin abrir Plain."
+   },
+   "body": {
+    "en": "Touch and hold a message notification, then tap Reply. Type your answer and tap Send. It goes to that chat without opening Plain.\n\nNotifications must be on first: see Message notifications.",
+    "es": "Mantén pulsada una notificación de mensaje y toca Reply. Escribe tu respuesta y toca Send: llega a ese chat sin abrir Plain."
+   },
+   "changed": []
+  },
+  {
    "id": "notifications",
    "title": "Message notifications",
    "titles": {
@@ -1796,12 +1954,17 @@
      "alerts",
      "not getting notified",
      "sound",
-     "badge"
+     "badge",
+     "turn on notifications",
+     "not now",
+     "know when replies"
     ],
     "es": [
      "notificaciones",
      "avisos",
-     "no me llegan notificaciones"
+     "no me llegan notificaciones",
+     "activar notificaciones",
+     "ahora no"
     ]
    },
    "place": "passport.notifications",
@@ -1809,11 +1972,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it to turn them on, or Open Settings if your iPhone has them off for Plain.",
-    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas."
+    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas."
    },
    "body": {
-    "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it to turn them on, or Open Settings if your iPhone has them off for Plain.\n\nMessages from people you've accepted notify you; requests arrive quietly. To quiet one chat, swipe it left and Mute.",
-    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas."
+    "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it to turn them on, or Open Settings if your iPhone has them off for Plain.\n\nMessages from people you've accepted notify you; requests arrive quietly. To quiet one chat, swipe it left and Mute.\n\nIn a chat, a line above the field may ask \"Know when Ana replies.\" Tap Turn On to allow them, or the × to say not now. It shows once and doesn't come back.",
+    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas."
    },
    "changed": []
   },
@@ -2019,6 +2182,44 @@
    "changed": []
   },
   {
+   "id": "photo-pile",
+   "title": "Several photos in one message",
+   "titles": {
+    "en": "Several photos in one message",
+    "es": "Varias fotos en un mensaje"
+   },
+   "keys": {
+    "en": [
+     "photo pile",
+     "stack of photos",
+     "several photos",
+     "multiple photos",
+     "spread photos",
+     "photo grid",
+     "see all photos"
+    ],
+    "es": [
+     "pila de fotos",
+     "varias fotos",
+     "muchas fotos",
+     "cuadrícula de fotos",
+     "ver todas las fotos"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "A message with several photos shows them as a pile. Tap the pile to spread the photos into a grid, then tap one to open it.",
+    "es": "Un mensaje con varias fotos las muestra como una pila. Toca la pila para abrir una cuadrícula y toca una foto para verla. El botón pequeño de la esquina vuelve a juntarlas."
+   },
+   "body": {
+    "en": "A message with several photos shows them as a pile. Tap the pile to spread the photos into a grid, then tap one to open it.\n\nTo close the grid, tap the small stack button on its corner. Swiping the pile sideways moves through the photos one at a time.",
+    "es": "Un mensaje con varias fotos las muestra como una pila. Toca la pila para abrir una cuadrícula y toca una foto para verla. El botón pequeño de la esquina vuelve a juntarlas."
+   },
+   "changed": []
+  },
+  {
    "id": "photos-files",
    "title": "Send photos, videos and files",
    "titles": {
@@ -2036,7 +2237,12 @@
      "send picture",
      "camera",
      "tap to load",
-     "no longer available"
+     "no longer available",
+     "save photo",
+     "save to photos",
+     "download photo",
+     "viewer",
+     "share photo"
     ],
     "es": [
      "foto",
@@ -2044,7 +2250,10 @@
      "video",
      "archivo",
      "adjuntar",
-     "enviar foto"
+     "enviar foto",
+     "guardar foto",
+     "descargar foto",
+     "compartir foto"
     ]
    },
    "place": null,
@@ -2052,11 +2261,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje."
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "body": {
-    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje."
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos (Saved to Photos.).",
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "changed": []
   },
@@ -2149,13 +2358,18 @@
      "show website",
      "post opens",
      "x post",
-     "reddit post"
+     "reddit post",
+     "open as tab",
+     "share post",
+     "copy link"
     ],
     "es": [
      "publicación",
      "instagram",
      "tiktok",
-     "vista de publicación"
+     "vista de publicación",
+     "abrir como pestaña",
+     "compartir publicación"
     ]
    },
    "place": null,
@@ -2163,11 +2377,11 @@
    "since": 2612091530,
    "answer": {
     "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página."
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
    },
    "body": {
-    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, a post sent in a chat opens there. Links from other apps open the site's own page.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página."
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, a post sent in a chat opens there. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
    },
    "changed": []
   },
@@ -2324,6 +2538,49 @@
    "changed": []
   },
   {
+   "id": "reactions",
+   "title": "React to a message",
+   "titles": {
+    "en": "React to a message",
+    "es": "Reaccionar a un mensaje"
+   },
+   "keys": {
+    "en": [
+     "react",
+     "reaction",
+     "reactions",
+     "emoji",
+     "heart",
+     "thumbs up",
+     "like a message",
+     "tapback",
+     "double tap",
+     "remove reaction"
+    ],
+    "es": [
+     "reaccionar",
+     "reacción",
+     "reacciones",
+     "emoji",
+     "corazón",
+     "me gusta",
+     "doble toque"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.",
+    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo."
+   },
+   "body": {
+    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.",
+    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo."
+   },
+   "changed": []
+  },
+  {
    "id": "read-later",
    "title": "Save a page to read later",
    "titles": {
@@ -2371,12 +2628,22 @@
      "read",
      "turn off read",
      "hide read",
-     "message read"
+     "message read",
+     "sending",
+     "sent",
+     "delivered",
+     "seen by",
+     "who read my message",
+     "checkmarks"
     ],
     "es": [
      "confirmación de lectura",
      "visto",
-     "leído"
+     "leído",
+     "enviado",
+     "entregado",
+     "quién lo leyó",
+     "visto por"
     ]
    },
    "place": "passport.readReceipts",
@@ -2384,11 +2651,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.",
-    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura."
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending, Sent, Delivered y Read. En un grupo, unas caritas muestran quién lo leyó."
    },
    "body": {
-    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.",
-    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura."
+    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.\n\nUnder your message you see Sending while it goes, Sent once it has left, Delivered when it reaches their phone, and Read when they've seen it. In a group, small faces under it show who has read it (Seen by).",
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura. Bajo tu mensaje ves Sending, Sent, Delivered y Read. En un grupo, unas caritas muestran quién lo leyó."
    },
    "changed": []
   },
@@ -2498,6 +2765,44 @@
    "changed": []
   },
   {
+   "id": "reply-to-message",
+   "title": "Reply to a message",
+   "titles": {
+    "en": "Reply to a message",
+    "es": "Responder a un mensaje"
+   },
+   "keys": {
+    "en": [
+     "reply",
+     "reply to message",
+     "answer a message",
+     "quote",
+     "respond to one message",
+     "swipe to reply",
+     "reply to a specific message"
+    ],
+    "es": [
+     "responder",
+     "responder a un mensaje",
+     "citar",
+     "contestar un mensaje",
+     "deslizar para responder"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.",
+    "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita."
+   },
+   "body": {
+    "en": "In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.\n\nYou can't reply to a message that didn't send. Swiping the other way shows the time of each message.",
+    "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita."
+   },
+   "changed": []
+  },
+  {
    "id": "report-problem",
    "title": "Report a problem or tell Abe something",
    "titles": {
@@ -2532,6 +2837,44 @@
    "body": {
     "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.",
     "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
+   },
+   "changed": []
+  },
+  {
+   "id": "search-chats",
+   "title": "Search your chats",
+   "titles": {
+    "en": "Search your chats",
+    "es": "Buscar en tus chats"
+   },
+   "keys": {
+    "en": [
+     "search",
+     "search chats",
+     "find a chat",
+     "find a conversation",
+     "look for a person",
+     "search messages",
+     "search friends"
+    ],
+    "es": [
+     "buscar",
+     "buscar chats",
+     "encontrar un chat",
+     "buscar conversación",
+     "buscar personas"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "At the top of Messages is a Search field. Type a name, a username or a word from the last message, and the list narrows to the chats that match.",
+    "es": "Arriba en Messages hay un campo Search. Escribe un nombre, un username o una palabra del último mensaje y la lista se reduce a los chats que coinciden."
+   },
+   "body": {
+    "en": "At the top of Messages is a Search field. Type a name, a username or a word from the last message, and the list narrows to the chats that match.\n\nIt looks through your chats' names, people and the last message of each. It doesn't search inside older messages. No match shows \"No conversations match.\"",
+    "es": "Arriba en Messages hay un campo Search. Escribe un nombre, un username o una palabra del último mensaje y la lista se reduce a los chats que coinciden."
    },
    "changed": []
   },
@@ -2893,6 +3236,46 @@
    "body": {
     "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.",
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "switch-account",
+   "title": "Sign in with a different account",
+   "titles": {
+    "en": "Sign in with a different account",
+    "es": "Entrar con otra cuenta"
+   },
+   "keys": {
+    "en": [
+     "different account",
+     "switch account",
+     "another account",
+     "use a new account",
+     "different email",
+     "use this account",
+     "wrong account",
+     "other account",
+     "sign in again"
+    ],
+    "es": [
+     "otra cuenta",
+     "cambiar de cuenta",
+     "cuenta diferente",
+     "usar una cuenta nueva",
+     "otro correo"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "If you sign in with an account that isn't the one on this device, Plain says \"This is a different account\". Tap Use This Account to switch, or Cancel to stay as you were.",
+    "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta."
+   },
+   "body": {
+    "en": "If you sign in with an account that isn't the one on this device, Plain says \"This is a different account\". Tap Use This Account to switch, or Cancel to stay as you were.\n\nSwitching deletes the Messages on this device from your other account.\n\nIf your sign-in matches no account, you can tap Use a New Account to start one. That deletes them too.",
+    "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta."
    },
    "changed": []
   },

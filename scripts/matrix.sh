@@ -34,7 +34,8 @@
 # booted alone, shut down after it and deleted; the exit trap deletes any this run made. No other
 # simulator is touched (the templates stay; nothing boots them).
 # The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
-# (Mac locked, no Accessibility access), the inner rows fall back to the resizable window
+# (Mac locked, no Accessibility access), an inner row is NOT captured: the summary says so, with
+# the reason, and the run exits 1. Only --resizable uses the resizable window
 # (devicectl appResize at the inner screen's size) and summary.txt says so.
 set -euo pipefail
 setopt extended_glob
@@ -144,7 +145,7 @@ pick_shots() {
     rm -f $dir/$base@*.png(N)
   done
   if [[ -n $crop && -n $picked && $picked != *@2560x1440.png ]]; then
-    print -r -- "${dir:t}: the resizable window showed nothing; its shots are another screen (see their sizes)" >> $out/summary.txt
+    print -r -- "${dir:t}: NOT captured: the resizable window showed nothing; its shots are another screen (see their sizes)" | tee -a $out/summary.txt >&2
   fi
   rm -f $dir/.crop
 }
@@ -345,8 +346,20 @@ for row in $rows; do
         fi
         sleep 2
       done
-      if [[ -z $how && $screen == Open* ]]; then
-        how="the resizable window, not the Duo's inner screen (Device Hub not driven: see $id/duo-fold.log)"
+      if [[ -z $how && $screen == Open* ]] && (( ! resizable )); then
+        # Never a silent stand-in: a row that was not captured says so, loudly, and fails the run.
+        # A locked screen hides Device Hub's windows and menus from System Events.
+        why="Device Hub not driven: see $id/duo-fold.log"
+        ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes' && why="screen locked ($why)"
+        note "$id: NOT captured: $why"
+        print -r -- "matrix: $id NOT captured: $why" >&2
+        failed=1
+        xcrun simctl shutdown $udid 2>/dev/null || true
+        xcrun simctl delete $udid
+        created=(${created:#$udid})
+        continue
+      elif [[ -z $how && $screen == Open* ]]; then
+        how="the resizable window (--resizable), not the Duo's inner screen"
         extra="-PlainIgnoreOcclusions"
         window=951x669
         [[ $screen == *Rotate* ]] && window=669x951

@@ -123,6 +123,23 @@ and what replaced them (lane flaky-load):
 that must stay (a poll's interval, a "nothing happens" pause) goes into that file on purpose, with
 a comment at the sleep (`python3 scripts/lib/test_sleeps.py --update` after removing some).
 
+## No AI provider's name
+
+`scripts/check.sh --lint` (every tier) runs `scripts/provider-name-lint.py`, with its `--self-test`
+first (owner, 2026-12-10; docs/ui-reference.md, "Wording"). It fails when a provider's name is in
+a string literal of `Packages/PlainKit/Sources`, the app's text resources (the shipped `help.json`
+among them; not ContentBlocking's filter lists), `docs/help` (release notes and pending articles
+included) or the bot's `help-dev.json`. Server code, `docs/privacy.md`, the server's privacy
+template and research docs are out of its scope: the policy names the provider.
+- The names are one list, `tools/plain-friends/assist/provider_names.txt`: OpenAI, ChatGPT, GPT
+  followed by a digit or a dash, Anthropic, Claude, Gemini, Mistral, Llama (with its version, or
+  "Meta Llama", or "LLaMA": "llama" alone is everyday Spanish), Grok, xAI, DeepSeek, Cohere,
+  Perplexity. Whole words, case ignored; a name inside a host name (chatgpt.com) passes.
+- The file's `[allow]` lines are the exceptions, each with its reason: the search engines ChatGPT
+  and Perplexity where the search engine list is.
+- Plain Team's answer check reads the same list (`assist/provider_names.go`): a reply that names a
+  provider its articles don't hold is refused.
+
 ## Slow tests
 
 Tests too slow for every round (the full cookie-banner index check, the long fuzz cases, the large

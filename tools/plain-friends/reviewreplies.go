@@ -19,8 +19,9 @@ import (
 var reviewWords = struct {
 	Hello    string   // the first message, once per reviewer key
 	Tips     []string // answers to plain text, in this order, then again
-	Link     string
-	Photo    string // the item kinds cannot tell a photo from a video
+	Link     string   // a link typed in a text
+	Card     string   // a link card
+	Photo    string   // the item kinds cannot tell a photo from a video
 	File     string
 	Reply    string
 	Edit     string
@@ -35,7 +36,8 @@ var reviewWords = struct {
 		"Got your message. Next, touch and hold a message to react or reply.",
 		"Got your message. Next, try an edit or an unsend.",
 	},
-	Link:     "Got the link. Its card shows on both sides.",
+	Link:     "Got the link.",
+	Card:     "Got the link. Its card shows on both sides.",
 	Photo:    "Got your photo or video.",
 	File:     "Got your file.",
 	Reply:    "Got your reply.",
@@ -55,6 +57,7 @@ const (
 	kindIgnore reviewKind = iota // nothing to say (receipts, typing, profiles, group words...)
 	kindText
 	kindLink
+	kindCard
 	kindPhoto
 	kindFile
 	kindReply // text that quotes a message
@@ -72,17 +75,17 @@ func reviewKindOf(b *proto.Body, class uint8, quoted bool) reviewKind {
 	}
 	switch b.T {
 	case "card":
-		return kindLink
+		return kindCard
 	case "media":
 		return kindPhoto
 	case "file":
 		return kindFile
 	case "text":
 		switch {
-		case strings.Contains(text, "https://"):
-			return kindLink
 		case quoted:
 			return kindReply
+		case strings.Contains(text, "https://"):
+			return kindLink
 		}
 		return kindText
 	case "reaction":
@@ -110,6 +113,8 @@ func reviewReplyLine(k reviewKind, tip int) string {
 		return w.Tips[tip%len(w.Tips)]
 	case kindLink:
 		return w.Link
+	case kindCard:
+		return w.Card
 	case kindPhoto:
 		return w.Photo
 	case kindFile:
@@ -146,6 +151,9 @@ func (f *Friend) onReviewEnvelope(ctx context.Context, in *Incoming) {
 	cs.Seen++
 	f.logf("got %s in %s", b.T, conv)
 	target := proto.Reply{ClientID: h.ClientID, SenderAccount: from}
+	if k == kindUnsend && cs.LastIn != nil && b.Target != nil && *b.Target == cs.LastIn.ClientID {
+		cs.LastIn = nil // nothing left to react to
+	}
 	if k != kindReaction && k != kindEdit && k != kindUnsend {
 		cs.LastIn = &target // what a reaction back would go to
 		f.later(jitter(700*time.Millisecond, 1500*time.Millisecond), "read receipt", func(ctx context.Context) error {
@@ -159,12 +167,13 @@ func (f *Friend) onReviewEnvelope(ctx context.Context, in *Incoming) {
 	if k == kindReaction {
 		// Reacts back once per chat, to the reviewer's last message, when
 		// they react to one of ours.
-		if b.Remove != nil && *b.Remove || b.TAuthor == nil || *b.TAuthor != f.st.AccountID || cs.Reacted || cs.LastIn == nil {
+		if b.Remove != nil && *b.Remove || b.TAuthor == nil || *b.TAuthor != f.st.AccountID || cs.Reacted || cs.Reacting || cs.LastIn == nil {
 			return
 		}
-		cs.Reacted = true
+		cs.Reacting = true
 		to := *cs.LastIn
 		f.later(jitter(1500*time.Millisecond, 2500*time.Millisecond), "react", func(ctx context.Context) error {
+			defer func() { cs.Reacting = false }()
 			body := mustJSON(map[string]any{"t": "reaction", "target": to.ClientID, "target_author": to.SenderAccount, "emoji": reviewWords.Reaction, "remove": false})
 			_, _, err := f.send(ctx, Send{Conv: conv, Body: body, Class: proto.ClassMessage,
 				Notify: func(a proto.ID) uint8 {
@@ -173,6 +182,9 @@ func (f *Friend) onReviewEnvelope(ctx context.Context, in *Incoming) {
 					}
 					return proto.NotifyNone
 				}})
+			if err == nil {
+				cs.Reacted = true // only a reaction that went out uses the one
+			}
 			return err
 		})
 		return
@@ -186,11 +198,19 @@ func (f *Friend) onReviewEnvelope(ctx context.Context, in *Incoming) {
 	if k == kindReply {
 		quote = &target
 	}
-	f.later(jitter(1800*time.Millisecond, 2600*time.Millisecond), "typing", func(ctx context.Context) error {
+	// Answers keep the order of the messages: one is never due before the
+	// one before it (the tips come in a fixed order).
+	due := time.Now().Add(jitter(3*time.Second, 5*time.Second))
+	if min := cs.ReplyAt.Add(1500 * time.Millisecond); due.Before(min) {
+		due = min
+	}
+	cs.ReplyAt = due
+	wait := time.Until(due)
+	f.later(wait-jitter(1000*time.Millisecond, 1400*time.Millisecond), "typing", func(ctx context.Context) error {
 		f.typing(ctx, conv)
 		return nil
 	})
-	f.later(jitter(3*time.Second, 5*time.Second), "reply", func(ctx context.Context) error {
+	f.later(wait, "reply", func(ctx context.Context) error {
 		cs.Replies++
 		return f.say(ctx, conv, line, quote)
 	})

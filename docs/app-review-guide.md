@@ -188,7 +188,7 @@ How it works:
      a link to see its card; touch and hold a message to react or reply; try an edit or an
      unsend;
    - a photo or video: "Got your photo or video."; a file: "Got your file.";
-   - a link or card: "Got the link. Its card shows on both sides.";
+   - a link in a text: "Got the link."; a link card: "Got the link. Its card shows on both sides.";
    - a text that replies to a message: "Got your reply.", sent as a reply to it;
    - the first reaction to one of its messages in a chat: it reacts back once to the
      reviewer's last message; later reactions get nothing;
@@ -297,7 +297,7 @@ Before 2026-12-09 it polled the queue every 1.5 s: about 2,300 requests an hour.
 
 **Roll out a new build of the bot** (the old binary stays as `.prev`; `<mac2>` as in step 4):
 
-1. Build: `cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .`
+1. Build: `(cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .)`
 2. Copy: `scp /tmp/plain-friends <mac2>:/tmp/`
 3. Keep the old binary:
    `ssh <mac2> 'cp ~/.local/bin/plain-review-friend ~/.local/bin/plain-review-friend.prev'`

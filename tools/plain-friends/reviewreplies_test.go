@@ -26,10 +26,11 @@ func TestReviewKinds(t *testing.T) {
 	}{
 		{"text", body("text", "hello there"), proto.ClassMessage, false, reviewWords.Tips[0]},
 		{"link in text", body("text", "see https://example.com"), proto.ClassMessage, false, reviewWords.Link},
-		{"card", body("card", ""), proto.ClassMessage, false, reviewWords.Link},
+		{"card", body("card", ""), proto.ClassMessage, false, reviewWords.Card},
 		{"photo", body("media", ""), proto.ClassMessage, false, reviewWords.Photo},
 		{"file", body("file", ""), proto.ClassMessage, false, reviewWords.File},
 		{"reply", body("text", "yes"), proto.ClassMessage, true, reviewWords.Reply},
+		{"reply with a link", body("text", "https://example.com"), proto.ClassMessage, true, reviewWords.Reply},
 		{"edit", edit, proto.ClassControl, false, reviewWords.Edit},
 		{"card fill is not an edit", cardFill, proto.ClassControl, false, ""},
 		{"unsend", &proto.Body{T: "unsend"}, proto.ClassControl, false, reviewWords.Unsend},
@@ -70,7 +71,7 @@ func TestReviewTipRotation(t *testing.T) {
 
 // Only plain English, no emoji, in every line a reviewer reads.
 func TestReviewWordsAreWords(t *testing.T) {
-	all := append([]string{reviewWords.Hello, reviewWords.Link, reviewWords.Photo, reviewWords.File,
+	all := append([]string{reviewWords.Hello, reviewWords.Link, reviewWords.Card, reviewWords.Photo, reviewWords.File,
 		reviewWords.Reply, reviewWords.Edit, reviewWords.Unsend, reviewWords.Other}, reviewWords.Tips...)
 	for _, s := range all {
 		if s == "" {

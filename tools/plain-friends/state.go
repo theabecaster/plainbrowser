@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"plainbrowser.com/plain-friends/proto"
 )
@@ -36,7 +37,9 @@ type ConvState struct {
 	Replies  int          // messages we sent here
 	Tips     int          // plain-text answers given in review mode (picks the next tip)
 	Reacted  bool         // review mode reacted back here once
-	LastIn   *proto.Reply `json:"-"` // review mode: the reviewer's latest message, this run only
+	LastIn   *proto.Reply `json:",omitempty"` // review mode: the reviewer's latest message (what a reaction back goes to)
+	Reacting bool         `json:"-"`          // review mode: the reaction back is on its way (this run only)
+	ReplyAt  time.Time    `json:"-"`          // review mode: when the last answer here is due, so answers keep their order
 	Seen     int          // messages from others seen here
 	LastSeq  int64
 	Mine     []SentMessage // our recent messages, newest last

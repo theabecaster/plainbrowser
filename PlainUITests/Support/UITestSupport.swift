@@ -103,8 +103,11 @@ extension XCUIElement {
         let failedBefore = failure.exists
         tap()
         var reacted = false
+        // The button is read through one `snapshot()`, which throws when it is gone: reading
+        // `label` after `exists` fails the test when it goes in between (a send that finished
+        // between two slow polls on a loaded simulator, 2026-12-10). A button gone is a reaction.
         let outcome = waitUntil(timeout: timeout) {
-            if exists, self.label != label { reacted = true }
+            if (try? snapshot())?.label != label { reacted = true }
             if failure.exists != failedBefore { reacted = true }
             return landed()
         }
@@ -113,7 +116,7 @@ extension XCUIElement {
         waitForStableFrame(timeout: 3, interval: 0.3)
         // Looked at again just before the second tap: anything that changed since means the
         // first one took after all.
-        guard exists, isEnabled, self.label == label, !failure.exists, !landed() else { return landed() }
+        guard let now = try? snapshot(), now.isEnabled, now.label == label, !failure.exists, !landed() else { return landed() }
         tap()
         return waitUntil(timeout: timeout, landed)
     }

@@ -61,7 +61,8 @@ final class NoticesCaptureTests: XCTestCase {
         attachEveryScreen("notices-appeal-field")
         let arrow = entry.buttons["notice.send"]
         let failed = entry.descendants(matching: .any)["notice.failure"].firstMatch
-        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: app.keyboards.firstMatch) { arrow.label == "Sending" }, "the send took: the shots show it")
+        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: app.keyboards.firstMatch) { sending(in: entry).exists },
+                      "the send was seen sending: the next shot shows it")
         pause(0.8)
         attachEveryScreen("notices-appeal-sending")
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 15), "Appeal sent")
@@ -132,7 +133,10 @@ final class NoticesCaptureTests: XCTestCase {
         // once the arrow shows it is sending, so a tap a late keyboard moved is made again.
         let arrow = entry.buttons["notice.send"]
         let failed = entry.descendants(matching: .any)["notice.failure"].firstMatch
-        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: appeal.keyboards.firstMatch) { arrow.label == "Sending" }, "the send took")
+        // On a loaded simulator the 3 s send can finish between two polls: "Appeal sent" counts
+        // as taken too, and that strip then shows only the end (read the strip, not the pass).
+        let waiting = entry.descendants(matching: .any)["notice.waiting"].firstMatch
+        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: appeal.keyboards.firstMatch) { sending(in: entry).exists || waiting.exists }, "the send took")
         strip("strip-appeal", seconds: 12)
         appeal.terminate()
 
@@ -153,6 +157,12 @@ final class NoticesCaptureTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The entry's arrow while it reads "Sending". A query, so asking after the arrow is gone
+    /// answers false instead of failing the test as reading `label` would.
+    private func sending(in entry: XCUIElement) -> XCUIElement {
+        entry.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "notice.send", "Sending")).firstMatch
+    }
 
     private func shell(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

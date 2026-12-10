@@ -979,7 +979,8 @@ this order:
    **unarmed** candidate within 20 is **armed**: a time-interval request for `end` − server now
    (G2), that interval computed from Plain's clock right before the call, never when the pass
    decided to add, so a stalled pass never adds a request that rings late; at or past `end` the
-   add is not made, except step 4's late-grace ring; every add, here and in step 4, records `redacted` for the words it carries. An armed one within 20 is left to step 4. An add that fails (notifications off) is cleaned up
+   add is not made, except step 4's late-grace ring; the words (redacted after a Hide) are read
+   right before the call too; every add, here and in step 4, records `redacted` for the words it carries. An armed one within 20 is left to step 4. An add that fails (notifications off) is cleaned up
    by a removal read back as in step 1 (consumed wins over none).
 4. **Replace.** An armed request that is not due is replaced in place (a removal and an
    add under the same identifier: the removal is read back as in step 1, and when it crossed a
@@ -1701,8 +1702,10 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   one of these orderings, each with no Plain process running again before the fire moment:
   (1) the removal reached iOS too late: iOS removes pending requests asynchronously, so a Can't, a
   sign-out or a read of a cancel made within that delay (milliseconds) before the fire moment can
-  still ring; (2) Plain's own add was submitted, a stop or an NSE mark removed first, and the add
-  then completed in iOS after Plain died or was suspended, before its second check; (3) the process
+  still ring; (2) Plain's own add was submitted, a stop or an NSE mark removed first (or the
+  reminder rang while the add was out), and the add then completed in iOS after Plain died or was
+  suspended, before its second check, which removes it (G8 included: a delivered row read back
+  means it already rang); (3) the process
   that learned the change was killed before its first removal call; (4) the NSE was killed by the
   system between receiving the push and its first removal. A running process removes at once, with
   no lock (model `blocksTick` and the lock-free removal). What the person sees: one "Now"

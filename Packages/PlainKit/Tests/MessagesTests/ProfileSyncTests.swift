@@ -136,6 +136,10 @@ import Testing
     @Test func aSaveWaitsForTheServer_andWinsAConflict() async throws {
         let ana = await device()
         try await ana.signUp(name: "ana", handle: "ana")
+        // Closed first: sign-up starts the loops, and their connect syncs the account's data
+        // (`syncAccountData`) on a task of its own. Open, that sync could take the failure below
+        // or write the save before the check that it waits, whenever a loaded Mac runs it late.
+        try await ana.engine.closeForTest()
         await server.fail("/account/profile", times: 1)
         try await ana.engine.setProfile(MessagesProfile(name: "Offline Ana", photoJPEG: nil))
         #expect(await server.profiles["ana"]?.revision == 1)

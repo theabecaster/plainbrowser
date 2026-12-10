@@ -63,6 +63,25 @@ import Testing
         await pair.stop()
     }
 
+    /// A sync or an arriving conversation reads the pending changes, then applies the record on
+    /// top. Hide Media turned on in between is not written over (it stayed off until the next
+    /// sync; lane flaky-load, seen as `hideMediaNamesTheKindInTheList` failing under load).
+    @Test func aRecordAppliedAfterHideMediaKeepsIt() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        try await pair.ben.engine.closeForTest()
+        // The account's record can't be reached: the change stays pending on the phone.
+        await pair.server.fail("/account/settings", times: 1_000)
+        #expect(await pair.ben.engine.setHidesMedia(true, conversationID: c))
+        // The record as a caller that read the pending list before the change would apply it.
+        await pair.ben.engine.applySettings([:])
+        let store = try #require(await pair.ben.engine.store)
+        let server = try #require(ID16(uuidString: c)).uuidString
+        let hides = try await store.read { db in try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [server]) }
+        #expect(hides == 1)
+        await pair.stop()
+    }
+
     @Test func aHideAgainOnAFullRecordKeepsTheMark() {
         let chat = ID16.random().uuidString
         let ids = (0..<FixedChoices.messagesHiddenSyncedMarks).map { _ in ID16.random().uuidString }

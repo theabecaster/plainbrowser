@@ -14289,6 +14289,75 @@ before and after contact sheets, counts.md).
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
 
+## Site Comments: a tap on a person (2026-12-09, comment-person lane)
+
+Owner, 2026-12-09, testing as an App Review reviewer: "I should be able to tap on a person in Site
+Comments and it opens Messages or Passport appropriately to request them as a friend."
+
+- **What existed:** a comment shows "@ana" and the age, no avatar (a thread is for reading). The
+  row has no tap of its own; its menu (long press, •••, VoiceOver's actions) had Reply, Like, Copy
+  Text, Send in Messages, "Add @ana" (Add Friends over the sheet with Ana looked up) or "Message
+  @ana" (a friend), Report and "Block @ana". The person card (`FoundCardView`, add-friends-redesign
+  §3.4) was what a scan or a link opens: picture, name, "@username", one button.
+- **The username is a button** (`SiteCommentRow.author`, `SiteCommentsModel.authorTap`): it opens
+  the person card over the thread, the same card a scan or a link opens, never a new screen. By
+  state: a stranger, Add (the card then says Requested, with Message); a request already sent,
+  Requested with Message (no second Add); they asked you, Accept (then Friends, with Message); a
+  friend, their name and Message, which closes the thread for the conversation; blocked, "You
+  blocked @ana." and Unblock (blocked wins over their request); one's own username, one's own
+  Passport; signed out, the Passport's sign-in, then the card; this phone still setting up
+  Messages, the Passport, which says where it stands (Start Fresh when the account key is not on
+  this phone, as "Finish Setting Up to Comment" opens it). Not a button on a deleted comment, a
+  comment still posting, for a banned reader, or in a window without Messages.
+- **The card opens from the phone's own lists, with no request** (`PassportFoundModel(commenter:)`):
+  the comment carries the author's account id and username; friends, requests and blocks are on
+  the phone. So a tap tells the server nothing, and the card is there at once (no "Checking…").
+  Only the card's button reaches the server, with the same calls Add Friends makes for a typed
+  username: a lookup by username (60 an hour) right before Add, then the ordinary request (one
+  hidden message, 20 new people a day in an account's first week and 50 after, one quiet
+  notification per person). The lookup must find
+  the commenter's own account: a username that changed hands since the thread loaded is refused
+  ("No account found for @ana."), never added. An account gone since the thread loaded reads the
+  same line, calm, with no button and no Share My Link.
+- **What the server learns:** nothing at the tap. At Add, what it learns from Add by username:
+  this account looked up that username, then asked that person. The request carries no host, no
+  comment and no sign of where they met. Honest limit, as for "Add @ana" before: the lookup is
+  signed in and the thread's read is not, so the server could guess from the timing that an
+  account read a thread its new contact wrote in.
+- **No faster way to find people:** a card shows only who the thread already shows (its author's
+  username), opening one sends nothing, and the lookups and requests keep the server's limits.
+- **Blocks hold both ways:** the card reads Messages' blocks (`PassportService.blockedAccountIDs`,
+  new on the seam) live, so a block from anywhere turns its button to Unblock at once; a person
+  who blocked you meets the server's refusal ("Couldn't add @ana."), as by username.
+- **Report and Block stay one tap away on the card**, in the header's ••• (the one a request's row
+  has): Report… reports the comment the person was met through, on the comment's own report sheet,
+  once the card has gone (Plain reports content, never a profile: moderation §14); Block @ana is
+  the comment menu's Block. The ••• is left out once they are blocked. The comment's own menu is
+  unchanged, except that its "Add @ana" now opens the same card (one way to a person): Add Friends
+  would turn People Nearby on and look the name up before any tap.
+- **A 44 pt target without a second tap target on the row:** the username sits at the foot of a
+  44 pt tall, at least 44 wide button that takes the row's top margin (the row is 14 pt taller);
+  the text stays right under it. The row itself still has no tap.
+- **VoiceOver:** the username is its own element, "@ana, commenter", a button with the hint
+  "Double-tap to open."; the comment's element after it reads the age, the text, likes and
+  replies (the username no longer repeats there). The username follows Dynamic Type, so it needs
+  no Large Content Viewer.
+- **Motion:** the system sheet's own (UIKit's, never re-timed; its Reduce Motion form); the card's
+  answers in place as on a scan's card. A phone's half-height thread first takes its full height
+  (as when the field takes the caret): over a half-height sheet the card hid the thread (design
+  review 1). The ••• leaves out Block for an account that is gone; Report stays for its comment.
+- **Signposts:** `comments.person` (the tap to the card's first frame; its message says where the
+  tap went: card, own, signIn, setup) and `comments.person.action` (the card's button until it
+  answers).
+- **No setting to refuse strangers' requests**, as decided for Messages ("No 'who can add me'"):
+  a commenter's username was already public in the thread and already reachable from its menu.
+  For the owner: if comments bring unwanted requests, the lever is the server's (a lower daily
+  limit for requests to people met nowhere else, or no push for them), not a switch.
+- **Tests:** `CommentPersonTests` (FeatureUITests: the card's action for each relation and what
+  each sends, the tap's route for each reader), `CommentPersonTests` and
+  `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
+  `-PlainPassport comments`: the scripted reader Robin and one commenter per state).
+
 ## Open Copied Link's Paste button is whole (2026-12-09)
 
 - **The bug:** on the owner's Duo the copied link's row ended in "a weird cut out piece of a
@@ -14922,3 +14991,92 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   toast, and the banned Passport keeps its support link.
 - **Not in this lane:** the terms and privacy sentences of design §10 (R3) belong with the server
   lane's `docs/privacy.md` edits; Spanish strings come with the catalog pass.
+
+## A held message lifts by itself (2026-12-09, msg-hold-menu)
+
+- **The bug:** the owner, on TestFlight: "when I hold a message in a group the person's profile
+  pic bubble disappears". The menu's preview was the cell's whole `contentView`, with the bubble's
+  outline as its visible path. The system takes the preview's view for the length of the menu
+  and shows only what is inside the path, so the rest of the row went at the first frame of the
+  press, about 0.5 s before the blur came: the sender's face and name, the footer, the faces of
+  who read it, earlier versions. On the way back the system gives the view back only when it
+  reports the close over, about 0.7 s after the blur has cleared; until then the row was bare
+  text with no bubble (frame strips: `build/msg-hold-menu-proof/before/`).
+- **Chosen:** the message's own parts (card, photos, bubble, quote, text, reactions, cover) sit
+  in one view, `ChatMessageCell.liftView`, which fills the row so every frame keeps the row's
+  coordinates. That view is the preview; its visible path is the same outline as before
+  (`liftPath()`), with no shadow for text that has no bubble. The row's furniture stays in the
+  row, under the conversation's blur, as in Messages, Signal and Telegram, where the transcript
+  behind a held message blurs or dims and nothing in it moves or goes.
+- **Rows wait under a menu.** A message arriving while a menu was up reloaded the list
+  (`apply`), which can give the lifted row's cell to another message. From the press until the system reports
+  the menu's close over (about 1 s after the close begins, 0.7 s after the blur has cleared: it
+  keeps the lifted view until then), a new set of rows is kept and shown after. A timer was
+  tried (0.45 s, when the message looks landed) and dropped in review: the system still holds
+  the view then, so a reload would detach the bubble from its row. A press let go before its
+  menu shows gives the rows back after 1.5 s (`FixedChoices.messagesMenuPressWait`); should the
+  close never be reported, 3 s after it began (`messagesMenuRowsHold`). Hide covers the waiting
+  rows too, so they never bring back what was covered. Known cost: Undo Send's row, and a
+  reaction's pill picked from the menu, show about 0.7 s after the blur clears, as on dev. A change in place is not held: it fills the rows that
+  are there. The row a message returns to is found by the message's id, not the index path
+  the menu opened on.
+- **Not chosen:** a preview of Plain's own (a snapshot, or a second copy of the bubble): it
+  would double the bubble's drawing and lose live changes (a reaction arriving under the menu).
+  Lifting the face with the message: it is not part of what the menu acts on. Taking the
+  conversation's blur away so the face reads sharp under the menu: the system moves the lifted
+  message over its neighbours, and the blur keeps them apart (design round, 2026-12-07).
+- **Cost:** nothing new on the hold: no cell is reloaded, measured or redrawn. On the iPhone 17
+  simulator, five holds each, before and after: `messages.menu.lift` 1.572 s and 1.560 s
+  (0.9 s of it is the test's press), `messages.menu.drop` 0.975 s and 0.974 s (the system's
+  own length), the app's CPU time for a hold and its close 0.957 s and 0.830 s, instructions
+  6.01 and 5.82 billion (the system moves one small view where it moved the whole row). A simulator reports no hitch data; the device pass reads it.
+- **Tests:** `ChatMessageLiftTests` (package, iOS): the face, name, footer and seen faces are
+  outside the lift view and stay in the row; the outline is the bubble with its reactions; text
+  with no bubble has no plate; a reused row shows its message. `MessageHoldTests` (UI): holds
+  the last message of someone's run in a group, with their face and the seen faces, and reads
+  the face's color from the screen under the menu and after it; a direct conversation's two
+  sides land in rows that look as they did. It fails on dev's code.
+
+## A new device without the account key: the ask, Start Fresh, and a phone that keeps looking (2026-12-09, new-device-keys lane)
+
+The owner signed in to an existing account on a phone whose iCloud Keychain does not hold the
+account's key, and read the phone as stuck: "it seemed kind of stuck; this whole experience needs
+to be improved, I think it'll be a common use case". The way out existed (Set Up on This iPhone)
+but showed after a minute's spinner, again at every return to Plain, three taps deep in the
+Passport, and Site Comments had a sentence with nothing to tap. Research, the flow, the threat
+model and the later steps: `docs/research/new-device-keys.md`. This replaces the wait and the
+wording of "A phone without the account key waits, then asks" (2026-12-05); the replacement
+itself, its re-authentication and the trust policy are unchanged.
+
+- **Ten seconds, then the ask; the phone keeps looking.** `messagesAccountKeyWait` 60 → 10. After
+  it the phone asks and goes on polling the Keychain every 2 s while Plain is in front; a key
+  that comes late finishes setup with no tap. Rejected: a longer spinner (it hides the action
+  and cannot tell a slow key from none); the action at once (it would flash at a person whose
+  key lands a moment after sign-in).
+- **The ask stays.** `StoredSession.keyAsked` keeps it across returns and launches: no spinner
+  takes the choice away again. A new sign-in starts over.
+- **One action, one name, everywhere: Start Fresh.** A filled button on the Passport (above the
+  card, so never under the fold) and on the empty Messages list; a text button in the intro's
+  step; in Site Comments the composer's place holds "Finish Setting Up to Comment", which opens
+  the Passport. From the list, the Passport opens with the confirmation up. The Passport runs
+  it, since it owns the re-authentication. Check Again is gone: the phone is already checking.
+  "Set Up on This iPhone" said what the phone does, not what the person gets or gives up.
+- **One honest line before it runs:** "This iPhone won't get your earlier messages. Your other
+  devices are signed out of Messages. Friends see that your key changed." True on a new phone
+  and on a returning one. What it leaves out (pins, verified marks, the same-Apple-ID case) is
+  in the research doc, §3.3.
+- **A ready phone never replaces.** `runEnrollment` returns when the phone became ready while a
+  Start Fresh waited its turn (the key came during the confirmation); before, it enrolled a
+  second device under a bound session and left the session naming a device the server refused.
+- **Setup retries by itself** every 10 s (`messagesEnrollRetryDelay`) when the server could not
+  be reached, while Plain is in front. Before, "Setting up Messages" sat until the next return.
+- **Plain Team greets per account key**, and in review mode takes a new key by itself for
+  `@plain.review` only. A second reviewer who starts fresh gets an empty chat and the hello.
+- **Left for later, in order:** comments with the session alone, the replacement ending every
+  other session, and 3 replacements a day (server, step 1b); Use My Other Device, a QR scan that
+  moves the key sealed (step 2); the share extension's line and Start Fresh at the device cap
+  (step 3).
+- **Accepted limits, said in the research doc:** a person on the same Apple ID who starts fresh
+  before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
+  one account until step 2; a friend who never verified moves to the new key with the quiet row
+  only (owner, 2026-12-06).

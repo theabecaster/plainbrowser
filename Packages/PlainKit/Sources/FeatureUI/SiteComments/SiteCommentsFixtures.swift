@@ -79,6 +79,16 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     public static let host = "nytimes.com"
     static let me = "robin"
 
+    /// The fake thread's authors' accounts, as the scripted Passport (`-PlainPassport comments`)
+    /// knows them: Ana a friend, Leo asked this account, Mira was asked, Nadia is blocked, Jules a
+    /// stranger it can find, Sam an account that is gone (Add finds nobody). Robin is the reader.
+    public static let authors: [String: String] = [
+        me: account(1), "ana": account(2), "leo": account(4), "jules": account(31), "mira": account(32), "nadia": account(33),
+        "sam_k": account(34), "omar": account(35), "ines": account(36), "kai": account(37), "noor": account(38),
+    ]
+
+    public static func account(_ number: Int) -> String { String(format: "00000000-0000-7000-8000-%012d", number) }
+
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
     public static func model(
@@ -197,8 +207,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     /// parent, a long comment and an old one.
     struct FakeThread {
         let ana = UUID(), sam = UUID(), jules = UUID(), miraReply = UUID(), theo = UUID(), gone = UUID()
-        let roots: [SiteComment]
-        let replies: [UUID: [SiteComment]]
+        var roots: [SiteComment]
+        var replies: [UUID: [SiteComment]]
 
         init(now: Date) {
             func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
@@ -256,6 +266,14 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                 ],
                 theo: [SiteComment(handle: "noor", body: "Every single one. Reader is the way around it.", created: ago(100), likeCount: 2)],
             ]
+            // Each comment names its author's account, as the server's do.
+            func authored(_ comment: SiteComment) -> SiteComment {
+                var comment = comment
+                comment.authorID = comment.handle.flatMap { SiteCommentsFixtures.authors[$0] }
+                return comment
+            }
+            roots = roots.map(authored)
+            replies = replies.mapValues { $0.map(authored) }
         }
     }
 }

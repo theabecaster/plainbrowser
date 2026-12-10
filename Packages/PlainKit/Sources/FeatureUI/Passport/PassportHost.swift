@@ -175,6 +175,14 @@ public final class PassportHost {
         return coordinator
     }
 
+    /// A commenter's person card (Site Comments, docs/decisions.md "Site Comments: a tap on a
+    /// person"): the account id and username the comment carries, nothing else. Nil until the
+    /// Passport is installed. Site Comments shows it over its own sheet.
+    public func commenterCard(accountID: String, handle: String) -> PassportFoundModel? {
+        guard let service else { return nil }
+        return PassportFoundModel(commenter: Friend(id: accountID, handle: handle), service: service)
+    }
+
     /// The Passport with its scanner up: a key change row's Check Code. A scanned code that
     /// matches the new key offers Accept on its found card, which accepts it as verified.
     public func presentScanner() {
@@ -295,8 +303,10 @@ public final class PassportHost {
     /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`, and
     /// Delete Account's fresh sign-in: `delete-email` (code 123456), `delete-review` (an App
     /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
-    /// takes 5 s), `delete-offline` (the code can't be sent).
+    /// takes 5 s), `delete-offline` (the code can't be sent). `setup-list`: a phone without the
+    /// account key, installed but not shown, for the Messages list's Start Fresh to open.
     public static let debugArgument = "-PlainPassport"
+    public static let listDebugScenario = "setup-list"
 
     public static var debugScenario: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -317,7 +327,7 @@ public final class PassportHost {
                          "handle", "handle-taken", "print",
                          "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return"].contains(name)
         let service = name == "banned" ? PassportFixtureService.banned()
-            : signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
+            : signedOut ? PassportFixtureService() : name == "comments" ? Self.debugCommenters() : PassportFixtureService.signedIn()
         // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
         FixturePhotos.installIfRequested()
         // Setting up a phone without the account key, and why a session ended (review B3, M10,
@@ -356,6 +366,11 @@ public final class PassportHost {
             nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name.hasPrefix("nearby-") ? name : "nearby-ask")
             TestIsolation.defaults.removeObject(forKey: AddFriendsModel.nearbyOffKey)
         }
+        // Site Comments' scripted thread (`-PlainTestComments`) over this Passport: installed, not
+        // shown; a tap on a commenter opens their card.
+        if name == "comments" { return }
+        // The Messages list opens it (its Start Fresh).
+        if name == Self.listDebugScenario { return }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }
@@ -432,6 +447,30 @@ public final class PassportHost {
             default: break
             }
         }
+    }
+
+    /// The reader of Site Comments' scripted thread (Robin) and its commenters, one of each
+    /// state (`SiteCommentsFixtures.authors`).
+    private static func debugCommenters() -> PassportFixtureService {
+        let service = PassportFixtureService.signedIn(handle: "robin", name: "Robin")
+        let authors = SiteCommentsFixtures.authors
+        func id(_ handle: String) -> String { authors[handle] ?? "" }
+        service.friends = [Friend(id: id("ana"), handle: "ana", name: "Ana", conversationID: "conversation-ana")]
+        service.requests = [
+            FriendRequest(id: "conversation-leo", direction: .incoming, from: Friend(id: id("leo"), handle: "leo"), preview: "Hi, it's Leo.",
+                          receivedAt: PassportFixtureService.created),
+            FriendRequest(id: "conversation-mira", direction: .outgoing, from: Friend(id: id("mira"), handle: "mira"), preview: nil,
+                          receivedAt: PassportFixtureService.created),
+        ]
+        service.blockedAccountIDs = [id("nadia")]
+        for handle in ["jules", "omar", "ines", "kai", "noor", "leo", "mira"] {
+            service.script.people[handle] = PassportCheck(friend: Friend(id: id(handle), handle: handle), verified: false, state: .new)
+        }
+        service.script.people["ana"] = PassportCheck(friend: service.friends[0], verified: false, state: .contact)
+        service.script.people["nadia"] = PassportCheck(friend: Friend(id: id("nadia"), handle: "nadia", isBlocked: true), verified: false, state: .blocked)
+        // Sam's account is gone: Add finds nobody.
+        service.script.people["sam_k"] = nil
+        return service
     }
 
     /// Someone the account asked earlier, for the Requested section.

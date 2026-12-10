@@ -461,9 +461,9 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
-Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). The version is `1.0` since 2026-12-09, the App Store version's string (it was 0.1.0 for every build before). Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
+Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). TestFlight builds from `dev` stay at `0.1.0` until the App Store release is out (owner, 2026-12-09, final: "bring it all back to 0.1.0 in dev and we don't go into 1.0 until prod is out"). `1.0` is set only on the release candidate merged into `main` for the App Store. Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
 
-Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, `main`, and a TestFlight build, quickly.
+Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; `main` moves only for an App Store release candidate (owner, 2026-12-09).
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--app-store] [--dry-run]` ships the current checkout:
 

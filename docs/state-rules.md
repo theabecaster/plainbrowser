@@ -985,7 +985,10 @@ tab leaves, or Safari's empty tab overview text. The rules above do not depend o
 | Setup line | This phone is still setting up | The screen's parts |
 | New Message's "Add @x" | A typed valid username no friend has | Left out |
 | Add People's requested people | Someone asked has not answered: pickable, "@x · Requested" | — |
-| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend | Left out |
+| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend (opens the conversation); Add opens the commenter's person card | Left out |
+| A commenter's username (a button) | A visible comment, not posting, with its author's account: someone else's opens their person card; one's own, one's own Passport; signed out, the sign-in, then the card; setting up, the Passport (Start Fresh when the key is not here). `SiteCommentsModel.authorTap` | Plain words, no target: a deleted comment, a banned reader, a window without Messages |
+| A commenter's card's button | From the phone's own lists, no lookup to open it: Add (a stranger), then Requested · Message; Message (asked, no second Add; a friend); Accept (they asked), then Friends · Message; Unblock ("You blocked @x.", over any request of theirs) | "No account found for @x." and no button (the account went since the thread loaded, or its username changed hands); a limit, offline or not ready in the line, the button stays |
+| A commenter's card's ••• (Report…, Block @x) | The card is open and they are not blocked | Left out |
 | Share Plain (Settings > About) | Always | — |
 ## Site Comments (2026-12-05, site-comments lane)
 
@@ -1013,6 +1016,8 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
 - **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
   (signed out, or an account without a handle or session); "Commenting is paused right now."
   (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **The username** is a button that opens the person (docs/decisions.md, "Site Comments: a tap
+  on a person"; the rows in "Add Friends" above).
 - **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
   screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
   phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on
@@ -1091,7 +1096,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
 | New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |
 | Add a Friend (New Message, under New Group) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
-| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and, for a choice, Open Passport. Add a Friend waits for it | `messages.setupBanner` |
+| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4; docs/research/new-device-keys.md): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and one button: Start Fresh when the account key is not on this phone (the Passport opens with the confirmation up), Open Passport with too many devices. A spinner turns while it waits and while it asks, since it is still looking for the key. Add a Friend waits for it | `messages.setupBanner` |
 | Search row | The list has a conversation or a request | `messages.search` |
 | Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
 | Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
@@ -1116,6 +1121,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Reply line, Editing line (above the field) | A reply or an edit is under way; × ends it | `messages.reply`, `messages.edit` |
 | Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
 | Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
+| A hold on a message: the message lifts, its menu opens | A press on the message itself (bubble, card, photos, quote, cover). Only the message lifts: the sender's face and name, the footer and who read it stay in the row, blurred with the conversation. No row comes or goes while the menu is up (`FixedChoices.messagesMenuRowsHold`). Not on the empty side of the row, the footer, a day line or a notice | `messages.menu.lift`, `messages.menu.drop` (intervals) |
 | Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
 | Message menu: Open, Open in <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
 | Message menu: Copy | The message has text | `messages.copy` |

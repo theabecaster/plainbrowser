@@ -67,6 +67,12 @@ func (f *Friend) drainDue(deadline time.Time) {
 		if j.at.After(now) {
 			continue // not due: lost (see the file comment)
 		}
+		if j.do == helloJob {
+			// Review mode's hello is no reply: its record (Welcomed) would
+			// not be saved, so the restart would say it all again. It is
+			// said from the start after the restart instead.
+			continue
+		}
 		if err := j.fn(ctx); err != nil {
 			f.logf("%s: %v", j.do, err)
 		}

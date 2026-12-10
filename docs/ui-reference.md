@@ -132,6 +132,15 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
   while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
   closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **A held message lifts by itself.** The message (its bubble, card or photos, with a photo's
+  caption and its reactions) rises out of its row in its own outline; the system's lift, shadow
+  and haptic, nothing of Plain's added. Everything else in the row stays where it is and blurs
+  with the conversation behind the menu: the sender's face and name, the state under the
+  message, the faces of who read it, earlier versions. No row comes or goes from the press
+  until the menu has closed: a message that arrives then comes in once the system reports the
+  close over (about 1 s after it begins), so the held message lands in the row it left. A change in place (a
+  reaction, who read it) shows at once. Text with no bubble (emoji alone) lifts with no plate and no
+  shadow. Reduce Motion: the system's own crossfade.
 - **A link's card in Messages (2026-12-07; docs/research/post-previews.md).** Top line: the
   site's mark (an SF Symbol from `CardSite`, never a logo), who posted it (the author, else the
   handle, else what the address is: "Instagram reel", "Reddit", the host), and the site's name at
@@ -557,8 +566,13 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   `person.badge.plus` (beside New Message; the Passport is the user's own picture, trailing, owner
   2026-12-07), the empty list's Add Friends, the list's "2 friend requests" row, New Message's Add
   Friends row and its "Add @ben" for a typed username, a group's Add People, the Passport's Add
-  Friends row, and "Add @leo" in a site comment's menu ("Message @leo" for a friend). From a
-  picker it opens over the picker; closing it comes back with the picks kept.
+  Friends row. From a picker it opens over the picker; closing it comes back with the picks kept.
+- **A commenter opens their person card** (2026-12-09): a tap on "@leo" in Site Comments (or the
+  comment menu's "Add @leo"; "Message @leo" for a friend opens the chat) shows the person card
+  over the thread, from what the phone already knows, with the one button for where things
+  stand (Add, Requested · Message, Accept, Message, Unblock) and the header's ••• with Report…
+  and Block. One's own username opens one's own Passport. docs/decisions.md, "Site Comments: a
+  tap on a person".
 - **Top to bottom, each part only when it has something:** the Username field; its result row;
   Friend Requests (three, then Show All) with Accept and a visible ••• (Delete, Report…, Block);
   Nearby; In Person (Show My Code and Scan Code tiles, Share My Link); Requested (people asked who
@@ -568,8 +582,8 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   No jump into the conversation (owner, 2026-12-07). A failure is one line in the row and the
   button becomes Try Again.
 - **The word is Username** everywhere the user sees it (owner, 2026-12-07); `handle` stays in code.
-- **A scan or a link opens the person card:** their picture, name in New York, "@username", one
-  button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
+- **A scan, a link or a commenter opens the person card:** their picture, name in New York,
+  "@username", one button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
   Scan Again, never Add. A key change is the conversation's to show.
 - **People Nearby is a section**, not a drop-down: off until Turn On (that row says it goes both
   ways), then on whenever Add Friends is on top, paused under a sheet, off with Turn Off in its •••.

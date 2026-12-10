@@ -99,9 +99,9 @@ one line on it, so the reviewer knows what to expect.
 | They look for | How Plain meets it | Status |
 |---|---|---|
 | "A method for filtering objectionable material" | Comments: a word filter (249 terms, LDNOOBW, trimmed), a link filter, duplicate and rate limits. Messages are end-to-end encrypted, so the server can't scan them. Instead: a stranger's request carries one text until accepted, three declined requests stop that person, and there are send limits | Comments: Done (the filter deploys with the server). Messages: **Watch**, no rule exempts encrypted chat |
-| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report. A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report; with `PLAIN_REPORT_ALERT_EMAIL` set, an email alert (bursts coalesced) and a daily digest of open reports, with a LATE line at 20 hours (`docs/messages-moderation.md` §6.1a). `plain-server reports summary` and the moderation terminal app show every open report and its age. In Site Comments, reports from 3 established accounts hide the comment at once until a person restores or removes it (§5.5) | Done (email: once the address is set) |
+| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report; or the username, then the person card's •••, Report… (it reports that comment). A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report; with `PLAIN_REPORT_ALERT_EMAIL` set, an email alert (bursts coalesced) and a daily digest of open reports, with a LATE line at 20 hours (`docs/messages-moderation.md` §6.1a). `plain-server reports summary` and the moderation terminal app show every open report and its age. In Site Comments, reports from 3 established accounts hide the comment at once until a person restores or removes it (§5.5) | Done (email: once the address is set) |
 | Acting within 24 hours, removing the content and ejecting the user (reviewers' wording; Apple's rule says "timely") | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." `comments remove` and `ban` cover all 11 rules of the terms. Nothing bans by itself | **Owner**: during review and for as long as Plain ships |
-| Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view). A block stops content both ways at the server | Done |
+| Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view), or the username, then the person card's •••, Block. A block stops content both ways at the server | Done |
 | Published contact information | `/support` (also the App Store Support URL), About > Support, the ban notice | Done |
 | Terms with "no tolerance for objectionable content or abusive users", agreed before posting | `docs/terms.md` §"Plain does not tolerate objectionable content or abusive users". The sign-in form links it: "By continuing, you agree…" | Done |
 | No random or anonymous chat ("Chatroulette-style") | Signed-in, persistent usernames. No directory or matching. People Nearby shows only people on the same Wi-Fi who have Add Friends open | Done |
@@ -182,7 +182,9 @@ How it works:
 4. The bot answers only `@plain.review`: a read receipt, typing, a short true reply, sometimes a
    reaction. It never accepts a request and ignores everyone else.
 5. Once, the bot posts two comments and one reply on plainbrowser.com's Site Comments. They have
-   no links, because a new account can't post links for 7 days.
+   no links, because a new account can't post links for 7 days. A tap on "@plain.team" there opens
+   Plain Team's person card; they are friends, so its button is Message, which opens the chat (the
+   notes' SITE COMMENTS step). A commenter the reviewer doesn't know shows Add.
 6. If the reviewer deletes the account: `scripts/review-account.sh reset` (only if it still
    exists), then `review setup`. That gives a fresh, key-less account with the same handle and
    the same code. Run both before every submission, so a new reviewer never meets an old
@@ -377,11 +379,12 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    tighter, a neutral line for everyone ("Enter the 6-digit code.") would do it, never a special
    case for one address.
 9. **A second reviewer on another Apple Account.** The first reviewer's phone made the account's
-   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 60 seconds,
-   then asks "Your Messages key hasn't arrived…" with Set Up on This iPhone, which replaces the
-   key (protocol §6). The notes tell them to tap it. Not tested: Plain Team answering after
-   the key change (the bot accepts an unverified friend's new key, as the app does, but no test
-   covers it). Recommendations: run the reset before each submission; test a key replacement
+   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 10 seconds,
+   then shows "Looking for your messages" with Start Fresh, which replaces the key (protocol §6;
+   docs/research/new-device-keys.md). The notes tell them to tap it: "If Messages says 'Looking
+   for your messages', tap Start Fresh." Plain Team takes the review account's new key by itself
+   and says hello again under each new key (`tools/plain-friends`, `reviewTick`). Not tested end
+   to end: that hello after a key change on the dev server (`PLAIN_FRIENDS_REVIEW_E2E`). Recommendations: run the reset before each submission; test a key replacement
    against the bot on the dev server once; if a rejection names it, add a second review account.
 
 ## Sources

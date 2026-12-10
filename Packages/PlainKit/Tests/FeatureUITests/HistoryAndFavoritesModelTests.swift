@@ -126,7 +126,7 @@ actor GatedHistory: HistoryStoring {
         model.query = "g"
         model.query = "ga"
         model.query = "gam"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(await store.queries == ["", "gam"])
         #expect(model.days.flatMap(\.rows).map(\.id) == [3])
     }
@@ -135,7 +135,7 @@ actor GatedHistory: HistoryStoring {
         let model = makeModel(FakeHistory(Self.sample))
         await model.load()
         model.query = "zzz"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(model.isEmpty)
     }
 
@@ -178,11 +178,13 @@ actor GatedHistory: HistoryStoring {
         let slowLoad = Task { await model.load() }
         while await !store.isWaiting { await Task.yield() }
         model.query = "Gamma"
-        // The old read lands during the search pause, before the new search starts.
+        // The old read lands during the search pause, or (on a loaded Mac, where the pause can
+        // end first) after the new search: either way it is dropped. Only Gamma's row, or none
+        // yet, may show; never the old query's rows.
         await store.release()
         await slowLoad.value
-        #expect(model.days.isEmpty, "the old results are not shown for the new query")
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        #expect(model.days.flatMap(\.rows).allSatisfy { $0.id == 3 }, "the old results are not shown for the new query")
+        await model.searchSettled()
         #expect(model.days.flatMap(\.rows).map(\.id) == [3])
     }
 
@@ -210,7 +212,7 @@ actor GatedHistory: HistoryStoring {
         await model.load()
         #expect(model.hasHistory)
         model.query = "nothing matches this"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(model.isEmpty)
         #expect(model.hasHistory, "a search with no results keeps Clear")
 
@@ -218,7 +220,7 @@ actor GatedHistory: HistoryStoring {
         await empty.load()
         #expect(!empty.hasHistory)
         empty.query = "Alpha"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await empty.searchSettled()
         #expect(!empty.hasHistory, "typing a search into empty history doesn't enable Clear")
 
         await model.clear(.all)
@@ -230,7 +232,7 @@ actor GatedHistory: HistoryStoring {
         let model = makeModel(store)
         await model.load()
         model.query = "Alpha"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         await model.delete(model.days[0].rows[0])
         #expect(!model.hasHistory, "the last visit went while a search was typed")
     }
@@ -239,7 +241,7 @@ actor GatedHistory: HistoryStoring {
         let model = makeModel(FakeHistory([Self.visit(1, "a.example", "Alpha", hoursAgo: 0.5)]))
         await model.load()
         model.query = "Alpha"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         await model.clear(.today)
         #expect(!model.hasHistory)
     }

@@ -7,8 +7,8 @@ import SwiftUI
 /// under a hairline (the header's mirror; no glass: it is part of the sheet, not floating).
 ///
 /// What its place holds follows the account and the thread: the field; signed out, one button,
-/// "Sign In to Comment", in the field's shape; one quiet line when commenting is paused or the
-/// account was ended.
+/// "Sign In to Comment", in the field's shape; on a phone still setting up, one button to finish;
+/// one quiet line when commenting is paused or the account was ended.
 struct SiteCommentsComposer: View {
     @Bindable var model: SiteCommentsModel
     var isFocused: FocusState<Bool>.Binding
@@ -24,7 +24,7 @@ struct SiteCommentsComposer: View {
             case .banned(let rule):
                 line(SiteCommentsWording.banned(rule: rule))
             case .settingUp:
-                line(SiteCommentsWording.settingUp)
+                finishSetup
             case .signedIn:
                 if model.isReadOnly {
                     line(SiteCommentsWording.paused)
@@ -199,6 +199,21 @@ struct SiteCommentsComposer: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("siteComments.signIn")
+    }
+
+    /// Signed in on a phone that is not set up: the Passport has the one action that finishes
+    /// it (Start Fresh), or shows that it is about to be ready.
+    private var finishSetup: some View {
+        Button { model.signIn() } label: {
+            Text(SiteCommentsWording.settingUp)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Style.accent)
+                .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
+                .background(Style.ink.opacity(0.07), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("siteComments.finishSetup")
     }
 
     private func line(_ text: String) -> some View {

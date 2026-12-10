@@ -64,12 +64,15 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public var seen: Bool
     /// This revision deserves a toast and no app has acknowledged it.
     public var toast: Bool
+    /// Seen, and this phone's acknowledgment is the one that counted it: of two phones that
+    /// acknowledge at once, only this one shows the toast. True from a server that does not say.
+    public var claimed: Bool
 
     public init(
         id: String, rev: Int, kind: Kind, phase: Phase? = nil, rule: Int? = nil, auto: Bool = false, basis: Basis? = nil,
         at: Date, changedAt: Date? = nil, host: String? = nil, text: String? = nil, state: State = .active,
         restored: Bool? = nil, outcome: Outcome? = nil, appeal: Appeal? = nil, canAppeal: Bool = false,
-        appealUntil: Date? = nil, seen: Bool = false, toast: Bool = false
+        appealUntil: Date? = nil, seen: Bool = false, toast: Bool = false, claimed: Bool = true
     ) {
         self.id = id
         self.rev = rev
@@ -90,6 +93,7 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
         self.appealUntil = appealUntil
         self.seen = seen
         self.toast = toast
+        self.claimed = claimed
     }
 
     /// Every value is one this build knows how to say. Otherwise the entry shows only its date

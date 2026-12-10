@@ -221,6 +221,18 @@ import Testing
         }
     }
 
+    /// `claimed` says which phone's acknowledgment counted the entry; a server that does not say
+    /// leaves every seen entry this phone's, as before.
+    @Test func claimedIsReadAndDefaultsToThisPhone() throws {
+        func decode(_ extra: String) throws -> ModerationNotice {
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false"# + extra + "}"
+            return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
+        }
+        #expect(try decode("").claimed)
+        #expect(try decode(#","claimed":true"#).claimed)
+        #expect(try !decode(#","claimed":false"#).claimed)
+    }
+
     @Test func noConnectionIsOfflineAndAServerFailureIsServer() async {
         let (server, client) = Self.server()
         await server.add(Self.removed(), seen: true)

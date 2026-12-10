@@ -23,6 +23,7 @@ enum NoticesWire {
         var appeal_until: Double?
         var seen: Bool?
         var toast: Bool?
+        var claimed: Bool?
     }
 
     struct Appeal: Codable, Sendable {
@@ -63,7 +64,8 @@ enum NoticesWire {
             auto: wire.auto ?? false, basis: wire.basis.map(basis), at: date(wire.at), changedAt: wire.changed_at.map(date),
             host: wire.host, text: wire.text, state: state(wire.state), restored: wire.restored,
             outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal ?? false,
-            appealUntil: wire.appeal_until.map(date), seen: wire.seen ?? false, toast: wire.toast ?? false
+            appealUntil: wire.appeal_until.map(date), seen: wire.seen ?? false, toast: wire.toast ?? false,
+            claimed: wire.claimed ?? true
         )
     }
 
@@ -73,7 +75,7 @@ enum NoticesWire {
             auto: notice.auto, basis: notice.basis.map(raw), at: ms(notice.at), changed_at: ms(notice.changedAt),
             host: notice.host, text: notice.text, state: raw(notice.state), restored: notice.restored,
             outcome: notice.outcome.map(raw), appeal: notice.appeal.map(wire), can_appeal: notice.canAppeal,
-            appeal_until: notice.appealUntil.map(ms), seen: notice.seen, toast: notice.toast
+            appeal_until: notice.appealUntil.map(ms), seen: notice.seen, toast: notice.toast, claimed: notice.claimed
         )
     }
 

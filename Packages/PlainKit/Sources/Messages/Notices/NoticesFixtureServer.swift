@@ -24,6 +24,8 @@ public actor NoticesFixtureServer: NoticesTransport {
         var seenRev = 0
         var shownAt: Date?
         var toastRev = 0
+        /// Another phone's acknowledgment counted `seenRev`: this one never claims its toast.
+        var seenElsewhere = false
         var silent = false
         var retracted = false
     }
@@ -64,6 +66,15 @@ public actor NoticesFixtureServer: NoticesTransport {
         entry.toastRev = toast ? notice.rev : 0
         entry.silent = silent
         entries.append(entry)
+    }
+
+    /// Another phone of the account acknowledges the entry at its revision first: this phone's
+    /// acknowledgment no longer claims its toast.
+    public func seenOnAnotherPhone(_ id: String) {
+        guard let index = entries.firstIndex(where: { $0.notice.id == id }) else { return }
+        entries[index].seenRev = entries[index].notice.rev
+        entries[index].seenElsewhere = true
+        if entries[index].shownAt == nil { entries[index].shownAt = now() }
     }
 
     public func fail(_ route: String, with failure: Failure) {
@@ -212,6 +223,7 @@ public actor NoticesFixtureServer: NoticesTransport {
             acknowledged.append(key)
             guard let index = entries.firstIndex(where: { $0.notice.id == key.id && !$0.silent && !$0.retracted }) else { continue }
             if key.rev == entries[index].notice.rev {
+                if entries[index].seenRev < key.rev { entries[index].seenElsewhere = false }
                 entries[index].seenRev = max(entries[index].seenRev, key.rev)
                 if entries[index].shownAt == nil { entries[index].shownAt = now() }
             }
@@ -259,6 +271,7 @@ public actor NoticesFixtureServer: NoticesTransport {
         var notice = entry.notice
         notice.seen = entry.seenRev >= notice.rev
         notice.toast = entry.toastRev == notice.rev && entry.seenRev < notice.rev
+        notice.claimed = notice.seen && !entry.seenElsewhere
         notice.appealUntil = entry.shownAt.map { $0.addingTimeInterval(90 * 86_400) }
         let open = notice.appealUntil.map { now() < $0 } ?? false
         notice.canAppeal = notice.state == .active && notice.kind != .report && notice.appeal == nil && open

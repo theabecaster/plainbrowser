@@ -890,6 +890,34 @@ import Testing
         #expect(Self.kept(defaults) == nil)
     }
 
+    /// Two phones of one account claim the same toast at once: the one whose acknowledgment the
+    /// server counted shows it; this one, second, shows nothing, now or at a later open.
+    @Test func anotherPhoneThatCountedItFirstTakesTheToast() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen") else { return }
+            await server.seenOnAnotherPhone("r1")
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
+        await center.becameActive()
+        #expect(await center.claimToast() == nil)
+        #expect(center.notice("r1")?.seen == true && center.notice("r1")?.claimed == false)
+        #expect(Self.kept(defaults) == nil)
+        // A toast kept from a claim whose answer was lost, that the other phone counted: never shown.
+        let saved = NoticesCenter.Toast(id: "r1", kind: .removed, host: "example.com", rev: 1).saved
+        let other = NoticesFixtureServer(now: { Self.now })
+        await other.add(Self.removed())
+        await other.seenOnAnotherPhone("r1")
+        defaults.set([saved], forKey: NoticesCenter.pendingKey)
+        let later = Self.relaunch(other, defaults)
+        await later.becameActive()
+        #expect(await later.claimToast() == nil)
+        #expect(Self.kept(defaults) == nil)
+    }
+
     /// A claim the server could not answer is kept for the next open, and a sign-out forgets it.
     @Test func aClaimWithNoAnswerIsKeptAndASignOutForgetsIt() async throws {
         let (defaults, name) = Self.scratchDefaults()

@@ -653,7 +653,10 @@ public final class NoticesCenter {
         if let spending { release(spending) }
         // The answer may have moved the entry on (a newer revision acknowledged in turn), to one
         // that gets no toast: the server's word, nothing owed.
-        guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else {
+        // Another phone's acknowledgment counted it first: that phone shows the toast.
+        guard let now = notice(candidate.id), acknowledged.contains(now.key), !(now.seen && !now.claimed),
+              let kind = NoticeRules.toastKind(now)
+        else {
             return nil
         }
         let toast = Toast(id: now.id, kind: kind, host: now.host, session: session, rev: now.rev, claimedAt: claimedAt)
@@ -775,7 +778,9 @@ public final class NoticesCenter {
 
     private func standing(of held: Toast, _ now: ModerationNotice, seen: Bool) -> Standing {
         guard now.rev == held.rev, NoticeRules.toastKind(now) == held.kind else { return .ended }
-        return seen ? .stands : .notYet
+        guard seen else { return .notYet }
+        // Counted seen by another phone's acknowledgment: its toast, not this one's.
+        return now.seen && !now.claimed ? .ended : .stands
     }
 
     /// The toast could not show after all (a sheet, or Plain left the front, while the server
@@ -1040,6 +1045,8 @@ public final class NoticesCenter {
         var out = b
         out.seen = a.seen || b.seen
         out.toast = a.toast && b.toast && !out.seen
+        // Which phone counted the revision seen never changes once it did: a seen answer says.
+        out.claimed = b.seen ? b.claimed : (a.seen ? a.claimed : b.claimed)
         out.appealUntil = b.appealUntil ?? a.appealUntil
         out.appeal = advanced(a.appeal, b.appeal)
         // The later answer says whether the window is open, unless it was taken before the

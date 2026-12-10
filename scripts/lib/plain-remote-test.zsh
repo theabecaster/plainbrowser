@@ -29,7 +29,7 @@ stop_all() {
   wait 2>/dev/null
   pids=()
 }
-cleanup() { stop_all; rm -rf $T; }
+cleanup() { stop_all; if [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]]; then print "kept $T"; else rm -rf $T; fi; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -224,17 +224,38 @@ test_prio_checkout() {
   check "it runs after" wait_for "finished pc2 && [[ \$(rc_of pc2) == 0 ]]" 10
 }
 
-# A sync that takes longer than a ticket's life keeps the job's place: a newer job does not pass it.
+# A job syncing to a host holds no slot meanwhile (a newer job may use the free one), and keeps
+# its place: once synced it goes before jobs queued after it.
 test_slow_sync() {
   hold fake1 plain-sim-2.lock
   : >$T/slow-sync
-  go sy nw
+  go sy mw
   job sy mac1 PLAIN_REMOTE_SYNC=1
-  check "the syncing job has asked the host" wait_for "grep -q 'plain-lanes-reap.lock touch' $T/ssh.log" 10
+  check "the syncing job has asked the host" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 10
   job nw mac1
-  check "both run" wait_for "finished sy && finished nw" 40
-  check "the syncing job first" before sy nw
-  check "both exit 0" eval "[[ \$(rc_of sy)\$(rc_of nw) == 00 ]]"
+  check "a newer job uses the free slot while it syncs" wait_for "started nw" 10
+  check "the sync ends" wait_for "grep -qs 'rm -rf .claude' $T/ssh.log" 20
+  sleep 1
+  job mw mac1
+  sleep 2
+  go nw
+  check "all run" wait_for "finished sy && finished nw && finished mw" 30
+  check "the synced job before the job queued after it" before sy mw
+  check "all exit 0" eval "[[ \$(rc_of sy)\$(rc_of nw)\$(rc_of mw) == 000 ]]"
+}
+
+# A waiter stopped while it syncs exits 142 and leaves no ticket or mark anywhere.
+test_sync_cancel() {
+  hold fake1 plain-sim-2.lock
+  : >$T/slow-sync
+  job sc auto:mac1 PLAIN_REMOTE_SYNC=1 PLAIN_PRIORITY=1
+  hold local plain-local.lock; hold local plain-local-2.lock
+  check "it is syncing" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 10
+  kill -ALRM $(<$T/pid.sc)
+  check "it stops with 142" wait_for "finished sc && [[ \$(rc_of sc) == 142 ]]" 30
+  check "no ticket left" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
+  check "no mark left" no_marks
+  check "it never ran" eval '! started sc'
 }
 
 # Without PLAIN_LOCAL_SLOTS=2 this Mac keeps its one slot.
@@ -298,7 +319,7 @@ test_first_ticket() {
   hold local plain-local.lock; hold local plain-local-2.lock
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock; hold fake2 plain-sim-1.lock; hold fake2 plain-sim-2.lock
   job f auto:mac1
-  check "it asks every test Mac" wait_for "grep -q '^fake2 ' $T/ssh.log && grep -q '^fake1 ' $T/ssh.log" 10
+  check "it asks every test Mac" wait_for "grep -qs '^fake2 ' $T/ssh.log && grep -qs '^fake1 ' $T/ssh.log" 10
   check "its first word to test Mac 2 is its ticket" eval "grep -m1 '^fake2 ' $T/ssh.log | grep -q 'plain-queue/\$1'"
   check "it has a ticket on all three hosts" wait_for "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 111 ]]" 5
 }
@@ -360,7 +381,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync lost_answer once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

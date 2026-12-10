@@ -161,7 +161,7 @@ if [[ $(jq -r .matrix <<<$request) != none ]]; then
     print "ci: matrix results in $out"
   else
     print -u2 "ci: could not download the matrix rows; the run is kept"
-    run_ok=0
+    run_ok=0; (( rc )) || rc=1
   fi
 fi
 passed=$run_ok

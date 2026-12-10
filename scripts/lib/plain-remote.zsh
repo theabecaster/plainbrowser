@@ -170,10 +170,13 @@ if (( slots == 2 )) && [[ $host == (local|device|duo|auto:*) ]]; then
   echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
 fi
 prio=${PLAIN_PRIORITY:-0}
-# ssh for the queue's own bookkeeping (marks, tickets, gates, syncs' small steps): a host that does
+# ssh for the queue's own bookkeeping (marks, tickets, gates): a host that does
 # not answer, a connection that stops answering, or a command that hangs there gives up within
 # 30 s (perl's alarm: macOS has no timeout(1)) instead of holding the job.
 sshq=(perl -e 'alarm shift; exec @ARGV' 30 ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
+# The sync's own steps can take long on a loaded Mac (the reaper's lock, git add): no hard limit,
+# only a dead connection ends them.
+sshk=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=6)
 # For the queue's own tests only (scripts/lib/plain-remote-test.zsh): the folder that holds the
 # locks, marks and tickets (on a remote host, the same variable there; ssh never sends it, so the
 # test Macs always use /tmp), the polling interval, and the age at which a ticket is dead.
@@ -207,6 +210,17 @@ parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n
   num "$p" && num "$w" && num "$u" && num "$n" && [ "$l" != "$r" ] && [ -n "$l" ]; }
 parse "$me" || exit 1
 mp=$p mw=$w mu=$u mn=$n lane=$l
+# Marks that hold a ticket (priority marks of this version): the gate of their job writes and
+# refreshes them,
+# and one nobody refreshed for $stale seconds is removed (its job died), so older queue copies,
+# which honor any mark for 3 hours, are not kept off the host by a dead job.
+now=$(date +%s)
+[ "$mp" = 0 ] && echo "$me" >"$t/plain-priority.$lane"
+for f in "$t"/plain-priority.*; do
+  [ -s "$f" ] || continue
+  m=$(stat -f %m "$f" 2>/dev/null) || continue
+  [ $((now - m)) -gt "$stale" ] && rm -f "$f"
+done
 if [ "$mp" != 0 ]; then
   for f in "$t"/plain-priority.*; do
     [ -e "$f" ] || continue; [ "$f" = "$t/plain-priority.$lane" ] && continue
@@ -219,7 +233,7 @@ if [ "$mp" != 0 ]; then
 fi
 if [ -n "$colock" ] && ! /usr/bin/lockf -s -t 0 -k "$colock" true; then rm -f "$q/$me"; echo busy; exit 0; fi
 mkdir -p "$q" 2>/dev/null; touch "$q/$me" || exit 1
-now=$(date +%s) ahead=0
+ahead=0
 for f in "$q"/*; do
   [ -e "$f" ] || continue
   b=${f##*/}; [ "$b" = "$me" ] && continue
@@ -282,6 +296,8 @@ if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ]; then
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
 zsh -lc "$cmd"; r=$?
+# Fresh evidence that it ran, made here, the moment before the caller reads it.
+[ $r -eq 75 ] && : >"$ran"
 trap - HUP INT TERM
 done_job $r
 exit $r'
@@ -359,21 +375,22 @@ colock=""
 # A host whose last gate got no answer (down) is skipped: its ticket there runs out in 90 s, and
 # starting on a healthy host never waits for a host that does not answer.
 drop_tickets() {
-  local keep=${1:-} h
+  local keep=${1:-} h pids=()
+  [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }
   for h in $ticketed; do
     [[ $h == $keep ]] && continue
     (( ${down[(Ie)$h]} )) && continue
-    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket &
+    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket & pids+=($!)
   done
-  wait
+  for h in $pids; do wait $h 2>/dev/null; done
   ticketed=(${keep:+$keep})
 }
 # The same in the background, as a job is about to start: starting never waits for another host.
 # A lost race (put_tickets) waits for it first, so it never removes a ticket put back after it.
 dropper=""
-drop_tickets_bg() { ( drop_tickets $1 ) & dropper=$!; ticketed=(${1:+$1}); }
+drop_tickets_bg() { [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }; ( drop_tickets $1 ) & dropper=$!; ticketed=(${1:+$1}); }
 napper=""
-cleanup() { [[ -n $napper ]] && kill $napper 2>/dev/null; [[ -n $dropper ]] && wait $dropper 2>/dev/null; drop_tickets; unmark; }
+cleanup() { [[ -n $napper ]] && kill $napper 2>/dev/null; drop_tickets; unmark; }
 # While waiting, a signal (the caller's alarm too: SIGALRM, exit 142) ends the job and takes its
 # tickets and marks with it. Before the job starts they go back to the default, so a signal stops
 # this process at once, as it always did.
@@ -445,13 +462,15 @@ sync_to() {
   (( ${synced[(Ie)$h]} )) && return 0
   # Mark the lane as in use before anything else, under the reaper's lock: a lane is never removed
   # while a job is being synced into it.
-  $sshq "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
+  $sshk "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
   rsync -az --timeout=300 --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
     --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1
   [[ -n $main && -f $main/Config/Signing.local.xcconfig ]] && rsync -az --timeout=300 $main/Config/Signing.local.xcconfig "$h:plain-lanes/$lane/Config/"
-  $sshq "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; grep -qx /.plain-lane .git/info/exclude 2>/dev/null || { mkdir -p .git/info; echo /.plain-lane >>.git/info/exclude; }; git rm -q --cached --ignore-unmatch .plain-lane >/dev/null 2>&1; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
-    /bin/sh -c ${(qq)reap} reap $lane; true"
+  # The snapshot must succeed (check.sh records results by its tree); the reaper after it is best
+  # effort.
+  $sshk "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; } && { grep -qx /.plain-lane .git/info/exclude 2>/dev/null || { mkdir -p .git/info; echo /.plain-lane >>.git/info/exclude; }; } && { git rm -q --cached --ignore-unmatch .plain-lane >/dev/null 2>&1; true; } && git add -A >/dev/null 2>&1 && { git diff --cached --quiet || git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1; }; snap=\$?
+    /bin/sh -c ${(qq)reap} reap $lane; exit \$snap" || return 1
   synced+=($h)
 }
 if (( sync )); then dir=plain-lanes/$lane; else dir=.; fi
@@ -490,18 +509,15 @@ while true; do
       exit $r
     fi
     if (( sync && ! ${synced[(Ie)$h]} )); then
-      # While it syncs (it can take minutes) the job leaves the other hosts' lines, and keeps its
-      # ticket here alive (touch -c: never recreated once the job removed it).
-      drop_tickets_bg $h
-      ( while sleep $(( stale > 5 ? stale / 3 : 1 )); do on_host $h "$gate_lock" 'touch -c "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket; done ) &
-      beat=$!
+      # Preparing holds no slot: while it syncs (it can take minutes) the job leaves every line,
+      # this host's too, so the jobs behind it use what is free meanwhile. Its tickets come back
+      # after with the same names, so it keeps its place.
+      drop_tickets
       sync_to $h; sr=$?
-      kill $beat 2>/dev/null; wait $beat 2>/dev/null
       if (( sr )); then
         # Out of this host's line for 3 rounds (the ticket comes back after, with its old place).
         echo "plain-remote: could not sync to ${label[$h]}; trying again in a minute" >&2
-        on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket
-        ticketed=(${ticketed:#$h}); backoff[$h]=$(( round + 3 ))
+        backoff[$h]=$(( round + 3 ))
         # Its priority mark would keep older queue copies off this host meanwhile: it goes too.
         if (( prio && ${marked[(Ie)$h]} )); then
           $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; unmarked_off+=($h)

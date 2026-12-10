@@ -136,6 +136,35 @@ import Testing
         #expect(center.appeals[gone] == nil, "the reversed entry's field closed")
     }
 
+    /// A page asked while a read runs waits for every read under way, including the one a
+    /// forced caller starts as the first ends: it never asks with the old list's cursor.
+    @Test func aPageWaitsForEveryReadUnderWay() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let box = CenterBox()
+        let ordered = Ordered(server: server) { url in
+            guard url.path.hasSuffix("/notices") else { return }
+            let more = url.query?.contains("before") == true
+            box.log.append(more ? "more" : "first")
+            guard box.armed, !more, box.waiters.isEmpty, let center = box.center else { return }
+            // A push (a forced read) and a scroll to the end come while this read runs.
+            box.waiters = [
+                Task { @MainActor in box.started += 1; await center.refresh(force: true) },
+                Task { @MainActor in box.started += 1; await center.loadMore() },
+            ]
+            while box.started < 2 { await Task.yield() }
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        box.log = []
+        box.armed = true
+        await center.refresh(force: true)
+        for waiter in box.waiters { await waiter.value }
+        #expect(box.log == ["first", "first", "more"], "the page waited for the forced read")
+        #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
+    }
+
     // MARK: The toast
 
     @Test func theToastShowsOnceTheServerAgreesAndNeverAgain() async {
@@ -1274,6 +1303,26 @@ private final class CenterBox {
     var opening: Task<NoticesCenter.NotificationOpen?, Never>?
     var waiters: [Task<Void, Never>] = []
     var started = 0
+    var log: [String] = []
+    var armed = false
+}
+
+/// The fixture server, with a hook on the main actor before each request (by its whole URL).
+private actor Ordered: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private let before: @MainActor @Sendable (URL) async -> Void
+
+    init(server: NoticesFixtureServer, before: @escaping @MainActor @Sendable (URL) async -> Void) {
+        self.server = server
+        self.before = before
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if let url = request.url { await before(url) }
+        return try await server.accountData(for: request)
+    }
 }
 
 /// The fixture server, with a hook on the main actor before each request (by path).

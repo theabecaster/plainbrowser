@@ -282,7 +282,12 @@ public final class NoticesCenter {
     /// its first page and cursor replace the list, so a page asked with the old cursor would
     /// add to a list that is gone.
     public func loadMore() async {
-        if let reading { await reading.value }
+        // Every read under way, including one a forced caller starts as the last ends.
+        var waited = -1
+        while let reading, readingID != waited {
+            waited = readingID
+            await reading.value
+        }
         guard let cursor = next, !isLoadingMore else { return }
         let generation = self.generation
         let started = nextTick()

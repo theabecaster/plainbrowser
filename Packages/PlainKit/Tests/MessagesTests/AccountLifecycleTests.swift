@@ -326,11 +326,16 @@ import Testing
         await pair.server.hold("/v1/account/status")
         let asking = Task { try await pair.ana.engine.banRule() }
         try await eventually("asked") { await pair.server.waitingCount("/v1/account/status") >= 1 }
-        await pair.ana.engine.signOut()
+        // The server hears the sign-out only after the status answers: that answer is a good
+        // one ("active") for a session this device no longer holds.
+        await pair.server.hold("/v1/auth/sign-out")
+        let leaving = Task { await pair.ana.engine.signOut() }
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         await pair.server.release("/v1/account/status")
-        await #expect(throws: MessagesError.self) { try await asking.value }
+        await #expect(throws: MessagesError.notSignedIn) { try await asking.value }
         #expect(await pair.ana.probe.account == .signedOut)
+        await pair.server.release("/v1/auth/sign-out")
+        await leaving.value
         await pair.stop()
     }
 

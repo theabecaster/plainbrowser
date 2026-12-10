@@ -205,12 +205,13 @@ extension BrowserViewController {
                 watch.stop()
                 let pops = surfaceMotion.pops + paneMotion.pops
                 let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first
+                let wide = surfaceMotion.wide + paneMotion.wide
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
                         + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
-                        + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
+                        + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
                 )
                 report.accessibilityValue = lines.joined(separator: "\n")
                 if isMessagesOpen || debugMessagesShown {
@@ -472,6 +473,9 @@ private final class DebugDrawnMotion {
 
     let name: String
     private(set) var pops = 0
+    /// Frames it moved in whose timing spread was too wide to judge closely (`short` under half of
+    /// `long`): reported, so a loaded run says how much of it was resolved.
+    private(set) var wide = 0
     /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
     private var last: (time: DebugFrameTime, sample: Sample?)?
@@ -531,6 +535,7 @@ private final class DebugDrawnMotion {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
+            if short < long / 2, moved.contains(where: { abs($0) > 2 }) { wide += 1 }
             for index in moved.indices {
                 let move = moved[index]
                 let cap = omega * travel + 2 / long

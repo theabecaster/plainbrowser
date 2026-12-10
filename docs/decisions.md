@@ -14406,17 +14406,34 @@ thing", and "research how to do this properly and fix it properly"
   of that touch is not exercised); Show Website pressed while the post viewer still fades in
   (`testShowWebsiteWhileTheViewerOpens`, on the local stand-in for the platform). Each run: the last intent won, button = state = screen, at rest and at every
   frame, no pop (below), and the page takes touches once Messages is gone.
-- **What counts as a pop** (`DebugDrawnMotion`, Codex rounds 12 to 16). A first measure, one
+- **What counts as a pop** (`DebugDrawnMotion`, Codex rounds 12 to 23). A first measure, one
   share of the window per frame moving against the state, could not tell a jump from a spring
-  turning around: it flagged legitimate carry-on past a turn and missed jumps. Each view of
-  Messages (the surface; the pane on Messages) is now read from the presentation tree only,
-  within its mask, each edge held inside the window so the history runs on off screen, from
-  before the run's first tap, with the display link's real frame times. A pop is a view that
-  comes into or goes out of sight in place, an opacity faster than the fades, or an edge whose
-  speed or change of speed is beyond what the fastest spring that moves Messages can produce
-  (0.32 s, ω = 2π / 0.32, over the view's travel). Its resolution is stated in the code: a
-  departure of about 1.1·ω²·L·dt² + 2 pt (≈ 37 pt for a 300 pt pane at 60 Hz); motion inside
-  the bound every frame is what a spring can do. Frame strips remain the eye's check.
+  turning around. Reading from the main thread at an unknown point of each frame then made every
+  timing guess wrong somewhere: a stalled main thread read as a jump, and padding every interval
+  let a 400 pt jump through. Each view of Messages (the surface; the pane on Messages) is now read
+  once per UI update right after its Core Animation commit (`UIUpdateLink`,
+  `afterCATransactionCommit`), from the presentation tree only, within its mask, each edge held
+  inside the window, from before the run's first tap. Each frame carries its update's window
+  (its start or model time to the read), and every check takes the timing in that spread that is
+  kindest to the motion. A pop is a view that comes into or goes out of sight in place, an opacity
+  faster than the fades, or an edge whose speed or change of speed is beyond what the fastest
+  spring that moves Messages can produce (0.32 s, ω = 2π / 0.32, over the view's travel); only
+  the step into a new crossfade (Reduce Motion's form of a move) is exempt. Its resolution is
+  stated in the code: about 0.3 of the travel from rest at 60 Hz, 0.05 at 120 Hz, when updates
+  run on time; each run reports how many moving frames were too loosely timed to judge (`wide`).
+  Frame strips remain the eye's check below that.
+- **What the measure found.** On first open the surface came most of the way up in one frame:
+  its spring's clock started at the call, and making Messages and laying it out in the same turn
+  ate the start of the rise. It now starts at its first drawn frame (`fromFirstFrame`, as the
+  search sheet), and a slow frame moves it on by two frames at most. Under Reduce Motion the side
+  pane cut in and out (`Motion.animate` with no view to crossfade applies at once), against
+  `docs/ui-motion.md` rule 5; its open, close and slide back now crossfade the window's content
+  for 0.2 s, as the side tabs do. Rows `duo-inner-motion` and `ipad-mini-motion` capture it.
+- **Taps on the Duo's inner screen go through the window.** XCUITest computes an element's hit
+  point in the screen's portrait axes and finds none there (`{-1, -1}`); a card's tap could land
+  nowhere and a row's swipe started on the side pane's seam, which closed the pane. Those failed
+  on origin/dev too (testCapture5Platforms, testARowsSwipeTowardTheEdgeKeepsThePane). Tests tap
+  and swipe through window coordinates (`point(in:at:)`, `tapMiddle(of:)`, `swipeRow`).
 
 ## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
 

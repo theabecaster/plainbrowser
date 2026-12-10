@@ -141,9 +141,16 @@ final class NoticesTests: XCTestCase {
         review.tap()
         let field = app.descendants(matching: .any)["notice.field"]
         XCTAssertTrue(field.waitFor(timeout: 5))
-        field.tap()
-        app.typeText("I never sent those messages to anyone.")
-        app.buttons["notice.send"].tap()
+        // The field opens with the keyboard: no second tap on it (an iPad answers one on a
+        // focused, empty field with its edit menu).
+        if !waitUntil(timeout: 5, { field.hasKeyboardFocus }) { field.tap() }
+        field.typeText("I never sent those messages to anyone.")
+        XCTAssertTrue(waitUntil(timeout: 5) { (field.value as? String)?.hasSuffix("to anyone.") == true },
+                      "the words went in: \(String(describing: field.value))")
+        // The arrow is on, and still where it was found, before the tap that sends.
+        let send = app.buttons["notice.send"]
+        XCTAssertTrue(waitUntil(timeout: 5) { send.isEnabled && send.isHittable }, "the send arrow is on")
+        send.tap()
         XCTAssertTrue(app.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "Appeal sent")
 
         app.buttons["banned.notices"].tap()

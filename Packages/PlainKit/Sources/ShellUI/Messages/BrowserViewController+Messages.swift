@@ -425,6 +425,7 @@ extension BrowserViewController {
             shield.frame = surface.view.bounds
             shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             shield.isAccessibilityElement = false
+            shield.arrive()
             surface.view.addSubview(shield)
         } else {
             shield.removeFromSuperview()
@@ -539,7 +540,8 @@ extension BrowserViewController {
             Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
             state.surfaceInterval = nil
         }
-        state.surfaceShield.removeFromSuperview()
+        // A press on Done still down ends on Done; the shield goes when it lifts.
+        state.surfaceShield.leave()
         Self.offsetMessagesSurface(surface.view, by: 0)
         surface.view.alpha = 1
         surface.view.isHidden = !state.surfaceTarget
@@ -1357,15 +1359,76 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
 /// Messages at its resting place, so Done's real target sits where the finger cannot see it.
 /// The shield takes every touch itself, and a tap on Done where it is on screen this frame
 /// fires Done (codex review, 2026-12-10: a hole at Done's resting place swallowed the visible
-/// Done and let a tap on the empty top fire it early).
+/// Done and let a tap on the empty top fire it early). A press on Done that is still down when
+/// Messages comes to rest ends on Done: the shield lets new touches through and leaves when
+/// that finger lifts (`leave`).
 final class MessagesSurfaceShield: UIView {
-    /// The touch that went down on Done where it was drawn, and where it went down.
-    private var doneTouch: (touch: UITouch, at: CGPoint, done: UIControl)?
+    /// The press that went down on Done where it was drawn: its touch, where, and Done.
+    private var pressed: (touch: ObjectIdentifier, at: CGPoint, done: UIControl)?
+    /// Messages is at rest: new touches pass through, and the shield goes when `pressed` ends.
+    private var isLeaving = false
+
+    /// Messages arrives (again): the shield takes every touch.
+    func arrive() {
+        isLeaving = false
+    }
+
+    /// Messages came to rest: the shield goes now, or once the press on Done lifts. Closing
+    /// Messages removes it at once (`removeFromSuperview`), the press with it.
+    func leave() {
+        guard pressed != nil else { return removeFromSuperview() }
+        isLeaving = true
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        !isLeaving && super.point(inside: point, with: event)
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard doneTouch == nil, let touch = touches.first, let done = doneHit(at: touch.location(in: self)) else { return }
-        doneTouch = (touch, touch.location(in: self), done)
+        guard let touch = touches.first else { return }
+        press(touch, at: touch.location(in: self))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches { lift(touch, at: touch.location(in: self)) }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches where pressed?.touch == ObjectIdentifier(touch) { release() }
+    }
+
+    override func removeFromSuperview() {
+        pressed?.done.isHighlighted = false
+        pressed = nil
+        isLeaving = false
+        super.removeFromSuperview()
+    }
+
+    /// A finger down at `point` (the shield's own coordinates, as touches come): held when it
+    /// is on Done as drawn.
+    @discardableResult
+    private func press(_ touch: AnyObject, at point: CGPoint) -> Bool {
+        guard pressed == nil, !isLeaving, let done = doneHit(at: point) else { return false }
+        pressed = (ObjectIdentifier(touch), point, done)
         done.isHighlighted = true
+        return true
+    }
+
+    /// The finger lifts: Done fires when it was held and did not travel (a tap, not a drag).
+    @discardableResult
+    private func lift(_ touch: AnyObject, at point: CGPoint) -> Bool {
+        guard let held = pressed, held.touch == ObjectIdentifier(touch) else { return false }
+        // The shield first (it may be leaving), then Done: closing Messages finds it gone.
+        release()
+        guard hypot(point.x - held.at.x, point.y - held.at.y) < Metrics.tapTarget / 2 else { return false }
+        held.done.sendActions(for: .primaryActionTriggered)
+        return true
+    }
+
+    private func release() {
+        pressed?.done.isHighlighted = false
+        pressed = nil
+        if isLeaving { removeFromSuperview() }
     }
 
     /// Done, when `point` (in the shield's own coordinates, as touches come) is on it as drawn.
@@ -1376,48 +1439,57 @@ final class MessagesSurfaceShield: UIView {
     }
 
     #if DEBUG
+    /// The tap script's finger (`D`, `H`, `U`): a stand-in for a `UITouch`, through the same
+    /// press and lift.
+    private let debugFinger = NSObject()
+    private var debugSpot: CGPoint?
+
     /// The tap script's `D`: a finger where Done will rest, then one where it is drawn this
-    /// frame, both routed by the window as touches are. "fired" when the window gives both to
-    /// the shield, the resting spot fires nothing and the drawn spot fires Done; else the step
-    /// that failed ("atRest": the two spots overlap, too late in the rise to tell them apart).
-    /// Under Reduce Motion Messages fades in place, so only the drawn spot is tapped:
-    /// "firedInPlace".
+    /// frame, both routed by the window as touches are, each pressed and lifted. "fired" when
+    /// the window gives both to the shield, the resting spot holds nothing and the drawn spot
+    /// fires Done; else the step that failed ("atRest": the two spots overlap, too late in the
+    /// rise to tell them apart). Under Reduce Motion Messages fades in place, so only the drawn
+    /// spot is tapped: "firedInPlace".
     func debugTapDone() -> String {
+        let down = debugPressDone(checkingRest: true)
+        guard down == "held" || down == "heldInPlace" else { return down }
+        let up = debugLiftDone()
+        guard up == "fired" else { return up }
+        return down == "held" ? "fired" : "firedInPlace"
+    }
+
+    /// The tap script's `H`: a finger down on Done where it is drawn, held. "held", or the
+    /// step that failed. `checkingRest`: first a press where Done will rest must hold nothing.
+    func debugPressDone(checkingRest: Bool = false) -> String {
         guard let window, let done = visibleDone() else { return "noDone" }
         let drawn = Self.onScreenRect(of: done, in: self)
         let resting = done.convert(done.bounds, to: self)
         let inPlace = Motion.prefersCrossfade
-        if !inPlace, drawn.insetBy(dx: -Spacing.s, dy: -Spacing.s).intersects(resting) { return "atRest" }
-        let spots = (inPlace ? [] : [CGPoint(x: resting.midX, y: resting.midY)]) + [CGPoint(x: drawn.midX, y: drawn.midY)]
+        let checksRest = checkingRest && !inPlace
+        if checksRest, drawn.insetBy(dx: -Spacing.s, dy: -Spacing.s).intersects(resting) { return "atRest" }
+        let rest = CGPoint(x: resting.midX, y: resting.midY), spot = CGPoint(x: drawn.midX, y: drawn.midY)
+        let spots = (checksRest ? [rest] : []) + [spot]
         guard spots.allSatisfy({ window.hitTest(convert($0, to: window), with: nil) === self }) else { return "routed" }
-        if !inPlace, doneHit(at: spots[0]) != nil { return "early" }
-        guard let hit = doneHit(at: spots[spots.count - 1]) else { return "missed" }
-        hit.sendActions(for: .primaryActionTriggered)
-        return inPlace ? "firedInPlace" : "fired"
+        if checksRest, press(debugFinger, at: rest) {
+            release()
+            return "early"
+        }
+        guard press(debugFinger, at: spot) else { return "missed" }
+        debugSpot = spot
+        return inPlace ? "heldInPlace" : "held"
+    }
+
+    /// The tap script's `U`: the held finger lifts where it went down. "firedAfterRest" when
+    /// Messages had come to rest under it (the shield was leaving), "fired" while it still
+    /// arrived, "lost" when nothing was held any more.
+    func debugLiftDone() -> String {
+        guard let spot = debugSpot else { return "lost" }
+        debugSpot = nil
+        let afterRest = isLeaving
+        guard lift(debugFinger, at: spot) else { return "lost" }
+        return afterRest ? "firedAfterRest" : "fired"
     }
     #endif
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let pressed = doneTouch, touches.contains(pressed.touch) else { return }
-        doneTouch = nil
-        pressed.done.isHighlighted = false
-        // A tap, not a drag that started on it.
-        let end = pressed.touch.location(in: self)
-        guard hypot(end.x - pressed.at.x, end.y - pressed.at.y) < Metrics.tapTarget / 2 else { return }
-        pressed.done.sendActions(for: .primaryActionTriggered)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let pressed = doneTouch, touches.contains(pressed.touch) else { return }
-        doneTouch = nil
-        pressed.done.isHighlighted = false
-    }
-
-    override func removeFromSuperview() {
-        doneTouch?.done.isHighlighted = false
-        doneTouch = nil
-        super.removeFromSuperview()
-    }
 
     private func visibleDone() -> UIControl? {
         guard let done = superview.flatMap({ Self.find("messages.done", in: $0) }) as? UIControl, done.window != nil,

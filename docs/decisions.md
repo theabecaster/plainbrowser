@@ -14334,6 +14334,18 @@ thing", and "research how to do this properly and fix it properly"
   - **No completion writes state or draws a face.** `setSidePane` no longer sets the button
     after the fact; the divider's close and the edge swipe's slide back are covered by the same
     newest-run rule.
+  - **Done is where it is drawn** (Codex review, 2026-12-10). The surface rises by a
+    presentation-only offset, so UIKit hit-tests Messages at its resting place. The shield
+    (`MessagesSurfaceShield`) takes every touch while Messages arrives and fires Done itself
+    when the touch is on Done as drawn this frame (the presentation tree); a touch where Done
+    will rest does nothing. Before, a hole at Done's resting place swallowed a tap on the visible
+    Done and fired it from the empty top of the screen.
+  - **The divider turns around too** (Codex review, 2026-12-10). The Messages button pressed
+    while the divider's close still settles turns that same spring back to the rest, from where
+    the pane is and with its speed (`SidePaneDividerController.reopen`); the page narrows once
+    inside it, as in any opening. A close asked for while a width settle runs turns toward the
+    edge the same way (`closeWhileSettling`). Before, the divider's motion was ended first: the
+    pane hid and slid in again from the edge, or jumped to its width before closing.
 - **What follows from one state at the edges.** The switcher does not open from under the
   full-screen Messages (`presentGallery` refuses, as Messages refuses under the switcher): its
   Done or the Messages button goes back to the page first. A fold with Messages in the pane
@@ -14386,8 +14398,11 @@ thing", and "research how to do this properly and fix it properly"
     `applyMessagesEntry` (`:94`). Converted here.
 - **Tests.** `MessagesButtonTapsTests`: 2 to 5 taps at 0, 50, 120 and 250 ms, 7 and 8 taps, Done
   mid-way, upright, on its side, while the window turns, across leaving the app; real touches
-  with no wait. Each run: the last intent won, button = state = screen, at rest and at every
-  frame, and the page takes touches once Messages is gone.
+  with no wait; a tap while Messages leaves and while the divider settles; Done where it is
+  drawn mid-rise (the script routes the touch through the window, since XCUITest waits for an
+  idle app). Each run: the last intent won, button = state = screen, at rest and at every
+  frame, no frame where Messages moves against the state (`pops`, a turn included), and the
+  page takes touches once Messages is gone.
 
 ## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
 
@@ -14424,7 +14439,12 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
     their own motion (`.placed`), as before. Its Show Website is a page asked for: the viewer's
     page becomes a tab first (`postFrameWillShowWebsite`, then Open as Tab's way), then the
-    website loads in it. Beside the page the pane stays.
+    website loads in it. Beside the page the pane stays. Tapped while the viewer still fades in
+    beside the pane, the opening ends in the same turn and the change of place leaves from a
+    picture of the screen as drawn (the page under the part-faded viewer), so nothing jumps;
+    where the page cannot become a tab (a sheet, a zoom), the fade simply runs on (Codex and
+    Neon reviews, 2026-12-10: a request kept for later outlived its viewer, and forcing the fade
+    to full opacity popped).
   - A fold or unfold while the viewer's own zoom runs: Messages follows the layout at the zoom's
     end, as after a card's zoom into a tab (`messagesFollowLayout`).
   - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,

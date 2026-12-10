@@ -14,7 +14,8 @@ import WebEngine
 // `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
 // `t<ms>` taps the button once more. `w<ms>` steps the pane's divider one width (wider, or
 // narrower at the widest), a settle no finger holds. `D<ms>` taps Done where it is drawn (the surface still
-// rising: through its shield, as a finger's touch is routed).
+// rising: through its shield, as a finger's touch is routed). `H<ms>` puts that finger down on
+// Done and holds it; `U<ms>` lifts it (across Messages coming to rest).
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
 // transition at a chosen gap; the script can. After each run it waits for the motion to end,
 // writes what it sees, and closes Messages for the next run.
@@ -33,9 +34,11 @@ import WebEngine
 //   chrome: the page's bar is on screen, opaque and in its place.
 //   gone:   nothing of Messages is left on screen or still moving.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
-//   done:   what the last `D` did: `fired` (the shield took the touch where Done rests and
-//           fired nothing, and fired Done where it is drawn), `rest` (no rise to tap through),
-//           or the step that failed (`early`, `missed`, `routed`, `atRest`, `noDone`).
+//   done:   what the last `D`, `H` or `U` did: `fired` (the shield took the touch where Done
+//           rests and fired nothing, and fired Done where it is drawn), `firedInPlace` (Reduce
+//           Motion), `held`, `firedAfterRest` (a held press lifted after Messages came to rest
+//           still fired Done), `rest` (beside the page: Done's own action), or the step that
+//           failed (`early`, `missed`, `routed`, `atRest`, `noDone`, `lost`).
 //   pops:   frames at which Messages moved against the state: more of it on screen than the
 //           frame before while the state says closed, or less while it says open (a flash, or
 //           a pane that leaves and comes back). A spring's small settle back is allowed.
@@ -163,6 +166,23 @@ extension BrowserViewController {
                         } else {
                             done = isMessagesOpen ? "rest" : "closed"
                             if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+                        }
+                        want = isMessagesOpen
+                    } else if step.op == "H" {
+                        // A finger down on Done where it is drawn while Messages rises, held
+                        // (`U` lifts it). Beside the page: nothing.
+                        if messagesShowsInPane {
+                            done = "pane"
+                        } else {
+                            done = messagesUI.surfaceShield.superview != nil ? messagesUI.surfaceShield.debugPressDone() : "noShield"
+                        }
+                    } else if step.op == "U" {
+                        // The held finger lifts. Beside the page Done closes the pane.
+                        if messagesShowsInPane {
+                            done = isMessagesOpen ? "rest" : "closed"
+                            closeSidePane(animated: true)
+                        } else {
+                            done = messagesUI.surfaceShield.debugLiftDone()
                         }
                         want = isMessagesOpen
                     } else if step.op == "t" {

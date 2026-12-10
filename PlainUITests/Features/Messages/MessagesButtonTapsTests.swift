@@ -121,7 +121,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// script sends both touches through the window's own routing (`D`). Beside the page there
     /// is no rise to tap through: Done closes the pane.
     func testDoneWhereItIsDrawnWhileMessagesRises() throws {
-        let script = "1@0D40;1@0D90;1@0D150"
+        let script = "1@0D40;1@0D80;1@0D120"
         let app = launch(["-PlainMessagesTaps", script])
         let text = finish(app, runs: script)
         check(text)
@@ -138,6 +138,27 @@ final class MessagesButtonTapsTests: XCTestCase {
             } else {
                 XCTAssertEqual(value("done"), "rest", "beside the page Done closes the pane (\(line))")
             }
+        }
+        app.terminate()
+    }
+
+    /// A finger down on Done where it is drawn while Messages rises, lifted after Messages came
+    /// to rest: the tap still ends on Done and Messages closes (codex review, 2026-12-10: the
+    /// rest took the shield away and the press with it). The presses fall inside Reduce
+    /// Motion's 0.2 s fade too. Beside the page Done closes the pane.
+    func testDoneHeldAcrossTheArrivalsEnd() throws {
+        let script = "1@0H60U1200;1@0H110U900"
+        let app = launch(["-PlainMessagesTaps", script])
+        let text = finish(app, runs: script)
+        check(text)
+        for line in text.split(separator: "\n") where line != "done" {
+            let parts = line.split(separator: " ")
+            func value(_ key: String) -> String? {
+                parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+            }
+            XCTAssertEqual(value("owner"), "0", "Done closed Messages (\(line))")
+            let expected = value("form") == "surface" ? "firedAfterRest" : "rest"
+            XCTAssertEqual(value("done"), expected, "the press held across the rest ended on Done (\(line))")
         }
         app.terminate()
     }

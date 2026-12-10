@@ -291,9 +291,12 @@ func (o jsonObj) id(name string) ID {
 	return v
 }
 
+// data is base64url without padding in its one canonical spelling, as the
+// app's Base64URL.decode (Go's decoder skips line breaks; the app does not).
 func (o jsonObj) data(name string) []byte {
-	b, err := B64url.DecodeString(o.str(name))
-	if err != nil {
+	s := o.str(name)
+	b, err := B64url.DecodeString(s)
+	if err != nil || B64url.EncodeToString(b) != s {
 		bad()
 	}
 	return b

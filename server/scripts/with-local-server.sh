@@ -33,19 +33,18 @@ SECRET=$(openssl rand -hex 24)
 KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 (cd "$SERVER" && go build -o "$DIR/plain-server" ./cmd/plain-server) || exit 1
 APORT=${APORT:-18080}
-# One environment for the server and its commands (testers, review setup).
-cat > "$DIR/srv" <<EOF
-#!/bin/sh
-export PLAIN_ENV=dev PLAIN_ADDR=127.0.0.1:$APORT DATABASE_URL='postgres://plain@127.0.0.1:$PORT/plain?sslmode=disable' \\
-  PLAIN_RATE_KEY=$KEY PLAIN_TOMBSTONE_KEY=$KEY PLAIN_HOST_ROUTING=0 PLAIN_DEV_AUTH_SECRET=$SECRET PLAIN_LOG_LEVEL=${LOG:-warn}
-exec "$DIR/plain-server" "\$@"
-EOF
-chmod 700 "$DIR/srv"
-"$DIR/srv" > "${SERVER_LOG:-$DIR/server.log}" 2>&1 &
+# One environment for the server and its commands (testers, review setup). srv replaces the shell
+# it runs in: call it in the background or in a subshell.
+srv() {
+  exec env PLAIN_ENV=dev PLAIN_ADDR="127.0.0.1:$APORT" DATABASE_URL="postgres://plain@127.0.0.1:$PORT/plain?sslmode=disable" \
+    PLAIN_RATE_KEY="$KEY" PLAIN_TOMBSTONE_KEY="$KEY" PLAIN_HOST_ROUTING=0 PLAIN_DEV_AUTH_SECRET="$SECRET" \
+    PLAIN_LOG_LEVEL="${LOG:-warn}" "$DIR/plain-server" "$@"
+}
+srv > "${SERVER_LOG:-$DIR/server.log}" 2>&1 &
 SPID=$!
 for i in $(seq 50); do curl -sf -o /dev/null "http://127.0.0.1:$APORT/readyz" && break; sleep 0.2; done
 # The friends the bot's TestE2E signs in as; with PLAIN_REVIEW_EMAIL and the other review variables
 # set, also the App Review accounts TestReviewE2E uses.
-"$DIR/srv" testers --invites 0 >/dev/null || exit 1
-if [ -n "${PLAIN_REVIEW_EMAIL:-}" ]; then "$DIR/srv" review setup >/dev/null || exit 1; fi
+(srv testers --invites 0) >/dev/null || exit 1
+if [ -n "${PLAIN_REVIEW_EMAIL:-}" ]; then (srv review setup) >/dev/null || exit 1; fi
 PLAIN_MESSAGES_TEST_URL=http://127.0.0.1:$APORT PLAIN_DEV_AUTH_SECRET=$SECRET "$@"

@@ -2,7 +2,7 @@ package proto
 
 import (
 	"encoding/base64"
-	"net/url"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -167,7 +167,7 @@ func parseBody(o jsonObj) *Body {
 		client := r.id("client_id")
 		// The original was an envelope: a body of 1 to 15,000 bytes, its
 		// time its id's.
-		if len(body) < 1 || len(body) > 15000 || V7Millis(client) != r.integer("sender_ts") {
+		if len(body) < 1 || len(body) > 15000 || !IsV7(client) || V7Millis(client) != r.integer("sender_ts") {
 			bad()
 		}
 		r.integer("membership_version")
@@ -193,9 +193,7 @@ func parseBody(o jsonObj) *Body {
 // card reads a card's members (also an edit's card_data) and returns url.
 func card(o jsonObj) string {
 	s := o.str("url")
-	u, err := url.Parse(s)
-	if len(s) > 2048 || len(s) <= len("https://") || !strings.HasPrefix(s, "https://") || err != nil ||
-		u.Scheme != "https" || u.Hostname() == "" {
+	if len(s) > 2048 || len(s) <= len("https://") || !strings.HasPrefix(s, "https://") || urlHost(s) == "" {
 		bad()
 	}
 	for name, max := range map[string]int{"title": 300, "caption": 1000, "author": 100, "handle": 100} {
@@ -215,6 +213,30 @@ func card(o jsonObj) string {
 		}
 	}
 	return s
+}
+
+// urlHost is the host of an https URL: the authority after "https://" up
+// to the first / ? or #, without user info or port. The app asks
+// URLComponents for a host; Go's url.Parse refuses URLs that Foundation
+// takes (a stray %), so the bot only asks that a host is there.
+func urlHost(s string) string {
+	a := strings.TrimPrefix(s, "https://")
+	if i := strings.IndexAny(a, "/?#"); i >= 0 {
+		a = a[:i]
+	}
+	if i := strings.LastIndexByte(a, '@'); i >= 0 {
+		a = a[i+1:]
+	}
+	if strings.HasPrefix(a, "[") {
+		if i := strings.IndexByte(a, ']'); i >= 0 {
+			return a[1:i]
+		}
+		return ""
+	}
+	if i := strings.LastIndexByte(a, ':'); i >= 0 {
+		a = a[:i]
+	}
+	return a
 }
 
 // attachmentRef checks one attachment ref (§9).
@@ -281,13 +303,13 @@ func mimeType(s string) bool {
 }
 
 // fileName is the app's FileRef.isFileName on a sanitized name; "space" is
-// a tab or any Zs character, as Foundation's .whitespaces.
+// Foundation's .whitespaces: a tab, any Zs character, and U+200B.
 func fileName(s string) bool {
 	n := utf8.RuneCountInString(s)
 	if n < 1 || n > 255 || strings.HasPrefix(s, ".") || strings.ContainsAny(s, "/\\:\n") {
 		return false
 	}
-	space := func(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }
+	space := func(r rune) bool { return r == '\t' || r == 0x200b || unicode.Is(unicode.Zs, r) }
 	first, _ := utf8.DecodeRuneInString(s)
 	last, _ := utf8.DecodeLastRuneInString(s)
 	return !space(first) && !space(last)
@@ -309,12 +331,68 @@ func stripped(r rune) bool {
 // Sanitize is the app's MessageText.sanitized: the stripped controls
 // removed, then NFC. Length limits count scalars after it.
 func Sanitize(s string) string {
-	return norm.NFC.String(strings.Map(func(r rune) rune {
+	return nfc(strings.Map(func(r rune) rune {
 		if stripped(r) {
 			return -1
 		}
 		return r
 	}, s))
+}
+
+const cgj = "\u034f"
+
+// nfc is NFC as Foundation computes it. x/text applies the Stream-Safe Text
+// Format: after 30 nonstarters it inserts U+034F, which Foundation does
+// not. Only then, the bot composes by the book (nfcFull).
+func nfc(s string) string {
+	if out := norm.NFC.String(s); strings.Count(out, cgj) == strings.Count(s, cgj) {
+		return out
+	}
+	return nfcFull(s)
+}
+
+func ccc(r rune) uint8 { return norm.NFD.PropertiesString(string(r)).CCC() }
+
+// nfcFull is UAX #15's NFC with no limit on nonstarters: full canonical
+// decomposition, canonical ordering, then canonical composition.
+func nfcFull(s string) string {
+	var d []rune
+	for _, r := range s {
+		d = append(d, []rune(norm.NFD.String(string(r)))...)
+	}
+	for i := 0; i < len(d); {
+		j := i
+		for j < len(d) && ccc(d[j]) != 0 {
+			j++
+		}
+		if j > i {
+			run := d[i:j]
+			sort.SliceStable(run, func(a, b int) bool { return ccc(run[a]) < ccc(run[b]) })
+			i = j
+		} else {
+			i++
+		}
+	}
+	out := make([]rune, 0, len(d))
+	starter := -1
+	for _, c := range d {
+		cc := ccc(c)
+		if starter >= 0 {
+			last := len(out) - 1
+			if lc := ccc(out[last]); last == starter || lc != 0 && lc < cc {
+				// Not blocked: compose when the pair has a primary composite.
+				if p := []rune(norm.NFC.String(string([]rune{out[starter], c}))); len(p) == 1 {
+					out[starter] = p[0]
+					continue
+				}
+			}
+		}
+		if cc == 0 {
+			starter = len(out)
+		}
+		out = append(out, c)
+	}
+	return string(out)
 }
 
 // Clean strips the controls a recipient strips before display (§9), and

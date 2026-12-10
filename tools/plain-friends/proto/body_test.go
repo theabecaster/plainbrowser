@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // One valid body of every kind and form the app sends (protocol §9), each
@@ -291,5 +293,92 @@ func TestBodySanitize(t *testing.T) {
 	}
 	if _, err := ParseBody([]byte(`{"t":"text","text":"‎"}`)); err == nil {
 		t.Error("a text of only a bidi control parses")
+	}
+}
+
+// Round 1 of this lane's review: the readers below the JSON match the app's.
+func TestBodyAppParity(t *testing.T) {
+	const (
+		id  = `"01a23e59-d788-77ed-85e7-19a7d552df44"`
+		k32 = `"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"`
+	)
+	fileWith := func(name string) string {
+		return `{"t":"file","file":{"id":` + id + `,"key":` + k32 + `,"sha256":` + k32 +
+			`,"size":1,"expires_at":1,"type":"text/plain","name":"` + name + `"}}`
+	}
+	zero := ID{}
+	v4 := NewV4()
+	at := time.UnixMilli(1765000000000)
+	resend := func(client ID, ts uint64) string {
+		return `{"t":"resend","original":{"client_id":"` + client.String() + `","sender_ts":` + strconv.FormatUint(ts, 10) +
+			`,"membership_version":1,"class":"message","notify":"normal","body_b64":"eyJ0IjoidGV4dCJ9"}}`
+	}
+	wrongVariant := NewV7(at)
+	wrongVariant[8] &= 0x3f
+	for name, body := range map[string]string{
+		"id with hyphens moved":      `{"t":"reaction","target":"--000000-0000-0000-0000-000000000000","target_author":` + id + `,"emoji":"x","remove":false}`,
+		"uppercase id":               `{"t":"reaction","target":"01A23E59-D788-77ED-85E7-19A7D552DF44","target_author":` + id + `,"emoji":"x","remove":false}`,
+		"id in a list":               `{"t":"receipt","state":"read","targets":["--000000-0000-0000-0000-000000000000"]}`,
+		"key with a line break":      `{"t":"group_meta","commit":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGx\nwdHh8","name":"x"}`,
+		"key padded":                 `{"t":"group_meta","commit":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","name":"x"}`,
+		"key not canonical":          `{"t":"group_meta","commit":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9","name":"x"}`,
+		"resend zero client id":      resend(zero, 0),
+		"resend v4 client id":        resend(v4, V7Millis(v4)),
+		"resend wrong variant":       resend(wrongVariant, V7Millis(wrongVariant)),
+		"file name starts with ZWSP": fileWith(`​Plan.pdf`),
+		"file name ends with NBSP":   fileWith(`Plan.pdf `),
+		"card with no host":          `{"t":"card","url":"https:///a"}`,
+		"card with only a port":      `{"t":"card","url":"https://:443/a"}`,
+		"card with only user info":   `{"t":"card","url":"https://me@/a"}`,
+		"card over http":             `{"t":"card","url":"http://example.com/a"}`,
+	} {
+		if _, err := ParseBody([]byte(body)); err == nil {
+			t.Errorf("%s parses", name)
+		}
+	}
+	for name, body := range map[string]string{
+		"resend v7":              resend(NewV7(at), uint64(at.UnixMilli())),
+		"card with a stray %":    `{"t":"card","url":"https://example.com/%"}`,
+		"card with a port":       `{"t":"card","url":"https://example.com:8443/a?b#c"}`,
+		"card with an IPv6 host": `{"t":"card","url":"https://[::1]/a"}`,
+		// Swift returns at the name, or the avatar, and never reads the rest.
+		"name beside no_photo null":         `{"t":"group_meta","commit":` + k32 + `,"name":"x","no_photo":null}`,
+		"no_photo beside want_photo null":   `{"t":"group_meta","commit":` + k32 + `,"no_photo":true,"want_photo":null}`,
+		"want_photo beside photo_hash null": `{"t":"group_meta","commit":` + k32 + `,"want_photo":true,"photo_hash":null}`,
+		"edit text beside card members":     `{"t":"edit","target":` + id + `,"mode":"text","text":"x","url":null}`,
+		"file name with an inner ZWSP":      fileWith(`Plan​.pdf`),
+	} {
+		if _, err := ParseBody([]byte(body)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	avatar := `{"id":` + id + `,"key":` + k32 + `,"sha256":` + k32 + `,"size":1,"type":"image/png","w":1,"h":1,"expires_at":1}`
+	if _, err := ParseBody([]byte(`{"t":"profile","name":"Ana","avatar":` + avatar + `,"no_avatar":null}`)); err != nil {
+		t.Errorf("avatar beside no_avatar null: %v", err)
+	}
+}
+
+// NFC as Foundation computes it: no Stream-Safe U+034F after 30
+// nonstarters, and the same result as x/text everywhere else.
+func TestBodyNFC(t *testing.T) {
+	for _, s := range []string{"é", "ệ", "각", "ୋ", "á́b", "Å", "Q3 report.pdf",
+		"ȩ́", "̈́", "ḍ̇", "日本語", "👍🏽", "́x"} {
+		if got, want := nfcFull(s), norm.NFC.String(s); got != want {
+			t.Errorf("nfcFull(%+q) = %+q, want %+q", s, got, want)
+		}
+	}
+	// c, 40 acutes, a cedilla: the cedilla sorts first, c composes with it
+	// and then with one acute; 39 acutes stay. x/text alone would insert
+	// U+034F and compose differently.
+	got := Sanitize("c" + strings.Repeat("́", 40) + "̧")
+	if want := "ḉ" + strings.Repeat("́", 39); got != want {
+		t.Errorf("long run: %+q", got)
+	}
+	// "x" and 3,999 acutes is 4,000 scalars: a valid text.
+	if _, err := ParseBody([]byte(`{"t":"text","text":"x` + strings.Repeat("́", 3999) + `"}`)); err != nil {
+		t.Errorf("x and 3,999 acutes: %v", err)
+	}
+	if got := Sanitize("a͏́"); got != "a͏́" {
+		t.Errorf("a user's U+034F: %+q", got)
 	}
 }

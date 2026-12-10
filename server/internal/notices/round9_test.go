@@ -857,3 +857,32 @@ func TestRefusedAppealsCountAsReads(t *testing.T) {
 	}
 	e.want(e.appeal(ana, ev.ID, "removed", 1, "Now the decision I read."), 429, "rate_limited")
 }
+
+// A push leaves only after told_at is committed: had the send's own
+// transaction been lost after it, --mistake still never retracts silently.
+// A row a day old is never tried, whatever its retries' times.
+func TestToldIsCommittedBeforeAnythingLeaves(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ev := e.banEvent(ana)
+	var told []string
+	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+		told = append(told, e.str(`SELECT told_at::text FROM mod_events WHERE id::text = $1`, ev.ID))
+		return apns.Result{Status: 200}, nil
+	})
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if len(told) != 1 || told[0] == "<null>" {
+		t.Fatalf("told_at as the push left: %v", told)
+	}
+	// A retry pushed past the day (a long outage): finished, never sent.
+	e.mustOps("unban", "@ana", "--note", "x", "--rev", e.banRev(ana))
+	e.exec(`UPDATE mod_outbox SET tries = 3, not_before = $2 WHERE event_id::text = $1 AND state = 'pending'`, ev.ID, e.clock.Now().Add(25*time.Hour))
+	e.clock.Advance(25 * time.Hour)
+	before := len(e.push.Sent())
+	e.runJob("mod_notices")
+	if len(e.push.Sent()) != before || e.count(`SELECT count(*) FROM mod_outbox WHERE event_id::text = $1 AND state = 'pending'`, ev.ID) != 0 {
+		t.Fatalf("a day-old row was sent or left: %s", e.outbox(ev.ID))
+	}
+}

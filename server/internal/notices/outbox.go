@@ -88,7 +88,18 @@ type gone struct {
 	token  string
 }
 
+// sendOne goes in two transactions under the same locks and checks: the
+// first commits the decision's told_at when a send would reach someone
+// (from then on --mistake never retracts it silently, even if the second
+// commits nothing after the push or email went); the second sends.
 func (s *Service) sendOne(ctx context.Context, o outRow) error {
+	if err := s.sendStep(ctx, o, true); err != nil {
+		return err
+	}
+	return s.sendStep(ctx, o, false)
+}
+
+func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 	var tokensGone []gone
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		tokensGone = nil
@@ -135,6 +146,14 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev {
 			return finish("cancelled", "moved_on")
 		}
+		// A day from the row's creation, whatever its retries' times: never
+		// a first try, nor a retry, later than that.
+		if now.Sub(o.created) > retryFor {
+			if o.tries > 0 {
+				return finish("failed", "expired")
+			}
+			return finish("cancelled", "stale")
+		}
 		// A later ban of the account replaces what this one says: a
 		// reopening (or an answer) still waiting to go never arrives after
 		// the account was closed again.
@@ -162,6 +181,15 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		tried := func() error {
 			_, err := tx.Exec(ctx, `UPDATE mod_events SET told_at = coalesce(told_at, $2) WHERE id = $1`, ev.ID, now)
 			return err
+		}
+		if mark {
+			// Before anything leaves: told_at, committed, when the send
+			// would reach a device or an address.
+			reaches, err := s.reaches(ctx, tx, o, ev, pushedTo, now)
+			if err != nil || !reaches {
+				return err
+			}
+			return tried()
 		}
 		var sendErr error
 		var outcome string
@@ -227,6 +255,34 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		s.Log.Error("mod notices", slog.String("kind", "send"))
 	}
 	return err
+}
+
+// reaches says whether the row's send would go to anyone now: a device
+// left to push to (under the day's limit), or an email address.
+func (s *Service) reaches(ctx context.Context, tx pgx.Tx, o outRow, ev *modevents.Event, done []ids.ID, now time.Time) (bool, error) {
+	var yes bool
+	switch o.channel {
+	case "push":
+		if s.Push == nil {
+			return false, nil
+		}
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices
+			WHERE account_id = $1 AND in_list AND signed_out_at IS NULL AND push_token IS NOT NULL AND push_environment IS NOT NULL
+				AND NOT (device_id = ANY($2)))
+			AND (cardinality($2::uuid[]) > 0 OR (SELECT count(*) FROM mod_outbox WHERE account_id = $1 AND channel = 'push'
+				AND first_pushed_at > $3 AND id <> $4) < $5)`, o.account, done, now.Add(-24*time.Hour), o.id, pushesPerDay).Scan(&yes)
+		return yes, err
+	case "email":
+		if ev.Kind != modevents.KindBan || s.Mail == nil {
+			return false, nil
+		}
+		if _, off := s.Mail.(mail.Off); off {
+			return false, nil
+		}
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE account_id = $1)`, ev.Account).Scan(&yes)
+		return yes, err
+	}
+	return false, nil
 }
 
 // push sends the plain alert to every signed-in device of the account

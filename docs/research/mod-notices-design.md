@@ -847,7 +847,9 @@ Where the build differs from the text above, and why:
   decisions before it purges, so a ban a previous build made holds its report first; every appeal
   call counts as a read (`notices_read`); `ban` and `unban` write their log row in their own
   transaction; the backfill also corrects a reporter's entry whose outcome a previous build's
-  second close changed.
+  second close changed; a send commits `told_at` in a transaction of its own before anything
+  leaves, then sends under the same locks and checks again; no row is tried more than a day after
+  it was made, whatever its retries' times.
 - `--mistake` retracts only while no app ever acknowledged any revision of the decision
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.

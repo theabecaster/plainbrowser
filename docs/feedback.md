@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
+  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
+  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
+  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
+  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
+  "Messages: group mentions".
+
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the
@@ -316,13 +323,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
-
-- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
-  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
-  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
-  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
-  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
-  "Messages: group mentions".
 
 - **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
   branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a

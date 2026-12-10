@@ -15052,3 +15052,46 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## A confirmation hangs on its control, outside its `.disabled` (owner, 2026-12-09, passport-dialog-anchor)
+
+The owner, on the Duo: Sign Out's and Delete Account's dialogs came up at the top of the screen,
+not from their buttons. Cause: `d15291a09` moved the Passport's confirmations off a section that
+is disabled while one runs onto the whole List (`PassportView.swift:341-362` on dev `7140b7f08`),
+so no dialog took a disabled state. In a regular width SwiftUI draws `confirmationDialog` as a
+popover from the view it is attached to (Apple's docs for `confirmationDialog`: "In regular size
+classes in iOS, the system renders confirmation dialogs as a popover"); the modifier has no anchor
+parameter on iOS 27.2, so the view it hangs on is its anchor. Hung on the screen, it pointed at
+the screen.
+
+- **Chosen: the dialog on the control itself, after the control's own `.disabled`.** The
+  section-wide `.disabled` became one on each control (Sign Out, Delete Account, Start Fresh),
+  and each `confirmationDialog` comes after it. `.disabled` sets the enabled state of the view it
+  wraps; a modifier outside it is outside that state, so the dialog's buttons never inherit it.
+  The single state that asks stays (`confirming`, `ask(_:)`, `canAskStartFresh`): one question
+  at a time. The code alert stays on the screen: the system centers an alert, and it must work
+  while Delete Account is disabled.
+- **Rejected: a clear zero-size anchor view in the control's background.** It works, but it
+  is a second view per control to keep in step with the control's frame, for nothing the
+  modifier's placement doesn't already give. `.disabled(false)` inside a disabled container does
+  not re-enable (SwiftUI ANDs the enabled state down the tree), so the dialog cannot simply sit
+  in the old disabled section.
+- **Start Fresh asked from outside** (the Messages list) comes from the Passport's Start Fresh
+  button once it is on the screen; when the button is not on the screen, the ask is dropped, as
+  over another question, and a question left up when the button goes is cleared, so nothing
+  waits unseen and blocks Sign Out or Delete Account.
+- **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
+  (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
+  Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
+  no control asked it.
+- **Checked, already right:** Settings' Clear History and Data (on its button, after its
+  `.disabled`); Close All Tabs (the switcher's More button, the tabs button or the menu's item as
+  `sourceItem`/`sourceView`); Close Other Tabs; a conversation's mute and delete action sheets
+  (the cell or header); the intro's Start Fresh, Use a New Account, Open Email App (each on its
+  button). Alerts, centered by the system: Block (the person card, chat info, menus), chat info's
+  Leave Group, Delete Conversation and Remove, the email-code alert. No confirmation at all:
+  Unblock in the Blocked list, Site Comments' Report (a sheet) and Delete (one's own comment).
+- **Tests:** `PassportDialogAnchorTests` (Sign Out, Delete Account, Start Fresh, banned) and
+  `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen in a
+  regular width and the bottom sheet in a compact one, and that each dismissal leaves the control
+  usable; the class is in the Wide plan for the iPad run.

@@ -1,6 +1,7 @@
 package notices_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -553,37 +554,100 @@ func TestTargetChecks(t *testing.T) {
 	}
 }
 
-// A Notices read counts under a lock on the account's row, the one Delete
-// Account takes first: while that row is locked for an update the read
-// waits, so a count is never written beside a deletion and left behind.
-func TestANoticesCountWaitsForTheAccountRow(t *testing.T) {
+// waitBlocked waits until n backends of the test database wait on a lock.
+func (e *env) waitBlocked(n int, what string) {
+	e.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`) >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("never waited: %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A Notices read counted before Delete Account takes the account's row: the
+// deletion waits for the count, then deletes it.
+func TestANoticesCountMadeFirstGoesWithTheAccount(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	ctx := t.Context()
+	e.want(e.notices(ana), 200, "")
+	// The next count pauses on its counter row, after it took the account's row.
 	tx, err := e.app.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, ana.id); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM rate_limits WHERE key = $1 AND bucket = 'notices_read' FOR UPDATE`, ana.id[:]); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan resp, 1)
-	go func() { done <- e.notices(ana) }()
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		if e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the read never waited for the account's row")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if e.count(`SELECT count(*) FROM rate_limits WHERE key = $1`, ana.id[:]) != 0 {
-		t.Fatal("counted before the account's row was free")
-	}
+	read := make(chan resp, 1)
+	go func() { read <- e.call("GET", "/v1/account/notices", ana.token, nil) }()
+	e.waitBlocked(1, "the read on its counter")
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.app.Auth.DeleteWithoutSession(context.Background(), ana.id, true, nil, nil) }()
+	e.waitBlocked(2, "the deletion on the account's row")
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	e.want(<-done, 200, "")
+	e.want(<-read, 200, "")
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM rate_limits WHERE key = $1`, ana.id[:]); n != 0 {
+		t.Fatalf("%d counters outlived the account", n)
+	}
+}
+
+// Delete Account takes the account's row before a Notices read counts: the
+// read waits, finds no account, is refused and counts nothing.
+func TestANoticesReadAfterTheDeletionCountsNothing(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	ctx := t.Context()
+	// The deletion pauses on the account's handle, after it took the account's row.
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `SELECT 1 FROM handles WHERE account_id = $1 FOR UPDATE`, ana.id)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("Ana's handle: %v", err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.app.Auth.DeleteWithoutSession(context.Background(), ana.id, true, nil, nil) }()
+	e.waitBlocked(1, "the deletion on the handle")
+	read := make(chan resp, 1)
+	go func() { read <- e.call("GET", "/v1/account/notices", ana.token, nil) }()
+	e.waitBlocked(2, "the read on the account's row")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	e.want(<-read, 401, "session_invalid")
+	if n := e.count(`SELECT count(*) FROM rate_limits WHERE key = $1`, ana.id[:]); n != 0 {
+		t.Fatalf("a read after the deletion left %d counters", n)
+	}
+}
+
+// A read over the limit is refused and still counted, as every rate limit
+// counts it (ratelimit.Hit).
+func TestANoticesReadOverTheLimitIsCounted(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	list := func() resp { return e.call("GET", "/v1/account/notices", ana.token, nil) }
+	for i := 0; i < 120; i++ {
+		e.want(list(), 200, "")
+	}
+	e.want(list(), 429, "rate_limited")
+	e.want(list(), 429, "rate_limited")
+	if n := e.count(`SELECT n FROM rate_limits WHERE key = $1 AND bucket = 'notices_read'`, ana.id[:]); n != 122 {
+		t.Fatalf("stored count %d, want 122", n)
+	}
 }

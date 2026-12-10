@@ -349,9 +349,12 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 // hit counts one call of the account's (rule keyed by its id) under a key
 // share lock on its row: Delete Account, which locks the row, either waits
 // for it and then deletes the count, or goes first and the call is refused.
-// No count outlives the account.
+// No count outlives the account. A call over the limit is counted too, as
+// ratelimit.Hit counts it, and refused once the count is stored.
 func (s *Service) hit(ctx context.Context, rule ratelimit.Rule, account ids.ID) error {
-	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+	var refused error
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		refused = nil
 		var one int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, account).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -360,8 +363,18 @@ func (s *Service) hit(ctx context.Context, rule ratelimit.Rule, account ids.ID) 
 		if err != nil {
 			return err
 		}
-		return ratelimit.Hit(ctx, tx, s.now(), rule, accountKey(account))
+		err = ratelimit.Hit(ctx, tx, s.now(), rule, accountKey(account))
+		var e *httpx.Error
+		if errors.As(err, &e) && e.Code == "rate_limited" {
+			refused = err
+			return nil
+		}
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	return refused
 }
 
 func lockAccount(ctx context.Context, tx pgx.Tx, id ids.ID) (bool, error) {

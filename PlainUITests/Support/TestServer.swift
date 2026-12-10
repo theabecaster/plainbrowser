@@ -12,6 +12,8 @@ import UIKit
 /// - `/fresh`: "Fresh N" and the request's cache headers ("Cache no-cache" for a reload from the
 ///   origin), N counting its loads (the pill's Reload and Reload Without Cache).
 /// - `/long`: a long article, for scrolling and the toolbar collapse.
+/// - `/long-viewport`: the long article with a line that counts the page's resize events and
+///   says its layout viewport's height ("Viewport resizes 0 height 659"), for the bar's motion.
 /// - `/footer`: a long page with a `position: fixed` footer, for the page's bottom inset.
 /// - `/fixed-header`, `/sticky-header`, `/dark-header`: long pages with a fixed, a sticky, and a
 ///   dark page's fixed black header, for the top bar's inset on the Duo's inner screen. A
@@ -716,6 +718,17 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/long-viewport":
+            // The layout viewport as the page sees it: a bar that moves without relaying out the
+            // page never fires `resize` (BarScrollMotionTests).
+            let paragraphs = (1...120).map {
+                "<p>Paragraph \($0). The bar follows the finger and the page keeps its layout while it moves.</p>"
+            }
+            let line = "<p id=\"viewport\">Viewport resizes 0</p>"
+            let script = "<script>let resizes = 0; const line = document.getElementById('viewport');"
+                + " const say = () => { line.textContent = 'Viewport resizes ' + resizes + ' height ' + innerHeight; };"
+                + " addEventListener('resize', () => { resizes += 1; say(); }); say();</script>"
+            return ("200 OK", html("Plain Long Viewport", "<h1>Long Viewport</h1>" + line + paragraphs.joined() + script))
         case "/smooth-top":
             // The long page with a button that scrolls back to the top smoothly, as many sites'
             // "back to top" buttons do (StripCollapseTests: the last step under a top bar).

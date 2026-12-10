@@ -354,6 +354,53 @@ import UIKit
         #expect(model.threads.first?.root.mentions.count == 2, "the comment shows with its mentions")
     }
 
+    /// Review C2 item 8: Post took the name from the friend's current profile, so a name changed
+    /// while composing went out although the token still showed the old one. The post sends the
+    /// name the token shows (none when it shows `@handle`), with the current handle.
+    @Test func row7b_c2_8_aProfileNameChangedBetweenPickAndPostSendsTheNameTheTokenShows() async throws {
+        let client = Client()
+        var friends = Self.friends
+        let (model, field, window) = await sheet(client, friends: friends)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        type("and @le", in: field)
+        field.mentions.pick(leo, how: "test")
+        // Between the pick and Post: Robin renames herself and changes her handle, Leo sets a
+        // name. The tokens still show what was picked.
+        friends[0].name = "Robin Other"
+        friends[0].handle = "robin_g"
+        friends[1].name = "Leo Ruiz"
+        let changed = friends
+        model.mentionFriends = { changed }
+        model.friendsChanged()
+        #expect(field.text == "hi Robin García and @leo ")
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let post = client.posts[0]
+        #expect(post.body == "hi @robin_g and @leo", "the current handles")
+        #expect(post.mentioning?.mentions.map(\.name) == ["Robin García", nil], "the names the tokens showed, never the new ones")
+        // A name picked that fails the sendable rules sends none, even once it would pass.
+        let long = String(repeating: "n", count: FixedChoices.commentMentionNameScalars + 1)
+        var unsendable = [Friend(id: Self.robinID, handle: "robin", name: long, conversationID: "dm-robin")]
+        window.isHidden = true
+        let second = Client()
+        let first = unsendable
+        let (model2, field2, window2) = await sheet(second, friends: first)
+        defer { window2.isHidden = true; model2.close() }
+        type("again @ro", in: field2)
+        let person = try #require(field2.mentions.people.first { $0.id.uuidString.lowercased() == Self.robinID })
+        field2.mentions.pick(person, how: "test")
+        unsendable[0].name = "Robin"
+        let fixed = unsendable
+        model2.mentionFriends = { fixed }
+        model2.friendsChanged()
+        #expect(field2.tokens.count == 1)
+        model2.post()
+        await until { second.posts.count == 1 && !model2.isPosting }
+        #expect(second.posts.first?.mentioning?.mentions.map(\.name) == [nil])
+    }
+
     @Test func row7a_postRefusesPastTheLimitOfTheSerializedText() async {
         let long = [Friend(id: Self.robinID, handle: String(repeating: "r", count: 30), name: "R", conversationID: "dm")]
         let (model, field, window) = await sheet(friends: long)

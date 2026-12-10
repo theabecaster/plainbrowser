@@ -54,6 +54,10 @@ func checkBody(class, notify uint8, b *proto.Body) error {
 		if !scalars(b.Text, 1, 4000) {
 			return errors.New("text")
 		}
+	case "file":
+		if !b.File.Valid() || (b.Text != nil && !scalars(b.Text, 0, 4000)) {
+			return errors.New("file")
+		}
 	case "card":
 		if !strings.HasPrefix(b.URL, "https://") || len(b.URL) > 2048 || (b.Text != nil && !scalars(b.Text, 0, 4000)) {
 			return errors.New("card")

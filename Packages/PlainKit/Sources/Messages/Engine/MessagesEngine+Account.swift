@@ -578,8 +578,6 @@ extension MessagesEngine {
                     guard try await accountKeyWasRetired(newKey.publicKey, account: account, token: token) else {
                         throw MessagesError.server(code: "key_unconfirmed")
                     }
-                    // Retired: the server can no longer use it (its copy here stays, below).
-                    try? setMaybeTaken(newKey.publicKey, account: account, false)
                     if let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
                        try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
                     {
@@ -1459,8 +1457,13 @@ extension MessagesEngine {
             do {
                 let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 let head = try? answer.list?.parsed()
-                if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
-                    if key == nil { return true }
+                if key == nil {
+                    // Without the key, only the account's own list signed by another key shows
+                    // it replaced. No list, a broken one or another account's proves nothing: the
+                    // records wait for the next try.
+                    guard let head, head.isSignedByOwnKey, head.list.accountID == account else { return false }
+                    if head.list.accountKey != made { return true }
+                } else if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
                     left.settings = []
                     left.settingsKnown = nil
                     left.profile = nil

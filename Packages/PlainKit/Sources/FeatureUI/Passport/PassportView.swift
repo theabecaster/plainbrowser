@@ -15,7 +15,6 @@ public struct PassportView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The window's own width class: the Passport's form sheet reports a compact width inside it
     /// on an iPad, so a sheet over it reads the window's to know it is over a form sheet.
@@ -108,7 +107,9 @@ public struct PassportView: View {
         .sheet(item: $coordinator.entry) { entry in
             PassportEntryHost(entry: entry).ignoresSafeArea()
         }
-        .modifier(ScannerPresentation(coordinator: coordinator, isCompact: sizeClass == .compact))
+        // The window's width, not the sheet's: on an iPad the scanner belongs to the Passport's
+        // form sheet, never over the whole screen.
+        .modifier(ScannerPresentation(coordinator: coordinator, isCompact: ScannerPresentation.coversScreen(windowIsRegular: windowIsRegular)))
         .background { WindowWidthClassReader { windowIsRegular = $0 } }
         .onAppear {
             coordinator.flow.opened()
@@ -147,9 +148,12 @@ public struct PassportView: View {
 
 /// The scanner over the Passport: full screen in a compact width, a form sheet in a regular one
 /// (share-profile §6.3).
-private struct ScannerPresentation: ViewModifier {
+struct ScannerPresentation: ViewModifier {
     @Bindable var coordinator: PassportCoordinator
     var isCompact: Bool
+
+    /// Full screen only in a compact window (an iPhone); a sheet the size of a form otherwise.
+    static func coversScreen(windowIsRegular: Bool) -> Bool { !windowIsRegular }
 
     func body(content: Content) -> some View {
         if isCompact {
@@ -440,7 +444,7 @@ struct PassportHomeView: View {
                 // come from, never lost on the way, never over another question.
                 if !startFreshShown, home.setup == .keyMissing || home.setup == .tooManyDevices {
                     startFreshPending = true
-                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
+                    withAnimation(PassportMotion.scroll(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
                     return
                 }
                 home.showStartFreshIfWanted(othersAsk: confirming != nil)

@@ -392,6 +392,9 @@ struct NewDeviceJoinTests {
         await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
         #expect(await server.exact("POST \(replace)") == sent + 2, "no new key after the proven refusal")
         #expect(try first.secrets.localAccountKey(account)?.key == refused, "the refused key went before a new one landed")
+        // The lists that showed it retired are the server's (it could sign the newer one with a
+        // key it made): the note that the server may hold the key stays.
+        #expect(await first.engine.isMaybeTaken(refused.publicKey, account: account), "the server's lists cleared the note")
 
         try await first.engine.replaceAccountKey()
         try await eventually("ready") { await first.probe.account.isReady }
@@ -1162,6 +1165,41 @@ struct NewDeviceJoinTests {
         #expect(below == 0)
     }
 
+    /// A joined phone signs out offline with history it has not sent up; when it is back, the
+    /// server shows no list. That proves nothing: the records wait, and go once the list shows.
+    @Test func aHiddenListKeepsAJoinedPhonesLeftovers() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-hidden-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        await old.engine.setActive(false)
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        await new.engine.setActive(true)
+        try await eventually("the stream") { await new.probe.connection == .connected }
+        await server.fail("/v1/history", times: 1000)
+        let ana = try await ben.engine.lookUp(handle: "ana")
+        let chat = try await ben.engine.openConversation(withAccount: ana.id)
+        _ = await ben.send("hi", in: chat)
+        try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
+
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        await server.hideList(of: "ana")
+        await new.engine.retryPendingSignOut()
+        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a hidden list finished the sign-out")
+        await server.showRealList(of: "ana")
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty == false, "a hidden list cost the history")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+    }
+
     /// The new phone closes its code after Allow, before the key reaches it: the old phone hears
     /// that it stopped, not that it failed (a failed phone shows a new code; this one shows none).
     @Test func aCodeClosedAfterAllowSaysItStopped() async throws {
@@ -1479,5 +1517,10 @@ struct NewDeviceJoinTests {
         try cloud.delete(.syncedAccountKey(account, made.key.publicKey))
         await fresh.engine.repairSyncedAccountKey()
         #expect(try cloud.accountKey(account, signing: made.key.publicKey) == made.key)
+        // The new key's item is there, but the older builds' item holds the replaced key again
+        // (a late write): it moves to the new key, so an older build finds the key that serves.
+        try cloud.write(.accountKey(account), oldKey.signing.seed)
+        await fresh.engine.repairSyncedAccountKey()
+        #expect(try cloud.read(.accountKey(account)) == made.key.signing.seed, "older builds left on the replaced key")
     }
 }

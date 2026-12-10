@@ -20,6 +20,20 @@ import Testing
         #expect(JoinMotion.fade(reduceMotion: false) == nil)
     }
 
+    /// Under Reduce Motion the Passport's own scroll to Start Fresh jumps; a crossfade's curve
+    /// would still move the content.
+    @Test func reduceMotionScrollsWithoutMotion() {
+        #expect(PassportMotion.scroll(reduceMotion: true) == nil)
+        #expect(PassportMotion.scroll(reduceMotion: false) == Motion.reflow)
+    }
+
+    /// The scanner (Scan Code, Scan Again) covers the screen only in a compact window; on an
+    /// iPad it is a sheet over the Passport's form sheet, whatever size class the sheet reports.
+    @Test func theScannerCoversTheScreenOnlyOnAPhone() {
+        #expect(ScannerPresentation.coversScreen(windowIsRegular: true) == false)
+        #expect(ScannerPresentation.coversScreen(windowIsRegular: false))
+    }
+
     /// No word before the wait ran out: no code to scan, so OK; the line says where to look. A
     /// check that failed says so, not "Couldn't send.": nothing was sent.
     @Test func anUnconfirmedJoinPointsToTheNewDevice() {

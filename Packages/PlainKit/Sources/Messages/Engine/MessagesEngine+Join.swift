@@ -616,7 +616,8 @@ extension MessagesEngine {
     private var maybeTakenURL: URL? { config.directory?.appending(path: "maybe-taken-keys") }
 
     /// Start Fresh keys the server may have taken: noted before each send, dropped when the key
-    /// signs a list read here (promoted) or the server refuses it for good. No enrollment under
+    /// signs a list read here (promoted) or the server refuses it for good. Lists showing it
+    /// retired keep the note: they are the server's, which can sign one with a key it made. No enrollment under
     /// another key deletes one (a replayed list and a made-up yes prove nothing about it).
     /// Entries are "account hex:key hex".
     func maybeTakenKeys() -> Set<String> {
@@ -769,13 +770,17 @@ extension MessagesEngine {
     }
 
     /// A key this device made by Start Fresh signs the server's list, and iCloud Keychain has no
-    /// item for it (its write failed, or a sign-out kept it here unsettled): this device writes
-    /// it there.
+    /// item for it (its write failed, or a sign-out kept it here unsettled), or the older builds'
+    /// item holds the key it replaced again (a late iCloud write): this device writes it there.
     func repairSyncedAccountKey() async {
         guard let token, let session, session.enrolled, let account = ID16(uuidString: session.accountID),
-              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance,
-              case .success(nil) = Result(catching: { try config.secrets.accountKey(account, signing: local.key.publicKey) })
+              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance
         else { return }
+        let missing = if case .success(nil) = Result(catching: { try config.secrets.accountKey(account, signing: local.key.publicKey) }) {
+            true
+        } else { false }
+        let legacy = (try? config.secrets.read(.accountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
+        guard missing || legacy?.publicKey == replaced else { return }
         let epoch = sessionEpoch
         guard let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
               let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == local.key.publicKey,

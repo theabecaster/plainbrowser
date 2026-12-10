@@ -334,6 +334,12 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 	if b.class != protocol.ClassMessage || b.retract != nil {
 		return false, nil
 	}
+	// A change is a message (a reply), never a reaction: as for a start.
+	for _, e := range b.Envelopes {
+		if e.Class == protocol.ClassMessage && e.Notify != protocol.NotifyNormal && e.Notify != protocol.NotifyPing {
+			return false, nil
+		}
+	}
 	running := row.State == "running" && now.Before(row.EndsAt)
 	if !running {
 		return false, nil
@@ -430,16 +436,26 @@ func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now
 // the banned account's running countdowns are cancelled, so a start not yet
 // sent never goes and live cards end at once.
 func (s *Service) BanCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
-	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE sender = $1 AND state = 'running' ORDER BY key FOR UPDATE`, account)
+	// Ended ones too: their "Now" cards stay until settle, so their end moves
+	// to now as well (they stay "ended").
+	rows, err := tx.Query(ctx, `SELECT key, state FROM countdowns WHERE sender = $1 AND state IN ('running', 'ended') ORDER BY key FOR UPDATE`, account)
 	if err != nil {
 		return err
 	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	type row struct {
+		Key   string
+		State string
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
 		return err
 	}
-	for _, k := range keys {
-		if err := endCountdown(ctx, tx, k, "cancelled", s.now()); err != nil {
+	for _, r := range list {
+		state := "cancelled"
+		if r.State == "ended" {
+			state = "ended"
+		}
+		if err := endCountdown(ctx, tx, r.Key, state, s.now()); err != nil {
 			return err
 		}
 	}
@@ -658,12 +674,12 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, key, env 
 		return "", false, false, "", err
 	}
 	created, res, cerr := bc.CreateChannel(ctx, apns.Environment(env), s.PushTopic, countdowns.StoragePolicy)
-	if cerr == nil {
-		if err := s.countPushes(ctx, &key, "channel_calls", 1); err != nil {
-			return "", false, false, "", err
-		}
-	}
 	if created == "" {
+		if cerr == nil {
+			if err := s.countPushes(ctx, &key, "channel_calls", 1); err != nil {
+				return "", false, false, "", err
+			}
+		}
 		if _, err := s.Pool.Exec(ctx, `DELETE FROM countdown_channels WHERE id = $1 AND channel_id IS NULL`, row); err != nil {
 			return "", false, false, "", err
 		}
@@ -676,6 +692,10 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, key, env 
 		// The channel exists at APNs but not here: delete it there now (the
 		// reconcile job catches what this misses).
 		_, _ = bc.DeleteChannel(context.WithoutCancel(ctx), apns.Environment(env), s.PushTopic, created)
+		return "", false, false, "", err
+	}
+	// Counted once it is stored, so a failed count never leaks the channel.
+	if err := s.countPushes(ctx, &key, "channel_calls", 1); err != nil {
 		return "", false, false, "", err
 	}
 	return created, false, false, "", nil
@@ -735,20 +755,18 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	if bc == nil {
 		return s.finishCountdownJob(ctx, j, "no_broadcast", false, now)
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT t.device_id, coalesce(d.activity_token, ''), coalesce(d.push_environment, '')
-		FROM countdown_targets t JOIN devices d ON d.device_id = t.device_id
+	// Who may still get it is asked again now, as a message's push would be:
+	// a ban, a block either way, a leave or a mute since the bundle was taken
+	// (a retry can come minutes later) means no card.
+	rows, err := s.Pool.Query(ctx, `SELECT t.device_id, coalesce(d.activity_token, ''), coalesce(d.push_environment, ''),
+			a.banned_at IS NULL AND NOT `+blockedBetweenSQL("d.account_id", "c.sender")+`
+			  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = c.conversation_id AND m.account_id = d.account_id
+			    AND m.state = 'accepted' AND (m.muted_until IS NULL OR m.muted_until <= $2))
+		FROM countdown_targets t JOIN devices d ON d.device_id = t.device_id JOIN accounts a ON a.id = d.account_id
+		  JOIN countdowns c ON c.key = t.key
 		WHERE t.key = $1 AND t.sent_at IS NULL AND (t.outcome IS NULL OR t.outcome = 'retry')
-		  AND d.in_list AND d.signed_out_at IS NULL ORDER BY t.device_id`, key)
+		  AND d.in_list AND d.signed_out_at IS NULL ORDER BY t.device_id`, key, now.UnixMilli())
 	if err != nil {
-		return err
-	}
-	var targets []startTarget
-	var dev ids.ID
-	var tok, env string
-	if _, err := pgx.ForEachRow(rows, []any{&dev, &tok, &env}, func() error {
-		targets = append(targets, startTarget{device: dev, token: tok, env: env})
-		return nil
-	}); err != nil {
 		return err
 	}
 	setOutcome := func(d ids.ID, outcome string, sent bool) error {
@@ -758,6 +776,26 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 		}
 		_, err := s.Pool.Exec(ctx, `UPDATE countdown_targets SET outcome = $3, sent_at = $4 WHERE key = $1 AND device_id = $2`, key, d, outcome, at)
 		return err
+	}
+	var targets []startTarget
+	var ineligible []ids.ID
+	var dev ids.ID
+	var tok, env string
+	var eligible bool
+	if _, err := pgx.ForEachRow(rows, []any{&dev, &tok, &env, &eligible}, func() error {
+		if !eligible {
+			ineligible = append(ineligible, dev)
+			return nil
+		}
+		targets = append(targets, startTarget{device: dev, token: tok, env: env})
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, d := range ineligible {
+		if err := setOutcome(d, "ineligible", false); err != nil {
+			return err
+		}
 	}
 	// The channels first, one per environment used.
 	channels := map[string]string{}
@@ -1023,7 +1061,7 @@ func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 			expires = now.Add(time.Hour)
 		}
 		res, err := bc.Broadcast(ctx, apns.Environment(c.env), s.PushTopic,
-			apns.Broadcast{Channel: c.channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, now, true)})
+			apns.Broadcast{Channel: c.channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, now, false)})
 		if err == nil {
 			if err := s.countPushes(ctx, nil, "channel_pushes", 1); err != nil {
 				return err

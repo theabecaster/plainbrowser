@@ -35,6 +35,10 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 	for _, q := range []string{
 		`DELETE FROM queue_rows`, `DELETE FROM device_queues`, `DELETE FROM push_jobs`, `DELETE FROM push_rows`,
 		`DELETE FROM visible`, `DELETE FROM typing_marks`,
+		// Countdowns from the backup never send again; their channels stay for
+		// the reconcile to delete.
+		`DELETE FROM countdown_jobs WHERE key IS NOT NULL`, `DELETE FROM countdowns`,
+		`DELETE FROM countdown_starts`, `DELETE FROM countdown_device_starts`,
 	} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return err

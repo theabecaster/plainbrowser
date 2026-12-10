@@ -51,7 +51,7 @@ CREATE TABLE countdown_targets (
     device_id  uuid NOT NULL,
     created_at timestamptz NOT NULL,
     sent_at    timestamptz,
-    outcome    text,                          -- sent, token_gone, rejected, failed, no_token
+    outcome    text,                          -- sent, token_gone, rejected, failed, no_token, ineligible
     PRIMARY KEY (key, device_id)
 );
 CREATE INDEX countdown_targets_device ON countdown_targets (device_id, created_at);

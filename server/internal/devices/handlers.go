@@ -597,10 +597,17 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "push_token:"+token); err != nil {
 			return err
 		}
+		// The same for an activity token, after the push token's lock (one
+		// order, so two registrations never wait on each other).
+		if setActivity {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "activity_token:"+activity); err != nil {
+				return err
+			}
+		}
 		now := s.now()
 		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5,
-				activity_token = CASE WHEN $8 THEN $9 WHEN $10 THEN NULL ELSE activity_token END,
-				activity_token_at = CASE WHEN $8 THEN $7 WHEN $10 THEN NULL ELSE activity_token_at END
+				activity_token = CASE WHEN $8 THEN $9 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token END,
+				activity_token_at = CASE WHEN $8 THEN $7 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token_at END
 			WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
 			  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
 			*sess.Device, token, req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, now,

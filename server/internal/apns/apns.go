@@ -670,7 +670,13 @@ func (c *Client) ListChannels(ctx context.Context, env Environment, bundle strin
 	res := Result{Status: resp.StatusCode, ApnsID: resp.Header.Get("apns-request-id")}
 	if res.Status != http.StatusOK {
 		res.Reason, _ = parseErrorBody(body)
+		if res.Status == http.StatusForbidden && (res.Reason == "ExpiredProviderToken" || res.Reason == "InvalidProviderToken") {
+			c.dropToken(jwt)
+		}
 		return nil, res, nil
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, res, nil // no list: nothing is deleted on its word
 	}
 	var v struct {
 		Channels []string `json:"channels"`

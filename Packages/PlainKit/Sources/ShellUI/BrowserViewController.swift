@@ -170,6 +170,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var collapseInterval: OSSignpostIntervalState?
     /// Runs the toolbar snap frame by frame, so a drag can take the bar from where it is on screen.
     private let snap = SpringDriver(spring: Motion.toolbarSnap)
+    /// The phone bar's small pill's widening, where a spring drives it (`phoneBarWidening(at:)`).
+    private let widen = SpringDriver(spring: Motion.toolbarSnap)
     private var snapInterval: OSSignpostIntervalState?
     /// Which resting state the page's bottom inset follows, and a change waiting for a bounce.
     private var pageInset = PageInsetState()
@@ -1495,6 +1497,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard !sheetUI.isLaidOutOpen else { return applyFocusProgress(sheetUI.driver.value) }
         if let top = duo.topGeometry {
             // A fold to the inner screen mid-collapse: the top bar's pill is its frame alone.
+            stopPhoneBarWidening()
             pill.setCollapseOutset(0)
             applyTopBarCollapse(progress, geometry: top)
             updateSplitGutterTop()
@@ -1504,19 +1507,25 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The phone bar: the pill holds its place while the capsules beside it drop away, then
         // widens to the row and comes to its centre (`ChromeGeometry.phoneBarPill`). Its glass
         // takes the width, frame by frame with the rest of the bar: the laid-out frame stays, so
-        // nothing lays out the chrome mid-scroll and no animation of its own runs over the
-        // finger's (until 2026-12-09 a 0.15 s spring widened it once the collapse rested, and
-        // held the pill's place on screen while it ran: the bar's stutter on scroll).
+        // nothing lays out the chrome mid-scroll and no UIKit animation runs over the finger's
+        // (until 2026-12-09 a 0.15 s spring widened it once the collapse rested, and held the
+        // pill's place on screen while it ran: the bar's stutter on scroll).
         var centring: CGFloat = 0
         var outset: CGFloat = 0
+        var widening: CGFloat = 0
+        var rowWidth: CGFloat = 0
         if usesSingleRow {
             let row = chromeRow.layoutFrame
+            widening = phoneBarWidening(at: progress)
+            rowWidth = row.width
             (centring, outset) = ChromeGeometry.phoneBarPill(
-                progress: progress, restWidth: pill.bounds.width, rowWidth: row.width,
+                widening: widening, scale: pillMove.scale, restWidth: pill.bounds.width, rowWidth: row.width,
                 restMidX: pill.center.x, rowMidX: row.midX
             )
+        } else {
+            stopPhoneBarWidening()
         }
-        pill.setCollapseOutset(outset, widened: progress >= ChromeRest.pill.progress)
+        pill.setCollapseOutset(outset, widening: widening, wideWidth: rowWidth)
         pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)
         pill.alpha = ChromeGeometry.pillAlpha(progress: progress)
@@ -1526,7 +1535,34 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if pill.accessibilityElementsHidden != isGone { pill.accessibilityElementsHidden = isGone }
         guard !usesVerticalBar else { return }
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.barTranslation(progress: progress))
-        if !isEditingAddress { buttonBar.alpha = ChromeGeometry.barAlpha(progress: progress) }
+        let barAlpha = usesSingleRow ? ChromeGeometry.phoneBarCapsulesAlpha(progress: progress) : ChromeGeometry.barAlpha(progress: progress)
+        if !isEditingAddress { buttonBar.alpha = barAlpha }
+    }
+
+    /// How far the phone bar's small pill has widened at collapse `progress` (0 between the
+    /// capsules, 1 the whole row; `ChromeGeometry.PhoneBarWidening`).
+    private func phoneBarWidening(at progress: CGFloat) -> CGFloat {
+        guard ChromeGeometry.phoneBarWidening == .spring else { return ChromeGeometry.phoneBarFingerWidening(progress: progress) }
+        // Wide once the collapse reaches the small pill, back as it leaves it, in a frame-driven
+        // spring (`Motion.toolbarSnap`) that never holds the bar's place, and never wider than the
+        // capsules in sight allow.
+        let limit = ChromeGeometry.phoneBarSpringWideningLimit(progress: progress)
+        let target: CGFloat = progress >= ChromeRest.pill.progress ? 1 : 0
+        if limit == 0 {
+            if widen.isRunning || widen.value != 0 { widen.jump(to: 0) }
+        } else if widen.target != target {
+            if widen.value > limit { widen.jump(to: limit) }
+            widen.animate(to: target, in: view, onFrame: { [weak self] _ in
+                guard let self, !self.sheetUI.isLaidOutOpen else { return }
+                self.applyCollapse(self.collapse.progress)
+            })
+        }
+        return min(widen.value, limit)
+    }
+
+    /// No small pill to widen (a layout without the phone bar, the field open).
+    func stopPhoneBarWidening() {
+        if widen.isRunning || widen.value != 0 { widen.jump(to: 0) }
     }
 
     func expandChrome(animated: Bool) {

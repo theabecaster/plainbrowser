@@ -10,8 +10,11 @@ import WebKit
 /// finger is on it, the bar's collapse progress, the pill's glass as drawn (the presentation
 /// layers) and as set (the model layers, which the drawn one must follow with no animation of
 /// its own), the button bar's drawn top, the animations attached to the bar's views, and the
-/// page's bottom inset. `BarScrollMotionTests` reads the last frames from the element
-/// `chrome.probe`, whose value is one sample per frame, `;`-separated. Debug builds, on request.
+/// page's bottom inset, and the host's text as drawn (the resting label and the small pill's, their
+/// opacity and frames, and the text each shows). `BarScrollMotionTests` reads the frames from the
+/// element `chrome.probe`, whose value is one sample per frame, `;`-separated, once a gesture is
+/// over; while it waits for that it reads `chrome.probe.state`, a few numbers about the last
+/// frames. Debug builds, on request. Observes only: it lays nothing out.
 @MainActor
 final class ChromeProbe: UIView {
     struct Sample {
@@ -27,10 +30,18 @@ final class ChromeProbe: UIView {
         var inset: CGFloat
         /// The animations' keys, `|`-separated, when there are any.
         var keys: String
+        /// The resting host label as drawn, its opacity, and the small pill's (zero when none).
+        var host: CGRect
+        var hostAlpha: CGFloat
+        var wideHost: CGRect
+        var wideHostAlpha: CGFloat
+        /// The texts the two labels show.
+        var hostText: String
+        var wideHostText: String
     }
 
-    /// About 25 s of frames at 60 Hz, 12 s at 120 Hz.
-    private static let capacity = 1500
+    /// About 50 s of frames at 60 Hz, 25 s at 120 Hz.
+    private static let capacity = 3000
     private var samples: [Sample] = []
     private var cursor = 0
     private var link: CADisplayLink?
@@ -62,17 +73,56 @@ final class ChromeProbe: UIView {
         cursor = (cursor + 1) % Self.capacity
     }
 
+    /// The samples, oldest first.
+    private var ordered: [Sample] {
+        samples.count < Self.capacity ? samples : Array(samples[cursor...] + samples[..<cursor])
+    }
+
     override var accessibilityValue: String? {
         get {
-            let ordered = samples.count < Self.capacity ? samples : Array(samples[cursor...] + samples[..<cursor])
-            return ordered.map { s in
+            ordered.map { s in
                 func f(_ v: CGFloat) -> String { String(format: "%.2f", v) }
-                return [String(format: "%.4f", s.time), f(s.offset), s.tracking ? "1" : "0", String(format: "%.4f", s.progress),
-                        f(s.drawn.minX), f(s.drawn.minY), f(s.drawn.width), f(s.drawn.height),
-                        f(s.model.minX), f(s.model.minY), f(s.model.width), f(s.model.height),
-                        f(s.barTop), f(s.barAlpha), "\(s.animations)", f(s.inset), s.keys].joined(separator: ",")
+                func r(_ v: CGRect) -> [String] { [f(v.minX), f(v.minY), f(v.width), f(v.height)] }
+                return ([String(format: "%.4f", s.time), f(s.offset), s.tracking ? "1" : "0", String(format: "%.4f", s.progress)]
+                    + r(s.drawn) + r(s.model)
+                    + [f(s.barTop), f(s.barAlpha), "\(s.animations)", f(s.inset), Self.clean(s.keys)]
+                    + r(s.host) + [f(s.hostAlpha)] + r(s.wideHost) + [f(s.wideHostAlpha), Self.clean(s.hostText), Self.clean(s.wideHostText)])
+                    .joined(separator: ",")
             }.joined(separator: ";")
         }
+        set {}
+    }
+
+    /// A text without the separators (`,` `;`).
+    private static func clean(_ text: String) -> String {
+        String(text.map { $0 == "," || $0 == ";" ? "_" : $0 })
+    }
+
+    /// For `chrome.probe.state`: the last frame's time, and how long the bar, the page and the
+    /// finger have been still (no finger, no animation, nothing drawn or scrolled differently):
+    /// "<time>,<still seconds>,<progress>". A test waits on this, not on the whole record.
+    var stateSummary: String {
+        let frames = ordered
+        guard let last = frames.last else { return "0,0,0" }
+        func near(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) < 0.1 && abs(a.maxX - b.maxX) < 0.1 && abs(a.minY - b.minY) < 0.1 && abs(a.maxY - b.maxY) < 0.1
+        }
+        var since = last.time
+        for s in frames.reversed() {
+            guard !s.tracking, s.animations == 0, near(s.drawn, last.drawn), s.progress == last.progress,
+                  abs(s.offset - last.offset) < 0.5 else { break }
+            since = s.time
+        }
+        return String(format: "%.4f,%.3f,%.4f", last.time, last.time - since, last.progress)
+    }
+}
+
+/// `chrome.probe.state` (`ChromeProbe.stateSummary`).
+@MainActor
+final class ChromeProbeState: UIView {
+    weak var probe: ChromeProbe?
+    override var accessibilityValue: String? {
+        get { probe?.stateSummary }
         set {}
     }
 }
@@ -87,32 +137,43 @@ extension BrowserViewController {
         probe.isUserInteractionEnabled = false
         probe.controller = self
         view.addSubview(probe)
+        let state = ChromeProbeState(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        state.isAccessibilityElement = true
+        state.accessibilityIdentifier = "chrome.probe.state"
+        state.isUserInteractionEnabled = false
+        state.probe = probe
+        view.addSubview(state)
     }
 
     /// One frame's sample: nil without a page on screen.
     func chromeProbeSample(at time: CFTimeInterval) -> ChromeProbe.Sample? {
-        guard let scrollView = pageScrollView, let glass = pill.subviews.first(where: { $0 is UIVisualEffectView }) else { return nil }
+        guard let scrollView = pageScrollView else { return nil }
+        let glass = pill.glassView
         let root = view.layer
-        // The glass as set this frame: a collapse step already applied sets its sides by
-        // constraints, laid out here (the same pass the frame's commit would run) so the model is
-        // whole, not this frame's transform over the last frame's width.
-        pill.layoutIfNeeded()
-        // The glass as set, and as drawn: the presentation tree is what the frame shows.
+        // The glass as set (the collapse places it by frame, so the model is whole without a
+        // layout here), and as drawn: the presentation tree is what the frame shows.
         let model = glass.layer.convert(glass.layer.bounds, to: root)
-        var drawn = model
-        if let presented = glass.layer.presentation(), let rootPresented = root.presentation() {
-            drawn = presented.convert(presented.bounds, to: rootPresented)
+        func presented(_ layer: CALayer) -> CGRect {
+            guard let shown = layer.presentation(), let rootShown = root.presentation() else { return layer.convert(layer.bounds, to: root) }
+            return shown.convert(shown.bounds, to: rootShown)
         }
+        let drawn = presented(glass.layer)
+        let hostLabel = pill.hostLabelView
+        let wideHost = pill.wideHostView
         let bar = buttonBar.layer.presentation() ?? buttonBar.layer
         let barTop = buttonBar.superview == nil ? 0 : bar.convert(bar.bounds, to: root.presentation() ?? root).minY
         // UIKit animations on the bar's moving parts: the frame-driven collapse must have none.
-        let layers = [pill.layer, glass.layer, pill.hostLabelView.layer, buttonBar.layer]
+        let layers = [pill.layer, glass.layer, hostLabel.layer, buttonBar.layer] + (wideHost.map { [$0.layer] } ?? [])
         let keys = layers.flatMap { layer in layer.animationKeys() ?? [] }
         let inset = (scrollView.superview as? WKWebView)?.obscuredContentInsets.bottom ?? 0
         return ChromeProbe.Sample(
             time: time, offset: scrollView.contentOffset.y, tracking: scrollView.isTracking, progress: collapseProgress,
             drawn: drawn, model: model, barTop: barTop, barAlpha: bar.opacity.cgFloat, animations: keys.count, inset: inset,
-            keys: keys.joined(separator: "|")
+            keys: keys.joined(separator: "|"),
+            host: presented(hostLabel.layer), hostAlpha: CGFloat((hostLabel.layer.presentation() ?? hostLabel.layer).opacity),
+            wideHost: wideHost.map { presented($0.layer) } ?? .zero,
+            wideHostAlpha: wideHost.map { CGFloat(($0.layer.presentation() ?? $0.layer).opacity) } ?? 0,
+            hostText: hostLabel.attributedText?.string ?? "", wideHostText: wideHost?.attributedText?.string ?? ""
         )
     }
 }

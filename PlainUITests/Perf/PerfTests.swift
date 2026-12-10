@@ -659,15 +659,23 @@ final class PerfTests: XCTestCase {
             XCTHitchMetric(application: app),
             XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.toolbarCollapse)),
         ]
+        let pill = app.descendants(matching: .any)["addressPill"].firstMatch
         measure(metrics: metrics, options: options) {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
             webView.swipeUp(velocity: .fast)
             webView.swipeDown(velocity: .fast)
+            // The flick's coast and the bar's return (a 0.25 s spring) inside the measured
+            // window: nothing to wait for that would not load the app while it moves.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the bar comes back")], timeout: Self.barRevealWait)
             stopMeasuring()
             // Back to the top for the next iteration: the bar out, the page at rest.
             for _ in 0..<4 { webView.swipeDown(velocity: .fast) }
+            _ = Self.restingFrame(of: pill)
         }
     }
+
+    /// The bar's return after a flick up: the page's coast and the 0.25 s snap, on a loaded Mac.
+    private static let barRevealWait: TimeInterval = 1.5
 
     /// The element's frame once it stops moving (a zoom or scroll can outlast a fixed wait on a
     /// loaded machine), checked every 0.15 s for up to 3 s.

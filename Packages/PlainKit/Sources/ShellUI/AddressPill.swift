@@ -241,13 +241,21 @@ final class AddressPill: UIView {
     var restingHostScale: CGFloat { hostLabel.fit?.scale ?? 1 }
     /// The host's label, for the tests of the search sheet's morph (`setMorphScale`).
     var hostLabelView: UILabel { hostLabel }
+    #if DEBUG
+    /// The glass, and the small pill's host while it shows, for the bar's probe (`ChromeProbe`)
+    /// and the tests.
+    var glassView: UIView { glass }
+    var wideHostView: UILabel? { wideHostShown ? wideHost : nil }
+    var rimViewForTest: UIView { rim }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         scrim.frame = bounds
         scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(scrim)
-        glass.translatesAutoresizingMaskIntoConstraints = false
+        // The glass is placed by frame (`placeGlass`), not by constraints: the bar's collapse widens
+        // it every frame, and a constraint's change would lay the whole pill out each time.
         addSubview(glass)
         Pointer.highlight(self)
         // The resting capsule keeps its height, so its host stops growing at the largest
@@ -307,7 +315,6 @@ final class AddressPill: UIView {
         rimMask.strokeColor = UIColor.black.cgColor
         rimMask.lineWidth = 2
         rim.layer.mask = rimMask
-        rim.translatesAutoresizingMaskIntoConstraints = false
         rim.alpha = 0
         addSubview(rim)
         resolveColors()
@@ -316,20 +323,7 @@ final class AddressPill: UIView {
         let radius = ChromeGeometry.pillHeight / 2
         hostLeading = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.l)
         hostTrailing = hostLabel.trailingAnchor.constraint(lessThanOrEqualTo: glass.contentView.trailingAnchor, constant: -Spacing.l)
-        drawnInsets = [
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            rim.topAnchor.constraint(equalTo: topAnchor),
-            rim.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ]
-        glassLeft = glass.leftAnchor.constraint(equalTo: leftAnchor)
-        glassRight = glass.rightAnchor.constraint(equalTo: rightAnchor)
-        NSLayoutConstraint.activate(drawnInsets + [
-            glassLeft,
-            glassRight,
-            rim.leadingAnchor.constraint(equalTo: leadingAnchor),
-            rim.trailingAnchor.constraint(equalTo: trailingAnchor),
-
+        NSLayoutConstraint.activate([
             hostLabel.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
             // Centered unless the indicator or Reload is in the way: a host shifts before it truncates.
             {
@@ -377,67 +371,205 @@ final class AddressPill: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func setNeedsLayout() {
+        contentLayoutPending = true
+        super.setNeedsLayout()
+    }
+
+    /// Something asked for the pill's layout (`setNeedsLayout`) since its last full pass.
+    private var contentLayoutPending = true
+    /// The size the glyphs and the host were last laid out for.
+    private var contentLaidOutSize = CGSize.zero
+    #if DEBUG
+    /// Full passes (the glyphs' room and the host's fit), for the tests.
+    private(set) var contentLayoutPasses = 0
+    #endif
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        // The rim is the drawn glass's: inset from the frame on the skinny bar. Drawn again only
-        // for a new size: the collapse lays the pill out every frame while its glass widens.
-        if rimMask.frame != rim.bounds {
-            let inset = rimMask.lineWidth / 2
-            let shape = rim.bounds.insetBy(dx: inset, dy: inset)
-            rimMask.frame = rim.bounds
-            rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
-        }
-        scrim.shapes = [drawnBounds]
+        placeGlass()
+        // The collapse moves the glass alone, every frame, and UIKit then lays the pill out
+        // again: the glyphs' room and the host's fit do not change with it, so while the bar is
+        // collapsed they wait for a new size or a change that asked for them.
+        if collapseOutset > 0, !contentLayoutPending, bounds.size == contentLaidOutSize { return }
+        contentLayoutPending = false
+        contentLaidOutSize = bounds.size
+        #if DEBUG
+        contentLayoutPasses += 1
+        #endif
         updateReloadYield()
         updateAppearanceYield()
         fitHostText()
+        // The host's resting room, held while the glass widens, follows a rest that changed.
+        if hostCollapseRoom.isActive, hostCollapseRoom.constant != max(0, hostRoom) {
+            hostCollapseRoom.constant = max(0, hostRoom)
+        }
         // The completion is the pill's view but follows the field's text.
         if addressField.showsCompletion { addressField.setNeedsLayout() }
+        // The small pill's host follows a host that changed under it (`prepareWideHost`).
+        if wideHostShown { applyHostWidening(hostWidening, wideWidth: wideHostWidth) }
+    }
+
+    /// The glass, the rim and the soft ground under them, as drawn: the frame, less the skinny
+    /// bar's insets, widened by the collapse's outset. Frames only, the pill's own views: the
+    /// collapse calls it every frame without laying the pill out.
+    private func placeGlass() {
+        let drawn = drawnBounds.insetBy(dx: 0, dy: drawnInset)
+        if glass.frame != drawn { glass.frame = drawn }
+        if rim.frame != drawn { rim.frame = drawn }
+        updateRimShape()
+        scrim.shapes = [drawnBounds]
         addressElement.accessibilityFrameInContainerSpace = drawnBounds
+    }
+
+    /// The rim's stroke follows the glass's size; drawn only while it shows (the focus), so the
+    /// collapse, which never shows it, never draws it.
+    private func updateRimShape() {
+        guard rim.alpha > 0, rimMask.frame != rim.bounds else { return }
+        let inset = rimMask.lineWidth / 2
+        let shape = rim.bounds.insetBy(dx: inset, dy: inset)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rimMask.frame = rim.bounds
+        rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
+        CATransaction.commit()
     }
 
     // MARK: The phone bar's collapse
 
-    /// The glass's sides, from the pill's (`setCollapseOutset`).
-    private var glassLeft: NSLayoutConstraint!
-    private var glassRight: NSLayoutConstraint!
     /// How far the glass reaches past the pill's frame on each side.
     private(set) var collapseOutset: CGFloat = 0
-    /// The small pill's host is fitted to the wide glass's room, not the frame's (`hostRoom`).
-    private var hostTakesWideRoom = false
-    /// The host's width while the glass widens: its resting room (`setCollapseOutset`).
+    /// The host's width while the glass widens: its resting room, so the collapse never fits or
+    /// draws its text again (`setCollapseOutset`; kept current by `layoutSubviews`).
     private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
     /// The pill's frame widened by the collapse's outset: what is drawn, and what takes a tap.
     private var drawnBounds: CGRect { bounds.insetBy(dx: -collapseOutset, dy: 0) }
 
     /// The phone bar's collapse widens the glass past the pill's frame, the same on both sides
-    /// (`ChromeGeometry.phoneBarPill`), frame by frame with the bar's transform: the host stays
-    /// centred in it, and the frame (and the room the host was fitted to) stays as it rests, so
-    /// the text never changes on the way. Only a change touches the layout: the pill's own
-    /// views, never the chrome around it.
-    /// `widened`: the collapse has reached the small pill (or is past it), so the glass is as wide
-    /// as it gets. Until then the host keeps the room it was fitted to at rest, so the widening
-    /// never measures or draws its text again; at the small pill it takes the wide glass's room,
-    /// one fit (a long host shows whole there), and gives it back as the bar starts to return.
-    func setCollapseOutset(_ outset: CGFloat, widened: Bool = false) {
+    /// (`ChromeGeometry.phoneBarPill`), frame by frame with the bar's transform. The frame stays
+    /// as it rests, and so do the host's room and text: only the glass's frame, the rim's and the
+    /// soft ground's move, never a constraint, so nothing lays out the pill or the chrome mid-scroll.
+    /// - Parameters:
+    ///   - widening: how far the small pill's widening has gone (0 none, 1 the whole row): the
+    ///     host's resting drawing gives way to the small pill's over it (`applyHostWidening`).
+    ///   - wideWidth: the glass's width once wide, in the pill's own points (the row's width).
+    func setCollapseOutset(_ outset: CGFloat, widening: CGFloat = 0, wideWidth: CGFloat = 0) {
         let outset = max(0, outset)
-        // First, so the held room below is the resting one.
-        let takesWideRoom = outset > 0 && widened
-        if takesWideRoom != hostTakesWideRoom {
-            hostTakesWideRoom = takesWideRoom
-            // The host's text is fitted again in the next layout pass, to the room it now has.
-            setNeedsLayout()
-        }
-        let holdsHostRoom = outset > 0 && !widened
+        let holdsHostRoom = outset > 0
         if holdsHostRoom != hostCollapseRoom.isActive {
             if holdsHostRoom { hostCollapseRoom.constant = max(0, hostRoom) }
             hostCollapseRoom.isActive = holdsHostRoom
         }
-        guard abs(outset - collapseOutset) > 0.01 || (outset == 0 && collapseOutset != 0) else { return }
-        collapseOutset = outset
-        glassLeft.constant = -outset
-        glassRight.constant = outset
+        if abs(outset - collapseOutset) > 0.01 || (outset == 0 && collapseOutset != 0) {
+            collapseOutset = outset
+            placeGlass()
+        }
+        applyHostWidening(outset > 0 ? widening : 0, wideWidth: wideWidth)
+    }
+
+    // MARK: The small pill's host
+
+    /// The host as the small pill shows it, fitted to the wide glass: shown only where that
+    /// differs from the resting drawing (a lead in words, a host no longer drawn smaller or cut).
+    private lazy var wideHost: HostLabel = {
+        let label = HostLabel()
+        label.textAlignment = .center
+        label.contentMode = .center
+        label.isAccessibilityElement = false
+        label.isUserInteractionEnabled = false
+        label.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        label.isHidden = true
+        glass.contentView.insertSubview(label, aboveSubview: hostLabel)
+        return label
+    }()
+    /// What `wideHost` was fitted from: the resting label's text, the room, the font.
+    private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?)?
+    /// The small pill's drawing differs from the resting one (`prepareWideHost`).
+    private var wideHostDiffers = false
+    private var wideHostShown = false
+    /// The glass's content clipped before the small pill's host showed (`setMorphScale` owns it).
+    private var contentClippedBeforeWidening = true
+    /// The last widening and wide width the host was placed for.
+    private var hostWidening: CGFloat = 0
+    private var wideHostWidth: CGFloat = 0
+
+    /// The host's text over the small pill's widening, `widening` from 0 (as it rests) to 1 (the
+    /// whole row). Where the small pill shows the host differently (the words "Not Secure" back
+    /// beside it, a long host no longer drawn smaller or faded at its head), the two drawings
+    /// cross over the widening: the resting one fades out as the small pill's fades in, their ends
+    /// kept together and their letters the same size, so the site's name never jumps and nothing
+    /// is measured or laid out per frame (transforms and alpha only). The text is fitted once per
+    /// collapse, as the widening starts. Where both are the same, nothing happens at all.
+    private func applyHostWidening(_ widening: CGFloat, wideWidth: CGFloat) {
+        let e = min(max(widening, 0), 1)
+        hostWidening = e
+        wideHostWidth = wideWidth
+        guard e > 0, wideWidth > bounds.width, !isEditing, !isSlidingHost else { return endHostWidening() }
+        prepareWideHost(wideWidth: wideWidth)
+        guard wideHostDiffers else { return endHostWidening() }
+        if !wideHostShown {
+            wideHostShown = true
+            wideHost.isHidden = false
+            // Both drawings stay inside the glass while it is narrower than the small pill's.
+            contentClippedBeforeWidening = glass.contentView.clipsToBounds
+            glass.contentView.clipsToBounds = true
+        }
+        // The frames as this frame lays them out: the glass was just placed.
+        glass.contentView.layoutIfNeeded()
+        let rest = hostLabel.bounds.width, wide = wideHost.bounds.width
+        let restScale = hostLabel.fit?.scale ?? 1, wideScale = wideHost.fit?.scale ?? 1
+        // The letters the same size in both: the resting drawing grows as the small pill's does.
+        let k = 1 + (wideScale / restScale - 1) * e
+        let m = k * restScale / wideScale
+        // Their ends together, from the resting end to the small pill's.
+        let restEnd = hostLabel.center.x + rest / 2, wideEnd = wideHost.center.x + wide / 2
+        let end = restEnd + (wideEnd - restEnd) * e
+        UIView.performWithoutAnimation {
+            hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * rest / 2), y: 0).scaledBy(x: k, y: k)
+            hostLabel.alpha = 1 - e
+            wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wide / 2), y: 0).scaledBy(x: m, y: m)
+            wideHost.alpha = e
+        }
+    }
+
+    /// The resting drawing back alone (the bar came back, the field opened).
+    private func endHostWidening() {
+        guard wideHostShown else { return }
+        wideHostShown = false
+        glass.contentView.clipsToBounds = contentClippedBeforeWidening
+        wideHost.isHidden = true
+        wideHost.alpha = 0
+        wideHost.transform = .identity
+        hostLabel.transform = .identity
+        hostLabel.alpha = isEditing ? 0 : 1
+    }
+
+    /// Fits `wideHost` to the wide glass's room (its ends only: Reload and the glyphs are gone by
+    /// then), once per text, room and font: as the widening starts, and again only when the host
+    /// changes under the small pill.
+    private func prepareWideHost(wideWidth: CGFloat) {
+        let room = max(0, wideWidth - 2 * hostLeading.constant)
+        if let key = wideHostKey, key.text === hostLabel.attributedText, key.room == room, key.font == hostLabel.font { return }
+        wideHostKey = (hostLabel.attributedText, room, hostLabel.font)
+        guard let text = hostText(room: room), text.length > 0 else {
+            wideHostDiffers = false
+            return
+        }
+        // The same drawing: the same text, drawn whole at its size where it rests.
+        wideHostDiffers = !((hostLabel.attributedText.map { text.isEqual(to: $0) } ?? false) && hostLabel.fit == nil)
+        guard wideHostDiffers else { return }
+        let label = wideHost
+        label.font = hostLabel.font
+        label.textColor = hostLabel.textColor
+        label.lineBreakMode = hostLabel.lineBreakMode
+        label.attributedText = text
+        label.hostLength = hostLabel.hostLength
+        let natural = Self.width(of: text, font: hostLabel.font)
+        let size = CGSize(width: min(natural, room), height: hostLabel.bounds.height)
+        let content = glass.contentView.bounds
+        label.transform = .identity
+        label.frame = CGRect(x: content.midX - size.width / 2, y: hostLabel.center.y - size.height / 2, width: size.width, height: size.height)
     }
 
     /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
@@ -495,20 +627,33 @@ final class AddressPill: UIView {
         if let fit = leadFit, fit.room == room, fit.font == hostLabel.font, fit.full.isEqual(to: full) {
             wanted = fit.result
         } else {
-            // The label's own width follows its text, so measure against the capsule's room.
-            if Self.width(of: full, font: hostLabel.font) <= room {
-                wanted = full
-            } else if Self.width(of: compact, font: hostLabel.font) <= room {
-                wanted = compact
-            } else {
-                // Even the symbol and the whole host do not fit: the symbol stays whole and the
-                // label draws the host smaller, then fades its head (`HostLabel`).
-                wanted = compact
-            }
+            wanted = leadText(full: full, compact: compact, room: room)
             leadFit = (full, room, hostLabel.font, wanted)
         }
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
         updateHostFade()
+    }
+
+    /// The lead in words while the words and the host fit `room`, else its symbol.
+    private func leadText(full: NSAttributedString, compact: NSAttributedString, room: CGFloat) -> NSAttributedString {
+        // The label's own width follows its text, so measure against the capsule's room.
+        if Self.width(of: full, font: hostLabel.font) <= room { return full }
+        // Where even the symbol and the whole host do not fit, the symbol stays whole and the
+        // label draws the host smaller, then fades its head (`HostLabel`).
+        return compact
+    }
+
+    /// The text the host's label shows in `room`, as `fitHostText` fits it there, without
+    /// touching the label: the small pill's host in the wide glass (`prepareWideHost`). The
+    /// resting form (the whole host or the site alone) stays as the resting bar chose it.
+    private func hostText(room: CGFloat) -> NSAttributedString? {
+        if fitsNarrowRow || hostParts?.isRegistrable == true, let plain = privateUnmarked, yieldWidth > 0 {
+            return privateHostText(plain, compact: privateCompactUnmarked, room: room)
+        }
+        if lead != nil, let full = restingText, let compact = compactText, yieldWidth > 0 {
+            return leadText(full: full, compact: compact, room: room)
+        }
+        return hostLabel.attributedText
     }
 
     /// Tells the label which end of its text is the host (`HostLabel.hostLength`): the part it
@@ -542,6 +687,14 @@ final class AddressPill: UIView {
             updateHostFade()
             return
         }
+        let wanted = privateHostText(whole, compact: compact, room: room)
+        privateFit = (whole, room, hostLabel.font, wanted)
+        if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
+        updateHostFade()
+    }
+
+    /// The private page's text for `room` (`fitPrivateHost`), measured, without touching the label.
+    private func privateHostText(_ whole: NSAttributedString, compact: NSAttributedString?, room: CGFloat) -> NSAttributedString {
         let font = hostLabel.font as Any
         func width(_ text: NSAttributedString) -> CGFloat {
             let measured = NSMutableAttributedString(attributedString: text)
@@ -553,12 +706,7 @@ final class AddressPill: UIView {
         // "Not Secure —" in words only while all of it fits beside the word Private.
         if compact != nil {
             let wholeMarked = Self.privateMarked(whole, onPage: true, style: hostStyle)
-            if width(wholeMarked) <= room {
-                privateFit = (whole, room, hostLabel.font, wholeMarked)
-                if hostLabel.attributedText != wholeMarked { hostLabel.attributedText = wholeMarked }
-                updateHostFade()
-                return
-            }
+            if width(wholeMarked) <= room { return wholeMarked }
         }
         let plain = compact ?? whole
         // The warning's symbol and its space lead the short form and are never cut.
@@ -620,10 +768,7 @@ final class AddressPill: UIView {
             let bare = fitted(host, keep: 0, word: false)
             if bare.kept > result.kept { result = bare }
         }
-        let wanted = result.text
-        privateFit = (whole, room, hostLabel.font, wanted)
-        if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
-        updateHostFade()
+        return result.text
     }
 
     /// The length of the short warning's lead ("⚠ "): its symbol and the space after it.
@@ -675,7 +820,7 @@ final class AddressPill: UIView {
     /// the start screen, in the page sheet's chip and the pane's segment, and More keeps its dot.
     private var messagesYields = false
     /// It shows: placed, and the bar resting (gone by a third of the collapse, with Reload).
-    private var messagesShown: Bool { messagesPlaced && reloadFade > 0 }
+    private var messagesShown: Bool { messagesPlaced && reloadFade == 1 }
 
     /// Site Comments' glyph (`ControlRules.pillComments`): `text.bubble`, the page sheet's row's
     /// symbol. A tap opens the page's thread. No count: Site Comments shows none anywhere.
@@ -685,7 +830,7 @@ final class AddressPill: UIView {
     private var commentsLeading: NSLayoutConstraint?
     private var commentsYields = false
     private var commentsPlaced: Bool { commentsWanted && !isEditing && !commentsYields }
-    private var commentsShown: Bool { commentsPlaced && reloadFade > 0 }
+    private var commentsShown: Bool { commentsPlaced && reloadFade == 1 }
 
     /// The room Messages and Site Comments keep at the leading end beside the 2 pt inset: a 44 pt
     /// target each.
@@ -759,25 +904,17 @@ final class AddressPill: UIView {
             let interactive = alpha == 1
             if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
         }
-        // Page Appearance fades with them while the bar collapses; at rest `updateLeadingGlyphs`
-        // owns its fade in and out. A collapse that faded it brings it back too, even in one step
-        // (a Reduce Motion reveal, a bar put back without a snap).
-        if showsDarkPages, darkPagesButton.alpha > 0 || reloadFade < 1 || darkPagesFadedByCollapse {
-            if darkPagesButton.alpha != reloadFade { darkPagesButton.alpha = reloadFade }
-            darkPagesFadedByCollapse = reloadFade < 1
-        } else if !showsDarkPages {
-            darkPagesFadedByCollapse = false
-        }
-        let darkPagesInteractive = reloadFade == 1
+        // Page Appearance, placed (`updateLeadingGlyphs` shows it, and owns its fade in and out
+        // at rest), fades with them while the bar collapses and comes back with the bar, however
+        // it comes back (a snap, a Reduce Motion reveal, a bar put back in one step), even when
+        // it was placed while the bar was collapsed.
+        if showsDarkPages, !darkPagesButton.isHidden, darkPagesButton.alpha != reloadFade { darkPagesButton.alpha = reloadFade }
+        let darkPagesInteractive = showsDarkPages && reloadFade == 1
         if darkPagesButton.isUserInteractionEnabled != darkPagesInteractive { darkPagesButton.isUserInteractionEnabled = darkPagesInteractive }
     }
 
-    /// Page Appearance shows for VoiceOver: placed, and not faded away by the collapse.
-    private var darkPagesShown: Bool { showsDarkPages && reloadFade > 0 }
-
-    /// The collapse, not `updateLeadingGlyphs`, last set Page Appearance's alpha below 1: the
-    /// bar's return owns bringing it back.
-    private var darkPagesFadedByCollapse = false
+    /// Page Appearance shows for VoiceOver: placed, and whole (a tap reaches it only then).
+    private var darkPagesShown: Bool { showsDarkPages && reloadFade == 1 }
 
     /// Bubbles in the ink (Night: the private glyph's light), as Reload; selected, filled in the
     /// accent (Horizon on Night), as the side pane's chosen segment is the section on screen.
@@ -863,7 +1000,7 @@ final class AddressPill: UIView {
     private(set) var listenButton: UIButton?
     private var listenLeading: NSLayoutConstraint?
     private var listenPlaced: Bool { listenFace != .off && !isEditing }
-    private var listenShown: Bool { listenPlaced && reloadFade > 0 }
+    private var listenShown: Bool { listenPlaced && reloadFade == 1 }
 
     /// Shows the glyph in `face`, with `menu` for its tap, or takes it away. Arriving or leaving
     /// it fades in place and the glyphs after it slide by one place (`Motion.content`); a change
@@ -1631,7 +1768,7 @@ final class AddressPill: UIView {
     // MARK: Compact (the skinny bar)
 
     /// The glass's and the rim's top and bottom: inset from the pill's frame while compact.
-    private var drawnInsets: [NSLayoutConstraint] = []
+    private var drawnInset: CGFloat = 0
     /// The skinny bar's pill (Tab Layout Left or Right; owner, 2026-12-01: "the address bar and
     /// text field become more compact"): drawn `FixedChoices.compactPillHeight` tall inside the
     /// row's 44 pt frame, which still takes the touches, with the subheadline style for the host
@@ -1642,10 +1779,8 @@ final class AddressPill: UIView {
         guard compact != isSkinny else { return }
         isSkinny = compact
         let inset = compact ? max(0, (CGFloat(FixedChoices.topBarHeight) - CGFloat(FixedChoices.compactPillHeight)) / 2) : 0
-        drawnInsets[0].constant = inset
-        drawnInsets[1].constant = -inset
-        drawnInsets[2].constant = inset
-        drawnInsets[3].constant = -inset
+        drawnInset = inset
+        setNeedsLayout()
         hostLabel.font = .preferredFont(forTextStyle: hostStyle)
         textField.font = .preferredFont(forTextStyle: hostStyle)
         let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
@@ -1696,7 +1831,7 @@ final class AddressPill: UIView {
 
     /// The glyph shows: a page (`reloadFace`), room for it (`reloadYields`), the pill resting
     /// and not collapsing.
-    private var reloadShown: Bool { reloadFace != .hidden && !reloadYields && !isEditing && reloadFade > 0 }
+    private var reloadShown: Bool { reloadFace != .hidden && !reloadYields && !isEditing && reloadFade == 1 }
 
     /// The site's name would not fit whole beside Reload: Reload and Stop give their room to it
     /// ("stackoverflow.com" on the SE's and the 402 pt phones' pill), and come back when it fits;
@@ -1823,7 +1958,7 @@ final class AddressPill: UIView {
     private var hostRoom: CGFloat {
         let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
         let leading = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
-        return yieldWidth - leading + hostTrailing.constant + (hostTakesWideRoom ? 2 * collapseOutset : 0)
+        return yieldWidth - leading + hostTrailing.constant
     }
 
     /// Ink, or `Palette.privateGlyph` on the always-dark private glass, as the bar's glyphs (the
@@ -1909,6 +2044,8 @@ final class AddressPill: UIView {
     /// The focus rim follows the sheet's progress (0 resting, 1 open): alpha only.
     func setFocusProgress(_ progress: CGFloat) {
         rim.alpha = min(max(progress, 0), 1)
+        // Drawn for the glass's size as it starts to show.
+        updateRimShape()
     }
 
     // MARK: The search sheet's morph

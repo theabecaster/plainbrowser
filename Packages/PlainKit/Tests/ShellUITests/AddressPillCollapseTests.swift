@@ -7,14 +7,17 @@ import UIKit
 
 /// The phone bar's collapse on the pill (docs/decisions.md, "The bar's collapse follows the
 /// finger"): Page Appearance fades with Reload and comes back with the bar, however the bar comes
-/// back, and the host keeps its resting room while the glass widens.
+/// back; the host keeps its resting room while the glass widens, and the small pill's host takes
+/// over from it without a pop; the widened glass takes taps and is VoiceOver's frame.
 @MainActor
 struct AddressPillCollapseTests {
-    private func pill(width: CGFloat = 226, url: URL? = URL(string: "https://www.apple.com/iphone")) -> AddressPill {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 200, height: 200))
+    /// The window the pill is in, kept for the test's life (a view does not keep its window).
+    private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 200))
+
+    private func pill(width: CGFloat = 226, url: URL? = URL(string: "https://www.apple.com/iphone"), notSecure: Bool = false) -> AddressPill {
         let pill = AddressPill(frame: CGRect(x: 100, y: 80, width: width, height: ChromeGeometry.pillHeight))
         window.addSubview(pill)
-        pill.display(url: url)
+        pill.display(url: url, notSecure: notSecure)
         pill.setReload(.reload)
         pill.setPageAppearance(.shown(.dark), isOwn: true, menu: nil, animated: false)
         pill.setNeedsLayout()
@@ -32,16 +35,23 @@ struct AddressPillCollapseTests {
         return nil
     }
 
+    @Test func thePillIsInAWindow() {
+        #expect(pill().window === window)
+    }
+
     @Test func pageAppearanceFadesWithTheCollapse() throws {
         let pill = pill()
         let glyph = try appearance(pill)
         #expect(glyph.alpha == 1 && glyph.isUserInteractionEnabled)
         pill.setCollapse(0.2)
         #expect(glyph.alpha > 0 && glyph.alpha < 1 && !glyph.isUserInteractionEnabled)
+        // Not whole, so not offered to VoiceOver either: a tap would not reach it.
+        #expect(!(pill.accessibilityElements ?? []).contains { ($0 as? UIView) === glyph })
         pill.setCollapse(1)
         #expect(glyph.alpha == 0)
         pill.setCollapse(0)
         #expect(glyph.alpha == 1 && glyph.isUserInteractionEnabled)
+        #expect((pill.accessibilityElements ?? []).contains { ($0 as? UIView) === glyph })
     }
 
     /// A Reduce Motion reveal, or a bar put back without a snap, goes from the pill to rest in
@@ -55,27 +65,127 @@ struct AddressPillCollapseTests {
         #expect(glyph.alpha == 1 && glyph.isUserInteractionEnabled)
     }
 
-    /// While the glass widens the host keeps the width it rests at (no text fit per frame); at the
-    /// small pill it may take the wide glass's room.
+    /// Placed while the bar is collapsed (a page that turned dark under the small pill), it comes
+    /// back with the bar too, even in one step, and never takes a tap while it does not show.
+    @Test func pageAppearancePlacedWhileCollapsedComesBackWithTheBar() throws {
+        let pill = pill()
+        pill.setPageAppearance(.hidden, isOwn: false, menu: nil, animated: false)
+        pill.isCompact = true
+        pill.setCollapse(1)
+        pill.setPageAppearance(.shown(.dark), isOwn: true, menu: nil, animated: false)
+        let glyph = try appearance(pill)
+        #expect(glyph.alpha == 0 && !glyph.isUserInteractionEnabled)
+        pill.setCollapse(0)
+        pill.isCompact = false
+        #expect(glyph.alpha == 1 && glyph.isUserInteractionEnabled)
+        // Taken away, it takes no tap on its way out.
+        pill.setPageAppearance(.hidden, isOwn: false, menu: nil, animated: false)
+        #expect(!glyph.isUserInteractionEnabled)
+    }
+
+    /// While the glass widens the host keeps the width it rests at (no text fit per frame), and
+    /// the glass widens by its frame alone: the pill's glyphs and host are not laid out for it.
     @Test func theHostKeepsItsRoomWhileTheGlassWidens() throws {
         let pill = pill(url: URL(string: "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page"))
         pill.setCollapse(0.7)
         pill.layoutIfNeeded()
-        let rest = pill.restingHostFrame.width
+        let rest = pill.hostLabelView.bounds.width
+        let text = pill.hostLabelView.attributedText
+        // The host's room is held from the collapse's first step.
+        pill.setCollapseOutset(1)
+        pill.layoutIfNeeded()
+        let passes = pill.contentLayoutPasses
         for outset in stride(from: CGFloat(2), through: 60, by: 2) {
-            pill.setCollapseOutset(outset)
+            pill.setCollapseOutset(outset, widening: outset / 60, wideWidth: 226 + 120)
             pill.layoutIfNeeded()
-            #expect(abs(pill.restingHostFrame.width - rest) < 0.5, "outset \(outset)")
+            // The glyphs' room and the host's fit are not worked out again for the glass.
+            #expect(pill.contentLayoutPasses == passes, "outset \(outset)")
+            #expect(abs(pill.hostLabelView.bounds.width - rest) < 0.5, "outset \(outset)")
+            #expect(pill.hostLabelView.attributedText === text, "outset \(outset)")
+            #expect(abs(pill.glassView.frame.width - (226 + 2 * outset)) < 0.01)
         }
-        pill.setCollapseOutset(60, widened: true)
-        pill.layoutIfNeeded()
-        #expect(pill.restingHostFrame.width > rest + 10, "the small pill gives a long host the wide room")
-        pill.setCollapseOutset(58)
-        pill.layoutIfNeeded()
-        #expect(abs(pill.restingHostFrame.width - rest) < 0.5, "back to its resting room as the bar returns")
         pill.setCollapseOutset(0)
         pill.layoutIfNeeded()
-        #expect(abs(pill.restingHostFrame.width - rest) < 0.5)
+        #expect(abs(pill.hostLabelView.bounds.width - rest) < 0.5)
+        #expect(abs(pill.glassView.frame.width - 226) < 0.01)
+    }
+
+    /// The small pill shows a host the resting pill cut or drew smaller, whole: the two drawings
+    /// cross over the widening, their ends together, never one swapped for the other in a frame.
+    @Test func theSmallPillsHostCrossesOverFromTheRestingOne() throws {
+        let pill = pill(url: URL(string: "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page"))
+        #expect(pill.restingHostFades || pill.restingHostScale < 1)
+        pill.setCollapse(0.5)
+        pill.setCollapseOutset(1, widening: 0.001, wideWidth: 560)
+        let wide = try #require(pill.wideHostView)
+        let host = pill.hostLabelView
+        // Its first frame is the resting drawing: the small pill's barely there, at its end.
+        #expect(host.alpha > 0.99 && wide.alpha < 0.01)
+        let restEnd = host.frame.maxX
+        #expect(abs(wide.frame.maxX - restEnd) < 1)
+        var lastHost = host.alpha
+        for step in 1...10 {
+            let e = CGFloat(step) / 10
+            pill.setCollapseOutset(CGFloat(step) * 16, widening: e, wideWidth: 560)
+            #expect(host.alpha <= lastHost && abs(host.alpha + wide.alpha - 1) < 0.001)
+            // The two ends together all along.
+            #expect(abs(host.frame.maxX - wide.frame.maxX) < 1, "at \(e)")
+            lastHost = host.alpha
+        }
+        #expect(host.alpha == 0 && wide.alpha == 1 && wide.transform == .identity)
+        // Its host whole: drawn at its size, nothing faded.
+        let fit = (wide as? HostLabel)?.fit
+        #expect(fit == nil || (!fit!.fades && fit!.scale == 1))
+        // Back: the resting drawing alone again.
+        pill.setCollapseOutset(0)
+        #expect(pill.wideHostView == nil && host.alpha == 1 && host.transform == .identity)
+    }
+
+    /// "Not Secure —" in words where the small pill has room for them, in from the resting
+    /// pill's symbol over the widening.
+    @Test func theWarningsWordsComeBackInTheSmallPill() throws {
+        let pill = pill(url: URL(string: "http://example-site.com/"), notSecure: true)
+        let resting = try #require(pill.hostLabelView.attributedText?.string)
+        #expect(!resting.contains("Not Secure"))
+        pill.setCollapse(1)
+        pill.setCollapseOutset(100, widening: 1, wideWidth: 500)
+        let wide = try #require(pill.wideHostView)
+        #expect(wide.attributedText?.string.contains("Not Secure") == true)
+        #expect(pill.hostLabelView.alpha == 0 && wide.alpha == 1)
+    }
+
+    /// A host that the resting pill already shows whole needs no second drawing: nothing moves
+    /// in it while the glass widens.
+    @Test func aHostWholeAtRestIsLeftAlone() {
+        let pill = pill(url: URL(string: "https://apple.com/"))
+        pill.setCollapse(1)
+        pill.setCollapseOutset(100, widening: 1, wideWidth: 500)
+        #expect(pill.wideHostView == nil)
+        #expect(pill.hostLabelView.alpha == 1 && pill.hostLabelView.transform == .identity)
+    }
+
+    /// The widened glass takes taps anywhere on it, and VoiceOver sees it whole.
+    @Test func theWidenedGlassTakesTapsAndIsVoiceOversFrame() {
+        let pill = pill()
+        let outside = CGPoint(x: -10, y: ChromeGeometry.pillHeight / 2)
+        #expect(!pill.point(inside: outside, with: nil))
+        pill.setCollapseOutset(30)
+        #expect(pill.point(inside: outside, with: nil))
+        #expect(!pill.point(inside: CGPoint(x: -40, y: ChromeGeometry.pillHeight / 2), with: nil))
+        let frame = pill.accessibilityFrame
+        #expect(abs(frame.width - (226 + 60)) < 0.5)
+        pill.setCollapseOutset(0)
+        #expect(!pill.point(inside: outside, with: nil))
+    }
+
+    /// The focus rim follows the glass it draws around.
+    @Test func theRimFollowsTheGlass() {
+        let pill = pill()
+        pill.setCollapseOutset(20)
+        pill.setFocusProgress(1)
+        #expect(pill.rimViewForTest.frame == pill.glassView.frame)
+        pill.setCollapseOutset(0)
+        #expect(pill.rimViewForTest.frame == pill.glassView.frame)
     }
 }
 #endif

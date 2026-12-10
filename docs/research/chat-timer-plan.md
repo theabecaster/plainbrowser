@@ -222,7 +222,7 @@ In tier B the activity's start takes the message's place as the first alert.
 | Hidden message (Hide), Show Previews | The Live Activity sits on the Lock Screen while the phone is locked, where iOS does not apply the notification preview setting to it. So it shows the label and the name only when Show Previews is Always; at When Unlocked (iOS's default) or Never it shows "Countdown" and the time (whether `privacySensitive()` could redact it only while locked: P2). A hidden message's reminder and activity never show the label. A Hide or an edit after the start updates the reminder and the activity |
 | Live Activities off for Plain | Everything else works; Plain never asks to turn them on |
 | Locked phone | The buttons answer without unlocking, as Reply does today (`options: []`): someone holding a locked phone could answer for its owner. The same trade Reply already makes; `.authenticationRequired` is the alternative (owner decision D7) |
-| The sender's own phone | Always eligible for its own countdown (its own mute does not apply). Its activity starts at the tap with an end of the tap's server-time estimate plus the duration (G2) and moves to the server's time when the send is answered; it has no answer buttons, only the faces count |
+| The sender's own phone | Needs no answer for its own countdown, and its own mute does not apply; it stays subject to `Eligible` (§13.6: a sender who leaves loses the effects, P16). Its activity starts at the tap with an end of the tap's server-time estimate plus the duration (G2) and moves to the server's time when the send is answered; it has no answer buttons, only the faces count |
 | Arrives late (offline phone) | Shows the time left; arrives after zero: "Ended", nothing scheduled |
 | Clocks | The message carries a duration, not a time. The end is the server's accept time of the message (`at` on its queue row, which the sender also gets in the send's answer) plus the duration, so a sender's wrong clock cannot shorten or stretch it. Each phone counts in server time, from a sample of the server's clock kept on its continuous clock (G2); before its first sample after a reboot the bubble counts against the wall clock and Plain times nothing. A message that arrives after its end shows "Ended" |
 | Several devices of one person | The reminder is set on the device that answered; another device sets it only after Plain runs there and reads the answer's `self` copy (which no push carries). So Can't on the iPhone may not silence an iPad that answered In earlier: rare, accepted |
@@ -238,13 +238,14 @@ In tier B the activity's start takes the message's place as the first alert.
 | Countdowns per sender | 4 an hour in a chat, 12 a day | The sender's app hides the choice; tier B's server starts no card past 4 an hour in a chat. Never makes a countdown void: every phone and the server agree on what is one (§13.0, §14 L3) |
 | +5 Min | 3 per countdown | Both |
 | Cancel | unlimited, idempotent | — |
-| Reminders | Only for countdowns the person answered In or Late; one per countdown (fixed identifier) | Recipient's phone |
+| Reminders | Only for countdowns the person answered In or Late, and the sender's own; one per countdown and account (fixed identifier) | Recipient's phone |
 | Live Activity starts (tier B) | §5.3 | Server |
+| Wait for a tier B start before the message push | 10 s (`messagesCountdownStartWait`: one alert per device, the card's start or the message's push; a start not sent by then gets the normal push) | Server (§13.5 step 3) |
 | A reminder made late by a clock correction | rings once within 60 s after the end, else removed (`messagesCountdownLateReminderGrace`: late only by the correction, it still helps; later it is noise) | Recipient's phone (§13.3 step 4) |
 | Lost channel creates (tier B) | at most 100 unpaid (each counted as a channel; at the cap the pool stops creating and alerts: a lost create is rare, so 100 means something is wrong) | Server (§13.5 pool) |
 
 Reminders and Plain's own cards are opt-in (In or Late); tier B's card reaches every eligible
-friend, bounded by the server's quotas (4 started an hour per chat, 2 cards per device). So a
+friend, bounded by the server's quotas (4 started an hour per sender per chat, 2 cards per device). So a
 spamming member costs others at most those cards and ordinary message notifications, already bounded by the sound gates (one sound per 2 min in a DM,
 10 min in a group) and the 30-a-minute message limit; Mute, Leave and Block remain. No new switch.
 
@@ -304,15 +305,21 @@ spamming member costs others at most those cards and ordinary message notificati
   such a server it attaches it to **every** countdown and change, also when no card starts (flag
   off, quotas, no qualifying device), so a replacement is never missed (L7); that server then
   learns what V2 lists for every countdown. Against a server that does not advertise it, nothing is
-  attached and the line above holds.
+  attached and the line above holds. **No stale capability:** every bundle from a countdown-aware
+  build carries `features_seen`, the server feature set it was prepared against (from the latest
+  response). A server whose set differs answers `409 features_changed` with its current set before
+  it stores anything; the outbox re-prepares that bundle (adding or dropping the server part) and
+  sends it again with the same idempotency key. So a phone that registered before tier B was
+  deployed cannot send an honest replacement without the server part, and a queued bundle is
+  prepared against the server it reaches. An old server ignores the field (S20).
 
 ### 5.2 The phone
 
 One eligibility rule for every path (`CountdownEligibility`, Messages engine): a reminder or an
 activity exists on a phone only while the countdown is valid and running, the person's own answer
 is In or Late (the sender: always), the chat is accepted, not left or deleted, and the sender not
-blocked; mute never removes what was asked for (amended 2026-12-09: the three predicates of §14.0
-G5 and §14.8 replace this paragraph). The app re-evaluates it at every
+blocked; mute never removes what was asked for (amended 2026-12-09: the predicates of §13.6
+replace this paragraph). The app re-evaluates it at every
 change it processes (answers, changes, unsend, mute, block, leave, Hide, sign-out), and at every
 launch.
 
@@ -326,12 +333,15 @@ launch.
   (offline), the answer is queued and the reminder waits until the app processes the row; if that
   happens after zero, there is no reminder. Never a reminder at a guessed time. It
   cannot start a Live Activity there (`visibility` error), so that waits for the next foreground.
-  The app records each countdown's reminder as fired once its time passes and never schedules it
-  again, whatever arrives later.
+  A reminder is consumed only as §13.3 observes it (delivered, removed by the NSE, or its fire
+  moment reached), never merely because a time passed by Plain's estimate; a consumed reminder is
+  never armed again (G8), and a reminder made late by a clock correction follows §13.3 step 4.
 - **The reminder row** (an amendment to notifications spec §5, which allows only the Messages and
   Mentions rows): identifier `countdown.<accountTag>.<countdownKey>`, the chat's `thread-id`, not counted in the
   badge, no `s`. It is removed at Cancel, at Can't, when the chat is opened after it fired, and at
-  settle; on a fired or ended countdown its In and Late buttons only remove the stale row, and Can't also makes this phone's local stop (§13.7: the card ends; nothing is sent).
+  settle; its buttons follow §13.7 after the bounded queue read: on a countdown running again
+  (a late extension, T9) In, Late and Can't answer even though the reminder fired; on one not
+  running In and Late only remove the stale row, and Can't also makes this phone's local stop.
 - **While Plain is open.** Today `willPresent` shows nothing while Plain is active
   (notifications spec §5, "Presentation override"). Plain is a browser, so people are often in it
   on a page: the reminder is the one exception, presented with `[.banner, .list, .sound]` unless its
@@ -364,7 +374,8 @@ launch.
 ### 5.3 Tier B: remote-started Live Activity
 
 - **New token.** `PUT /v1/devices/me/push` gains optional `activity_token` (the push-to-start
-  token, hex), sent whenever `pushToStartTokenUpdates` yields: absent keeps the stored one (old
+  token, hex) and `activity_tag` (the signed-in account's `accountTag`, opaque to the server, copied
+  into every start's attributes so a card names its account, §13.4), sent whenever `pushToStartTokenUpdates` yields: absent keeps the stored one (old
   builds, plain token refreshes), `null` clears it (Live Activities off), a string sets it. An APNs
   410 on a Live Activity push clears only `activity_token`. Every device with Plain's new build
   registers one, whether or not it ever starts a countdown. Every registration of a build that
@@ -377,9 +388,13 @@ launch.
   countdowns never arms a consumed reminder again (G8) or lifts a cut by mistake.
   **Downgrade to an already shipped older build** (TestFlight allows it) cannot clean up: what the
   newer build armed still rings once, and its cards stay until the server's end or the system's
-  limit; stated, since no older binary can be changed. When a countdown-aware build runs again
-  after such a gap, every countdown whose life overlaps a message stored by the older build in
-  the same chat is treated as **history incomplete** on this phone: no reminder, no card, and its
+  limit; stated, since no older binary can be changed. **Gaps are found by a
+  watermark, for every kind of event:** a countdown-aware build keeps, per chat, the highest
+  queue `seq` it has processed itself, advanced in the same transaction that stores each event of
+  any class (message, reaction, unsend, edit, membership, control, self copies of other devices).
+  When it starts and finds events in a chat above its watermark that it did not process (an older
+  build stored them), those `seq` form a **gap** (kept), and the watermark moves on. Every countdown whose life (its `seq` through its settle) overlaps a gap
+  in its chat is treated as **history incomplete** on this phone: no reminder, no card, and its
   bubble shows "Ended" once its end passes (a cancel stored as plain text in the gap cannot be
   recovered).
   Migration `0034_countdowns.sql` (numbers assigned by the lead across lanes, 2026-12-09: 0034, and 0035 if a second is needed; renumber at
@@ -780,15 +795,23 @@ kind, account, value, `seq`, `at`), so the fold and the frozen record survive la
 restarts.
 
 **One local order (G14).** Every local event of an account on a countdown takes a durable,
-strictly increasing local number `lc` (one counter per account on this phone): each **answer
-action** made on this phone (an In, Late or Can't tap, and a plain reaction or a reaction removal on
-the countdown message), each **cut** this phone learns (G11), and each **local stop** (§13.7) and
-its undoing. The **action log** keeps per action its `lc`, value (In, Late, Can't, or none for a
+strictly increasing local number `lc` (one counter per account on this phone) **at intake**: the
+first thing any process does with a tap (the app, a notification action, a card's intent) is one
+atomic append to the **intake journal**, an App Group file under its own file lock that holds the
+counter, before any queue read, await or other work. The events: each **answer action** made on this
+phone (an In, Late or Can't tap, and a plain reaction or a reaction removal on the countdown
+message, the last two only while this phone shows the countdown running: after that they are
+ordinary reactions, sent as such and never countdown actions), each **cut** this phone learns
+(G11), and each **local stop** (§13.7) and its undoing. The **action log** keeps per action its `lc`, value (In, Late, Can't, or none for a
 plain reaction or removal), `client_id`, the server-time moment when a sample exists, where it was
 made (the app, a card, or a notification whose countdown this phone did not hold yet), and its
 outcome: **pending**, **landed** (with its `seq`), **refused**, or **dropped late** (the outbox's
-drop at the end). It is written in the transaction that queues the send; the outbox sets the outcome
-in the transaction that settles or drops the send and never deletes an action. The order of `lc`
+drop at the end). The serial queue moves each journal entry into the store in the transaction that
+queues its send. An action becomes **landed** only in the transaction that stores its own accepted
+event (its self copy, matched by `client_id`) in the fold, so "landed" always means the fold holds
+it; a send the server accepted whose self copy has not been read yet stays pending. The outbox sets
+refused or dropped late in the transaction that settles or drops the send, and never deletes an
+action. The order of `lc`
 is the order the person acted on this phone; no server-time estimate, sample or later clock
 correction changes it.
 
@@ -810,11 +833,15 @@ arriving late (a later answer of the same person). Plain suspended or killed thr
 nothing: L and its outcome are in the log before and after. An extension that makes the countdown
 run again changes nothing in this rule; a cancel, replace or unsend ends everything anyway.
 
-**A notification tap on a countdown this phone does not hold yet** (§13.7) is logged with the chat
-and message the notification named; it counts for nothing on this phone until that message is read.
-Then it is an ordinary action if the message carries a valid countdown, else **refused**. An action
-whose message is never read is deleted at its tap + 1 day + 4 h 30 min (the longest a countdown sent
-before the tap can act, G12), sign-out or not.
+**A notification tap on a countdown this phone does not hold yet** (§13.7), and a stop made by one,
+is logged with the chat and message the notification named; it counts for nothing in the effective
+answer until that message is read (a stop's mark acts at once all the same, §13.7). When the message
+is read, **one transaction** promotes every entry for it in its original `lc` order: actions become
+ordinary actions if the message carries a valid countdown, else **refused**; a stop becomes an
+ordinary stop, or is cleared with its mark when the message is not a valid countdown; a newer In or
+Late among them clears an older stop as §13.7 says; then normal retention applies (G12). Entries
+whose message is never read, and their marks, are deleted at the tap + 1 day + 4 h 30 min (the
+longest a countdown sent before the tap can act), sign-out or not.
 
 **A local stop** (§13.7) overrides the effective answer for effects: while the latest of this
 account's local stops and In or Late actions on the countdown (by `lc`) is a stop, this phone's
@@ -860,8 +887,9 @@ authoritative. Plain and the NSE share one file lock in the App Group for a coun
   consumed if it fired), since a newer In or Late here clears the stop.
 - **The NSE** writes its mark first, outside the lock, then waits for the lock until its own
   deadline and, holding it, removes; still locked at its deadline, it removes without it.
-- **Every pass** checks the marks first: a marked key with a request still pending is removed and
-  consumed.
+- **Every pass** checks the marks first: a key with an NSE mark and a request still pending is
+  removed and consumed; a key with a stop mark is removed and recorded none (consumed only when the
+  read-back shows it fired).
 So a mark wins whenever Plain or the NSE runs after it. **Stated, best effort:** a request can
 still ring after a cancel when the NSE did not run (S14), or when the system completes Plain's add
 after the NSE's removal and fires it before Plain's second check (an add stalled until its fire
@@ -898,13 +926,14 @@ and settle while Plain is open. Its steps, in this order:
    moved by more than 2 s (an extension, a new server-time sample), at every `significantTimeChange`
    pass (even if unchanged), or when its words changed (an edit, a Hide or unhide: a hidden message's reminder says only
    "Countdown"; the sender's "Ana, Leo in"). The new interval is `end` − server now, never less than 2 s, and only while
-   the countdown runs. **When a correction shows the end already passed** (server now ≥ `end`, the
-   request still more than 2 s ahead): within the late grace of 60 s after the end
-   (`messagesCountdownLateReminderGrace`: the reminder the person asked for, late only by the
-   clock's correction, still helps; later it is noise) it is replaced at 2 s, once (a replace never
-   repeats for a consumed or due request); past the grace it is removed (read back: consumed if it
-   fired, else consumed anyway, since its zero has passed). A due request is left exactly
-   as it is; only step 2 touches it. A replace that fails is cleaned up as in step 3.
+   the countdown runs. **The late grace** (`messagesCountdownLateReminderGrace`, 60 s: a reminder
+   late only by a clock correction still helps; later it is noise) is checked **before** anything
+   else in this step, due requests included: with a sample, once server now ≥ `end` + 60 s every
+   pending request of the countdown is removed (read back: consumed, since its zero has passed; a
+   delivery racing the removal is the stated read-back case); while `end` ≤ server now < `end` +
+   60 s a request whose fire moment is more than 2 s ahead is replaced to fire at server now + 2 s
+   if that is before `end` + 60 s, else removed, and a due one is left. Before the end, a due
+   request is left exactly as it is; only step 2 touches it. A replace that fails is cleaned up as in step 3.
 
 **Sign-out** records a sign-out intent for the account (G13), runs step 1 for it, then removes every
 pending request **and every delivered row** under `countdown.<accountTag>.`, each read back like any
@@ -929,7 +958,9 @@ A delivered sender reminder keeps the names it fired with.
 
 ### 13.4 This phone's Live Activity (local; at most one per countdown)
 
-**A card** shows `c` (the key) and `o` (its origin: `p` for one the server started, `l.<id>` for
+**A card** shows `c` (the key), `a` (the `accountTag` of the account it belongs to: Plain sets it
+on its own cards; for pushed cards each device registers its `activity_tag` with its activity token
+and the server copies it into the start's attributes) and `o` (its origin: `p` for one the server started, `l.<id>` for
 one Plain started, `<id>` the start intent Plain recorded before the request, G13) in its attributes; `o` decodes as optional, and a card without it is a pushed one and, in its content, `e` (the end, Unix seconds,
 **server time**), `z` (1 at zero: "Now") and `w` (the card's **stamp**, whole Unix seconds, below).
 The view draws the time as `e` − the clock offset in the App Group record (G2; 0 without a record),
@@ -1004,7 +1035,8 @@ a late extension may end a card at the earlier settle, which is at or after the 
 12); (2) resolve every open `ending` (G13), then record as gone every card seen live in this one that is no longer live and that Plain did
 not end or begin to end (row 11); (3) end what must go: a local card under a pushed one (row 3), extra pushed
 cards of one countdown (row 14), every matched card whose `CardKept` fails (row 7), and unmatched
-pushed cards only by row 8 (no other rule reads them: their countdown is not known yet), and
+pushed cards only by row 8 (a card is matched by its key **and** its `a`; a card without `a` from an
+older build is matched by key for the signed-in account only) (no other rule reads them: their countdown is not known yet), and
 unverified local cards (Stamps); (4) room (row 9);
 (5) write the App Group record of every card that is live or about to start, and delete a
 countdown's record only when no card of that account and countdown is live or about to start (a
@@ -1020,13 +1052,13 @@ written; (7) re-time local cards (row 5) and redraw by the redraw rule (row 4).
 | 5 | live (local) | its server time arrives, an extension, zero | Plain | live, re-timed |
 | 6 | live (push) | the server's +5 or zero | the server | live, re-timed |
 | 7 | live | `CardKept` stops holding (§13.6) | Plain (background allowed) | **none** again (Plain's own end, immediate dismissal, never gone): a local card may start later while `CardStartable` (Can't then In, unmute then In, room again) |
-| 8 | live (push) | its key matches no countdown this phone holds | Plain | kept, until a queue read that **started after Plain first saw the card** has finished by reaching the queue's head (a read that fails, times out or stops early does not count, so an offline phone keeps the card); then ended by Plain if still unmatched (none, L9). With no account signed in: ended at once (P11) |
+| 8 | live (push) | its `a` is not the signed-in account's `accountTag` (it is ended at once: another account's card, P11), or its key matches no countdown this phone holds for that account | Plain | kept, until a queue read that **started after Plain first saw the card** has finished by reaching the queue's head (a read that fails, times out or stops early does not count, so an offline phone keeps the card); then ended by Plain if still unmatched (none, L9). With no account signed in: ended at once (P11) |
 | 9 | live | more than 2 cards are live on this phone | Plain | Plain ends **its own local** cards, latest end first (ties: the greater key first), until 2 are live or none of its own is left (each back to none); a pushed card is never ended for room (L2) |
 | 10 | live (push) | the server's end (cancel, replace, unsend, settle, the sender's ban or deletion) | the server | gone (row 11) |
 | 11 | live | a card Plain saw live in this boot session is no longer live and Plain did not end it: the server's end, a swipe, Live Activities off, Don't Allow, the system | — | **gone**: no card for this countdown and account in this boot session; a newer card for it (a late push-to-start) is ended by Plain (§13.6) |
 | 12 | gone | a reboot | — | a card seen in an earlier boot session is forgotten, not gone: a local card may start again while `CardStartable` (S8) |
 | 13 | live | zero, with no one to redraw it | — | 0:00, a closed ring and the buttons as last drawn (§9.1 P2c), until a write: a write with `z` = 1 draws no buttons; a tap before it answers nothing (§13.7: not running; a Can't still ends the card, the local stop) and the pass that follows redraws |
-| 14 | live (push) | a second pushed card for the same countdown (a start the server retried after APNs had taken it) | Plain | Plain keeps the one it saw first (ties: the smaller activity id) and ends the others (its own end, none, never gone) |
+| 14 | live (push) | a second pushed card for the same countdown (should not happen, since an unknown start is never retried, §13.5 step 3; kept for safety) | Plain | Plain keeps the one it saw first (ties: the smaller activity id) and ends the others (its own end, none, never gone) |
 
 A card Plain never saw live (a pushed card swiped before Plain ran) is not recorded: Plain may start
 a local one later while `CardStartable`.
@@ -1061,11 +1093,10 @@ equals the fold at every `seq`.
 - **Qualifying devices**: every device the bundle itself was addressed to (never one it excluded or
   that joined later), whose account would get a push for a `normal` message now (accepted, not
   muted, not blocked either way, not banned), never a device of the sender's account, whose latest registration lists `features` `countdown1`, with an activity token in the device's push environment, and with fewer than 2 countdowns started
-  there that are still running (not cancelled, replaced or unsent) and before their settle (L2). Their copy of the message's push goes passive (the card's start is the
-  one alert); every other device gets the message's push as today.
+  there that are still running (not cancelled, replaced or unsent) and before their settle (L2). Their copy of the message's push is decided by their start's outcome (publisher step 3: passive when the start was accepted or is unknown, normal otherwise), so each gets one alert; every other device gets the message's push as today.
 - **Pushes**: every one carries `aps.timestamp` = the stamp `w` of the content it carries and `"w"`
   in that content (§13.4). **Every content, start, update and end alike, is `{"e", "z", "w"}`**:
-  the end in server time, `z` 0 or 1, the stamp. The start is per device (`event: start`, attributes `{"c": key, "o": "p"}`,
+  the end in server time, `z` 0 or 1, the stamp. The start is per device (`event: start`, attributes `{"c": key, "a": the device's registered `activity_tag`, "o": "p"}`,
   content `{"e", "z", "w"}`, the published content, `stale-date` ends_at, `alert` with `loc-key`
   "COUNTDOWN" and no sound, `input-push-channel`, `apns-expiration` ends_at); updates and the end go
   on the countdown's channel for each push environment (storage policy 1, `apns-expiration` the start + 8 h, priority 10, no alert); a start goes to a device in its own environment. `e`
@@ -1104,7 +1135,20 @@ equals the fold at every `seq`.
      repairs at 1, 5 and 30 min, all until the channel's `apns-expiration` (the start + 8 h), after
      which nothing on the channel can be delivered.
   3. While the row is running, send a start, with the published content (step 1 takes its first
-     stamp), to each target device whose start APNs has not accepted, retried until `ends_at`. A
+     stamp), to each target device whose start APNs has not accepted. **At most one alert per
+     device:** a start is retried only after a definite refusal (an APNs answer that it was not
+     accepted), and only within the wait below; a start whose outcome is unknown (a timeout, a crash during the
+     call) is never retried, since APNs may have it and a second start would be a second alert; it
+     is the stated best effort of P3 (that phone may get no card, and has the message's passive
+     row). **The message push waits for the start's outcome:** a target's copy of the message push
+     is held (at most 10 s, `messagesCountdownStartWait`) and then sent passive when its start was
+     accepted or its outcome is unknown, and as today's normal push when its start was still refused at the
+     end of the wait, could not be sent (no channel: a refused create, the create-debt cap, a reservation
+     the pool could not fill) or did not happen within the wait. A device whose normal push has gone
+     gets no start for that countdown, ever. The
+     held push is a durable job row; after a crash it is decided from the start's record (G13: an
+     open start intent is an unknown outcome, so passive). So each device gets exactly one alert
+     for the message: the card's start or the message's push. A
      target is a **device**, not a token. **The start's fence:** for each start, in one transaction
      that locks the row (every change to the row, rows 2 to 10, and every membership, block, mute,
      sign-out or token change of a target device takes the same row lock first, through the device's
@@ -1117,16 +1161,18 @@ equals the fold at every `seq`.
      start, so the started card gets it; a **target-only** change (this device's member leaves, is
      removed, blocks either way, mutes, signs out, loses `features` or its token) can stop only
      later starts, because a channel cannot end one device's card without ending everyone's. A start
-     already past the fence for that device stays until Plain runs there (`CardKept` fails: not a
-     member, blocked, signed out; muted and never asked, P8), the end push, or the system's limit,
+     already past the fence for that device stays until Plain runs there and a condition it can
+     see fails (`CardKept`: not a member, a block made by this account, signed out; muted and
+     never asked, P8; a block the sender made is invisible to the phone, P7, so such a card stays
+     to the end push), the end push, or the system's limit,
      the channel cost §5.3 states; before Plain runs it shows what S23 says (normally "Countdown" and
      the time). APNs may still deliver an offline phone's
      start after the channel's end; whether a card started then receives the channel's stored end is
      device check C14 (§9.1). Until C14 shows it, such a card keeps its start content until Plain
      runs there (`CardKept` fails, so Plain ends it) or the system's limit, the best effort of P3. A target that no longer qualifies is dropped
-     for good; a rotated token is not a reason to drop: the next attempt uses the current token. A
-     start sent on an older token whose outcome is unknown may also land; a second card for the same
-     countdown is ended by Plain (§13.4 row 14).
+     for good; a rotated token is not a reason to drop: the next attempt (after a definite refusal, above)
+     uses the current token. An unknown start is never followed by another, so a rotation never
+     makes two cards.
   4. Under the row lock, compare the row's **generation** (a counter every change to the row
      increments, read in step 1) with the one now: if it moved, run again from step 1; else set the
      next due time: `ends_at` while `z` is 0, settle after it; none once an end was accepted and
@@ -1236,18 +1282,23 @@ below that keeps an effect fail.
 
 **Can't stops this phone first, without waiting for anything.** A Can't from a notification, a
 card or a bubble, whenever it is tapped (running, after zero, offline, without a sample), first
-writes a **local stop** for that account and countdown key as a **removal mark** in the App Group,
-the same kind of mark the NSE writes (§13.3, "The extension's removals"), outside the serial queue;
-then, still outside it, removes the request `countdown.<accountTag>.<key>` (pending and delivered;
-a removal by identifier is safe beside any other call) and ends every card of that key (Plain's own
-end, which applies whatever the card's stamp, §13.4). The notification and the card carry the key,
+makes **one intake-journal append** (§13.2), under its file lock, holding the stop with its `lc`, a
+**stop mark** for that account and countdown key (beside the NSE's marks, §13.3), and the stop's
+intents (G13): `removing` for the request and `ending` for every card of that account and key, each
+marked as a stop. Then, outside the serial queue, it removes the request
+`countdown.<accountTag>.<key>` (pending and delivered; a removal by identifier is safe beside any
+other call) and ends those cards (Plain's own end, which applies whatever the card's stamp, §13.4).
+Recovery reads these intents like any other: a stop's removal is Plain's own removal (**none**, or
+**consumed** when the read-back shows it fired), never "missing, so consumed"; a stop's end is Plain's
+own end, never gone; so a later In restores both. The notification and the card carry the key,
 so this needs no queue read, no fold and no clock (G2: removals need no time). A job that is in the
 middle of a system call when the stop lands is not interrupted, and need not be: every add and card
 start checks the marks before and after its call (§13.3, the same rule as for the NSE's mark), and
 removes what it just made under a marked key; every pass checks the marks first. Then a serial job
-records the stop in the action log with its `lc` (§13.2). A local stop lasts until a newer In or
-Late is tapped on this phone while the countdown runs, which clears the mark in the same job that
-logs the tap, and is kept as G12 keeps lifts. Only then does the tap go on as an answer, below.
+moves the stop into the action log with its `lc` (§13.2). A local stop lasts until a newer In or
+Late is tapped on this phone while the countdown runs: the In's own intake append clears the stop
+mark **only if** the In's `lc` is above the stop's, compared under the journal's lock, so an older
+In that resumes later never clears a newer Can't. Stops are kept as G12 keeps lifts. Only then does the tap go on as an answer, below.
 
 In, Late and Can't answer the countdown **as it is now**. A button in the background first reads
 the queue to its end, bounded by `replyWait` as Reply does (§5.2), so a late extension already
@@ -1386,8 +1437,9 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
   live activities, the channels Apple lists for the app), and **a final fact always wins over an
   unfinished intent**: a confirmed armed request that is missing is consumed, never none; a card
   Plain was ending that is gone is Plain's own end, never gone; an end the server stored is sent as
-  stored. A record is changed only by the serial queue (§13.3) on the phone and under the row lock
-  on the server. Every rule below that says "add", "remove", "end", "start", "create", "delete" or
+  stored. A record is changed only by the serial queue (§13.3) on the phone, or appended by the
+  intake journal under its file lock (§13.2, a stop's intents included, §13.7), and under the row
+  lock on the server. Every rule below that says "add", "remove", "end", "start", "create", "delete" or
   "send" means this pattern.
 - **G14 This phone's effects are computed from durable facts, never captured at a moment.** No
   decision depends on Plain running at a given instant (zero, settle, a send's drop): every input
@@ -1486,7 +1538,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | S16 | Token missing, stale, rotated (C) | Sent at every yield, at sign-in and at device registration; `null` when off; a 410 clears it only if the stored token is still the one that failed | `GO.tokenLifecycle` (C) |
 | S17 | APNs sandbox vs production (C) | The activity token follows its device's push environment | `GO.tokenFollowsEnvironment` (C) |
 | S18 | Server flag off (C) | No new rows, so no new cards or channels; replacement and every change to rows already live run as before, and so do their zero and end (§13.5) | `GO.flagOffStopsStartsOnly` (C) |
-| S19 | Old build in the chat | The text with its ⏱ line and the normal notification; its 👍 is a reaction; no face | `CB.oldBuildReadsText`, `CT.plainThumbIsNotAnAnswer`, `CE.preUpgradeCountdownIsVoid`, `CE.downgradeGapIncompleteHistory`, `GO.featuresGateQualification` |
+| S19 | Old build in the chat | The text with its ⏱ line and the normal notification; its 👍 is a reaction; no face | `CB.oldBuildReadsText`, `CT.plainThumbIsNotAnAnswer`, `CE.preUpgradeCountdownIsVoid`, `CE.downgradeGapIncompleteHistory`, `CE.gapFoundByWatermarkAnyEventClass`, `GO.featuresGateQualification` |
 | S20 | New build, old server (C) | The old server ignores unknown members: the bundle goes as any message, nothing is retried, no card starts; phones fall back to tier A | `GO.unknownMembersIgnored` (C) |
 | S21 | Many pending reminders | At most 20 pending countdown reminders per phone (`messagesCountdownReminderBudget`), the soonest ends; iOS keeps 64 in all | `CR.reminderBudget` |
 | S22 | Live Activity buttons on a locked phone | `LiveActivityIntent`: the app answers in the background | `DEV C10` |
@@ -1499,10 +1551,10 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | S29 | Two starts at once in different chats sharing a sender or a device (C) | Admission is atomic: the second is counted after the first commits, so no quota is passed twice (§13.5) | `GO.concurrentStartsShareQuota`, `GO.channelCapAtomic`, `GO.reservationCounted` (C) |
 | S30 | Plain killed mid-pass; a Hide, Can't or sign-out during a pass; an NSE removal during a replace | One serial queue runs every countdown effect to its end; reminder records go arming, armed, removing and are reconciled with the system's lists at every pass; the NSE's removal mark makes Plain remove its own add (§13.3) | `CR.serialEffectsQueue`, `CR.pendingRemovedWhateverRecord`, `CN.verifiesAgainstAppGroupRecord`, `CN.accountMustMatch`, `CR.armingReconciled`, `CR.missingArmedIsConsumed`, `CR.failedAddReadBack`, `CR.adoptsUnrecordedPending`, `CR.nseMarkBeatsReplace`, `CR.nseMarkCheckedEveryPass`, `CR.slowAddRemoved`, `CN.markBeforeLock`, `CR.endingIntentNotGone` |
 | S31 | Two pushed cards for one countdown (C); a local card ended under a pushed one | Plain keeps the first pushed card seen and ends the others (§13.4 row 14); the shared App Group record stays while any card of the countdown is live | `CR.duplicatePushedCardsKeepOne`, `CR.originFromAttributes`, `CR.missingOriginIsPushed`, `CR.sharedRecordKept` (C) |
-| S32 | Plain suspended or killed through zero with an answer pending; the fold holds another answer; a lift pending at zero; Can't tapped after zero, offline or without a sample | The action log keeps every action, its local order and its outcome (dropped late included), so every pass computes the same effective answer and lift (§13.2, G11, G14); cuts and taps are ordered by local number, never by a time estimate; a Can't stops this phone's reminder and card at once, outside the serial queue, and a local stop holds until a newer In or Late here (§13.7); a notification tap on a countdown not yet read counts only once its message is read, and is deleted at the tap + 1 day + 4 h 30 min if never read | `CR.suspendedThroughZeroKeepsEffects`, `CR.effectiveAnswerOneForAll`, `CR.liftFollowsTap`, `CR.cutOrderedByLocalNumber`, `CR.provisionalCutRaiseKeepsLift`, `CR.unreadNotificationTapResolved`, `CR.unreadActionExpires`, `CR.stopDuringActiveAdd`, `CR.cantStopsLocallyFirst`, `CR.cantAfterZeroStops`, `CR.localStopUntilNewTap` |
-| S33 | A cancel, leave, block or mute during a start; the target's token rotates while the publisher waits (C) | Each start passes a fence under the row lock that every such change also takes, so a change is before it (no start) or after it; after it a countdown-wide change (cancel) publishes its end on the channel, while a target-only change (leave, block, mute) stops only later starts and the card already started is ended by Plain on that phone (§5.3's channel cost); a target is a device, so a rotated token is used on the next attempt, never a reason to drop it; a duplicate card from an older token is ended by Plain (§13.5 step 3, §13.4 row 14) | `GO.startFence`, `GO.cancelDuringStart`, `GO.memberChangeDuringStart`, `CR.fencedStartEndedOnLeave`, `GO.rotatedTokenRetargeted` (C) |
+| S32 | Plain suspended or killed through zero with an answer pending; the fold holds another answer; a lift pending at zero; Can't tapped after zero, offline or without a sample | The action log keeps every action, its local order and its outcome (dropped late included), so every pass computes the same effective answer and lift (§13.2, G11, G14); cuts and taps are ordered by local number, never by a time estimate; a Can't stops this phone's reminder and card at once, outside the serial queue, and a local stop holds until a newer In or Late here (§13.7); a notification tap on a countdown not yet read counts only once its message is read, and is deleted at the tap + 1 day + 4 h 30 min if never read | `CR.suspendedThroughZeroKeepsEffects`, `CR.effectiveAnswerOneForAll`, `CR.liftFollowsTap`, `CR.cutOrderedByLocalNumber`, `CR.provisionalCutRaiseKeepsLift`, `CR.unreadNotificationTapResolved`, `CR.unreadActionExpires`, `CR.stopDuringActiveAdd`, `CR.olderInNeverClearsNewerStop`, `CR.stopRemovalReconciledAsPlains`, `CR.unreadStopPromotedInOrder`, `CE.landedOnlyWithSelfCopy`, `CE.postEndReactionNotAnAction`, `CR.cardAccountBound`, `CR.cantStopsLocallyFirst`, `CR.cantAfterZeroStops`, `CR.localStopUntilNewTap` |
+| S33 | A cancel, leave, block or mute during a start; the target's token rotates while the publisher waits (C) | Each start passes a fence under the row lock that every such change also takes, so a change is before it (no start) or after it; after it a countdown-wide change (cancel) publishes its end on the channel, while a target-only change (leave, block, mute) stops only later starts and the card already started is ended by Plain on that phone (§5.3's channel cost); a target is a device, so a rotated token is used on the next attempt, never a reason to drop it; a start is retried only after a definite refusal, never after an unknown outcome, and the message push waits for the start's outcome, so a device gets one alert (§13.5 step 3) | `GO.startFence`, `GO.unknownStartNeverRetried`, `GO.messagePushFollowsStartOutcome`, `GO.noChannelNormalPush`, `GO.cancelDuringStart`, `GO.memberChangeDuringStart`, `CR.fencedStartEndedOnLeave`, `GO.rotatedTokenRetargeted` (C) |
 | S34 | A channel create whose answer is lost, many times; a rollback with lost creates outstanding (C) | Each lost create is debt counted as a channel until Apple lists an unknown id; at 100 debts the pool stops creating and alerts; free and released channels move to deleting under the pool lock, exclusive with leasing; debt survives a rollback and is adopted at the next deploy (§13.5) | `GO.createDebtCounted`, `GO.createDebtCap`, `GO.debtPaidByAdoption`, `GO.freeToDeletingExclusive`, `GO.debtSurvivesRollback`, `GO.reservationOwnedByRow`, `GO.reservationReleasedAtEnd`, `GO.reservationReleasedNoTargets`, `GO.drainLeavesNoReservation` (C) |
-| S35 | A forward clock correction after an armed reminder's end; a Hide before the first sample after a reboot; a countdown whose life overlaps a downgrade gap; a build that removes countdowns, then one that has them again | Late by a correction: rings once within 60 s after the end, else removed (§13.3 step 4, G3); Hide without a sample removes every unredacted pending reminder of the message (step 2); history incomplete fails `Eligible` and `Answerable` (§13.6); a removal build deletes words but keeps consumed, cuts, stops, marks and the action log to their retention (§5.3) | `CR.lateCorrectionGrace`, `CR.lateCorrectionPastGraceRemoved`, `CR.hideWithoutSampleRemoves`, `CR.historyIncompleteNotEligible`, `CE.removalBuildKeepsTombstones` |
+| S35 | A forward clock correction after an armed reminder's end; a Hide before the first sample after a reboot; a countdown whose life overlaps a downgrade gap; a build that removes countdowns, then one that has them again | Late by a correction: rings once within 60 s after the end, else removed (§13.3 step 4, G3); Hide without a sample removes every unredacted pending reminder of the message (step 2); history incomplete fails `Eligible` and `Answerable` (§13.6); a removal build deletes words but keeps consumed, cuts, stops, marks and the action log to their retention (§5.3) | `CR.lateCorrectionGrace`, `CR.lateCorrectionPastGraceRemoved`, `CR.graceCheckedBeforeDue`, `CR.graceReplaceWithinDeadline`, `CR.hideWithoutSampleRemoves`, `CR.historyIncompleteNotEligible`, `CE.removalBuildKeepsTombstones` |
 
 ### 14.5 Accessibility and motion
 
@@ -1520,7 +1572,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| V1 | A server without tier B (it does not advertise `countdowns`) | Nothing new: a message, a reaction, a reply, a mention; the phone attaches no server part (§5.1) | `CE.wireCarriesNothingNew`, `CE.serverPartOnlyWhenAdvertised` |
+| V1 | A server without tier B (it does not advertise `countdowns`) | Nothing new: a message, a reaction, a reply, a mention; the phone attaches no server part (§5.1) | `CE.wireCarriesNothingNew`, `CE.serverPartOnlyWhenAdvertised`, `CE.featuresChangedReprepares`, `GO.featuresSeenMismatchRefused` |
 | V2 | A server with tier B deployed (C), for every countdown sent while it advertises `countdowns`, whether or not a card starts | Which message is a countdown (key, conversation, sender), its duration, end, changes and cancel, which devices got its card, its channel, and which devices have activity tokens; kept 8 h, no other log. Answer **values** stay encrypted; it already sees who reacted and when, so it can tell that someone answered (§5.3) | `GO.storedFieldsInventory` (C) |
 | V3 | Tier B: Apple (C) | End time, the key and which phones share a channel | — (stated, §5.3) |
 | V4 | Logs, server (C) | No label, key, token or account id | `GO.noTokensInLogs` (C) |
@@ -1970,6 +2022,24 @@ and 3 minor, overlapping). Root causes and the one rule each now follows:
   for every countdown (V1, V2).
 - Minors: §4.2 zero, §4.4 clocks, §5.2 reminder row, §5.3 channel rationale, the stamp summary and
   the publish lock's users. Can't after zero is promised only where a button still shows.
+
+**Gate round 18** (`edge-r18a-codex.md` 7 blocking and 2 minor, `edge-r18b-codex.md` 9 blocking and
+2 minor). Root causes and the one rule each now follows:
+- **Order was assigned after asynchronous work.** Every tap is first one atomic append to an App
+  Group intake journal that assigns its local number; a stop's mark and its removal and end intents
+  go in that same append, so recovery reads them as Plain's own reversible removal and end; an In
+  clears a stop only when its number is higher; unread stops promote with their actions in one
+  transaction, or expire. "Landed" is set only with the self copy in the fold. Plain reactions after
+  the end are ordinary reactions, never countdown actions.
+- **A decision taken before its facts were known.** The message push of a tier B target waits (10
+  s, durable) for its start's outcome, so each device gets one alert; an unknown start is never
+  retried. A bundle states the server features it was prepared against and is re-prepared on `409
+  features_changed`, so no cached capability drops a server part. The late grace is checked before
+  the due exemption, and a replacement must fit inside it.
+- **Identity and history made explicit.** A card carries its account's tag (`a`), matched with the
+  key; a downgrade gap is found by a per-chat watermark over every event class.
+- Minors: §5.2 consumption and reminder-row buttons defer to §13.3 and §13.7; the sender's
+  eligibility, the reminder limit, the quota summary, the invisible sender-side block.
 
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 

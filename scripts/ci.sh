@@ -190,8 +190,26 @@ git push -q -f origin "${commit}:refs/heads/${branch}"
 print "ci: pushed $branch (${commit:0:10}); waiting for the run"
 run=$(find_run 60) || { print -u2 "ci: no run started for $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
+# Watched until GitHub says it is completed: `gh run watch` also ends on a passing API error (a 503
+# ended run 48577243189's watch mid-run, and the cleanup would then have cancelled the run). The
+# verdict is the run's conclusion, not the watch's exit status.
+status="" tries=0
+while (( ++tries <= 20 )); do
+  gh run watch $run -R $repo --interval 30 >/dev/null 2>&1 || true
+  status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || status=""
+  [[ $status == completed ]] && break
+  sleep 30
+done
+[[ $status == completed ]] || print -u2 "ci: could not follow run $run to its end"
+conclusion=""
+if [[ $status == completed ]]; then
+  for i in {1..5}; do
+    conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] && break
+    sleep 10
+  done
+fi
 rc=0
-gh run watch $run -R $repo --interval 30 --exit-status >/dev/null 2>&1 || rc=$?
+[[ $conclusion == success ]] || rc=1
 gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
 # Each test job's scripts/test.sh summary lines (PASS, FLAKY, FAIL and their test ids), and the

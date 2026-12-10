@@ -454,8 +454,11 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
-   is dropped, and setup asks again; if iCloud Keychain holds the same key, the list is refused
-   and the check stays. Ending a session never drops an unsettled key (a pending key, or a made
+   is dropped, and setup asks again; if iCloud Keychain holds the same key, the list is refused.
+   The checkpoint stays with the session either way, kept with the key it came for, and is
+   checked whenever enrollment signs with that key, however it came; only a newer scan replaces
+   it. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
+   Keychain holds) and keeps a key only that phone holds. Ending a session never drops an unsettled key (a pending key, or a made
    key iCloud Keychain does not hold), even when the sign-out could not be kept on disk.
 
 The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`

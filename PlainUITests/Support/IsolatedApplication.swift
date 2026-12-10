@@ -124,7 +124,8 @@ extension XCUIApplication {
 
     /// A swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
     /// toward the trailing edge shows its leading actions. Two fifths of the row at a moderate
-    /// speed: far enough to show them, short of a full swipe that would run the first one.
+    /// speed, meant to show them without a full swipe running the first one (the tests assert
+    /// that they show).
     func swipeRow(_ row: XCUIElement, towardTrailing: Bool) {
         let start = point(in: row, at: CGVector(dx: towardTrailing ? 0.3 : 0.7, dy: 0.5))
         let end = point(in: row, at: CGVector(dx: towardTrailing ? 0.7 : 0.3, dy: 0.5))

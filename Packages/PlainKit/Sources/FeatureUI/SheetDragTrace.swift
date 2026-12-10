@@ -71,7 +71,10 @@ enum SheetDragTrace {
         self.link = link
     }
 
-    static func detach() {
+    /// Stops recording, when `sheet` is the one recorded (a sheet over it, such as a report over
+    /// the Passport, never ends the Passport's recording).
+    static func detach(sheet: UIViewController) {
+        guard self.sheet === sheet || self.sheet == nil else { return }
         link?.invalidate()
         link = nil
         if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
@@ -140,6 +143,13 @@ enum SheetDragTrace {
     }
 
     private static func tick(_ link: CADisplayLink) {
+        // The main thread's open awake span counts toward this frame, so work that runs across
+        // frames lands in the frames it ran in.
+        if busySince > 0 {
+            let now = CACurrentMediaTime()
+            busy += now - busySince
+            busySince = now
+        }
         guard let sheet, let content, let window = sheet.view.window,
               let moving = sheet.presentationController?.presentedView ?? sheet.view as UIView? else { return }
         let layer = moving.layer.presentation() ?? moving.layer

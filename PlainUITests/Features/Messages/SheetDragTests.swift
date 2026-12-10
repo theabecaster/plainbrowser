@@ -53,22 +53,24 @@ final class SheetDragTests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: window.midX, dy: done.exists ? done.frame.midY : window.minY + 80))
         for (name, dy, speed) in [("slow", 220.0, 300.0), ("quick", 160.0, 900.0)] {
-            // A drag that springs the sheet back can end the editing (it did before this lane's
-            // change as well): each drag starts with the keyboard up.
-            if !keyboard.exists {
-                field.tap()
-                XCTAssertTrue(keyboard.waitFor(timeout: 10), "\(scene) \(name): the keyboard is up again")
-                XCTAssertTrue(keyboard.waitForStableFrame(timeout: 5), "\(scene) \(name): the keyboard settled again")
-            }
             // On a short screen (the Duo's outer one) the page stands scrolled to keep the field
             // above the keyboard, and the first drag down takes the page back to its top while the
             // sheet stays (UIKit's sheet and scroll view). That drag is checked as well, and the
             // same drag again then moves the sheet.
-            // A scroll that keeps the field in view as the keyboard rises is a run of its own: it
-            // ends (a quarter second still) before the drag's run is counted.
-            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 0.6)
             var label = name
             for attempt in 0..<2 {
+                // A drag that springs the sheet back can end the editing (it did before this lane's
+                // change as well): each drag starts with the keyboard up.
+                if !keyboard.exists {
+                    field.tap()
+                    XCTAssertTrue(keyboard.waitFor(timeout: 10), "\(scene) \(label): the keyboard is up again")
+                    XCTAssertTrue(keyboard.waitForStableFrame(timeout: 5), "\(scene) \(label): the keyboard settled again")
+                }
+                guard keyboard.exists else { break }
+                // A scroll that keeps the field in view as the keyboard rises is a run of its own:
+                // it starts within a moment of the keyboard's rest, and the wait for idle below
+                // lets it end before the drag's run is counted.
+                _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 0.6)
                 // No run under way (the keyboard's own scroll or a form sheet's rise), so the
                 // last one is final: a form sheet that rose for the keyboard (a wide screen) was a
                 // run of its own.
@@ -107,8 +109,9 @@ final class SheetDragTests: XCTestCase {
         attachment.name = "sheet-trace-\(scene)-\(label).csv"
         attachment.lifetime = .keepAlways
         add(attachment)
-        // Its length by the clock: a loaded Mac delivers fewer frames, not a shorter drag.
-        XCTAssertGreaterThanOrEqual(summary.value("ms"), 150, "\(scene) \(label): the drag was too short to tell: \(summary.line)")
+        // Enough samples to tell. How far it went is checked by the caller (sheetTravel,
+        // scrollTravel): a loaded Mac delivers fewer frames, never a shorter drag.
+        XCTAssertGreaterThanOrEqual(summary.value("frames"), 3, "\(scene) \(label): too few frames to tell: \(summary.line)")
         // The content's height is the sheet's own, not the room the keyboard leaves at each frame
         // of the drag. One change is allowed for the keyboard's own move.
         XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(label): the page relaid out while dragged: \(summary.line)")

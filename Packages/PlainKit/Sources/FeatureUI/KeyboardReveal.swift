@@ -303,7 +303,7 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     #if DEBUG
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if isBeingDismissed { SheetDragTrace.detach() }
+        if isBeingDismissed { SheetDragTrace.detach(sheet: self) }
     }
 
     override func viewDidLayoutSubviews() {

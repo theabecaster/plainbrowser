@@ -122,7 +122,8 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   line to sync, or is killed. Expect to queue behind other lanes.
 - Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
   job right after one ended took the slot ahead of jobs that had waited for hours). Before its
-  first try a job puts a ticket in `/tmp/plain-queue` on every host it may use and refreshes it
+  first try a job puts a ticket in `/tmp/plain-queue` (this Mac's own slots: `/tmp/plain-queue/local`)
+  on every host it may use and refreshes it
   each round; it takes a slot only when the jobs with live tickets ahead of it there, plus itself,
   fit in the free slots. A priority job goes ahead of the others (priority jobs in arrival order).
   A both-slot job (`PLAIN_REMOTE_SLOTS=2`) at the front keeps later one-slot jobs off that host
@@ -140,9 +141,11 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
   once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
   `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
-  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried). A try
-  that found the slot taken leaves a record saying so on the host; without that record (a cleaned
-  `/tmp`, a reboot) the job ends with 1 and says it may have run, never tries again.
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried). Inside
+  a slot a command's 75 travels as 76 with a record beside it, so a 75 from the slot lock always
+  means "taken, nothing ran"; a try that found the slot taken leaves a record saying so on the
+  host. Without its record (a cleaned `/tmp`, a reboot) a command's 75 ends as 76, and a lost
+  answer ends the job with 1 ("it may have run"): a job never tries again without proof.
   `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac

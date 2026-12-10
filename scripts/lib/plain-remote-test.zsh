@@ -29,7 +29,7 @@ stop_all() {
   wait 2>/dev/null
   pids=()
 }
-cleanup() { stop_all; if [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]]; then print "kept $T"; else rm -rf $T; fi; }
+cleanup() { stop_all; chmod -R u+w $T 2>/dev/null; if [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]]; then print "kept $T"; else rm -rf $T; fi; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -47,8 +47,12 @@ root=$T/hosts/\$h
 [[ -d \$root && \$h != local && ! -e $T/down.\$h ]] || { sleep 1; print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
 print -r -- "\$h \${\${*//\$'\\n'/ }[1,300]}" >>$T/ssh.log
 cd \$root/home
-# While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life).
+# While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life);
+# while stall-sync exists it hangs (its pid in stall.pid) until stall-sync goes.
 [[ -e $T/slow-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]] && sleep 6
+if [[ -e $T/stall-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]]; then
+  print \$\$ >$T/stall.pid; while [[ -e $T/stall-sync && ! -e $T/stop ]]; do sleep 0.1; done
+fi
 # While age-ticket exists, the next start finds the tickets there a minute old (the job was held
 # up between the gate's go and its start), once.
 [[ "\$*" == "stale="* ]] && print >>$T/starts
@@ -81,18 +85,18 @@ rc_of() { cat $T/rc.$1 2>/dev/null; }
 # start:$1 is logged before start:$2.
 before() { local a b; a=$(grep -nx "start:$1" $T/events | cut -d: -f1); b=$(grep -nx "start:$2" $T/events | cut -d: -f1); [[ -n $a && -n $b ]] && (( a < b )); }
 no_marks() { local m=($T/hosts/*/tmp/plain-priority.*); (( ${#m} == 0 )); }
-tickets() { ls $T/hosts/$1/tmp/plain-queue 2>/dev/null | wc -l | tr -d ' '; }
+tickets() { find $T/hosts/$1/tmp/plain-queue -type f 2>/dev/null | wc -l | tr -d ' '; }
 
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
 # exits with $T/exit.<name> (default 0). Leading QUEUE=<file> runs that copy of the queue, DIR=<dir>
-# runs it from that checkout (default $T/repo). Its exit status lands in rc.<name>, its pid in pid.<name>.
+# runs it from that checkout (default $T/repo), PRE=<shell> runs that just before the exit. Its exit status lands in rc.<name>, its pid in pid.<name>.
 job() {
-  local name=$1 h=$2 q=$queue d=$T/repo; shift 2
-  while [[ ${1:-} == (QUEUE|DIR)=* ]]; do
-    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; esac; shift
+  local name=$1 h=$2 q=$queue d=$T/repo pre=true; shift 2
+  while [[ ${1:-} == (QUEUE|DIR|PRE)=* ]]; do
+    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; esac; shift
   done
-  local cmd="echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
+  local cmd="echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
   ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & print $! >$T/pid.$name; wait $!; print $? >$T/rc.$name ) &
   pids+=($!)
   wait_for "[[ -s $T/pid.$name ]]" 5
@@ -108,7 +112,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/stop $T/ssh.log $T/eat-ran $T/age-ticket $T/starts $T/drop-ack $T/down.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/stop $T/ssh.log $T/eat-ran $T/age-ticket $T/starts $T/stall-sync $T/stall.pid $T/drop-ack $T/down.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -173,6 +177,19 @@ test_priority() {
   check "the older priority job first" before p1 p2
   check "the second priority job before the normal one" before p2 n
   check "no priority mark left" no_marks
+}
+
+# A command exits 75 and the host keeps no record of it (its tmp folder was cleaned, here: made
+# read-only after the command removed what was there): a slot taken is never assumed, the job does
+# not run again, on the host's other slot or later.
+test_lost_record() {
+  print 75 >$T/exit.lr
+  go lr
+  job lr mac1 'PRE=rm -f "$PLAIN_REMOTE_TMP"/plain-remote-ran.*(N); chmod 555 "$PLAIN_REMOTE_TMP"'
+  check "the job ends" wait_for "finished lr" 30
+  chmod 755 $T/hosts/fake1/tmp
+  check "it ran exactly once" eval "[[ \$(ran_count lr) == 1 ]]"
+  check "it ends with 76 (its 75, with the record lost), not run again" eval "[[ \$(rc_of lr) == 76 ]]"
 }
 
 # A go answered before the job was held up (its ticket ran out meanwhile) is not used: the job asks
@@ -290,11 +307,12 @@ test_slow_sync() {
 test_sync_cancel() {
   hold fake1 plain-sim-2.lock
   hold local plain-local.lock; hold local plain-local-2.lock
-  : >$T/slow-sync
+  : >$T/stall-sync
   job sc auto:mac1 PLAIN_REMOTE_SYNC=1 PLAIN_PRIORITY=1
-  check "it is syncing" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 10
+  check "it is syncing (the sync hangs)" wait_for "[[ -s $T/stall.pid ]]" 10
   kill -ALRM $(<$T/pid.sc)
-  check "it stops with 142" wait_for "finished sc && [[ \$(rc_of sc) == 142 ]]" 30
+  check "it stops with 142 at once, the sync still hanging" wait_for "finished sc && [[ \$(rc_of sc) == 142 ]]" 5
+  check "and the sync is stopped" wait_for "! kill -0 \$(<$T/stall.pid) 2>/dev/null" 5
   check "no ticket left" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
   check "no mark left" no_marks
   check "it never ran" eval '! started sc'
@@ -404,26 +422,32 @@ test_checkout() {
   check "all exit 0" wait_for "finished c1 && finished c2 && finished c3 && [[ \$(rc_of c1)\$(rc_of c2)\$(rc_of c3) == 000 ]]" 10
 }
 
-# Old and new waiters together (the hour after an install): only with PLAIN_REMOTE_OLD=<an older
-# copy of the queue>, and only a copy that honors PLAIN_REMOTE_TMP (else it would use the real
-# /tmp locks). Every job runs exactly once and none waits forever.
+# Old and new waiters together (the hour after an install). The old copy is the queue before
+# arrival order with only the test folders added (commit dc4092cd5, the logic of 841c7fd51), or
+# PLAIN_REMOTE_OLD=<a copy that honors PLAIN_REMOTE_TMP>; never one without (it would use the real
+# /tmp locks). Every job runs exactly once and none waits forever, a new priority job too.
+old_commit=dc4092cd577a9e8d6a4fc307a6e3e220822a2194
 test_mix() {
   local old=${PLAIN_REMOTE_OLD:-} n
-  [[ -f $old ]] && grep -q PLAIN_REMOTE_TMP $old || { bad "mix needs PLAIN_REMOTE_OLD=<a copy that honors PLAIN_REMOTE_TMP>"; return; }
+  if [[ -z $old ]] && git -C ${queue:h} cat-file -e ${old_commit}:scripts/lib/plain-remote.zsh 2>/dev/null; then
+    old=$T/old-queue.zsh; git -C ${queue:h} show ${old_commit}:scripts/lib/plain-remote.zsh >$old
+  fi
+  [[ -f $old ]] && grep -q PLAIN_REMOTE_TMP $old || { print "  skip (no older copy that honors PLAIN_REMOTE_TMP)"; return; }
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
-  go x1 y1 x2 y2 x3 y3 d
+  go x1 y1 x2 y2 x3 y3 d p
   job x1 mac1 QUEUE=$old; job y1 mac1; job d mac1 PLAIN_REMOTE_SLOTS=2
   job x2 auto:mac1 QUEUE=$old; job y2 auto:mac1; job x3 mac1 QUEUE=$old; job y3 mac2
+  job p mac1 PLAIN_PRIORITY=1
   sleep 2
   free fake1 plain-sim-1.lock; free fake1 plain-sim-2.lock
-  check "every job ends" wait_for "finished x1 && finished y1 && finished x2 && finished y2 && finished x3 && finished y3 && finished d" 90
-  local twice=0; for n in x1 y1 x2 y2 x3 y3 d; do [[ $(ran_count $n) == 1 ]] || twice=1; done
+  check "every job ends" wait_for "finished x1 && finished y1 && finished x2 && finished y2 && finished x3 && finished y3 && finished d && finished p" 90
+  local twice=0; for n in x1 y1 x2 y2 x3 y3 d p; do [[ $(ran_count $n) == 1 ]] || twice=1; done
   check "each job ran exactly once" eval "(( ! $twice ))"
-  check "all exit 0" eval "[[ \$(rc_of x1)\$(rc_of y1)\$(rc_of x2)\$(rc_of y2)\$(rc_of x3)\$(rc_of y3)\$(rc_of d) == 0000000 ]]"
+  check "all exit 0" eval "[[ \$(rc_of x1)\$(rc_of y1)\$(rc_of x2)\$(rc_of y2)\$(rc_of x3)\$(rc_of y3)\$(rc_of d)\$(rc_of p) == 00000000 ]]"
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence stale_go mark_age once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

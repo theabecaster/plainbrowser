@@ -158,7 +158,9 @@ if [[ $(jq -r .matrix <<<$request) != none ]]; then
     done
     [[ -f $tmp/summary.txt ]] && mv $tmp/summary.txt $out/summary.txt
     # The results are here only with their contact sheets: without them the run is kept.
-    if ! scripts/matrix.sh --sheets-only --out $out || grep -q '^sheets: none here' $out/summary.txt 2>/dev/null; then
+    sheets=()
+    scripts/matrix.sh --sheets-only --out $out && sheets=($out/sheets/*.png(N))
+    if (( ${#sheets} == 0 )); then
       print -u2 "ci: could not make the contact sheets here; the run is kept"
       run_ok=0; (( rc )) || rc=1
     fi

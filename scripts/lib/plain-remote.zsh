@@ -63,8 +63,10 @@
 # so tickets never make a job run twice. A go is used only while the job's ticket is live (a job
 # held up after the answer asks again). Copies of the queue from before 2026-12-10 that are still
 # waiting have no ticket and take any free slot, as they always did.
-# After a try that ended 75, only the host's "slot taken" record (<ran>.busy) allows another try;
-# with no record either way the job ends with 1 (it may have run), so nothing ever runs twice.
+# Inside a slot the command's own 75 travels as 76 with a record (inner), so lockf's 75 always
+# means "taken, nothing ran". After a try that ended 75, only the host's "slot taken" record
+# (<ran>.busy) allows another try; with no record either way the job ends with 1 (it may have
+# run), so nothing ever runs twice. A wait the caller cuts short (its alarm) stops a sync too.
 #
 # Options for scripts (environment; the command line above never changes):
 #   PLAIN_REMOTE_SLOTS=2   take both of the host's slots at once, or neither (a test Mac
@@ -187,8 +189,8 @@ sshk=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=6
 # test Macs always use /tmp), the polling interval, and the age at which a ticket is dead.
 qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20} stale=${PLAIN_REMOTE_STALE:-90}
 [[ $poll == <1-> && $stale == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_POLL and PLAIN_REMOTE_STALE are whole seconds" >&2; exit 2; }
-# This job's place in line: a ticket (an empty file) in <tmp>/plain-queue on every host it may
-# run on, named <class>.<arrival, epoch microseconds>.<random>.<slots>.<lane>. Class 0 is priority, 1 the rest;
+# This job's place in line: a ticket (an empty file) in <tmp>/plain-queue (this Mac's own slots:
+# <tmp>/plain-queue/local, a line of their own) on every host it may run on, named <class>.<arrival, epoch microseconds>.<random>.<slots>.<lane>. Class 0 is priority, 1 the rest;
 # the first three fields, compared as numbers, order every waiter the same way on every host.
 ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n').$slots.$lane
 [[ $ticket =~ '^[01]\.[0-9]+\.[0-9]+\.[12]\.' ]] || { echo "plain-remote: could not make a ticket" >&2; exit 1; }
@@ -209,6 +211,7 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 # $4 the checkout's lock (local only). It runs under gate_lock, as does every ticket refresh, so a
 # ticket is never removed as dead in the moment its job refreshes it.
 gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 kind=$2 stale=$3 colock=${4:-}; q=$t/plain-queue
+case $kind in local*) q=$q/local ;; esac
 num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
 # Sets p, w (queued), u (random), n (slots), l (lane) from a ticket name; false for any other file.
 parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n=${r%%.*}; l=${r#*.}
@@ -218,7 +221,9 @@ mp=$p mw=$w mu=$u mn=$n lane=$l
 now=$(date +%s)
 # A priority job writes its mark here every round (mark_sh, the same, inline).
 if [ "$mp" = 0 ]; then
-  echo "$me" >"$t/plain-priority.$lane" && touch -t "$(date -r $((now - 10680)) +%Y%m%d%H%M.%S)" "$t/plain-priority.$lane"
+  echo "$me" >"$t/.plain-priority.$lane.$$" && touch -t "$(date -r $((now - 10680)) +%Y%m%d%H%M.%S)" "$t/.plain-priority.$lane.$$" &&
+    mv -f "$t/.plain-priority.$lane.$$" "$t/plain-priority.$lane"
+  rm -f "$t/.plain-priority.$lane.$$"
 fi
 if [ "$mp" != 0 ]; then
   for f in "$t"/plain-priority.*; do
@@ -255,23 +260,28 @@ if [ $((ahead + mn)) -le $free ]; then echo go; else echo wait; fi'
 # the 3 hours for which queue copies from before 2026-12-10 honor a mark. The job's gate writes it
 # again every round, so they stay off the host while the job waits, and are free again at most
 # 2 minutes after it stops (started, withdrew, or was killed with no chance to clean up).
+# Made aside and renamed into place, so no mark is ever seen fresh, empty or half written.
 # $1 lane, $2 ticket.
-mark_sh='f=${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$1
-echo "$2" >"$f" && touch -t "$(date -r $(( $(date +%s) - 10680 )) +%Y%m%d%H%M.%S)" "$f"'
+mark_sh='f=${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$1 n=${PLAIN_REMOTE_TMP:-/tmp}/.plain-priority.$1.$$
+echo "$2" >"$n" && touch -t "$(date -r $(( $(date +%s) - 10680 )) +%Y%m%d%H%M.%S)" "$n" && mv -f "$n" "$f"; r=$?
+rm -f "$n"; exit $r'
 # Runs the script in $1 (with the rest as its arguments) under the host's queue lock.
 gate_lock='t=${PLAIN_REMOTE_TMP:-/tmp}; mkdir -p "$t/plain-queue" 2>/dev/null; b=$1; shift
 exec /usr/bin/lockf -k -t 10 "$t/plain-queue.lock" /bin/sh -c "$b" gate "$@"'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
-# $1 slot, $2 folder (absolute, or under $HOME), $3 lane, $4 queued epoch, $5 command, $6 a path
-# it creates when the job starts (so an exit 75 of the command itself is never read as "busy"),
+# It never exits 75 itself, so a 75 from lockf around it always means "slot taken, nothing ran":
+# when the command exits 75 it creates <$6>.rc and exits 76 (a command's own 76 comes with no .rc).
+# Without the .rc (lost) a 75 reads as 76: a wrong status at worst, never a second run.
+# $1 slot, $2 folder (absolute, or under $HOME), $3 lane, $4 queued epoch, $5 command, $6 the
+# job's record path (see above),
 # $7 the host's alias for the log and the last line (never the machine's own name), $8 the job's
 # ticket on this host (removed as the job starts), when it has one.
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6 label=${7:-host} ticket=${8:-}
-: >"$ran"
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
-[ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$ticket" 2>/dev/null
+case $slot in local|local-2) pool=/local ;; *) pool="" ;; esac
+[ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
 if [ "$slot" = local ] || [ "$slot" = local-2 ] || [ "$slot" = device ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
@@ -302,32 +312,34 @@ if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ]; then
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
 zsh -lc "$cmd"; r=$?
-# Fresh evidence that it ran, made here, the moment before the caller reads it.
-[ $r -eq 75 ] && : >"$ran"
+[ $r -eq 75 ] && touch "$ran.rc" 2>/dev/null
 trap - HUP INT TERM
 done_job $r
+[ $r -eq 75 ] && exit 76
 exit $r'
 
 # On a test Mac: takes a free slot (or both, $2 = 2) without waiting and runs inner there;
-# exit 75 = no slot (lockf -t 0 exits 75 when the lock is taken) or the command's own 75: the job
-# creates $3 when it starts, and the caller asks for it after a 75 (ran_remote), so any exit
-# status of the command passes through unchanged. ($3 is touched then, so even a job that ran for
-# days leaves a fresh one that no /tmp cleaner takes before the caller reads it.)
+# exit 75 = no slot (lockf -t 0 exits 75 when the lock is taken; inner never does) or the
+# command's own 75 (inner's 76 with its .rc). The caller asks which after a 75: $3 is there when
+# the command exited 75, $3.busy when nothing ran, so any exit status passes through unchanged and
+# only a positive "nothing ran" allows another try.
 # $1 inner, $2 slots, $3 the started-path (a name in the host's tmp folder), $4 the host's alias,
 # $5 the job's ticket, then inner's folder, lane, queued, command
 outer='inner=$1 n=$2 ran=${PLAIN_REMOTE_TMP:-/tmp}/$3 label=$4 ticket=$5 t=${PLAIN_REMOTE_TMP:-/tmp}; shift 5
 # Nothing ran: say so with a file of its own ($3.busy), so that only positive evidence ever lets
 # the caller try again; missing evidence (a /tmp cleaner, a reboot) means "may have run".
-busy() { : >"$ran.busy"; exit 75; }
+busy() { touch "$ran.busy"; exit 75; }
 # The gate said go, but if the ticket of this job ran out since (the job was held up, and others
 # may have lined up meanwhile), that answer is stale: nothing runs, and the job asks again.
 m=$(stat -f %m "$t/plain-queue/$ticket" 2>/dev/null) && [ $(( $(date +%s) - m )) -le "${stale:-90}" ] || busy
+# The command ran and ended $1: pass it on (its own 75 as 75, with $3 for the caller).
+ended() { if [ "$1" = 76 ] && [ -e "$ran.rc" ]; then rm -f "$ran.rc"; touch "$ran"; exit 75; fi; rm -f "$ran.rc"; exit "$1"; }
 if [ "$n" = 2 ]; then
   /usr/bin/lockf -s -t 0 -k "$t/plain-sim-1.lock" /usr/bin/lockf -s -t 0 -k "$t/plain-sim-2.lock" /bin/sh -c "$inner" inner 1+2 "$@" "$ran" "$label" "$ticket"
-  r=$?; [ $r -ne 75 ] && { rm -f "$ran"; exit $r; }; [ -e "$ran" ] && exit 75; busy
+  r=$?; [ $r -eq 75 ] && busy; ended $r
 fi
 for s in 1 2; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label" "$ticket"; r=$?
-  [ $r -ne 75 ] && { rm -f "$ran"; exit $r; }; [ -e "$ran" ] && exit 75; done
+  [ $r -ne 75 ] && ended $r; done
 busy'
 
 marked=()
@@ -372,7 +384,7 @@ put_tickets() {
     backed_off $h && continue
     (( ${down[(Ie)$h]} )) && continue
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
-    if [[ $h == local ]]; then on_host local "$gate_lock" 'touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket; continue; fi
+    if [[ $h == local ]]; then on_host local "$gate_lock" 'mkdir -p "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/local" && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/local/$1"' $ticket; continue; fi
     on_host $h "$gate_lock" 'touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket & pids+=($!) hs+=($h)
   done
   (( ${#pids} )) || return 0
@@ -392,7 +404,7 @@ drop_tickets() {
   for h in $ticketed; do
     [[ $h == $keep ]] && continue
     (( ${down[(Ie)$h]} )) && continue
-    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket & pids+=($!)
+    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2/$1"' $ticket ${${(M)h:#local}:+/local} & pids+=($!)
   done
   for h in $pids; do wait $h 2>/dev/null; done
   ticketed=(${keep:+$keep})
@@ -402,7 +414,12 @@ drop_tickets() {
 dropper=""
 drop_tickets_bg() { [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }; ( drop_tickets $1 ) & dropper=$!; ticketed=(${1:+$1}); }
 napper=""
-cleanup() { [[ -n $napper ]] && kill $napper 2>/dev/null; drop_tickets; unmark; }
+syncer=""
+cleanup() {
+  [[ -n $napper ]] && kill $napper 2>/dev/null
+  if [[ -n $syncer ]]; then pkill -TERM -P $syncer 2>/dev/null; kill $syncer 2>/dev/null; fi
+  drop_tickets; unmark
+}
 # While waiting, a signal (the caller's alarm too: SIGALRM, exit 142) ends the job and takes its
 # tickets and marks with it. Before the job starts they go back to the default, so a signal stops
 # this process at once, as it always did.
@@ -428,15 +445,16 @@ run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r lock name
   # The go of the gate is stale when this job's ticket ran out since (see outer).
-  local m; m=$(stat -f %m $qtmp/plain-queue/$ticket 2>/dev/null) && (( EPOCHSECONDS - m <= stale )) || return 75
+  local m; m=$(stat -f %m $qtmp/plain-queue/local/$ticket 2>/dev/null) && (( EPOCHSECONDS - m <= stale )) || return 75
   for name in local ${${(M)local_slots:#2}:+local-2}; do
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
     rm -f $ran
     ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
-    # The command itself exited 75: pass it on, never run it again.
-    if (( r == 75 )) && [[ -e $ran ]]; then rm -f $ran; ticketed=(); exit 75; fi
-    rm -f $ran
+    # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
+    # pass it on, never run it again.
+    if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
+    rm -f $ran.rc
     (( r != 75 )) && return $r
   done
   return 75
@@ -449,8 +467,8 @@ if [[ $host == device || $host == duo ]]; then
     ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
     rm -f $ran
     ( cd "$src" && PLAIN_ON_DEVICE=1 PLAIN_PHONE=$phone /usr/bin/lockf -s -t 0 -k $phonelock /bin/sh -c "$inner" inner device "$src" "$lane" $queued "$cmd" $ran $host ); r=$?
-    if (( r == 75 )) && [[ -e $ran ]]; then rm -f $ran; exit 75; fi
-    rm -f $ran
+    if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; exit 75; fi
+    rm -f $ran.rc
     [[ $r -ne 75 ]] && exit $r
     give_up
     sleep $poll
@@ -528,7 +546,10 @@ while true; do
       # after with the same names, so it keeps its place.
       drop_tickets
       unmark_others ""
-      sync_to $h; sr=$?
+      # In the background: a signal (the caller's time limit) ends the wait at once, and cleanup
+      # stops the sync.
+      ( trap - EXIT HUP INT ALRM TERM; sync_to $h ) & syncer=$!; wait $syncer; sr=$?; syncer=""
+      (( sr )) || synced+=($h)
       if (( sr )); then
         # Out of this host's line for 3 rounds (the ticket comes back after, with its old place).
         echo "plain-remote: could not sync to ${label[$h]}; trying again in a minute" >&2
@@ -552,7 +573,7 @@ while true; do
     gone
     running_traps
     ran=plain-remote-ran.$lane.$queued.$$
-    ssh "$h" "stale=$stale /bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
+    ssh -o ConnectTimeout=30 "$h" "stale=$stale /bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
     if (( r == 75 )); then
@@ -564,7 +585,7 @@ while true; do
         st=$($sshq "$h" "f=\${PLAIN_REMOTE_TMP:-/tmp}/$ran; if [ -e \$f ]; then echo ran; elif [ -e \$f.busy ]; then echo busy; else echo unknown; fi" 2>/dev/null) && [[ -n $st ]] && break
         st=""; sleep 5
       done
-      [[ -n $st ]] && $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/$ran \${PLAIN_REMOTE_TMP:-/tmp}/$ran.busy" 2>/dev/null
+      [[ -n $st ]] && $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/$ran \${PLAIN_REMOTE_TMP:-/tmp}/$ran.busy \${PLAIN_REMOTE_TMP:-/tmp}/$ran.rc" 2>/dev/null
       if [[ $st == ran ]]; then
         ticketed=()
         echo "plain-remote: ran on ${label[$h]}" >&2; exit 75

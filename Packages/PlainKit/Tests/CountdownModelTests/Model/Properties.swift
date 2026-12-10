@@ -367,28 +367,42 @@ extension World {
         if ph.blocked || ph.historyIncomplete { return nil }
         if server.log.contains(where: { $0.kind == .leave }) { return nil }
         let counted = t.answer?.v ?? .none
-        // This phone's latest tap that could change its answer: made signed in as R, not after
-        // the end by its own moment (a tap after the end answers nothing; a plain reaction
-        // before it replaces an answer). Taps near the end (the sample error) allow either.
+        // The end as it stood before a tap (a +5 sent after the tap does not move it), and
+        // whether a +5 landed at the same server time (order unknown here: either is allowed).
+        func endBefore(_ at: Int) -> (end: Int, tie: Bool) {
+            var end = server.log[0].at + cfg.duration
+            var ext = 0
+            var tie = false
+            for e in server.log.dropFirst() where e.kind == .extend {
+                if e.at == at { tie = true }
+                if e.at < at, e.at < end, ext < cfg.maxExtensions { end += cfg.extendBy; ext += 1 }
+            }
+            return (end, tie)
+        }
+        func serverIndex(_ m: TapRecord) -> Int? {
+            server.log.firstIndex { if case .answer(_, let q, let lc) = $0.kind { q == p && lc == m.lc } else { false } }
+        }
+        // This phone's latest tap that could change its answer: made signed in as R and either
+        // counted by the server, or made before the end by its own moment (no sample, no moment:
+        // it counts only through the server, G2). A plain reaction before the end replaces an
+        // answer. Taps near the end (the sample error) or tied with a +5 allow either answer.
         let mine = ph.tapLog.filter { $0.acct == .r }.sorted { $0.lc > $1.lc }
-        let nearEnd = mine.filter { m in m.moment.map { $0 >= t.end - 1 && $0 <= t.end } ?? false }.map(\.value)
-        guard let tap = mine.first(where: { m in m.moment.map { $0 < t.end } ?? (m.at <= t.end) }) else {
-            return Set([counted] + nearEnd)
+        var nearEnd: [Ans] = []
+        var chosen: TapRecord?
+        for m in mine {
+            if m.refusedBy(ph) { continue }
+            if let i = serverIndex(m), t.counted.contains(i) { chosen = m; break }
+            guard let mo = m.moment else { continue }
+            let (e, tie) = endBefore(m.at)
+            if tie || (mo >= e - 2 && mo <= e + 2) { nearEnd.append(m.value) }  // the sample error is at most 2
+            if mo < e { chosen = m; break }
         }
-        let before = tap.moment.map { $0 < t.end } ?? false
-        let boundary = !nearEnd.isEmpty
-        if ph.refused.contains(tap.lc) { return Set([counted] + nearEnd) }
-        if let i = server.log.firstIndex(where: { if case .answer(_, let q, let lc) = $0.kind { q == p && lc == tap.lc } else { false } }) {
-            // It reached the server: counted, the server's latest is the truth on both phones;
-            // accepted at or after the end, it counts on this phone only (§13.2).
-            if t.counted.contains(i) { return Set([counted] + nearEnd) }
-            if before { return boundary ? Set([counted, tap.value] + nearEnd) : [tap.value] }
-            return Set([counted] + nearEnd)
-        }
-        // It never reached the server: dropped at the end by the outbox, so it shows on this
-        // phone only, if it was made before the end.
-        if before { return boundary ? Set([counted, tap.value] + nearEnd) : [tap.value] }
-        return Set([counted] + nearEnd)
+        guard let tap = chosen else { return Set([counted] + nearEnd) }
+        if let i = serverIndex(tap), t.counted.contains(i) { return Set([counted] + nearEnd) }
+        // Made before the end, never counted (dropped or accepted late): this phone only, unless
+        // the other phone's answer counted after it (§13.2).
+        if let a = t.answer, a.phone != p, a.at > tap.at { return Set([counted] + nearEnd) }
+        return nearEnd.isEmpty ? [tap.value] : Set([counted, tap.value] + nearEnd)
     }
 
     func eventualFailures(_ cfg: Config) -> [Failure] {

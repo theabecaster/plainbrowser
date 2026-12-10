@@ -591,6 +591,10 @@ struct Phone: Hashable, Sendable {
     var lastNowBoot = 0
 }
 
+extension TapRecord {
+    func refusedBy(_ ph: Phone) -> Bool { ph.refused.contains(lc) }
+}
+
 struct TapRecord: Hashable, Sendable {
     var lc: Int
     var value: Ans

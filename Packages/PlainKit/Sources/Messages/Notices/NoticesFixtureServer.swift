@@ -57,6 +57,10 @@ public actor NoticesFixtureServer: NoticesTransport {
     private var seenHeld = false
     private var seenWaiting: [CheckedContinuation<Void, Never>] = []
     public func holdSeen(_ held: Bool) { seenHeld = held }
+    /// With `holdSeenAnswers`, each acknowledgment is answered as the server stands when it
+    /// arrives, and that answer waits (with `holdSeen`'s, released by `releaseSeen`).
+    private var seenAnswerHeld = false
+    public func holdSeenAnswers(_ held: Bool) { seenAnswerHeld = held }
     public var seenWaitingCount: Int { seenWaiting.count }
     public func releaseSeen() {
         let waiting = seenWaiting
@@ -173,6 +177,7 @@ public actor NoticesFixtureServer: NoticesTransport {
         case "appeal": answer = appeal(path, body, request)
         default: answer = one(path, request)
         }
+        if seenAnswerHeld, route == "seen" { await withCheckedContinuation { seenWaiting.append($0) } }
         if lost { throw URLError(.networkConnectionLost) }
         return answer
     }

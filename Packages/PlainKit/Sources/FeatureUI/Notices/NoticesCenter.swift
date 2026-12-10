@@ -141,6 +141,9 @@ public final class NoticesCenter {
     /// Entries an answer removed (retracted, gone), by the tick of that answer: an older read
     /// never brings them back.
     @ObservationIgnored private var removedAt: [String: Int] = [:]
+    /// When the first page this list shows was asked for: an entry it left out is not put back by
+    /// an answer to a request that started before it (a late acknowledgment of a retracted one).
+    @ObservationIgnored private var listedAt = 0
     /// Entries a surface draws now (a row in Notices, the banned Passport's ban), by how many.
     @ObservationIgnored private var rowsShown: [String: Int] = [:]
     /// Bumped by each first-page read: a later page of an older list is dropped.
@@ -329,6 +332,7 @@ public final class NoticesCenter {
                 .map(\.id)
             open = held.filter { appeals[$0] != .sending }
             notices = fresh + notices.filter { held.contains($0.id) || newer.contains($0.id) }
+            listedAt = started
             heldPast = Set(held)
             outOfPlace = Set(held).union(newer)
             next = page.next
@@ -503,6 +507,7 @@ public final class NoticesCenter {
         targets = [:]
         written = [:]
         removedAt = [:]
+        listedAt = 0
         limitedUntil = [:]
         listEpoch += 1
         asked = []
@@ -1231,6 +1236,9 @@ public final class NoticesCenter {
             notices[index] = notice.rev == local.rev ? Self.reconciled(local, notice) : notice
         } else {
             if let removed = removedAt[notice.id], started < removed { return }
+            // Left out by a first page asked for after this request: that page is newer (the entry
+            // was retracted, or it is further down and comes with its page).
+            if started < listedAt { return }
             notices.insert(notice, at: 0)
         }
         written[notice.id] = max(started, written[notice.id] ?? 0)

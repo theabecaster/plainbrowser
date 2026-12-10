@@ -441,15 +441,6 @@ struct NoticeAppealArea: View {
 
     var body: some View {
         VStack(alignment: centered ? .center : .leading, spacing: Spacing.s) {
-            if isOpen {
-                NoticeAppealField(notice: notice, center: center, focused: $focused)
-                    .transition(reveal)
-                    // Back from a placeholder on this screen (its decision changed while the person
-                    // typed): the keyboard comes back to the words.
-                    .onAppear {
-                        if let screen, center.typingIn == .init(screen: screen, id: notice.id) { focused = true }
-                    }
-            }
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
                 if !centered, let until, !isOpen {
                     Text(NoticeWording.appealBy(until))
@@ -482,6 +473,17 @@ struct NoticeAppealArea: View {
             }
             if centered, let until, !isOpen {
                 Text(NoticeWording.appealBy(until)).font(.footnote).foregroundStyle(Style.inkSecondary)
+            }
+            // Under the row, so Appeal becomes Cancel where it stood and nothing moves under the
+            // thumb (docs/ui-reference.md).
+            if isOpen {
+                NoticeAppealField(notice: notice, center: center, focused: $focused)
+                    .transition(reveal)
+                    // Back from a placeholder on this screen (its decision changed while the person
+                    // typed): the keyboard comes back to the words.
+                    .onAppear {
+                        if let screen, center.typingIn == .init(screen: screen, id: notice.id) { focused = true }
+                    }
             }
         }
         // Under Reduce Motion the screen crossfades instead (see `NoticeStandingView`).

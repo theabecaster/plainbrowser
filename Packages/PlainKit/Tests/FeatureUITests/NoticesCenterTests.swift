@@ -671,6 +671,30 @@ import Testing
         #expect(center.notice("a") == nil, "the next read removes it")
     }
 
+    /// An acknowledgment answered before a retraction, its answer late: a first page asked for
+    /// after it, which leaves the entry out, stands (the answer never puts it back).
+    @Test func aLateAcknowledgmentDoesNotBringBackWhatALaterPageLeftOut() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await center.becameActive()
+        await server.holdSeenAnswers(true)
+        do {
+            center.entryAppeared(try #require(center.notice("a")))
+            #expect(try await Self.held(server, 1), "the acknowledgment was answered, the answer held")
+            await server.retract("a")
+            await center.refresh(force: true)
+            #expect(center.notice("a") == nil, "the page left it out")
+        } catch {
+            await server.holdSeenAnswers(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeenAnswers(false)
+        await server.releaseSeen()
+        await center.settled()
+        #expect(center.notice("a") == nil, "the late answer brought back a retracted entry")
+    }
+
     /// An appeal answered "at the next open": reads while Notices is still in front do not
     /// bring it; the first read after Plain left the front does.
     @Test func anAnswerAfterLeavingWaitsForTheNextOpen() async throws {

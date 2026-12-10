@@ -49,20 +49,18 @@ final class SheetDragTests: XCTestCase {
         let done = app.buttons["Done"].firstMatch
         let trace = app.descendants(matching: .any)[Self.traceID].firstMatch
         let state = app.descendants(matching: .any)[Self.stateID].firstMatch
-        let window = app.windows.firstMatch.frame
-        let start = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: window.midX, dy: done.exists ? done.frame.midY : window.minY + 80))
+        let window = app.windows.firstMatch
         for (name, dy, speed) in [("slow", 220.0, 300.0), ("quick", 160.0, 900.0)] {
             // On a short screen (the Duo's outer one) the page stands scrolled to keep the field
             // above the keyboard, and the first drag down takes the page back to its top while the
             // sheet stays (UIKit's sheet and scroll view). That drag is checked as well, and the
             // same drag again then moves the sheet.
             var label = name
-            var scrolled = false
+            var scrolls = 0
             var undersampled = false
             var traced = false
-            // At most a scroll-only drag and one undersampled drag before the sheet's own.
-            for attempt in 0..<3 {
+            // At most two scroll-only drags and one undersampled drag before the sheet's own.
+            for attempt in 0..<4 {
                 if attempt > 0 { label = "\(name)-again\(attempt)" }
                 // A drag that springs the sheet back can end the editing (it did before this lane's
                 // change as well): each drag starts with the keyboard up.
@@ -81,6 +79,13 @@ final class SheetDragTests: XCTestCase {
                 // run of its own.
                 XCTAssertTrue(waitForIdle(state), "\(scene) \(label): the trace never came to rest before the drag")
                 let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
+                // From the window, not the app: on the Duo's inner screen (a second display in the
+                // simulator) a point of the app's own coordinate reached no view, not even as a tap,
+                // while one of the window or of an element did (2026-12-10). Where the header is
+                // now: a form sheet stands lower once the keyboard has gone (a wide screen).
+                let frame = window.frame
+                let start = window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.width / 2, dy: (done.exists ? done.frame.midY : frame.minY + 80) - frame.minY))
                 print("SHEETMARK \(scene)-\(label) \(Date().timeIntervalSince1970)")
                 // Slow, and held still before the finger lifts, so the sheet springs back rather
                 // than closing.
@@ -107,9 +112,16 @@ final class SheetDragTests: XCTestCase {
                     break
                 }
                 XCTAssertGreaterThan(summary.value("scrollTravel"), 0, "\(scene) \(label): neither the sheet nor the page moved: \(summary.line)")
-                XCTAssertFalse(scrolled, "\(scene) \(label): the sheet stayed under a second drag: \(summary.line)")
-                if scrolled { break }
-                scrolled = true
+                // Only a page that stood scrolled takes a drag before the sheet: from its top, the
+                // sheet moves. A drag that a starved Mac cut short can leave the page part way
+                // (2026-12-10, the closed Duo: 103 to 42 pt, then the next drag took it to its top
+                // and past, as UIKit's scroll view keeps a drag it began), so a second one may too.
+                // Where the page stood as the drag began (the trace's last still frame before it).
+                let began = summary.value("scrollFrom")
+                XCTAssertGreaterThan(began, 0.5, "\(scene) \(label): the sheet stayed under a drag from the page's top: \(summary.line)")
+                XCTAssertLessThan(scrolls, 2, "\(scene) \(label): the sheet stayed under a third drag: \(summary.line)")
+                if began <= 0.5 || scrolls >= 2 { break }
+                scrolls += 1
             }
             XCTAssertTrue(traced, "\(scene) \(name): the sheet's own drag was never traced")
         }

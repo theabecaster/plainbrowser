@@ -13,12 +13,14 @@ import UIKit
 /// sprung-back drag can end editing, on origin/dev too) relays the page out once for its new
 /// room, which is the keyboard's change and not the drag's. The summary says so:
 /// `keyboardMoved=1` once the sheet had stopped, `2` while it still moved or when it moved after
-/// (a test fails that).
+/// (a test fails that), unless it had come back to where the drag took it from: an iPad's form
+/// sheet goes lower once the keyboard has gone, and that move is the keyboard's.
 ///
 /// The page's scroll is recorded too. On a short screen the page stands scrolled to keep the
 /// focused field above the keyboard, and a drag down then takes the page back to its top before
 /// the sheet itself moves (UIKit's sheet and scroll view, as everywhere in iOS): that drag is a
-/// run of its own, with `sheetTravel` near 0 and `scrollTravel` above it.
+/// run of its own, with `sheetTravel` near 0 and `scrollTravel` above it, and `scrollFrom` (where
+/// the page stood as the run began, 0 at its top) above 0.
 ///
 /// Off in a normal launch and in Release builds: with `-PlainSheetTrace` in an isolated test run,
 /// each drag's summary and table become the value of a hidden accessibility element
@@ -258,8 +260,13 @@ enum SheetDragTrace {
         let run = all.prefix(max(0, min(cut, frames.count - stillFrames)))
         // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the
         // sheet still moved, or the sheet moved after it (its scroll may follow the keyboard).
+        // A sheet that the drag moved and that had come back to where it was taken from was done:
+        // a move after that is the keyboard's own (UIKit sets a form sheet lower once the keyboard
+        // goes, on an iPad). One that never left (the page's scroll alone moved) was not.
         let sheetMovedAfter = cut < frames.count && frames[cut...].contains { abs($0.sheetY - frames[cut - 1].sheetY) > 0.5 }
-        let keyboardMoved = keyboardMovedAt == nil ? 0 : keyboardMovedStill && !sheetMovedAfter ? 1 : 2
+        let sheetLeft = all.contains { abs($0.sheetY - rest.sheetY) > 0.5 }
+        let backAtRest = sheetLeft && abs(frames[cut - 1].sheetY - rest.sheetY) <= 0.5
+        let keyboardMoved = keyboardMovedAt == nil ? 0 : keyboardMovedStill && (backAtRest || !sheetMovedAfter) ? 1 : 2
         frames = []
         stillFrames = 0
         stillSince = nil
@@ -290,9 +297,9 @@ enum SheetDragTrace {
         let scrollTravel = all.map { abs($0.scrollY - rest.scrollY) }.max() ?? 0
         let byName = names.keys.sorted().map { "\($0):\(names[$0] ?? 0)" }.joined(separator: ",")
         let summary = String(
-            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f sheetTravel=%.0f scrollTravel=%.0f ms=%.0f which=%@ keyboardMoved=%d",
+            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f sheetTravel=%.0f scrollTravel=%.0f ms=%.0f which=%@ keyboardMoved=%d scrollFrom=%.1f",
             runs, run.count, heightChanges, all.map(\.bodies).reduce(0, +), all.map(\.layouts).reduce(0, +), late,
-            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), Double(sheetTravel), Double(scrollTravel), ((run.last?.time ?? 0) - (run.first?.time ?? 0)) * 1000, (byName.isEmpty ? "-" : byName) as NSString, keyboardMoved
+            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), Double(sheetTravel), Double(scrollTravel), ((run.last?.time ?? 0) - (run.first?.time ?? 0)) * 1000, (byName.isEmpty ? "-" : byName) as NSString, keyboardMoved, Double(rest.scrollY)
         )
         NSLog("PLAINSHEETTRACE %@", summary)
         let mark = element ?? {

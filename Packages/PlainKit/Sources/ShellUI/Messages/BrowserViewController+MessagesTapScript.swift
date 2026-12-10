@@ -369,34 +369,41 @@ extension BrowserViewController {
     }
 }
 
-/// When a frame's drawing was made: inside its UI update, from the update's start (or its model
-/// time, if earlier: SpringDriver steps on it) to the read, at the start of the next update
-/// (Core Animation computes a presentation for the moment it is read; UIKit runs its springs
-/// during the update).
+/// When a sample's frame was made. The movers on the main thread made it inside its UI update,
+/// between the update's start (or its model time, if earlier: SpringDriver steps on it) and its
+/// commit; Core Animation computes a presentation for the moment it is read, at the start of the
+/// next update.
 private struct DebugFrameTime {
     var began: CFTimeInterval
     var model: CFTimeInterval
+    var committed: CFTimeInterval
     var read: CFTimeInterval
     var earliest: CFTimeInterval { min(began, model) }
 
-    /// How far apart two frames were made, whichever mover made them and when in its update: at
-    /// least from the earlier's read to this one's start, at most from the earlier's start to
-    /// this one's read.
+    /// How far apart two frames were made, whichever mover made them: on the main thread between
+    /// the earlier's commit and this one's start at least, and the earlier's start and this one's
+    /// commit at most; by Core Animation, the reads' interval.
     func since(_ earlier: DebugFrameTime) -> (short: CGFloat, long: CGFloat) {
-        let long = max(CGFloat(read - earlier.earliest), 0.001)
-        return (min(max(CGFloat(earliest - earlier.read), 0.001), long), long)
+        let reads = CGFloat(read - earlier.read)
+        let long = max(CGFloat(committed - earlier.earliest), reads, 0.001)
+        let short = min(CGFloat(earliest - earlier.committed), reads)
+        return (min(max(short, 0.001), long), long)
     }
 }
 
-/// Calls `each` once per UI update with the frame the update before committed, read at the start
-/// of this update, before any of its movers run: the layer tree as that frame drew it. (Read right
-/// after its own commit, an animation added in that update has not begun yet: it begins at the
-/// frame's presentation, so the surface's per-frame hold read as no offset at all.)
+/// Calls `each` once per UI update with a presentation sample of the frame the update before
+/// committed, taken at the start of this update before any of its movers run, with that update's
+/// start, model time and commit time. (Sampled right after its own commit, an animation added in
+/// that update has not begun: the surface's per-frame hold read as no offset at all.) A
+/// presentation is Core Animation's close approximation of what is on screen, not a capture of
+/// the frame: the timing bounds above are what make the checks conservative.
 @MainActor
 private final class DebugFrameWatch: NSObject {
     private var link: UIUpdateLink?
-    /// The update whose frame is read at the next update's start: its start and model time.
-    private var pending: (began: CFTimeInterval, model: CFTimeInterval)?
+    /// This update, from its start to its commit.
+    private var building: (began: CFTimeInterval, model: CFTimeInterval)?
+    /// The update committed last, sampled at the next update's start.
+    private var pending: (began: CFTimeInterval, model: CFTimeInterval, committed: CFTimeInterval)?
     private var last: CFTimeInterval = 0
     private(set) var frames = 0
     private(set) var late = 0
@@ -416,9 +423,15 @@ private final class DebugFrameWatch: NSObject {
                     worst = max(worst, waited)
                 }
                 last = pending.model
-                each(DebugFrameTime(began: pending.began, model: pending.model, read: now))
+                each(DebugFrameTime(began: pending.began, model: pending.model, committed: pending.committed, read: now))
             }
-            pending = (now, info.modelTime)
+            pending = nil
+            building = (now, info.modelTime)
+        }
+        link.addAction(to: .afterCATransactionCommit) { [weak self] _, _ in
+            guard let self, let building else { return }
+            pending = (building.began, building.model, CACurrentMediaTime())
+            self.building = nil
         }
         link.preferredFrameRateRange = SpringDriver.frameRateRange
         link.requiresContinuousUpdates = true
@@ -442,11 +455,10 @@ private final class DebugFrameWatch: NSObject {
 ///
 /// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
 /// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
-/// surface; the pane's slide or the divider's span for the pane). Each frame is read once, at the
-/// start of the UI update after the one that made it (`DebugFrameTime`): two frames lie
-/// between `short` (the earlier's read to the later's start) and `long` (the earlier's start to
-/// the later's read) apart, a spread of twice an update's own work (a few milliseconds when
-/// updates run on time, more when one stalls, and no bound at all when they run back to back).
+/// surface; the pane's slide or the divider's span for the pane). Each frame is sampled once, at
+/// the start of the UI update after the one that made it (`DebugFrameTime`): two frames lie
+/// between `short` and `long` apart (`DebugFrameTime.since`), a spread of about twice an update's
+/// own work (a few milliseconds when updates run on time, more when one stalls).
 /// Each check takes the timing in that spread that is kindest to the motion, so a spring is never
 /// flagged for when in its update it was moved or read.
 /// A spring's speed grows by at most ω²·L a second (its damping only slows it), and its

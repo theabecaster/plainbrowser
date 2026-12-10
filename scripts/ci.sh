@@ -72,6 +72,8 @@ request=$(jq -n --arg tests "$tests" --argjson shards $shards --argjson devices 
 tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 export GIT_INDEX_FILE=$tmp/index
+# The commit tested, read once: flaky tests are logged against it even if HEAD moves meanwhile.
+source_commit=$(git rev-parse --short HEAD)
 git read-tree HEAD
 blob=$(print -r -- $request | git hash-object -w --stdin)
 git update-index --add --cacheinfo 100644,$blob,.github/ci-request.json
@@ -142,7 +144,7 @@ note_flaky() {
     | sort -u) || return 1
   if [[ -n $ids ]]; then
     mkdir -p $ROOT/build || return 1
-    print -r -- $ids | sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" >> $ROOT/build/flaky.log \
+    print -r -- $ids | sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $source_commit /" >> $ROOT/build/flaky.log \
       || return 1
     print -u2 "ci: flaky on the hosted runners (added to build/flaky.log):"
     print -r -- $ids | sed 's/^/  /' >&2

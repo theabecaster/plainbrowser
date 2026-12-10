@@ -199,13 +199,13 @@ sim_boot_quiet() {
 # the wait ends when a page has loaded, never on a guess. Each try's log is $PLAIN_WARM_LOG, set
 # here to build/warm-<try>.log. Returns 1 when no try passed (the caller says why and goes on),
 # 3 when a try's apps could not be ended (the simulator is not fit for the tests). A warm-up that
-# needed more than one try, or failed, prints a "ci-save:" line, so ci.sh keeps the run's logs.
+# needed more than one try, or failed, says so (sim_warm_save), so its logs are kept.
 # The simulator's own processes are not in the try's group: after a try that did not pass, the
 # apps $PLAIN_WARM_APPS names (bundle ids; the UI warm-up's app and its test runner) are ended
 # and checked gone before the next (sim_stop_apps), and when that can't be confirmed no other try
-# starts. An interrupted try (130, 143) ends the warm-up with its status. The package warm-up's test host is xctest,
-# which simctl can neither name nor end; a host a timeout left waits on Screen Time in its own
-# process, whose threads no later try shares, and goes with the simulator at the step's end.
+# starts. The package warm-up's test host is xctest, which simctl can neither name nor end: after
+# a try past its limit the simulator restarts. An interrupted try (130, 143) ends the warm-up
+# with its status.
 # Safari can't stand in: run 48536975700 opened a page in it and the agent never logged an answer
 # in 25 minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
@@ -221,24 +221,40 @@ sim_warm_screen_time() {
       >/dev/null 2>&1 || rc=$?
     if (( rc == 0 )); then
       print -u2 "sim: a page loaded after $(( EPOCHSECONDS - start )) s ($tries tries): Screen Time answers"
-      # ci.sh saves a run that says so before deleting it: the failed tries' logs explain it.
-      (( tries == 1 )) || print -u2 "ci-save: the warm-up needed $tries tries (build/warm-*.log)"
+      # ci.sh saves a run that says so before deleting it, and build/warm-save has the workflow
+      # upload the failed tries' logs.
+      (( tries == 1 )) || sim_warm_save "the warm-up needed $tries tries (build/warm-*.log)"
       return 0
     fi
     # Interrupted (the step was cancelled): no more tries.
     (( rc == 130 || rc == 143 )) && return $rc
     # The test never ran: no wait helps; the tests themselves say why.
     (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
+    # A try past its limit with no apps named (the package tests' xctest host, which simctl can't
+    # end): the simulator restarts, which ends everything the try left in it.
+    if (( rc == 142 )) && [[ -z ${PLAIN_WARM_APPS:-} ]]; then
+      xcrun simctl shutdown $udid 2>/dev/null || true
+      xcrun simctl boot $udid 2>/dev/null || true
+      with_timeout $(( left = 1500 - (EPOCHSECONDS - start), left < 1 ? 1 : left )) xcrun simctl bootstatus $udid -b >/dev/null \
+        || { print -u2 "sim: the simulator did not boot again"; sim_warm_save "the warm-up's simulator did not boot again"; return 3; }
+    fi
     # A try's app still running would race the next one for the simulator: no more tries then.
     if ! sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-}; then
       print -u2 "sim: an app of try $tries may still be running; no more tries"
-      print -u2 "ci-save: the warm-up could not end its apps"
+      sim_warm_save "the warm-up could not end its apps"
       return 3
     fi
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
-  print -u2 "ci-save: no warm-up try passed (build/warm-*.log)"
+  sim_warm_save "no warm-up try passed (build/warm-*.log)"
   return 1
+}
+
+# A warm-up whose logs explain something: a "ci-save:" line (ci.sh saves the run) and
+# build/warm-save (the workflow uploads build/warm-*.log).
+sim_warm_save() {
+  print -u2 "ci-save: $1"
+  print -r -- $1 >> build/warm-save
 }
 
 # sim_stop_apps <udid> <deadline> <bundle id...>: ends each app in the simulator and waits until

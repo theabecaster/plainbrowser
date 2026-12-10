@@ -63,7 +63,8 @@ import Testing
         #expect(app.flushAfterLoad != nil)
         #expect(!saved.isSet)
         // Leaving again meanwhile waits for the same write (its own background task holds until
-        // it is done).
+        // it is done). The main actor runs its jobs in the order they were queued, so the yields
+        // below run this task up to its wait.
         let again = Flag()
         let second = Task {
             await app.flush()

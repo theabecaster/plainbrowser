@@ -36,7 +36,8 @@ type Bot interface {
 type Ask struct {
 	Run, Text, Lang, Fault string
 	Reply                  *replyObj
-	History                [][]string // nil: none sent
+	History                [][]string // [question, answer] pairs; nil: none sent
+	Abe                    []string   // the owner's replies in the chat (the <abe> block)
 }
 
 // Trace is a team_eval body.
@@ -84,6 +85,9 @@ func evalObject(q Ask) map[string]any {
 	}
 	if q.History != nil {
 		e["history"] = q.History
+	}
+	if len(q.Abe) > 0 {
+		e["abe"] = q.Abe
 	}
 	return e
 }
@@ -306,6 +310,7 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 			}
 		}
 	}
+	ev.Abe = q.Abe
 	if err := ev.Validate(); err != nil {
 		return Trace{}, fmt.Errorf("eval object: %w", err)
 	}

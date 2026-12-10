@@ -57,11 +57,15 @@ type TeamConfig struct {
 	// HelpDir holds the shipped help bundles (PLAIN_TEAM_HELP_DIR): place
 	// ids newer than the built-in catalog.
 	HelpDir string
+	// ChatRead is PLAIN_TEAM_CHAT_READ=on: the owner reads and answers every
+	// chat (team_chats.go). Off (the default) keeps no reading log, refuses
+	// the chats commands and tells the app nothing new.
+	ChatRead bool
 }
 
 // The fixed lines (§2.2, §9.6). The welcome is the owner's own words.
 const (
-	teamWelcome   = "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself."
+	teamWelcome   = "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
 	linePerPerson = "You've sent a lot today. Try again tomorrow."
 	lineTotal     = "Abe has a lot to read today. Try again tomorrow."
 	lineFixed     = "That bug is fixed in Plain %s."
@@ -104,6 +108,8 @@ type AssistQuestion struct {
 	// Eval is the question's validated eval object (team_eval.go), nil for
 	// every question that is not from an eval account on the dev server.
 	Eval []byte
+	// Abe is the owner's replies the assistant may see (team_chats.go, ownerTurns).
+	Abe []string
 }
 
 // AssistOutcome mirrors assist.Outcome.
@@ -236,9 +242,10 @@ func (t *Team) onGreet(ctx context.Context, f *Friend, account proto.ID) error {
 	case devs.Deleted:
 		return nil
 	}
-	body := mustJSON(map[string]any{"t": "text", "text": teamWelcome,
-		"team": map[string]any{"v": 1, "by": "owner", "kind": "welcome"}})
-	if err := t.enqueue(outboxRow{Key: key, Account: account, Kind: "welcome", Lane: laneGreet, Body: body}); err != nil {
+	if err := t.enqueue(outboxRow{Key: key, Account: account, Kind: "welcome", Lane: laneGreet, Body: t.welcomeBody()}); err != nil {
+		return t.fail(f, "team_greet", err)
+	}
+	if err := t.noteWelcomed(account); err != nil {
 		return t.fail(f, "team_greet", err)
 	}
 	return nil
@@ -289,7 +296,10 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 		}
 		return nil
 	}
-	if h.ConversationID != proto.DMConversationID(f.st.AccountID, from) || h.Class != proto.ClassMessage {
+	// The app sends its team_* bodies as class control (MessagesEngine+PlainTeam.swift),
+	// the design said message: both are read.
+	if h.ConversationID != proto.DMConversationID(f.st.AccountID, from) ||
+		h.Class != proto.ClassMessage && !(h.Class == proto.ClassControl && strings.HasPrefix(b.T, "team_")) {
 		return nil // receipts, typing, profiles, edits: nothing to do
 	}
 	if err := t.markWrote(from); err != nil {
@@ -302,6 +312,8 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 		return t.onQuestion(ctx, f, in)
 	case "team_consent":
 		return t.onConsent(ctx, f, in)
+	case "team_log":
+		return t.onLog(f, in)
 	case "team_eval_grade":
 		return t.onEvalGrade(ctx, f, in)
 	case "text":
@@ -348,6 +360,9 @@ type teamQBody struct {
 	Provider string  `json:"provider"`
 	Epoch    *int64  `json:"epoch"`
 	Expires  *int64  `json:"expires"`
+	// Log is true once this device has shown the welcome that says Abe can
+	// read the chat (notice 2): the question and its answer are kept for him.
+	Log *bool `json:"log"`
 	// Eval is the eval object (team_eval.go): read only for an eval account
 	// on the dev server, dropped for anyone else before anything is stored.
 	Eval json.RawMessage `json:"eval"`
@@ -450,6 +465,9 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 			}
 		}
 		return skip("team_q: malformed")
+	}
+	if err := t.logQuestion(in, &q, eval != nil); err != nil {
+		return t.fail(f, "team_q", err)
 	}
 	if t.cfg.AIOff || t.ai == nil {
 		if eval != nil {

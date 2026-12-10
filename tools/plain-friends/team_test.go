@@ -46,7 +46,7 @@ func TestTeamWelcomeOnceWithExactWords(t *testing.T) {
 		t.Fatalf("welcomes: %d (%v)", len(welcomes), bodies)
 	}
 	w := welcomes[0]
-	if w["text"] != "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself." {
+	if w["text"] != "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself." {
 		t.Fatalf("text %q", w["text"])
 	}
 	team, _ := json.Marshal(w["team"])

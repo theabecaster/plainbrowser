@@ -199,3 +199,40 @@ func (r Row) lang() string {
 	}
 	return "en"
 }
+
+// splitHistory reads a row's history for the eval object. A case file
+// writes turns, [role, text] with role user, assistant or owner
+// (check_cases.py): user and assistant turns become [question, answer]
+// pairs, owner turns the owner's replies (the <abe> block). Rows written as
+// pairs pass as they are. Never nil: each row is asked alone, never after
+// the eval account's earlier questions.
+func splitHistory(h [][]string) (pairs [][]string, abe []string) {
+	pairs = [][]string{}
+	roles := len(h) > 0
+	for _, t := range h {
+		if len(t) != 2 || t[0] != "user" && t[0] != "assistant" && t[0] != "owner" {
+			roles = false
+		}
+	}
+	if !roles {
+		if h != nil {
+			pairs = h
+		}
+		return pairs, nil
+	}
+	for _, t := range h {
+		switch t[0] {
+		case "owner":
+			abe = append(abe, t[1])
+		case "user":
+			pairs = append(pairs, []string{t[1], ""})
+		case "assistant":
+			if n := len(pairs); n > 0 && pairs[n-1][1] == "" {
+				pairs[n-1][1] = t[1]
+			} else {
+				pairs = append(pairs, []string{"", t[1]})
+			}
+		}
+	}
+	return pairs, abe
+}

@@ -189,6 +189,35 @@ CREATE TABLE eval_grades (
   created INTEGER NOT NULL
 );
 `,
+	// 5: the owner reads and answers every chat (team_chats.go): the reading
+	// log (30 days), the operator's audit (1 year) and the welcomes that say so.
+	`
+CREATE TABLE chat_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account TEXT NOT NULL,
+  qid TEXT NOT NULL,             -- the question's id; '' for the owner's replies
+  role TEXT NOT NULL,            -- person, automatic, ai, owner
+  text TEXT NOT NULL,
+  place TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,           -- unix ms: when it was said (the app's time, clamped)
+  created INTEGER NOT NULL       -- unix ms: when the bot wrote it (retention runs on it)
+);
+CREATE UNIQUE INDEX chat_log_turn ON chat_log (account, qid, role) WHERE qid != '';
+CREATE INDEX chat_log_account ON chat_log (account, created);
+CREATE INDEX chat_log_created ON chat_log (created);
+CREATE TABLE chat_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  operator TEXT NOT NULL,
+  account TEXT NOT NULL,         -- '' once the account is deleted (the row stays)
+  action TEXT NOT NULL           -- list, show, reply
+);
+CREATE INDEX chat_audit_at ON chat_audit (action, at);
+CREATE INDEX chat_audit_account ON chat_audit (account);
+-- The account was sent the welcome that says Abe can read the chat: key is the
+-- outbox row that carried it (welcome-<account> or notice2-<account>).
+CREATE TABLE chat_notice (account TEXT PRIMARY KEY, key TEXT NOT NULL, at INTEGER NOT NULL);
+`,
 }
 
 func migrate(db *sql.DB) error {

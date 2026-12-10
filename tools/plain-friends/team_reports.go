@@ -496,6 +496,9 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 			return err
 		}
 	}
+	if err := purgeChats(tx, a); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -538,7 +541,7 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 func (t *Team) heldAccounts(f *Friend) ([]proto.ID, error) {
 	q := `SELECT account FROM reports UNION SELECT account FROM report_ids UNION SELECT account FROM replies
 		UNION SELECT account FROM mail WHERE account != '' UNION SELECT account FROM outbox UNION SELECT account FROM wrote
-		UNION SELECT account FROM questions UNION SELECT account FROM digest_members`
+		UNION SELECT account FROM questions UNION SELECT account FROM digest_members` + chatHeldAccounts
 	tables, err := t.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'assist\_%' ESCAPE '\'`)
 	if err != nil {
 		return nil, err

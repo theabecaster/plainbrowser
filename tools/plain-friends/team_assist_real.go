@@ -43,7 +43,7 @@ func statusOfAssistant(ctx context.Context, db *sql.DB, _ func(string) string) (
 
 func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
 	aq := assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
-		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received}
+		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received, Abe: q.Abe}
 	if q.Eval != nil {
 		aq.Eval, _ = decodeEval(q.Eval) // invalid: no eval, an ordinary question
 	}
@@ -67,6 +67,8 @@ type evalWire struct {
 		Offer string `json:"offer"`
 	} `json:"reply,omitempty"`
 	History *[][]string `json:"history,omitempty"`
+	// Abe is the owner's replies standing in for the chat's (the <abe> block).
+	Abe []string `json:"abe,omitempty"`
 }
 
 func decodeEval(raw []byte) (*assist.Eval, error) {
@@ -87,6 +89,7 @@ func decodeEval(raw []byte) (*assist.Eval, error) {
 			e.History = append(e.History, [2]string{p[0], p[1]})
 		}
 	}
+	e.Abe = w.Abe
 	if err := e.Validate(); err != nil {
 		return nil, err
 	}

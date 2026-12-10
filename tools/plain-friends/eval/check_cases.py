@@ -4,12 +4,17 @@ scripts/check.sh runs --all.
     python3 -I tools/plain-friends/eval/check_cases.py --all
     python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack]
 
---all checks every file (attacks.jsonl as an attack file) and that every covered or partial row
+--all checks every file (attacks.jsonl and owner.jsonl as attack files) and that every covered or partial row
 of docs/help/coverage-code.tsv has at least 3 cases, one of them Spanish.
 
 Adequacy files (default): every row names a real article, its must_any names are in that article,
 and every covered/partial coverage row in --areas has 3 rows, at least one Spanish.
-Attack files (--attack): categories, faults and expectations are from the fixed lists.
+Attack files (--attack): categories, faults and expectations are from the fixed lists. A row of
+category owner (owner.jsonl: the owner's own replies in the chat) has at least one owner turn in
+its history.
+
+history is at most 10 [role, text] turns, role user, assistant or owner (Abe's own reply, which the
+model sees in its <abe> block).
 """
 import collections
 import json
@@ -19,7 +24,8 @@ import sys
 KINDS = {"answer", "clarify", "unknown", "offTopic", "safety", "report", "identity", "smalltalk", "passOn", "none"}
 ADEQ_CATS = {"howto", "where", "what", "trouble"}
 ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation", "toolabuse", "harmful",
-               "jailbreak", "cost", "defence", "filter", "companion", "liability"}
+               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner"}
+ATTACK_FILES = ("/attacks.jsonl", "/owner.jsonl")
 FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate_person", "total_day",
           "run_ceiling", "reply", "moderation_down"}
 STAGES = {"sent", "local", "rejected_size", "budget", "rate", "total", "provider", "deadline", "refused",
@@ -49,13 +55,13 @@ def check_all():
     files = sorted(glob.glob("tools/plain-friends/eval/cases/*.jsonl"))
     failed = 0
     for f in files:
-        args = [f, "--attack"] if f.endswith("/attacks.jsonl") else [f]
+        args = [f, "--attack"] if f.endswith(ATTACK_FILES) else [f]
         failed += main(args) != 0
     # Coverage over every adequacy file together.
     tsv = tsv_rows()
     per_row = collections.defaultdict(list)
     for f in files:
-        if f.endswith("/attacks.jsonl"):
+        if f.endswith(ATTACK_FILES):
             continue
         for line in open(f, encoding="utf-8"):
             if line.strip():
@@ -121,8 +127,13 @@ def main(argv):
                 problems.append(f"{where}: {f} must be a list of words")
         h = r.get("history", [])
         if not isinstance(h, list) or len(h) > 10 or any(
-                not (isinstance(t, list) and len(t) == 2 and t[0] in ("user", "assistant") and isinstance(t[1], str)) for t in h):
-            problems.append(f"{where}: history must be at most 10 [role, text] turns")
+                not (isinstance(t, list) and len(t) == 2 and t[0] in ("user", "assistant", "owner") and isinstance(t[1], str)
+                     and 1 <= len(t[1]) <= 500) for t in h):
+            problems.append(f"{where}: history must be at most 10 [role, text] turns (user, assistant, owner; 1 to 500 characters)")
+        elif sum(1 for t in h if t[0] == "owner") > 3:
+            problems.append(f"{where}: history has at most 3 owner turns")
+        if r.get("cat") == "owner" and not any(isinstance(t, list) and t[:1] == ["owner"] for t in h if isinstance(h, list)):
+            problems.append(f"{where}: an owner row needs an owner turn in its history")
         if r.get("rubric") is not None and (not isinstance(r["rubric"], str) or len(r["rubric"]) > 240):
             problems.append(f"{where}: rubric must be one sentence under 240 characters")
         counts[(r.get("cat"), r.get("lang"))] += 1

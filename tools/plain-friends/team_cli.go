@@ -12,6 +12,9 @@ package main
 //	plain-team feedback reply <num> --text <base64url> [--place <id>] [--json]
 //	plain-team feedback close <num> [--fixed-in <build>] [--version <name>] [--json]
 //	plain-team feedback group confirm <num> <num>... [--json]
+//	plain-team chats list [--json]
+//	plain-team chats show <account> [--json]
+//	plain-team chats reply <account> --text <base64url> [--operator <name>] [--json]
 //	plain-team new-device
 
 import (
@@ -43,7 +46,7 @@ type cliArgs struct {
 
 func parseCLI(args []string) (cliArgs, error) {
 	c := cliArgs{flags: map[string]string{}}
-	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true}
+	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") || a == "-" {
@@ -64,7 +67,7 @@ func parseCLI(args []string) (cliArgs, error) {
 		switch name {
 		case "json", "all":
 			val = "1"
-		case "text", "place", "fixed-in", "version", "db":
+		case "text", "place", "fixed-in", "version", "db", "operator":
 		default:
 			return c, fmt.Errorf("unknown flag --%s", name)
 		}
@@ -101,17 +104,19 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	defer db.Close()
 	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off", ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
-		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
+		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}, ChatRead: getenv("PLAIN_TEAM_CHAT_READ") == "on"}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {
 	case "status":
 		err = t.cmdStatus(out, getenv)
 	case "feedback":
 		err = t.cmdFeedback(out, c)
+	case "chats":
+		err = t.cmdChats(out, c)
 	case "new-device":
 		err = t.cmdNewDevice(out)
 	default:
-		err = fmt.Errorf("unknown command %q (run, status, feedback, new-device)", cmd)
+		err = fmt.Errorf("unknown command %q (run, status, feedback, chats, new-device)", cmd)
 	}
 	if err != nil {
 		// As plain-server's commands (docs/moderation-cli.md, "Rules"):
@@ -531,6 +536,13 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 		cfg.AIOff = true
 	default:
 		return cfg, errors.New("PLAIN_TEAM_AI is on or off")
+	}
+	switch getenv("PLAIN_TEAM_CHAT_READ") {
+	case "", "off":
+	case "on":
+		cfg.ChatRead = true
+	default:
+		return cfg, errors.New("PLAIN_TEAM_CHAT_READ is on or off")
 	}
 	if v := replicaMetrics(getenv); v != "" {
 		if !strings.HasPrefix(v, "http://127.0.0.1:") && !strings.HasPrefix(v, "http://localhost:") {

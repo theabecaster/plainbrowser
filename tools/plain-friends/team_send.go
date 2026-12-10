@@ -125,7 +125,7 @@ func (t *Team) sendRow(ctx context.Context, f *Friend, r outboxRow) bool {
 		return false // signing in: the next pass
 	}
 	if !have {
-		if err := t.openDM(ctx, f, c, r.Account, r.Kind == "welcome"); err != nil {
+		if err := t.openDM(ctx, f, c, r.Account, r.Kind == "welcome" || r.Kind == kindNotice2); err != nil {
 			if errors.Is(err, errNoAudience) {
 				t.finish(r.Key, "skipped", 0, err.Error())
 				return false

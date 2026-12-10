@@ -446,8 +446,10 @@ launch.
   which message it is, when it ends and when you change it; Apple's push service learns its end,
   its changes and which phones show it. They never learn what the countdown says or what anyone
   answered."
-- **Retention.** A `countdowns` row is deleted with its channel, 8 h after the start, and at once
-  (with a DELETE on its channel) when its sender's account is deleted; activity tokens go with the device's push token (sign-out, revocation, Delete Account).
+- **Retention.** A `countdowns` row is deleted 8 h after the start; when its sender's account is
+  deleted, its sender, conversation and targets go at once and an anonymous teardown record (key,
+  channel leases, published content) stays only until its end is sent (§13.5 row 9); channels,
+  which hold no account data, are deleted by the pool once released; activity tokens go with the device's push token (sign-out, revocation, Delete Account).
 - **Presentations per person** in tier B: the activity's start (lights the screen; the message's
   row arrives passive beside it) and the reminder if they asked: two alerts, as in tier A.
 
@@ -776,14 +778,25 @@ request under `countdown.<key>` with no record is recorded armed, with its fire 
 or replace is cleaned up by a removal with its read-back, like any removal (consumed wins over
 none).
 
-**The extension's removals.** The NSE and Plain share one file lock in the App Group for a
-countdown's request. The NSE, holding it (waiting at most 5 s, then going on without it), writes a
-removal mark for the key, then removes. Plain, holding it (inside a background task, never across a
-suspension), checks the mark before every add or replace and adds nothing for a marked key
-(consumed). Every pass also checks the marks first: a marked key whose request is still pending (an
-NSE that died between its mark and its removal, or ran without the lock) is removed and consumed.
-So an NSE removal is never undone by an add, in any order or crash. Marks go with the countdown's
-local records (G12).
+**The extension's removals.** The NSE's removal mark is authoritative: a countdown key marked by
+the NSE never has a request of Plain's pending afterwards, whatever the order, and every doubt
+resolves to no ring. The NSE and Plain share one file lock in the App Group for a countdown's
+requests:
+- **Plain** takes the lock (inside a background task), checks the mark, adds or replaces only for
+  an unmarked key, checks the mark again after the add returns, and releases. A marked key at
+  either check: Plain removes its request (read back) and records consumed. An add that took more
+  than 10 s is treated as in doubt and removed the same way (consumed): Plain never leaves an add it
+  could not finish checking.
+- **The NSE** writes its mark first, outside the lock (so Plain's checks see it from then on), then
+  waits for the lock until its own deadline and, holding it, removes. If the lock is still held at
+  its deadline it removes without it. Every case is silent: Plain's add landed before the NSE's
+  removal (removed by it); it landed after (Plain's second check sees the mark and removes it);
+  Plain died after its add (its death frees the lock, so the waiting NSE takes it and removes); or
+  Plain still holds the lock at the NSE's deadline, which means it is alive and stalled in an add
+  for more than 10 s, so that add is removed as in doubt when it returns.
+- **Every pass** checks the marks first: a marked key with a request still pending is removed and
+  consumed. Marks go with the countdown's local records (G12).
+The cases left are the NSE not running at all (S14), and Plain killed in the instant between a stalled add returning and its removal after the NSE gave up, which ends the same way and is stated with S14.
 
 **A pass** runs only after a queue read has finished (never in the middle of one; bounded to 30 s
 of waiting), at launch, foreground, every processed change, `significantTimeChange`, and each zero
@@ -948,14 +961,14 @@ equals the fold at every `seq`.
 | 6 | running | `ends_at` passes (the publisher's due time) | — | running; the publisher sends `z` = 1 |
 | 7 | running, past zero | settle passes (the publisher's due time) | — | **settled**; the publisher sends the end, `{"e", "z": 1, "w"}`, dismissal now |
 | 8 | running, before or past zero | the sender is banned | — | **cancelled**; the publisher woken (it sends the end) |
-| 9 | any | the sender's account is deleted | — | **deleted at once**: the deletion marks the row `deleting` (the publisher then publishes nothing but the end), takes the countdown's publish lock (waiting at most 10 s), stores the end by publisher step 1 or reuses the one stored, makes one attempt at it on each channel (bounded to 5 s, never retried), then deletes the row, its targets and its channels (Apple's and its own) (V6); a card whose end did not land is ended by Plain at its settle at the latest (`CardKept`), or by the system's limit |
-| 10 | any | `at` + 8 h (the sweep) | — | row and channels deleted |
+| 9 | any | the sender's account is deleted | — | **teardown**, in the deletion's own transaction: the row's sender, conversation and targets are deleted at once (V6); what is left (the key, its channel leases, the published content) is enough for the publisher, woken in the same transaction, to send the end (the stored one if there is one) and then delete it and release its channels. Nothing else sends on its channels, so nothing races the deletion |
+| 10 | any | `at` + 8 h (the sweep) | — | **teardown** as row 9; past `apns-expiration` the publisher sends nothing and deletes the row and releases its channels at once |
 
 - **The flag** (`PLAIN_COUNTDOWNS`) gates only row 1's new row. Every other row, and row 1's
   replacement, run whatever the flag (S18). An old server ignores the members (S20).
 - **Quotas** (they skip the card, never the countdown; counted from the rows themselves, which live
   8 h, so no separate log): at most 4 started countdowns per sender per chat in the rolling hour
-  before `at`; at most 2 running per sender; no new channel above 8,000 live ones. **Admission is atomic across chats:** row 1 reads and counts these inside the bundle's transaction after taking, last and in this order, a transaction advisory lock on the sender and one on each candidate device in ascending id (locks nothing else takes), so two starts in different chats that share a sender or a device are counted one after the other and never both pass on the same free place. The channel limit is counted under one more such lock, per push environment, taken after those: every countdown row whose channel is not yet deleted counts, so a channel being created counts as one.
+  before `at`; at most 2 running per sender; no new channel above 8,000 live ones. **Admission is atomic across chats:** row 1 reads and counts these inside the bundle's transaction after taking, last and in this order, a transaction advisory lock on the sender and one on each candidate device in ascending id (locks nothing else takes), so two starts in different chats that share a sender or a device are counted one after the other and never both pass on the same free place. The channel limit is counted under one more such lock, per push environment, taken after those: it counts the pool's channels that are not yet deleted (free, leased, released, deleting, and a creation not yet resolved).
 - **Qualifying devices**: every device the bundle itself was addressed to (never one it excluded or
   that joined later), whose account would get a push for a `normal` message now (accepted, not
   muted, not blocked either way, not banned), never a device of the sender's account, with an activity token in the device's push environment, and with fewer than 2 countdowns started
@@ -986,10 +999,8 @@ equals the fold at every `seq`.
      the published content, not yet accepted. Commit before sending: a stamp is stored once and
      never names another content, so a retry or a crash re-sends exactly what its stamp named.
   2. If the published content is not yet accepted on every channel of the countdown (one per push
-     environment among its targets, created here by the pattern of G13: `creating` recorded with
-     an attempt id before the call, the id after; a `creating` left by a crash is resolved by
-     Apple's list of the app's channels, and a channel no row names is deleted by the sweep), send
-     it on each channel not yet accepted, acceptance kept per channel (the first one too: the
+     environment among its targets, **leased from the channel pool**, below, in step 1's
+     transaction), send it on each channel not yet accepted, acceptance kept per channel (the first one too: the
      same content and stamp as the starts, so the channel's stored message is never older than a
      card); on acceptance mark it accepted if it is still the published content. A failure retries the run, with backoff, until
      `apns-expiration`.
@@ -1004,6 +1015,33 @@ equals the fold at every `seq`.
   most 9 published contents (start, 3 extensions, up to 4 zeros, end), so its stamps stay within a minute of
   the server's clock and below its start + 8 h and a minute; a start or update that lands late is
   older than what the card shows and ignored (§13.4).
+
+- **The channel pool** (one owner of every channel's life, per app and push environment). Apple's
+  channel API (Apple's "Sending channel management requests to APNs", read 2026-12-10): a create
+  (`POST /1/apps/<bundleId>/channels`, body `message-storage-policy` and `push-type`
+  `LiveActivity`) answers 201 with the new channel's id in `apns-channel-id` and echoes the
+  request's `apns-request-id`; it takes no key of the caller's and stores no metadata; reading a
+  channel returns only its storage policy and push type; `GET /1/apps/<bundleId>/all-channels`
+  lists the ids of every live channel; a channel serves one environment only. So a lost create
+  answer cannot be tied to its attempt by anything Apple keeps. The pool makes it unnecessary:
+  - **One creator.** Only the pool creates or deletes channels of its app and environment, one call
+    at a time, under one advisory lock (no other server may own them; a second deployment on the
+    same app and environment is refused at start-up by a marker row). Before a create it records
+    `creating`; after, the id, **free**. Under the same lock, before any create and at every
+    reconcile (G13), it lists Apple's channels: an id Apple lists that the pool does not know can
+    only come from its own create whose answer was lost, so it is recorded **free**, never
+    guessed or deleted; then every `creating` left is resolved (no create is in flight while the
+    lock is held).
+  - **Leases.** The publisher leases a free channel for a countdown in step 1's transaction
+    (asking the pool to create one when none is free) and releases it only after the countdown's
+    end was accepted or expired, or at teardown (rows 9, 10). A channel is never leased twice:
+    a released channel's stored message belongs to another countdown, so it is deleted, never
+    reused.
+  - **Deletion.** Under its lock the pool records **deleting**, calls Apple's delete, then
+    **deleted**; a reconcile re-deletes a `deleting` id Apple still lists and records deleted one
+    it no longer lists. Only released channels are deleted, so a delete never races a publish.
+    A leased channel Apple no longer lists is recorded lost; its cards end at their settle at the
+    latest (`CardKept`).
 
 ### 13.6 The predicates
 
@@ -1191,7 +1229,7 @@ marked **(C)** belongs to tier B (step C).
 | P7 | Sender blocks a member mid-countdown | The sender's phone drops that member's face from then on; the member's phone keeps its reminder (they asked) | `CE.blockedMemberFaceDropped` |
 | P8 | Muted chat | The countdown's notification is silent as any message's (a mention of you in a muted group still alerts). Mute never removes a reminder or card the person asked for (G5): they say Can't to stop it. A pushed card nobody asked for ends (§13.6 `CardKept`); the server starts none in a muted chat | `CR.muteKeepsAskedReminder`, `CR.muteEndsUnaskedPushedCard` |
 | P9 | "Hidden chat" (Face ID until you leave) | Plain has hidden messages and Hide Media: T19 | `CR.hiddenRedacts` |
-| P10 | The sender's account deleted or banned | Phones keep the messages and what people asked for (reminders). Tier B: the server cancels (ban) or deletes (deletion) its row and ends the channel at once; the card is gone (G8): no local card for it this boot | `GO.accountDeleteEndsChannels`, `GO.deleteTriesEndOnceThenDeletes`, `GO.deleteFencedByPublishLock`, `GO.banEndsCards`, `CR.serverEndIsGone` (C) |
+| P10 | The sender's account deleted or banned | Phones keep the messages and what people asked for (reminders). Tier B: the server cancels (ban) or deletes (deletion) its row and ends the channel at once; the card is gone (G8): no local card for it this boot | `GO.accountDeleteEndsChannels`, `GO.accountDeleteAnonymizesAtOnce`, `GO.teardownSendsStoredEnd`, `GO.banEndsCards`, `CR.serverEndIsGone` (C) |
 | P11 | Signed out | Every reminder, card and App Group record of the account removed (its local records stay, G12); every card ends at once, an unmatched pushed one too (§13.4 row 8); a pushed start that lands while no account is signed in is ended at the next run | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
 | P12 | Start Fresh, new device | History log records fold normally; snapshot copies are void (T15); the new device follows G3 and G5 | `CE.restoredHistoryFollowsRules` |
 | P13 | DM | One face, the friend's; the sender has none | `UI.dmCountdown` |
@@ -1232,7 +1270,7 @@ marked **(C)** belongs to tier B (step C).
 | S11 | No Dynamic Island, iPad | The Lock Screen card (system) | `DEV C6` |
 | S12 | Apple Watch, CarPlay, StandBy | Mirrored by the system; CarPlay disables buttons | `DEV C6` |
 | S13 | Notification buttons on a locked phone, previews hidden | The row says "New message"; In, Late, Can't answer without unlocking (`options: []`, as Reply) | `CN.categoryButtonsOptions`, `DEV C10` |
-| S14 | The NSE out of time or memory | The generic passive row, no buttons; a cancel it missed leaves the old reminder. It removes a reminder only after every check it can make: the change body is valid, its reply names the target, the target's key equals the reminder's, same sender and chat as stored in the reminder, the pushed row's `seq` above the countdown `seq` stored there, and the push before the reminder's own fire date; a field missing, no removal (L1 for a replacement) | `CN.fallbackHasNoButtons`, `CN.cancelRemovesOnlyMatching` |
+| S14 | The NSE out of time or memory | The generic passive row, no buttons; a cancel it missed leaves the old reminder, as does Plain killed between a stalled add returning and its removal after the NSE gave up (§13.3). It removes a reminder only after every check it can make: the change body is valid, its reply names the target, the target's key equals the reminder's, same sender and chat as stored in the reminder, the pushed row's `seq` above the countdown `seq` stored there, and the push before the reminder's own fire date; a field missing, no removal (L1 for a replacement) | `CN.fallbackHasNoButtons`, `CN.cancelRemovesOnlyMatching` |
 | S15 | A push-to-start that never arrives (C) | That phone got only the passive row (the message's push was passive for it, §5.3; stated). If the person answers In or Late, Plain starts a local card at its next foreground (`CardStartable`); unanswered, no card | `CR.localStartWhenNoPushedActivity` (C) |
 | S16 | Token missing, stale, rotated (C) | Sent at every yield, at sign-in and at device registration; `null` when off; a 410 clears it only if the stored token is still the one that failed | `GO.tokenLifecycle` (C) |
 | S17 | APNs sandbox vs production (C) | The activity token follows its device's push environment | `GO.tokenFollowsEnvironment` (C) |
@@ -1246,9 +1284,9 @@ marked **(C)** belongs to tier B (step C).
 | S25 | Plain relaunched or killed with cards live | Nothing about redraws is kept or needed: the stamp is in the card; the first pass after a launch redraws every live card once | `CR.redrawAfterRelaunch` |
 | S26 | Many redraws (answers flipped, edits, Hide and unhide, clock samples) | No limit on redraws; a clock offset that moved 2 s or less alone redraws nothing; a redaction always draws (T19) | `CR.unlimitedRedraws`, `CR.offsetRedrawThreshold` |
 | S27 | A local card's writes | One stamp for the card's life (the wall clock + 60 s at its start), its record written before the start, its writes serialized; its end at the stamp + 10 years (§13.4) | `CR.localCardFixedStamp`, `CR.unverifiedLocalCardEnded`, `CR.clockChangeDuringRequestUnverified`, `CR.appGroupWrittenBeforeLocalStart`, `CR.endStampAboveEveryWrite` |
-| S28 | The server's publishes: retries, a crash before a send, an unsend after the end, a change during a send (C) | The publisher sends the row's current state; a stamp is taken once per new content and stored before the send, so a retry re-sends the same content and stamp; an unsend after an end changes no stamp and publishes nothing more; publishes on a channel are one at a time; nothing follows the end (§13.5) | `GO.stampTakenOncePerContent`, `GO.retryResendsSameStamp`, `GO.unsendAfterEndPublishesNothing`, `GO.publishesOneAtATime`, `GO.nothingAfterEnd`, `GO.endStoredIsFinal`, `GO.changeDuringRunNotLost`, `GO.jobSetInChangeTransaction`, `GO.channelCreationRecovered`, `GO.channelPerEnvironment`, `GO.orphanChannelSwept` (C) |
+| S28 | The server's publishes: retries, a crash before a send, an unsend after the end, a change during a send (C) | The publisher sends the row's current state; a stamp is taken once per new content and stored before the send, so a retry re-sends the same content and stamp; an unsend after an end changes no stamp and publishes nothing more; publishes on a channel are one at a time; nothing follows the end (§13.5) | `GO.stampTakenOncePerContent`, `GO.retryResendsSameStamp`, `GO.unsendAfterEndPublishesNothing`, `GO.publishesOneAtATime`, `GO.nothingAfterEnd`, `GO.endStoredIsFinal`, `GO.changeDuringRunNotLost`, `GO.jobSetInChangeTransaction`, `GO.poolAdoptsUnknownChannel`, `GO.poolSingleCreator`, `GO.channelPerEnvironment`, `GO.leaseNeverReused`, `GO.deleteOnlyReleased` (C) |
 | S29 | Two starts at once in different chats sharing a sender or a device (C) | Admission is atomic: the second is counted after the first commits, so no quota is passed twice (§13.5) | `GO.concurrentStartsShareQuota`, `GO.channelCapAtomic` (C) |
-| S30 | Plain killed mid-pass; a Hide, Can't or sign-out during a pass; an NSE removal during a replace | One serial queue runs every countdown effect to its end; reminder records go arming, armed, removing and are reconciled with the system's lists at every pass; the NSE's removal mark makes Plain remove its own add (§13.3) | `CR.serialEffectsQueue`, `CR.armingReconciled`, `CR.missingArmedIsConsumed`, `CR.failedAddReadBack`, `CR.adoptsUnrecordedPending`, `CR.nseMarkBeatsReplace`, `CR.nseMarkCheckedEveryPass`, `CR.endingIntentNotGone` |
+| S30 | Plain killed mid-pass; a Hide, Can't or sign-out during a pass; an NSE removal during a replace | One serial queue runs every countdown effect to its end; reminder records go arming, armed, removing and are reconciled with the system's lists at every pass; the NSE's removal mark makes Plain remove its own add (§13.3) | `CR.serialEffectsQueue`, `CR.armingReconciled`, `CR.missingArmedIsConsumed`, `CR.failedAddReadBack`, `CR.adoptsUnrecordedPending`, `CR.nseMarkBeatsReplace`, `CR.nseMarkCheckedEveryPass`, `CR.slowAddRemoved`, `CN.markBeforeLock`, `CR.endingIntentNotGone` |
 | S31 | Two pushed cards for one countdown (C); a local card ended under a pushed one | Plain keeps the first pushed card seen and ends the others (§13.4 row 14); the shared App Group record stays while any card of the countdown is live | `CR.duplicatePushedCardsKeepOne`, `CR.sharedRecordKept` (C) |
 
 ### 14.5 Accessibility and motion
@@ -1272,7 +1310,7 @@ marked **(C)** belongs to tier B (step C).
 | V3 | Tier B: Apple (C) | End time, the key and which phones share a channel | — (stated, §5.3) |
 | V4 | Logs, server (C) | No label, key, token or account id | `GO.noTokensInLogs` (C) |
 | V5 | Logs, app and extensions | No label, key, token or account id in any countdown log line | `CE.countdownLogsCarryNoFields` |
-| V6 | Retention (C) | `countdowns` rows, their targets and channels deleted 8 h after the start, and at once with the sender's account; tokens with the device's push token | `GO.sweepDeletesExpired` (C) |
+| V6 | Retention (C) | `countdowns` rows and their targets deleted 8 h after the start; with the sender's account, everything naming the account at once, the anonymous teardown record once its end is sent (§13.5 row 9); channels deleted by the pool once released; tokens with the device's push token | `GO.sweepDeletesExpired`, `GO.accountDeleteAnonymizesAtOnce`, `GO.releasedChannelsDeleted` (C) |
 | V7 | Lock Screen text | G9 | `CR.lockScreenRedaction` |
 
 Rows: 25 time, 16 people, 11 limits, 31 system, 7 accessibility, 7 privacy: **97**. Every row has an
@@ -1623,6 +1661,21 @@ years is a constant, not a bound) and the NSE's lock timeout (Codex 1 to 3). Plu
 in S27 and §15 C14, fixed. Not yet redesigned: (b) depends on what C14 shows (whether a write that
 ActivityKit ignored is visible to Plain's read), and (a) needs one owner of channel lifetimes
 outside the countdown rows. Neon has not reviewed rounds 11 to 13 (quota).
+
+**After round 13** (2026-12-10; Neon out of quota, so the second reviewer is an independent Codex
+round with a different lens, and a Neon round stays owed). The two root causes, each made one rule:
+- **One owner of every channel's life: the pool** (§13.5). Apple's create answers only the new id
+  (201, `apns-channel-id`), takes no caller key and keeps no metadata, so a lost answer cannot be
+  tied to its attempt. The pool is the only creator for its app and environment, under one lock;
+  an id Apple lists that the pool does not know can therefore only be its own lost create, and is
+  recorded free, never guessed or deleted. Countdowns lease channels and release them after their
+  end; only released channels are deleted. Account deletion and the 8 h sweep are a teardown run by
+  the publisher (rows 9, 10), so nothing else ever sends or deletes beside it.
+- **The NSE's mark is authoritative and every doubt is silent** (§13.3): the mark goes first, Plain
+  checks it before and after every add under a shared lock, an add that stalls past 10 s is removed
+  as in doubt, and every pass removes a marked pending request.
+Waiting on C14: the local card's start stamp (and whether a write ActivityKit ignored shows in
+Plain's read), and how a push's stamp orders against Plain's writes.
 
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 

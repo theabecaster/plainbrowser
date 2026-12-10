@@ -94,6 +94,7 @@ enum SheetDragTrace {
         scrollPickedAt = 0
         restY = nil
         restScrollY = 0
+        restHeight = 0
         frames = []
         stillFrames = 0
         stillSince = nil
@@ -126,6 +127,8 @@ enum SheetDragTrace {
     private static var layouts = 0
     private static var restY: CGFloat?
     private static var restScrollY: CGFloat = 0
+    /// The content's height in the last still frame before a run: a change as the run starts counts.
+    private static var restHeight: CGFloat = 0
     private static weak var scroll: UIScrollView?
     private static var scrollPickedAt: CFTimeInterval = 0
     private static var stillSince: CFTimeInterval?
@@ -170,11 +173,13 @@ enum SheetDragTrace {
         guard let rest = restY else {
             restY = y
             restScrollY = scrollY
+            restHeight = content.bounds.height
             return
         }
         if frames.isEmpty {
             guard abs(y - rest) > 0.5 || abs(scrollY - restScrollY) > 0.5 else {
                 restScrollY = scrollY
+                restHeight = content.bounds.height
                 return
             }
         }
@@ -187,9 +192,10 @@ enum SheetDragTrace {
         // delivers late): the drag, with its return, is over, and where the sheet stands is its
         // rest.
         if let stillSince, frame.time - stillSince >= 0.25, stillFrames >= 3 {
-            let from = (rest, restScrollY)
+            let from = (rest, restScrollY, restHeight)
             restY = y
             restScrollY = scrollY
+            restHeight = content.bounds.height
             finish(in: sheet.view, from: from)
             stateElement?.accessibilityValue = "idle"
         }
@@ -217,7 +223,7 @@ enum SheetDragTrace {
         return best
     }
 
-    private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat)) {
+    private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat, height: CGFloat)) {
         // `run`: the frames that moved (its length and late frames). `all`: those and the still
         // quarter second after them, whose work (a relayout as the finger lifts) counts too.
         let all = frames
@@ -231,9 +237,11 @@ enum SheetDragTrace {
         var late = 0
         var previous: Frame?
         var text = "t_ms,frame_ms,sheet_y,scroll_y,content_h,busy_ms,bodies,layouts\n"
+        var height = rest.height
         for (index, frame) in all.enumerated() {
+            if abs(frame.contentHeight - height) > 0.5 { heightChanges += 1 }
+            height = frame.contentHeight
             if let previous {
-                if abs(frame.contentHeight - previous.contentHeight) > 0.5 { heightChanges += 1 }
                 if index < run.count, frame.time - previous.time > 1.5 * max(previous.frameLength, 1.0 / 120) { late += 1 }
             }
             text += String(format: "%.1f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", (frame.time - all[0].time) * 1000,

@@ -651,6 +651,9 @@ final class ChatMessageCell: UICollectionViewCell {
     /// they stood; a reveal's content shows only through the cover's outline, and what lies
     /// outside the message's outline (its reactions, earlier versions) waits for the end.
     func holdShapeForMove() {
+        // What the message holds is laid out at its new size now, not grown from a corner in
+        // the move (a photo's grid, a card): the opening outline shows it as it will stand.
+        if revealing { UIView.performWithoutAnimation { liftView.layoutIfNeeded() } }
         heldChrome = chromeBefore.compactMap { view, from in
             let to = view.center
             return abs(from.x - to.x) < 0.5 && abs(from.y - to.y) < 0.5 ? nil : (view, from, to)
@@ -1166,6 +1169,7 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     static let bottomPadding: CGFloat = Spacing.s
 
     func setHeights(_ heights: [CGFloat], width: CGFloat) {
+        if self.width == width { before = (tops, self.heights) } else { forgetBefore() }
         self.heights = heights
         self.width = width
         tops = []
@@ -1181,6 +1185,29 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     }
 
     private var rowsHeight: CGFloat = 0
+    /// The rows' places before the last `setHeights`, until the move that follows it is laid out
+    /// (`forgetBefore`): a row that comes on screen or leaves it in that move slides with the
+    /// others instead of fading in or out where it stands.
+    private var before: (tops: [CGFloat], heights: [CGFloat]) = ([], [])
+
+    func forgetBefore() { before = ([], []) }
+
+    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let index = itemIndexPath.item
+        guard before.heights.count == heights.count, before.heights.indices.contains(index) else {
+            return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath)
+        }
+        let item = UICollectionViewLayoutAttributes(forCellWith: itemIndexPath)
+        item.frame = CGRect(x: originX, y: before.tops[index], width: width, height: before.heights[index])
+        return item
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard before.heights.count == heights.count, !before.heights.isEmpty else {
+            return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
+        }
+        return layoutAttributesForItem(at: itemIndexPath)
+    }
     /// Room kept under the last row, above the padding: the typing bubble's. Changing it moves
     /// no row.
     var footer: CGFloat = 0 {

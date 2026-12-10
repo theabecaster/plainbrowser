@@ -608,6 +608,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.contentOffset.y = min(limit, max(0, frame.minY + anchor.offset))
         }
         rows = new
+        // The rows' places before this change serve only this change's own move.
+        defer { layout.forgetBefore() }
         // Accept worked once the engine shows its row settled: the haptic says so then.
         if keyAccepts.confirm(new.compactMap { row in row.keyChange.map { (row.id.message, $0.isPending) } }) {
             Haptic.success.play(in: view)

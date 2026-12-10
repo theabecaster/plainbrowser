@@ -32,7 +32,7 @@ final class NoticesTests: XCTestCase {
 
         // Leave and come back: no second toast.
         closePassport(app)
-        XCUIDevice.shared.press(.home)
+        XCUIApplication.leaveForAnotherApp()
         XCTAssertTrue(app.waitForBackground(), "Plain went to the background")
         app.activate()
         XCTAssertFalse(toast.waitFor(timeout: 6), "a seen change never toasts again")
@@ -71,7 +71,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertFalse(entry.buttons["notice.appeal"].exists, "one appeal per decision")
 
         closePassport(app)
-        XCUIDevice.shared.press(.home)
+        XCUIApplication.leaveForAnotherApp()
         XCTAssertTrue(app.waitForBackground())
         app.activate()
         let toast = app.staticTexts["Plain answered your appeal"]

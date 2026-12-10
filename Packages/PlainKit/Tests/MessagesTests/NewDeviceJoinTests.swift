@@ -525,6 +525,43 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.localAccountKey(account)?.provenance == .joined, "dropped the key the scan brought")
     }
 
+    /// A phone holds a key it made, and the server shows a list naming that key with a device
+    /// of someone else's and not this phone, under a signature that does not check: the phone
+    /// never signs a successor to it, so the stranger's device is never vouched for.
+    @Test func aListWhoseSignatureFailsIsNeverBuiltOn() async throws {
+        let server = FakeServer()
+        let oldCloud = InMemorySecretStore()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: oldCloud)
+        try await old.signUp(name: "ana", handle: "ana")
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", sleep: Self.shortPause, cloud: InMemorySecretStore(), keyWait: 0.1, enrollRetry: 0.05
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let head = try #require(await server.headAccountKey(account))
+        let current = try #require(try oldCloud.accountKey(account, signing: head))
+        let stranger = (device: ID16.random(), key: DeviceKey().publicKey)
+        let wellFormed = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: account, accountKey: current.publicKey, device: (stranger.device, stranger.key), nowMs: 1),
+            with: current
+        )
+        var badSignature = wellFormed.sig
+        badSignature[badSignature.startIndex] ^= 1
+        let forged = try SignedDeviceList(dl: wellFormed.dl, sig: badSignature)
+        #expect(!forged.isSignedByOwnKey)
+        let json = try #require(try JSONSerialization.jsonObject(with: Wire.encode(Wire.SignedList(forged))) as? [String: Any])
+        await server.showList(of: "ana", json)
+        // Then this phone holds the key the list names, as one it made.
+        try new.secrets.storeMade(current, replacing: AccountKey().publicKey, account: account)
+        let devices = "GET /v1/accounts/\(account.uuidString)/devices"
+        let (reads, enrollments) = (await server.count(devices), await server.exact("POST /v1/devices"))
+        await new.engine.setActive(true)
+        try await eventually("tries on the forged list") { await server.count(devices) >= reads + 2 }
+        #expect(await server.exact("POST /v1/devices") == enrollments, "signed a successor to a list whose signature fails")
+        #expect(await !new.probe.account.isReady)
+    }
+
     /// A returning phone holds a key it made (it signs the list) and starts fresh again; the
     /// answer times out while the server still runs it, and Sign Out reads the list before it
     /// lands. Promoting the key that signs the list keeps the newer one, which then becomes the

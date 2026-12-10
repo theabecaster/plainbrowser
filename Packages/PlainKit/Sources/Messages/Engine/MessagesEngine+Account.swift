@@ -383,6 +383,12 @@ extension MessagesEngine {
         // The device's keys: kept from an attempt whose answer never came, else new.
         let previousDevice = session.enrolled ? nil : session.deviceID.flatMap(ID16.init(uuidString:))
         let serverHead = try current.list.map { try $0.parsed() }
+        // Nothing below builds on a list this phone cannot check: signed by the key it names, for
+        // this account. A server showing anything else is refused before any key signs a
+        // successor to it, whichever key that would be.
+        if let serverHead, !serverHead.isSignedByOwnKey || serverHead.list.accountID != account {
+            throw MessagesError.server(code: "list_unverified")
+        }
         var deviceID = ID16.random()
         var key = DeviceKey()
         var idempotency = Identifiers.makeClientID(nowMs: nowMs).uuidString

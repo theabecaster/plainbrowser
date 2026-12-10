@@ -458,7 +458,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    is dropped, and setup asks again; if iCloud Keychain holds the same key, the list is refused.
    The checkpoint stays with the session either way, kept with the key it came for, and is
    checked whenever enrollment signs with that key, however it came; only a newer scan replaces
-   it. Under a checkpoint the account has a list: a server showing none is refused, and no
+   it. Enrollment builds on no list it cannot check: a head not signed by the key it names, or
+   for another account, is refused before any key signs a successor to it. Under a checkpoint
+   the account has a list: a server showing none is refused, and no
    first list is signed. An enrollment whose answer was lost takes a list with this device in
    it only if a key this phone holds signs it and it passes that key's checkpoint. A pending
    Start Fresh key is kept with the key it replaces from the moment it is sent; whichever path

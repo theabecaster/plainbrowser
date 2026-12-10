@@ -58,7 +58,7 @@ struct AddressPillCollapseTests {
     /// While the glass widens the host keeps the width it rests at (no text fit per frame); at the
     /// small pill it may take the wide glass's room.
     @Test func theHostKeepsItsRoomWhileTheGlassWidens() throws {
-        let pill = pill(url: URL(string: "https://www.a-very-long-host-name-for-the-pill-to-fit.example.com/page"))
+        let pill = pill(url: URL(string: "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page"))
         pill.setCollapse(0.7)
         pill.layoutIfNeeded()
         let rest = pill.restingHostFrame.width

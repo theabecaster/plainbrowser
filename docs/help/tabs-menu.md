@@ -1,0 +1,16 @@
+---
+title: The Tabs button's menu
+title_es: El menú del botón Tabs
+keys: { en: [tabs menu, hold tabs, long press tabs, previous tab, next tab, show all tabs, close tab, close this tab, switch tabs, tab shortcuts, close current tab], es: [menú de pestañas, mantener pulsado pestañas, pestaña anterior, pestaña siguiente, cerrar pestaña, mostrar todas las pestañas] }
+place: none
+kind: howto
+since: 2612091530
+changed: {}
+---
+Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close … Other Tabs and Close All.
+
+Previous Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.
+
+Tabs from your other devices are listed under On Other Devices. Each item shows only where it works.
+<!-- es -->
+Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close … Other Tabs y Close All. Close Tab cierra la pestaña en la que estás.

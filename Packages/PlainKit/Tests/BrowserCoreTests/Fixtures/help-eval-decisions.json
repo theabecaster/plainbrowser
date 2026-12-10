@@ -154,8 +154,8 @@
   "id": "P06",
   "q": "where are my downloads",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "downloads"
   ]
@@ -287,7 +287,7 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "page-appearance",
+   "appearance",
    "no-scheduled-dark"
   ]
  },
@@ -708,10 +708,11 @@
   "id": "M02",
   "q": "every site",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "page-appearance-all"
+   "page-appearance-all",
+   "page-appearance"
   ]
  },
  {
@@ -943,10 +944,11 @@
   "id": "G03",
   "q": "open the Archive Tabs setting",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "archive-tabs"
+   "archive-tabs",
+   "archived-tabs"
   ]
  },
  {
@@ -985,10 +987,11 @@
   "id": "G07",
   "q": "take me to import from another browser",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "import"
+   "import",
+   "import-steps"
   ]
  },
  {
@@ -998,8 +1001,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "passwords",
-   "autofill"
+   "autofill-addresses",
+   "passwords"
   ]
  },
  {
@@ -1037,8 +1040,8 @@
   "id": "G12",
   "q": "take me to the More menu",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "more-menu"
   ]
@@ -1067,10 +1070,11 @@
   "id": "G15",
   "q": "take me to Summarize",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "summarize"
+   "summarize",
+   "browse-for-me"
   ]
  },
  {
@@ -1224,7 +1228,7 @@
   "line": "which",
   "articles": [
    "page-appearance",
-   "page-appearance-all"
+   "appearance"
   ]
  },
  {
@@ -1234,8 +1238,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "tab-switcher",
-   "tab-layout"
+   "tab-layout",
+   "tab-switcher"
   ]
  },
  {
@@ -1305,8 +1309,8 @@
   "id": "G38",
   "q": "take me to Downloads",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "downloads"
   ]
@@ -1789,11 +1793,10 @@
   "id": "X09",
   "q": "How do I translate this text on a page?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "translate",
-   "show-original"
+   "translate"
   ]
  },
  {
@@ -1803,8 +1806,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "read-later",
-   "add-favorite"
+   "save-image",
+   "read-later"
   ]
  },
  {

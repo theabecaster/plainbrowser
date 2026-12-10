@@ -10,5 +10,7 @@ changed: {}
 Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.
 
 Plain is free software: its source code is public. For anything else, you can tell me here and I'll pass it to Abe.
+
+Intro Music, under About, lists the credits for the music in Plain's welcome.
 <!-- es -->
-Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support.
+Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. Intro Music lista los créditos de la música de bienvenida.

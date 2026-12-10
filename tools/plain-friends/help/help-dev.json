@@ -35,11 +35,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.",
-    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support."
+    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. Intro Music lista los créditos de la música de bienvenida."
    },
    "body": {
-    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll pass it to Abe.",
-    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support."
+    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll pass it to Abe.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
+    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. Intro Music lista los créditos de la música de bienvenida."
    },
    "changed": []
   },
@@ -343,11 +343,50 @@
    "since": 2612091530,
    "answer": {
     "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas."
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.",
-    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas."
+    "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+   },
+   "changed": []
+  },
+  {
+   "id": "autofill-addresses",
+   "title": "Save an address for AutoFill",
+   "titles": {
+    "en": "Save an address for AutoFill",
+    "es": "Guardar una dirección para AutoFill"
+   },
+   "keys": {
+    "en": [
+     "add address",
+     "save address",
+     "delete address",
+     "autofill address",
+     "fill my address",
+     "shipping address",
+     "home address",
+     "address form"
+    ],
+    "es": [
+     "añadir dirección",
+     "guardar dirección",
+     "borrar dirección",
+     "autocompletar dirección",
+     "dirección de envío"
+    ]
+   },
+   "place": "settings.autofill",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save. The first one starts with the name you gave Plain.",
+    "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address."
+   },
+   "body": {
+    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save. The first one starts with the name you gave Plain.\n\nOn a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.\n\nTo remove one, open it in Settings › AutoFill and tap Delete Address. Addresses sync through your iCloud Keychain.",
+    "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address."
    },
    "changed": []
   },
@@ -383,11 +422,51 @@
    "since": 2612091530,
    "answer": {
     "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.",
-    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda."
+    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card."
    },
    "body": {
-    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nAddresses work the same way and sync through your iCloud Keychain.",
-    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda."
+    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nAddresses work the same way and sync through your iCloud Keychain.\n\nOn a card field, a bar above the keyboard shows your card to tap. With none saved it offers Scan Card or Add Card. For addresses, see Save an address for AutoFill.",
+    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card."
+   },
+   "changed": []
+  },
+  {
+   "id": "back-forward-history",
+   "title": "See the earlier pages of a tab",
+   "titles": {
+    "en": "See the earlier pages of a tab",
+    "es": "Ver las páginas anteriores de una pestaña"
+   },
+   "keys": {
+    "en": [
+     "history of this tab",
+     "earlier pages",
+     "previous pages",
+     "go back several pages",
+     "back list",
+     "jump back",
+     "back button menu",
+     "forward list",
+     "pages I came from"
+    ],
+    "es": [
+     "páginas anteriores",
+     "volver varias páginas",
+     "historial de la pestaña",
+     "lista de atrás",
+     "saltar atrás"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold Back in the bar. A list shows the pages you went through in this tab, nearest first. Tap one to jump straight to it.",
+    "es": "Mantén pulsado Back en la barra. Verás las páginas por las que pasaste en esta pestaña, la más cercana primero. Toca una para ir directo. Mantén pulsado Forward para ver las de adelante. En una barra estrecha, la lista de Back también las muestra."
+   },
+   "body": {
+    "en": "Touch and hold Back in the bar. A list shows the pages you went through in this tab, nearest first. Tap one to jump straight to it.\n\nTouch and hold Forward to see the pages ahead. On a narrow iPhone bar there's no Forward button, so Back's list shows them too, in a second group with a forward arrow.\n\nEach tab keeps its own list. The History in More is a different list: everything you visited, in every tab.",
+    "es": "Mantén pulsado Back en la barra. Verás las páginas por las que pasaste en esta pestaña, la más cercana primero. Toca una para ir directo. Mantén pulsado Forward para ver las de adelante. En una barra estrecha, la lista de Back también las muestra."
    },
    "changed": []
   },
@@ -610,11 +689,52 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.",
-    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera."
+    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantén pulsado Tabs y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too. To keep the tab you're on, pick the Close … Other Tabs item in the same menu.",
-    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera."
+    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too. To keep the tab you're on, pick the Close … Other Tabs item in the same menu.\n\nTo close only the tab you're on, touch and hold Tabs, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and the Close … Other Tabs item.",
+    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantén pulsado Tabs y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
+   },
+   "changed": []
+  },
+  {
+   "id": "connection-not-private",
+   "title": "This connection isn't private",
+   "titles": {
+    "en": "This connection isn't private",
+    "es": "This connection isn't private"
+   },
+   "keys": {
+    "en": [
+     "connection isn't private",
+     "not private",
+     "certificate",
+     "bad certificate",
+     "certificate warning",
+     "visit anyway",
+     "go back warning",
+     "security warning",
+     "site can't prove who it is",
+     "expired certificate"
+    ],
+    "es": [
+     "conexión no privada",
+     "certificado",
+     "advertencia de seguridad",
+     "visitar de todos modos",
+     "certificado vencido"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain shows a warning, This connection isn't private, when a site can't prove who it is. Someone could read or change what you send. Tap Go Back to leave. That's the safe choice.",
+    "es": "Plain muestra This connection isn't private cuando un sitio no puede demostrar quién es. Alguien podría leer o cambiar lo que envías. Toca Go Back para salir: es lo más seguro. Si confías en el sitio, toca Visit Anyway; verás Not Secure en la barra."
+   },
+   "body": {
+    "en": "Plain shows a warning, This connection isn't private, when a site can't prove who it is. Someone could read or change what you send. Tap Go Back to leave. That's the safe choice.\n\nIf you trust the site, tap Visit Anyway. Plain opens it and shows Not Secure in the address bar while you're there.\n\nA wrong date on your iPhone can cause this warning on many sites at once. Check Settings › General first.",
+    "es": "Plain muestra This connection isn't private cuando un sitio no puede demostrar quién es. Alguien podría leer o cambiar lo que envías. Toca Go Back para salir: es lo más seguro. Si confías en el sitio, toca Visit Anyway; verás Not Secure en la barra."
    },
    "changed": []
   },
@@ -741,6 +861,7 @@
    },
    "keys": {
     "en": [
+     "delete my account",
      "delete account",
      "close account",
      "remove account",
@@ -805,6 +926,89 @@
    "changed": []
   },
   {
+   "id": "dictate",
+   "title": "Speak your search",
+   "titles": {
+    "en": "Speak your search",
+    "es": "Buscar con la voz"
+   },
+   "keys": {
+    "en": [
+     "dictate",
+     "dictation",
+     "voice search",
+     "speak",
+     "microphone",
+     "mic",
+     "talk to search",
+     "say my search",
+     "voice typing"
+    ],
+    "es": [
+     "dictar",
+     "dictado",
+     "búsqueda por voz",
+     "micrófono",
+     "hablar",
+     "voz"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. Tap the microphone again to stop.",
+    "es": "Toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Toca el micrófono otra vez para parar. Solo aparece con el campo vacío y donde tu iPhone puede dictar."
+   },
+   "body": {
+    "en": "Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. Tap the microphone again to stop.\n\nThe microphone shows only while the field is empty, and only where your iPhone can dictate.",
+    "es": "Toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Toca el micrófono otra vez para parar. Solo aparece con el campo vacío y donde tu iPhone puede dictar."
+   },
+   "changed": []
+  },
+  {
+   "id": "did-you-mean",
+   "title": "Plain went somewhere else, or searched instead",
+   "titles": {
+    "en": "Plain went somewhere else, or searched instead",
+    "es": "Plain fue a otro sitio o buscó en su lugar"
+   },
+   "keys": {
+    "en": [
+     "did you mean",
+     "went to instead",
+     "searched instead",
+     "typo",
+     "misspelled address",
+     "wrong site",
+     "corrected address",
+     "can't find site",
+     "why did it search",
+     "why did it go to a different site"
+    ],
+    "es": [
+     "quisiste decir",
+     "fue a otro sitio",
+     "buscó en su lugar",
+     "error al escribir",
+     "dirección mal escrita",
+     "por qué buscó"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "When you type an address Plain can't find, it tries to fix the typo. If one site clearly fits, Plain goes there and a note says Went to that site instead. If none fits, it searches for what you typed and the note says Searched instead.",
+    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again."
+   },
+   "body": {
+    "en": "When you type an address Plain can't find, it tries to fix the typo. If one site clearly fits, Plain goes there and a note says Went to that site instead. If none fits, it searches for what you typed and the note says Searched instead.\n\nIf a few sites could fit, you get a page called Did you mean. Tap one, tap Search for what you typed, or tap Try Again to load your address once more.\n\nIf Plain picked the wrong site, tap the address bar and type the full address.",
+    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again."
+   },
+   "changed": []
+  },
+  {
    "id": "downloads",
    "title": "Downloads",
    "titles": {
@@ -831,11 +1035,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.",
-    "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads."
+    "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads. Para empezar una, mantén pulsado un enlace y toca Download File. Mantén pulsada una fila para Open, Show in Files, Share o Delete File."
    },
    "body": {
-    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.\n\nClear empties the list and keeps the files. Swipe a row for Delete File.",
-    "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads."
+    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.\n\nClear empties the list and keeps the files. Swipe a row for Delete File.\n\nTo start one, touch and hold a link and tap Download File. Tap a finished row to open it; touch and hold it for Open, Show in Files, Share or Delete File.\n\nWhile a file downloads, tap the × at the end of its row, or touch and hold the row and tap Cancel Download. A failed one has a retry arrow, or Retry in the same menu.",
+    "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads. Para empezar una, mantén pulsado un enlace y toca Download File. Mantén pulsada una fila para Open, Show in Files, Share o Delete File."
    },
    "changed": []
   },
@@ -912,11 +1116,11 @@
    "since": 2612091530,
    "answer": {
     "en": "They're in Favorites: open More, then Favorites. Plain brings bookmarks in as one list, without folders.",
-    "es": "Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas."
+    "es": "Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas. Toca la barra y mantén pulsado un favorito para Edit Favorites. Si está vacío, toca Import from Another Browser."
    },
    "body": {
-    "en": "They're in Favorites: open More, then Favorites. Plain brings bookmarks in as one list, without folders.\n\nTap Edit to reorder or delete; swipe right on one to Rename. Favorites also show when you tap the address bar.",
-    "es": "Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas."
+    "en": "They're in Favorites: open More, then Favorites. Plain brings bookmarks in as one list, without folders.\n\nTap Edit to reorder or delete; swipe right on one to Rename. Favorites also show when you tap the address bar.\n\nTap the address bar to see your favorites, then touch and hold one for Edit Favorites. If the list is empty, tap Import from Another Browser.",
+    "es": "Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas. Toca la barra y mantén pulsado un favorito para Edit Favorites. Si está vacío, toca Import from Another Browser."
    },
    "changed": []
   },
@@ -1099,11 +1303,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.",
-    "es": "Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done."
+    "es": "Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done. Con elementos ocultos, la fila pasa a Hidden Items, con Hide More Items y Show Hidden Items."
    },
    "body": {
-    "en": "Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.\n\nTo bring them back, Site Settings › Hidden Items › Show Hidden Items.",
-    "es": "Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done."
+    "en": "Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.\n\nTo bring them back, Site Settings › Hidden Items › Show Hidden Items.\n\nOnce a site has hidden items, the row becomes Hidden Items (More › Site Settings › Hidden Items). It has Hide More Items and Show Hidden Items.",
+    "es": "Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done. Con elementos ocultos, la fila pasa a Hidden Items, con Hide More Items y Show Hidden Items."
    },
    "changed": []
   },
@@ -1184,6 +1388,45 @@
    "changed": []
   },
   {
+   "id": "icloud-full",
+   "title": "iCloud is full, so Plain can't sync",
+   "titles": {
+    "en": "iCloud is full, so Plain can't sync",
+    "es": "iCloud está lleno y Plain no puede sincronizar"
+   },
+   "keys": {
+    "en": [
+     "icloud full",
+     "icloud storage full",
+     "can't sync",
+     "sync stopped",
+     "sync not working",
+     "tabs not syncing",
+     "storage full",
+     "no space icloud"
+    ],
+    "es": [
+     "icloud lleno",
+     "sin espacio icloud",
+     "no sincroniza",
+     "la sincronización no funciona",
+     "almacenamiento lleno"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain tells you once each time it starts when your iCloud has no room left, so it can't sync your tabs, favorites and the rest between your devices.",
+    "es": "Plain te avisa una vez cada vez que lo abres si tu iCloud no tiene espacio, y por eso no puede sincronizar entre tus dispositivos. Para liberar espacio, abre Settings en tu iPhone, toca tu nombre y luego iCloud, y quita lo que no necesites."
+   },
+   "body": {
+    "en": "Plain tells you once each time it starts when your iCloud has no room left, so it can't sync your tabs, favorites and the rest between your devices.\n\nTo make room, open your iPhone's Settings app, tap your name at the top, then iCloud, and remove things you don't need. You can also buy more iCloud storage there.",
+    "es": "Plain te avisa una vez cada vez que lo abres si tu iCloud no tiene espacio, y por eso no puede sincronizar entre tus dispositivos. Para liberar espacio, abre Settings en tu iPhone, toca tu nombre y luego iCloud, y quita lo que no necesites."
+   },
+   "changed": []
+  },
+  {
    "id": "icloud-sync",
    "title": "iCloud sync between your devices",
    "titles": {
@@ -1213,11 +1456,52 @@
    "since": 2612091530,
    "answer": {
     "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.",
-    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan."
+    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas."
    },
    "body": {
-    "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.\n\nAnother device's tabs are under On Other Devices: touch and hold Tabs. Private tabs never sync. Plain has no switch for it: turn iCloud off for Plain in your iPhone's Settings app.",
-    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan."
+    "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.\n\nAnother device's tabs are under On Other Devices: touch and hold Tabs. Private tabs never sync. Plain has no switch for it: turn iCloud off for Plain in your iPhone's Settings app.\n\nOn Other Devices is also in the tab switcher's More. Tap a page to open it in a new tab here. If Plain says iCloud is full, see iCloud is full, so Plain can't sync.",
+    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas."
+   },
+   "changed": []
+  },
+  {
+   "id": "import-steps",
+   "title": "Import step by step",
+   "titles": {
+    "en": "Import step by step",
+    "es": "Importar paso a paso"
+   },
+   "keys": {
+    "en": [
+     "import steps",
+     "how to import",
+     "export from safari",
+     "choose file",
+     "choose browser",
+     "history from",
+     "import button",
+     "bookmarks file",
+     "import not working"
+    ],
+    "es": [
+     "pasos para importar",
+     "cómo importar",
+     "exportar de safari",
+     "elegir archivo",
+     "elegir navegador",
+     "importar historial"
+    ]
+   },
+   "place": "settings.import",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open Settings › Import from Another Browser. If you see Choose Browser or File…, tap it and pick your browser or the file.",
+    "es": "Abre Settings › Import from Another Browser. Si ves Choose Browser or File…, tócalo y elige tu navegador o el archivo. Si ves Export from Safari, tócalo, exporta y guarda el archivo en Files; luego toca Choose File…. Plain muestra lo que encontró; toca Import."
+   },
+   "body": {
+    "en": "Open Settings › Import from Another Browser. If you see Choose Browser or File…, tap it and pick your browser or the file.\n\nIf you see Export from Safari instead, tap it, export there, and save the file in Files. Then tap Choose File… and pick it.\n\nPlain shows what it found. If the file has history from more than one profile, pick one under History From. Then tap Import. It can take a moment.",
+    "es": "Abre Settings › Import from Another Browser. Si ves Choose Browser or File…, tócalo y elige tu navegador o el archivo. Si ves Export from Safari, tócalo, exporta y guarda el archivo en Files; luego toca Choose File…. Plain muestra lo que encontró; toca Import."
    },
    "changed": []
   },
@@ -1251,11 +1535,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list.",
+    "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list. The buttons are in Import step by step.",
     "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista."
    },
    "body": {
-    "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list.\n\nBookmarks become Favorites, in one list: Plain's favorites have no folders. Safari's Reading List goes to your Reading List. History comes in for the last year.\n\nPasswords and payment cards are never imported. Nothing is sent anywhere: Plain reads the file on your iPhone.",
+    "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list. The buttons are in Import step by step.\n\nBookmarks become Favorites, in one list: no folders. Safari's Reading List goes to your Reading List. History comes in for the last year. Passwords and cards are never imported, and nothing is sent anywhere.\n\nYou can also tap Import on a new tab's start screen until you've imported, or Import from Another Browser in an empty Favorites.",
     "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista."
    },
    "changed": []
@@ -1372,6 +1656,51 @@
    "body": {
     "en": "Open More and tap Leave Private, or tap Leave Private on a private start screen. Your private tabs stay on the tab switcher's Private side until you close them.",
     "es": "Abre More y toca Leave Private, o toca Leave Private en la pantalla de inicio privada."
+   },
+   "changed": []
+  },
+  {
+   "id": "link-menu",
+   "title": "What you can do with a link",
+   "titles": {
+    "en": "What you can do with a link",
+    "es": "Qué puedes hacer con un enlace"
+   },
+   "keys": {
+    "en": [
+     "link menu",
+     "long press link",
+     "touch and hold link",
+     "open in new tab",
+     "open in background",
+     "open link in other pane",
+     "open in new window",
+     "open link in private tab",
+     "copy link",
+     "share link",
+     "download file",
+     "open link without leaving"
+    ],
+    "es": [
+     "menú de enlace",
+     "mantener pulsado enlace",
+     "abrir en nueva pestaña",
+     "abrir en segundo plano",
+     "copiar enlace",
+     "abrir en otra ventana",
+     "descargar archivo"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold a link on a page. You get a preview and a menu: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share and Download File.",
+    "es": "Mantén pulsado un enlace. Verás una vista previa y un menú: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share y Download File. Open in Background abre la página en otra pestaña y te quedas donde estás. Con dos paneles también sale Open in Other Pane."
+   },
+   "body": {
+    "en": "Touch and hold a link on a page. You get a preview and a menu: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share and Download File.\n\nOpen in Background opens the page in a new tab and you stay where you are. Open in Private Tab shows only in regular tabs.\n\nWith two panes showing, you also get Open in Other Pane. Where Plain can open another window, there's Open in New Window. Links that open an app, like email, have no preview or Open items.",
+    "es": "Mantén pulsado un enlace. Verás una vista previa y un menú: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share y Download File. Open in Background abre la página en otra pestaña y te quedas donde estás. Con dos paneles también sale Open in Other Pane."
    },
    "changed": []
   },
@@ -1612,7 +1941,7 @@
     "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
    },
    "body": {
-    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.\n\nAt the top: Back, Forward, the site's name, Copy Link and Reload. Then Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page and Site Settings; and at the bottom History, Reading List, Favorites and Settings. Each shows only where it works.",
+    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.\n\nAt the top: Back, Forward, the site's name, Copy Link and Reload. Then Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page, Site Settings and, on a PDF, Save PDF to Files. Below: Leave Private on a private tab, Downloads while one is listed, and New Tab on iPhone. Last come History, Reading List, Favorites and Settings. Each shows only where it works.",
     "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
    },
    "changed": []
@@ -1721,11 +2050,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.",
-    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More."
+    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
    },
    "body": {
-    "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.",
-    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More."
+    "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it. In the tab switcher, tap +.",
+    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
    },
    "changed": []
   },
@@ -1945,6 +2274,46 @@
    "changed": []
   },
   {
+   "id": "not-secure",
+   "title": "What Not Secure means",
+   "titles": {
+    "en": "What Not Secure means",
+    "es": "Qué significa Not Secure"
+   },
+   "keys": {
+    "en": [
+     "not secure",
+     "not safe",
+     "site not secure",
+     "http",
+     "no padlock",
+     "warning in address bar",
+     "unsafe site",
+     "insecure page",
+     "is this site safe"
+    ],
+    "es": [
+     "no seguro",
+     "sitio no seguro",
+     "advertencia",
+     "página insegura",
+     "es seguro este sitio"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "Not Secure appears in the address bar when the page doesn't protect what you send, or when you chose Visit Anyway on a site that couldn't prove who it is. Anyone on the same network could read or change what you type there.",
+    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back."
+   },
+   "body": {
+    "en": "Not Secure appears in the address bar when the page doesn't protect what you send, or when you chose Visit Anyway on a site that couldn't prove who it is. Anyone on the same network could read or change what you type there.\n\nDon't enter passwords or card numbers on it. To leave, tap Back, or open the site again from a search.\n\nI can't tell you a site is safe; Not Secure only says the connection isn't protected.",
+    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back."
+   },
+   "changed": []
+  },
+  {
    "id": "notification-reply",
    "title": "Reply from a notification",
    "titles": {
@@ -2021,6 +2390,45 @@
    "changed": []
   },
   {
+   "id": "open-copied-link",
+   "title": "Open a link you copied",
+   "titles": {
+    "en": "Open a link you copied",
+    "es": "Abrir un enlace que copiaste"
+   },
+   "keys": {
+    "en": [
+     "open copied link",
+     "copied link",
+     "paste link",
+     "paste and go",
+     "open link from clipboard",
+     "link i copied",
+     "clipboard link",
+     "paste address"
+    ],
+    "es": [
+     "abrir enlace copiado",
+     "enlace copiado",
+     "pegar enlace",
+     "pegar y buscar",
+     "portapapeles"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Copy a link anywhere, then tap the address bar in Plain. The first row is Open Copied Link, with the address under it. Tap it and the page opens.",
+    "es": "Copia un enlace en cualquier app y toca la barra de direcciones de Plain. La primera fila es Open Copied Link, con la dirección debajo. Tócala y se abre la página. Si el enlace viene de otra app, el iPhone puede preguntar antes si Plain puede pegarlo."
+   },
+   "body": {
+    "en": "Copy a link anywhere, then tap the address bar in Plain. The first row is Open Copied Link, with the address under it. Tap it and the page opens.\n\nIf the link came from another app, your iPhone may ask first whether Plain can paste it. Allow it once and the page opens.\n\nThe row is there only while a link is copied and you haven't used it yet.",
+    "es": "Copia un enlace en cualquier app y toca la barra de direcciones de Plain. La primera fila es Open Copied Link, con la dirección debajo. Tócala y se abre la página. Si el enlace viene de otra app, el iPhone puede preguntar antes si Plain puede pegarlo."
+   },
+   "changed": []
+  },
+  {
    "id": "page-appearance-all",
    "title": "Dark or light websites, for every site",
    "titles": {
@@ -2049,11 +2457,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son."
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
    },
    "body": {
-    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son."
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nAfter you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks.",
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
    },
    "changed": []
   },
@@ -2087,11 +2495,51 @@
    "since": 2612091530,
    "answer": {
     "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.",
-    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio."
+    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio. La primera vez, Plain lo usa para todos los sitios; toca This Site Only en el aviso para dejarlo solo en este."
    },
    "body": {
-    "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.\n\nNo moon there? Open More › Site Settings › Appearance. If the site itself is dark, pick Light. Use for All Sites makes the choice the default; every site is Settings › Page Appearance.",
-    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio."
+    "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.\n\nNo moon there? Open More › Site Settings › Appearance. If the site itself is dark, pick Light. Use for All Sites makes the choice the default; every site is Settings › Page Appearance.\n\nThe first time you pick Dark or Light, Plain makes it the default for every site and says so in a note. Tap This Site Only in that note to keep it for just this site.",
+    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio. La primera vez, Plain lo usa para todos los sitios; toca This Site Only en el aviso para dejarlo solo en este."
+   },
+   "changed": []
+  },
+  {
+   "id": "page-errors",
+   "title": "What a page error says",
+   "titles": {
+    "en": "What a page error says",
+    "es": "Qué dice un error de página"
+   },
+   "keys": {
+    "en": [
+     "you're offline",
+     "can't find this site",
+     "site isn't answering",
+     "site took too long to answer",
+     "error page",
+     "this address doesn't work",
+     "cellular data is off for plain",
+     "wi-fi is off for plain"
+    ],
+    "es": [
+     "estás sin conexión",
+     "no encuentra este sitio",
+     "el sitio no responde",
+     "el sitio tardó demasiado",
+     "página de error",
+     "los datos móviles están apagados para plain"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "When a page can't open, Plain says in a line why and gives you Try Again. Tap it once your connection is back.",
+    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings."
+   },
+   "body": {
+    "en": "When a page can't open, Plain says in a line why and gives you Try Again. Tap it once your connection is back.\n\nYou're offline means your iPhone has no internet. Can't find this site usually means the address has a typo. The site isn't answering or took too long usually means the site is down; try later.\n\nIf the page says Wi-Fi or Cellular data is off for Plain, tap Open Settings and turn it on. If it says the connection isn't private, see the warning's own help.",
+    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings."
    },
    "changed": []
   },
@@ -2138,6 +2586,53 @@
    "changed": []
   },
   {
+   "id": "passes-and-files",
+   "title": "Add a pass, event or contact from a page",
+   "titles": {
+    "en": "Add a pass, event or contact from a page",
+    "es": "Añadir un pase, evento o contacto desde una página"
+   },
+   "keys": {
+    "en": [
+     "add to wallet",
+     "boarding pass",
+     "ticket",
+     "wallet pass",
+     "add to calendar",
+     "calendar invite",
+     "ics",
+     "contact card",
+     "vcf",
+     "add contact",
+     "3d model",
+     "ar",
+     "ar quick look"
+    ],
+    "es": [
+     "añadir a wallet",
+     "tarjeta de embarque",
+     "boleto",
+     "pase",
+     "añadir al calendario",
+     "invitación",
+     "contacto",
+     "modelo 3d"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "When you tap a site's Add to Apple Wallet button, Plain shows your iPhone's own sheet. Tap Add to keep the pass in Wallet.",
+    "es": "Cuando tocas Add to Apple Wallet en un sitio, Plain muestra la hoja de tu iPhone. Toca Add para guardar el pase. Un evento o un contacto se abre en la hoja de Calendar o Contacts, y un modelo 3D en Quick Look. No se añade nada hasta que confirmas. No aparecen en Downloads."
+   },
+   "body": {
+    "en": "When you tap a site's Add to Apple Wallet button, Plain shows your iPhone's own sheet. Tap Add to keep the pass in Wallet.\n\nA calendar event or a contact card opens in the sheet for Calendar or Contacts. A 3D model opens in Quick Look so you can see it in your room.\n\nNothing is added until you confirm in that sheet. These files don't show in Downloads.",
+    "es": "Cuando tocas Add to Apple Wallet en un sitio, Plain muestra la hoja de tu iPhone. Toca Add para guardar el pase. Un evento o un contacto se abre en la hoja de Calendar o Contacts, y un modelo 3D en Quick Look. No se añade nada hasta que confirmas. No aparecen en Downloads."
+   },
+   "changed": []
+  },
+  {
    "id": "passport",
    "title": "Your Passport: name, photo and account",
    "titles": {
@@ -2168,11 +2663,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.",
-    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba."
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba. En Settings, la primera fila también la abre."
    },
    "body": {
-    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nIt has Name and Photo (friends see this), Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.",
-    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba."
+    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nIt has Name and Photo (friends see this), Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.\n\nIn Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.",
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba. En Settings, la primera fila también la abre."
    },
    "changed": []
   },
@@ -2348,6 +2843,41 @@
    "body": {
     "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.",
     "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
+   },
+   "changed": []
+  },
+  {
+   "id": "plain-controls",
+   "title": "Open Plain from Control Center or the Lock Screen",
+   "titles": {
+    "en": "Open Plain from Control Center or the Lock Screen",
+    "es": "Abrir Plain desde el Centro de control o la pantalla bloqueada"
+   },
+   "keys": {
+    "en": [
+     "control center",
+     "lock screen control",
+     "action button",
+     "search in plain",
+     "add a control"
+    ],
+    "es": [
+     "centro de control",
+     "control de pantalla bloqueada",
+     "botón de acción",
+     "añadir un control"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Add a control and pick Plain. You get two: Search in Plain opens Plain with the search field ready, and New Private Tab opens a private tab.",
+    "es": "Añade un control y elige Plain. Hay dos: Search in Plain abre Plain con el buscador listo, y New Private Tab abre una pestaña privada. Puedes ponerlos en el Centro de control o en la pantalla bloqueada, o asignarlos al botón de acción en Settings."
+   },
+   "body": {
+    "en": "Add a control and pick Plain. You get two: Search in Plain opens Plain with the search field ready, and New Private Tab opens a private tab.\n\nYou can put them in Control Center or on the Lock Screen. You can also set the Action button to one of them in your iPhone's Settings app.\n\nFor the Home Screen, add the Search widget instead.",
+    "es": "Añade un control y elige Plain. Hay dos: Search in Plain abre Plain con el buscador listo, y New Private Tab abre una pestaña privada. Puedes ponerlos en el Centro de control o en la pantalla bloqueada, o asignarlos al botón de acción en Settings."
    },
    "changed": []
   },
@@ -2574,11 +3104,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.",
-    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas."
+    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab. Para abrir un enlace en privado, mantenlo pulsado y toca Open in Private Tab."
    },
    "body": {
-    "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.\n\nPlain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock: Face ID, Touch ID or your passcode opens them again. There's no setting for the lock. Leave Private takes you back.",
-    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas."
+    "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.\n\nPlain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock: Face ID, Touch ID or your passcode opens them again. There's no setting for the lock. Leave Private takes you back.\n\nOn a new tab's start screen, tap Private Tab. To open a link privately, touch and hold it and tap Open in Private Tab; that shows only in regular tabs. On a private tab's start screen, Leave Private goes back.",
+    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab. Para abrir un enlace en privado, mantenlo pulsado y toca Open in Private Tab."
    },
    "changed": []
   },
@@ -2802,11 +3332,52 @@
    "since": 2612091530,
    "answer": {
     "en": "Open More and tap Reading List. Swipe right to mark a page read, left to delete it.",
-    "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar."
+    "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar. Escribe en Search Reading List para encontrar una página."
    },
    "body": {
-    "en": "Open More and tap Reading List. Swipe right to mark a page read, left to delete it.\n\nAdd a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.",
-    "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar."
+    "en": "Open More and tap Reading List. Swipe right to mark a page read, left to delete it.\n\nAdd a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.\n\nType in Search Reading List at the top to find a page by its name.",
+    "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar. Escribe en Search Reading List para encontrar una página."
+   },
+   "changed": []
+  },
+  {
+   "id": "reload-without-cache",
+   "title": "Reload a page fresh",
+   "titles": {
+    "en": "Reload a page fresh",
+    "es": "Recargar una página desde cero"
+   },
+   "keys": {
+    "en": [
+     "hard refresh",
+     "hard reload",
+     "reload without cache",
+     "force reload",
+     "page is stuck",
+     "page looks old",
+     "old version of page",
+     "fresh from the site",
+     "clear cache for page",
+     "refresh not working"
+    ],
+    "es": [
+     "recarga forzada",
+     "recargar sin caché",
+     "página vieja",
+     "la página no se actualiza",
+     "refrescar"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold the reload button at the end of the address bar, then tap Reload Without Cache. Plain asks the site for the page again instead of showing a saved copy.",
+    "es": "Mantén pulsado el botón de recargar al final de la barra de direcciones y toca Reload Without Cache. Plain pide la página de nuevo al sitio en vez de mostrar una copia guardada. Úsalo cuando una página se vea vieja o se quede trabada."
+   },
+   "body": {
+    "en": "Touch and hold the reload button at the end of the address bar, then tap Reload Without Cache. Plain asks the site for the page again instead of showing a saved copy.\n\nUse it when a page looks old or something on it is stuck. A normal tap on the button just reloads.",
+    "es": "Mantén pulsado el botón de recargar al final de la barra de direcciones y toca Reload Without Cache. Plain pide la página de nuevo al sitio en vez de mostrar una copia guardada. Úsalo cuando una página se vea vieja o se quede trabada."
    },
    "changed": []
   },
@@ -2838,11 +3409,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.",
-    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab."
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
    },
    "body": {
-    "en": "Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.",
-    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab."
+    "en": "Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.\n\nOn a new tab's start screen, tap Reopen Tab. Or tap the address bar: a closed tab shows as a row with a back arrow and its name. Tap it to bring it back.",
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
    },
    "changed": []
   },
@@ -2919,6 +3490,85 @@
    "body": {
     "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.",
     "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
+   },
+   "changed": []
+  },
+  {
+   "id": "report-summary",
+   "title": "Report a wrong summary",
+   "titles": {
+    "en": "Report a wrong summary",
+    "es": "Reportar un resumen incorrecto"
+   },
+   "keys": {
+    "en": [
+     "report summary",
+     "report ai",
+     "bad summary",
+     "wrong summary",
+     "summary is wrong",
+     "misleading summary",
+     "offensive summary",
+     "flag summary",
+     "report answer"
+    ],
+    "es": [
+     "reportar resumen",
+     "resumen incorrecto",
+     "resumen malo",
+     "resumen engañoso",
+     "denunciar resumen"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "At the bottom of a finished summary, tap Report (the small flag). Pick why you're reporting it: Wrong or misleading, Offensive, Harmful or dangerous, or Something else. Then tap Send.",
+    "es": "Al final de un resumen terminado, toca Report (la banderita). Elige el motivo: Wrong or misleading, Offensive, Harmful or dangerous o Something else. Luego toca Send. Send sigue atenuado hasta que eliges un motivo. Plain no envía tu cuenta ni tu dispositivo."
+   },
+   "body": {
+    "en": "At the bottom of a finished summary, tap Report (the small flag). Pick why you're reporting it: Wrong or misleading, Offensive, Harmful or dangerous, or Something else. Then tap Send.\n\nSend stays dimmed until you pick a reason. Plain doesn't send your account or your device with the report. After it's sent, the flag turns into a check and says Reported.",
+    "es": "Al final de un resumen terminado, toca Report (la banderita). Elige el motivo: Wrong or misleading, Offensive, Harmful or dangerous o Something else. Luego toca Send. Send sigue atenuado hasta que eliges un motivo. Plain no envía tu cuenta ni tu dispositivo."
+   },
+   "changed": []
+  },
+  {
+   "id": "save-image",
+   "title": "Save or copy an image from a page",
+   "titles": {
+    "en": "Save or copy an image from a page",
+    "es": "Guardar o copiar una imagen de una página"
+   },
+   "keys": {
+    "en": [
+     "save image",
+     "copy image",
+     "download picture",
+     "save photo from web",
+     "long press image",
+     "touch and hold image",
+     "save picture to photos",
+     "image menu"
+    ],
+    "es": [
+     "guardar imagen",
+     "copiar imagen",
+     "descargar foto",
+     "guardar foto de la web",
+     "mantener pulsada imagen"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold the image, then tap Save Image to add it to your Photos, or Copy Image to paste it somewhere else.",
+    "es": "Mantén pulsada la imagen y toca Save Image para añadirla a Photos, o Copy Image para pegarla en otro lugar. Si la imagen también es un enlace, el menú trae además las opciones del enlace. Para un archivo que no es imagen, mantén pulsado el enlace y toca Download File."
+   },
+   "body": {
+    "en": "Touch and hold the image, then tap Save Image to add it to your Photos, or Copy Image to paste it somewhere else.\n\nIf the image is also a link, the same menu has the link's items: Open in New Tab, Copy Link and the rest.\n\nTo keep a file that isn't an image, like a PDF, touch and hold its link and tap Download File.",
+    "es": "Mantén pulsada la imagen y toca Save Image para añadirla a Photos, o Copy Image para pegarla en otro lugar. Si la imagen también es un enlace, el menú trae además las opciones del enlace. Para un archivo que no es imagen, mantén pulsado el enlace y toca Download File."
    },
    "changed": []
   },
@@ -3002,6 +3652,44 @@
    "changed": []
   },
   {
+   "id": "search-widget",
+   "title": "Add Plain's search to your Home Screen",
+   "titles": {
+    "en": "Add Plain's search to your Home Screen",
+    "es": "Poner la búsqueda de Plain en tu pantalla de inicio"
+   },
+   "keys": {
+    "en": [
+     "widget",
+     "home screen widget",
+     "lock screen widget",
+     "search widget",
+     "add widget",
+     "search from home screen",
+     "quick search"
+    ],
+    "es": [
+     "widget",
+     "widget de búsqueda",
+     "pantalla de inicio",
+     "pantalla bloqueada",
+     "buscar desde inicio"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite.",
+    "es": "Mantén pulsada tu pantalla de inicio o la pantalla bloqueada, añade un widget y elige Plain. Se llama Search: tócalo para buscar en la web o abrir un favorito. Hay tamaños pequeño y mediano para inicio, y otros para la pantalla bloqueada."
+   },
+   "body": {
+    "en": "Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite.\n\nIt comes in small and medium sizes for the Home Screen, and in small round, rectangle and one-line sizes for the Lock Screen.\n\nFor one press from Control Center, see the Plain controls.",
+    "es": "Mantén pulsada tu pantalla de inicio o la pantalla bloqueada, añade un widget y elige Plain. Se llama Search: tócalo para buscar en la web o abrir un favorito. Hay tamaños pequeño y mediano para inicio, y otros para la pantalla bloqueada."
+   },
+   "changed": []
+  },
+  {
    "id": "send-page",
    "title": "Send a page to a friend in Plain",
    "titles": {
@@ -3064,11 +3752,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.",
-    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat."
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain."
    },
    "body": {
-    "en": "In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.",
-    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat."
+    "en": "In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.\n\nIf a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved and sends it the next time you open it.",
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain."
    },
    "changed": []
   },
@@ -3103,11 +3791,53 @@
    "since": 2612091530,
    "answer": {
     "en": "Open More and tap Share. Print and Save as PDF are in that sheet, with Add to Home Screen.",
-    "es": "Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More."
+    "es": "Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More. Al tocar la barra de direcciones, el botón de enlace al final también copia la dirección."
    },
    "body": {
-    "en": "Open More and tap Share. Print and Save as PDF are in that sheet, with Add to Home Screen.\n\nCopy Link is in More's top row. Plain takes the tracking bits off links you share. A page that is a PDF has Save PDF to Files in More. Add to Home Screen isn't offered in private tabs.",
-    "es": "Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More."
+    "en": "Open More and tap Share. Print and Save as PDF are in that sheet, with Add to Home Screen.\n\nCopy Link is in More's top row. Plain takes the tracking bits off links you share. A page that is a PDF has Save PDF to Files in More. Add to Home Screen isn't offered in private tabs.\n\nTap the address bar on a page and a link button at the end of the field copies the address too. It turns into a check.",
+    "es": "Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More. Al tocar la barra de direcciones, el botón de enlace al final también copia la dirección."
+   },
+   "changed": []
+  },
+  {
+   "id": "shortcuts-siri",
+   "title": "Use Plain with Siri and Shortcuts",
+   "titles": {
+    "en": "Use Plain with Siri and Shortcuts",
+    "es": "Usar Plain con Siri y Atajos"
+   },
+   "keys": {
+    "en": [
+     "siri",
+     "shortcuts",
+     "shortcuts app",
+     "voice command",
+     "open url shortcut",
+     "show tabs",
+     "open favorite",
+     "automation",
+     "hey siri plain"
+    ],
+    "es": [
+     "siri",
+     "atajos",
+     "comando de voz",
+     "abrir url",
+     "mostrar pestañas",
+     "abrir favorito",
+     "automatización"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain gives Siri and the Shortcuts app six actions: Search in Plain, Open URL, New Tab, New Private Tab, Show Tabs and Open Favorite. Find them in Shortcuts under Plain.",
+    "es": "Plain da a Siri y a Atajos seis acciones: Search in Plain, Open URL, New Tab, New Private Tab, Show Tabs y Open Favorite. Las encuentras en la app Shortcuts, en Plain. Di por ejemplo \"Search in Plain\" o \"Show my Plain tabs\"."
+   },
+   "body": {
+    "en": "Plain gives Siri and the Shortcuts app six actions: Search in Plain, Open URL, New Tab, New Private Tab, Show Tabs and Open Favorite. Find them in Shortcuts under Plain.\n\nSay things like \"Search in Plain\", \"New Plain tab\", \"Show my Plain tabs\" or \"Open a favorite in Plain\". You can also put any action in your own shortcut or automation.",
+    "es": "Plain da a Siri y a Atajos seis acciones: Search in Plain, Open URL, New Tab, New Private Tab, Show Tabs y Open Favorite. Las encuentras en la app Shortcuts, en Plain. Di por ejemplo \"Search in Plain\" o \"Show my Plain tabs\"."
    },
    "changed": []
   },
@@ -3404,11 +4134,11 @@
    "since": 2612091530,
    "answer": {
     "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.",
-    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Bajo el resumen, Sources lista las páginas usadas; mantén pulsada una para ver opciones."
    },
    "body": {
-    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.",
-    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nUnder the summary, Sources lists the pages it used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.",
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Bajo el resumen, Sources lista las páginas usadas; mantén pulsada una para ver opciones."
    },
    "changed": []
   },
@@ -3449,6 +4179,47 @@
    "body": {
     "en": "If you sign in with an account that isn't the one on this device, Plain says \"This is a different account\". Tap Use This Account to switch, or Cancel to stay as you were.\n\nSwitching deletes the Messages on this device from your other account.\n\nIf your sign-in matches no account, you can tap Use a New Account to start one. That deletes them too.",
     "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta."
+   },
+   "changed": []
+  },
+  {
+   "id": "switch-to-tab",
+   "title": "Jump to a tab you already have open",
+   "titles": {
+    "en": "Jump to a tab you already have open",
+    "es": "Saltar a una pestaña que ya tienes abierta"
+   },
+   "keys": {
+    "en": [
+     "switch to tab",
+     "switch to window",
+     "find open tab",
+     "already open",
+     "duplicate tab",
+     "search my tabs",
+     "go to open tab",
+     "which tab",
+     "page already open"
+    ],
+    "es": [
+     "cambiar de pestaña",
+     "pestaña abierta",
+     "ya abierta",
+     "buscar pestaña",
+     "pestaña duplicada",
+     "cambiar a ventana"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the address bar and type part of the page's name or address. If a tab already has that page, a row shows its name with Switch to Tab under it. Tap it to go there instead of opening a second copy.",
+    "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window."
+   },
+   "body": {
+    "en": "Tap the address bar and type part of the page's name or address. If a tab already has that page, a row shows its name with Switch to Tab under it. Tap it to go there instead of opening a second copy.\n\nIf the page is in another of your windows, the row says Switch to Window.\n\nTo search every open tab by title or address, open Tabs, then More › Search Tabs.",
+    "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window."
    },
    "changed": []
   },
@@ -3527,11 +4298,54 @@
    "since": 2612091530,
    "answer": {
     "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.",
-    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba."
+    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs and Close All Tabs.",
-    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba."
+    "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices and Close All Tabs.\n\nTouch and hold Tabs for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu.",
+    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
+   },
+   "changed": []
+  },
+  {
+   "id": "tabs-menu",
+   "title": "The Tabs button's menu",
+   "titles": {
+    "en": "The Tabs button's menu",
+    "es": "El menú del botón Tabs"
+   },
+   "keys": {
+    "en": [
+     "tabs menu",
+     "hold tabs",
+     "long press tabs",
+     "previous tab",
+     "next tab",
+     "show all tabs",
+     "close tab",
+     "close this tab",
+     "switch tabs",
+     "tab shortcuts",
+     "close current tab"
+    ],
+    "es": [
+     "menú de pestañas",
+     "mantener pulsado pestañas",
+     "pestaña anterior",
+     "pestaña siguiente",
+     "cerrar pestaña",
+     "mostrar todas las pestañas"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close … Other Tabs and Close All.",
+    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close … Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
+   },
+   "body": {
+    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close … Other Tabs and Close All.\n\nPrevious Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.\n\nTabs from your other devices are listed under On Other Devices. Each item shows only where it works.",
+    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close … Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
    },
    "changed": []
   },
@@ -3599,11 +4413,11 @@
    "since": 2612091530,
    "answer": {
     "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.",
-    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone."
+    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate."
    },
    "body": {
-    "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.\n\nThe tab keeps translating its next pages until you tap Translated in More to see the original.",
-    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone."
+    "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.\n\nThe tab keeps translating its next pages until you tap Translated in More to see the original.\n\nThe first time you open a page in another language, a note says This page is in that language, with a Translate button. It comes only once; after that use More › Translate.",
+    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate."
    },
    "changed": []
   },

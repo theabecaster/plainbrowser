@@ -7,10 +7,10 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list.
+That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list. The buttons are in Import step by step.
 
-Bookmarks become Favorites, in one list: Plain's favorites have no folders. Safari's Reading List goes to your Reading List. History comes in for the last year.
+Bookmarks become Favorites, in one list: no folders. Safari's Reading List goes to your Reading List. History comes in for the last year. Passwords and cards are never imported, and nothing is sent anywhere.
 
-Passwords and payment cards are never imported. Nothing is sent anywhere: Plain reads the file on your iPhone.
+You can also tap Import on a new tab's start screen until you've imported, or Import from Another Browser in an empty Favorites.
 <!-- es -->
 Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista.

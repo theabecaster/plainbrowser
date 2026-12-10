@@ -36,8 +36,6 @@ final class BarScrollMotionTests: XCTestCase {
         server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainChromeProbe"]
-        // The small pill's widening under comparison (DEBUG, lane bar-scroll-stutter).
-        if ProcessInfo.processInfo.environment["PLAIN_BAR_WIDENING"] == "spring" { app.launchArguments.append("-PlainBarWideningSpring") }
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         app.submit(server.address("/long-viewport"))
@@ -71,10 +69,11 @@ final class BarScrollMotionTests: XCTestCase {
         check("drag up", probe, state, returns: 0) {
             point(0.4).press(forDuration: 0.05, thenDragTo: point(0.6), withVelocity: .fast, thenHoldForDuration: 0.3)
         }
-        // A turn at the small pill: down to it, then at once back up, as a reader who went too far.
-        check("turn at the small pill", probe, state, reaches: 1, returns: 0) {
-            point(0.7).press(forDuration: 0.02, thenDragTo: point(0.58), withVelocity: .default, thenHoldForDuration: 0)
-            point(0.5).press(forDuration: 0.02, thenDragTo: point(0.62), withVelocity: .default, thenHoldForDuration: 0.3)
+        // A turn mid-collapse: down into the widening and held there (no coasting), then back up,
+        // as a reader who went too far. Two touches: a test's touch takes one straight drag.
+        check("turn mid-collapse", probe, state, reaches: 0.6, returns: 0) {
+            point(0.7).press(forDuration: 0.02, thenDragTo: point(0.635), withVelocity: .slow, thenHoldForDuration: 0.3)
+            point(0.5).press(forDuration: 0.02, thenDragTo: point(0.6), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         check("fast flick down again", probe, state, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
         check("fast flick up", probe, state, returns: 0) { webView.swipeDown(velocity: .fast) }
@@ -89,7 +88,9 @@ final class BarScrollMotionTests: XCTestCase {
         if let first = reveal.firstIndex(where: { $0.progress == 0 }) {
             let after = reveal[first...].prefix(2)
             XCTAssertTrue(after.allSatisfy { $0.wideHostAlpha == 0 && $0.hostAlpha > 0 || $0.hostAlpha == 0 }, "one-step reveal: the small pill's host left with the bar")
-            summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass %.1f wide in the first frame at rest", reveal[max(0, first - 1)].progress, reveal[first].drawn.width))
+            // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
+            // next frames are the field opening).
+            summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass set %.1f wide in the first frame at rest", reveal[max(0, first - 1)].progress, reveal[first].model.width))
         } else {
             XCTFail("one-step reveal: the bar never came back to rest")
         }
@@ -204,15 +205,18 @@ final class BarScrollMotionTests: XCTestCase {
             let before = index > 1 ? frames[index - 2] : last
             let finger = max(abs(s.offset - last.offset), abs(last.offset - before.offset))
             let moved = max(abs(s.progress - last.progress), abs(last.progress - before.progress))
-            if s.tracking, last.tracking {
+            // A reveal from the hidden bar springs while the finger is still down: the progress
+            // then moves faster than the finger can move it (1 per `chromeCollapseDistance`).
+            let underFinger = s.tracking && last.tracking && moved <= finger / 56 + 0.01
+            if underFinger {
                 largestTracking = max(largestTracking, step)
                 largestFinger = max(largestFinger, finger)
             }
             // In a spring (snap, hide, reveal) the bar is placed from the progress alone: at most
             // its fastest edge's travel per unit of progress (the widening's right edge, under
             // 220 pt) times the progress's step. A freeze and a jump fail "drawn as set" above.
-            let allowed = s.tracking && last.tracking ? finger * 3.5 + 2 : moved * 220 + 2
-            if step > allowed, ProcessInfo.processInfo.environment["PLAIN_BAR_WIDENING"] != "spring" {
+            let allowed = underFinger ? finger * 3.5 + 2 : moved * 220 + 2
+            if step > allowed {
                 steps.append(String(format: "frame %d: stepped %.1f pt (finger %.1f, allowed %.1f)", index, step, finger, allowed))
             }
             // The host's text: never another text in one frame while it shows, never a jump of
@@ -221,7 +225,14 @@ final class BarScrollMotionTests: XCTestCase {
             let textPop = (s.hostText != last.hostText && visible(s.hostAlpha) && visible(last.hostAlpha))
                 || (s.wideHostText != last.wideHostText && visible(s.wideHostAlpha) && visible(last.wideHostAlpha))
             let glassStep = abs(s.drawn.width - last.drawn.width) + abs(s.drawn.midX - last.drawn.midX)
-            let hostStep = abs(s.host.width - last.host.width) + abs(s.host.maxX - last.host.maxX)
+            // The pill's scale (0.75 at the small pill) shrinks the host with it: compared at the
+            // drawn pill's height, its width and its end from the pill's centre.
+            let hostStep: Double = {
+                guard s.drawn.height > 0, last.drawn.height > 0 else { return 0 }
+                let h = s.drawn.height, lh = last.drawn.height
+                return (abs(s.host.width / h - last.host.width / lh)
+                    + abs((s.host.maxX - s.drawn.midX) / h - (last.host.maxX - last.drawn.midX) / lh)) * h
+            }()
             let sizePop = visible(s.hostAlpha) && visible(last.hostAlpha) && s.wideHostAlpha == 0 && last.wideHostAlpha == 0
                 && hostStep > max(3, glassStep * 1.5 + 2) && abs(s.progress - last.progress) < 0.2
             if textPop || sizePop {

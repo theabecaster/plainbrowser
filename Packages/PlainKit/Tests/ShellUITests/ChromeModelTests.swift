@@ -47,7 +47,7 @@ struct ChromeGeometryTests {
     {
         let scale = phone.pillTransform(progress: progress).scale
         let place = ChromeGeometry.phoneBarPill(
-            widening: ChromeGeometry.phoneBarFingerWidening(progress: progress), scale: scale,
+            widening: ChromeGeometry.phoneBarWidening(progress: progress), scale: scale,
             restWidth: rest, rowWidth: row, restMidX: restMidX, rowMidX: 201
         )
         let half = (rest / 2 + place.outset) * scale

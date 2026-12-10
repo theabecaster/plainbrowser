@@ -128,11 +128,17 @@ struct AddressPillCollapseTests {
             let e = CGFloat(step) / 10
             pill.setCollapseOutset(CGFloat(step) * 16, widening: e, wideWidth: 560)
             #expect(host.alpha <= lastHost && abs(host.alpha + wide.alpha - 1) < 0.001)
-            // The two ends together all along.
-            #expect(abs(host.frame.maxX - wide.frame.maxX) < 1, "at \(e)")
+            // The two ends together all along, unless the glass is still too narrow for the small
+            // pill's drawing: it then ends at the glass's room. Never outside the glass.
+            let content = pill.glassContentWidthForTest
+            let lead = Spacing.l
+            #expect(abs(host.frame.maxX - wide.frame.maxX) < 1 || abs(wide.frame.maxX - (content - lead)) < 0.5, "at \(e)")
+            #expect(wide.frame.minX >= lead - 0.5 && wide.frame.maxX <= content - lead + 0.5, "at \(e)")
             lastHost = host.alpha
         }
-        #expect(host.alpha == 0 && wide.alpha == 1 && wide.transform == .identity)
+        #expect(host.alpha == 0 && wide.alpha == 1 && wide.transform.a == 1 && wide.transform.d == 1)
+        // Centred in the small pill, as the resting host is in the resting pill.
+        #expect(abs(wide.frame.midX - pill.glassContentWidthForTest / 2) < 0.5)
         // Its host whole: drawn at its size, nothing faded.
         let fit = (wide as? HostLabel)?.fit
         #expect(fit == nil || (!fit!.fades && fit!.scale == 1))

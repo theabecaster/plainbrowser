@@ -247,6 +247,8 @@ final class AddressPill: UIView {
     var glassView: UIView { glass }
     var wideHostView: UILabel? { wideHostShown ? wideHost : nil }
     var rimViewForTest: UIView { rim }
+    /// The width of the glass's content, where the host's drawings are placed.
+    var glassContentWidthForTest: CGFloat { glass.contentView.bounds.width }
     #endif
 
     override init(frame: CGRect) {
@@ -521,14 +523,19 @@ final class AddressPill: UIView {
         let restScale = hostLabel.fit?.scale ?? 1, wideScale = wideHost.fit?.scale ?? 1
         // The letters the same size in both: the resting drawing grows as the small pill's does.
         let k = 1 + (wideScale / restScale - 1) * e
-        let m = k * restScale / wideScale
-        // Their ends together, from the resting end to the small pill's.
-        let restEnd = hostLabel.center.x + rest / 2, wideEnd = wideHost.center.x + wide / 2
+        // Their ends together, from the resting end to the small pill's, which is centred in the
+        // glass as the resting host is in the resting pill.
+        let content = glass.contentView.bounds.width, lead = hostLeading.constant
+        let restEnd = hostLabel.center.x + rest / 2, wideEnd = (content + wide) / 2
         let end = restEnd + (wideEnd - restEnd) * e
+        // The small pill's drawing stays inside the glass as it is now: while the glass is
+        // narrower than the small pill, it ends earlier and its letters are smaller (and faint).
+        let wideDrawnEnd = min(end, content - lead)
+        let m = max(0.01, min(k * restScale / wideScale, (wideDrawnEnd - lead) / max(wide, 1)))
         UIView.performWithoutAnimation {
             hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * rest / 2), y: 0).scaledBy(x: k, y: k)
             hostLabel.alpha = 1 - e
-            wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wide / 2), y: 0).scaledBy(x: m, y: m)
+            wideHost.transform = CGAffineTransform(translationX: wideDrawnEnd - (wideHost.center.x + m * wide / 2), y: 0).scaledBy(x: m, y: m)
             wideHost.alpha = e
         }
     }

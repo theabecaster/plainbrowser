@@ -15152,24 +15152,49 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   the snap set meanwhile was not drawn, and the last one appeared at once. It also made the motion
   two motions: the pill shrank to 139 pt and then grew to 275 pt after the finger had stopped.
 - **The fix:** the pill's frame never changes while the bar moves. Its glass widens past the frame
-  (`AddressPill.setCollapseOutset`, the glass's two side constraints, the pill's own views only),
-  per frame, from the collapse progress (`ChromeGeometry.phoneBarPill`): while the capsules show
-  (up to `barGoneProgress`, 60%) the pill keeps its place and width between them; then it widens
-  to the row and comes to its centre on a smoothstep, so its width only ever grows on the way down
-  and shrinks on the way back. No animation of its own, nothing after the finger, the same at
-  120 Hz. Page Appearance fades with Reload over the first third instead of leaving, so the host
-  keeps its room and its text through the motion (the narrow pill's fits are the resting ones).
-  The widened glass takes taps and is VoiceOver's frame. While the glass widens the host keeps its
-  resting room (a width cap), so no frame measures or draws its text again; at the small pill the
-  cap goes and a long host takes the wide room, one fit, given back as the bar starts to return.
-  When the pill's resting place changes under a collapsed bar (Forward's slot, a new width), the
-  same layout pass places it again.
+  (`AddressPill.setCollapseOutset`; the glass, rim and soft ground placed by frame, the pill's own
+  views only, so the glyphs and the host are not laid out again for it), per frame, from the
+  collapse progress (`ChromeGeometry.phoneBarPill`): the capsules drop and fade over the first
+  third (`phoneBarCapsulesGone`) while the pill keeps its place and width between them; then the
+  pill widens to the row and comes to its centre over the other two thirds, at a steady pace with
+  soft ends (`phoneBarWidening`), so its width only ever grows on the way down and shrinks on the
+  way back. No animation of its own, nothing after the finger, the same at 120 Hz. Page Appearance
+  fades with Reload instead of leaving, takes taps only while whole and comes back with the bar
+  however the bar comes back. The host keeps its resting room through the motion (no text fit per
+  frame); where the small pill shows it differently ("Not Secure —" in words, a long host no longer
+  drawn smaller or faded) a second drawing, fitted once to the wide glass, crosses over the
+  widening, their ends together and the letters the same size, and ends centred and whole: the
+  host stays whole in the small pill (the owner's behaviour; 028883046 cut it and was reverted).
+  The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
+  under a collapsed bar (Forward's slot, a new width), the same layout pass places it again.
+- **The widening, two designs compared (2026-12-10).** The first fix widened over the last 40% of
+  the collapse on a smoothstep: 6.4 times the finger, about 30 pt a frame on a slow drag, and the
+  host's refit popped at the small pill. Both candidates were built behind a debug switch and
+  recorded on the iPhone 17 and the Duo's outer screen (`BarScrollMotionTests`, the app's probe
+  per frame, and video frame strips; `build/bar-scroll-stutter-proof/strips/`). Largest edge step
+  per frame on the iPhone 17, with the finger's pace:
+
+  | Gesture | With the finger (chosen) | A spring after the collapse |
+  |---|---|---|
+  | Slow drag down | 14.6 pt (finger 5) | 13.9 pt (finger 5) |
+  | Slow drag up | 16.2 pt (finger 12) | 27.9 pt (finger 5), the spring narrowing alone |
+  | Turn mid-collapse | 8.9 pt (finger 5), the pill follows | 2.5 pt: no widening until the small pill |
+  | Fast flick down | 69.7 pt (finger 24): the whole collapse in 3 frames | 16.2 pt |
+  | Drag up / flick up | 31.9 / 32.3 pt | 52.5 / 53.9 pt |
+  | Host pops | 0 | 0 |
+
+  Chosen: with the finger. Motion the finger starts stays tied to the finger; a spring is for
+  release, not for tracking (the design lead's rule, `docs/ui-motion.md`). The spring moved the
+  pill 28 to 54 pt a frame on its own while the finger moved 5 to 14, and it never followed a turn.
+  Its one lead, a fast flick, is a collapse that takes three frames anyway: the whole bar moves as
+  fast. The Duo's outer screen has no capsules beside the pill (it spans the row at rest), so it
+  has no widening; both runs there stayed under 21 pt a frame with no host pop.
 - **Kept:** the page's inset still changes once per motion, at rest or as a reveal starts (engine
   rule 4). The page's layout viewport follows that inset, not the bar's motion: on the iPhone 17
   simulator it is 730 pt with the bar out and 778 pt with it hidden, and WebKit sends `resize`
   at those two moments (`BarScrollMotionTests` notes the heights; 2026-12-10). Reduce Motion as
   before: the finger still moves the bar; snaps, hides and reveals crossfade.
-- **Rejected:** the width in one Auto Layout constant per frame (it lays out the whole chrome and
+- **Rejected:** a spring of the small pill's own for the widening (above); the width in one Auto Layout constant per frame (it lays out the whole chrome and
   the view controller every frame); a horizontal scale of the pill (it stretches the capsule's ends
   and the text); dropping the wide collapsed pill (round 2 of the phone bar's design review asked
   for the host whole while reading).

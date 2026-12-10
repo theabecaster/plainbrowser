@@ -121,49 +121,28 @@ struct ChromeGeometry: Equatable {
         max(0, 1 - progress / barGoneProgress)
     }
 
-    /// Which way the phone bar's small pill takes the row's width (DEBUG comparison, lane
-    /// bar-scroll-stutter: one of the two is removed once chosen).
-    enum PhoneBarWidening: Equatable {
-        /// With the finger: the capsules are gone by `phoneBarCapsulesGone`, and the pill widens
-        /// to the row over the rest of the collapse, frame by frame with the scroll.
-        case finger
-        /// In a spring of its own once the collapse reaches the small pill, back as it leaves it.
-        case spring
-    }
-
-    #if DEBUG
-    /// `-PlainBarWideningSpring`: the spring variant (`PhoneBarWidening`).
-    nonisolated(unsafe) static var phoneBarWidening: PhoneBarWidening =
-        ProcessInfo.processInfo.arguments.contains("-PlainBarWideningSpring") ? .spring : .finger
-    #else
-    static let phoneBarWidening = PhoneBarWidening.finger
-    #endif
-
-    /// The collapse progress by which the phone bar's capsules are gone (`usesSingleRow`): with
-    /// the finger widening, a third of the way, with the pill's own glyphs, so the widening has
-    /// the rest of the collapse; with the spring, as the two-row bar's.
-    static var phoneBarCapsulesGone: CGFloat { phoneBarWidening == .finger ? 1.0 / 3.0 : barGoneProgress }
+    /// The collapse progress by which the phone bar's capsules are gone (`usesSingleRow`): a third
+    /// of the way, so the small pill's widening has the other two thirds and stays near the
+    /// finger's pace (at most about 2.9 pt per point of scroll on the iPhone 17; lane
+    /// bar-scroll-stutter, 2026-12-10: widening over the last 40% only was 6.4 times the finger).
+    static let phoneBarCapsulesGone: CGFloat = 1.0 / 3.0
 
     /// The phone bar's capsules' opacity at `progress`.
     static func phoneBarCapsulesAlpha(progress: CGFloat) -> CGFloat {
         max(0, 1 - progress / phoneBarCapsulesGone)
     }
 
-    /// The finger's widening of the phone bar's small pill at collapse `progress`: 0 while the
-    /// capsules show, then to 1 at the small pill, at a steady pace with soft ends (the edges
-    /// ease in over the first sixth and out over the last), so the pill's edges move at most
-    /// 1.2 times as fast as the widening's average, and never jump.
-    static func phoneBarFingerWidening(progress: CGFloat) -> CGFloat {
+    /// How far the phone bar's small pill has widened at collapse `progress`, with the finger:
+    /// 0 while the capsules show, then to 1 (the whole row) at the small pill, at a steady pace
+    /// with soft ends (the edges ease in over the first sixth and out over the last), so they
+    /// move at most 1.2 times as fast as the widening's average and never jump. No spring of its
+    /// own: motion the finger starts stays tied to the finger (a spring widening after the
+    /// collapse moved the pill 28 to 54 pt a frame while the finger moved 5 to 14; the comparison
+    /// is in docs/decisions.md, "The bar's collapse follows the finger").
+    static func phoneBarWidening(progress: CGFloat) -> CGFloat {
         let start = phoneBarCapsulesGone
         let t = min(max((progress - start) / (1 - start), 0), 1)
         return trapezoid(t, ends: 1.0 / 6.0)
-    }
-
-    /// The most the spring may have widened the pill at `progress`: the old finger curve, so the
-    /// pill is never over a capsule in sight while the spring catches up (a turn mid-collapse).
-    static func phoneBarSpringWideningLimit(progress: CGFloat) -> CGFloat {
-        let t = min(max((progress - barGoneProgress) / (1 - barGoneProgress), 0), 1)
-        return t * t * (3 - 2 * t)
     }
 
     /// 0 to 1 over `t` in 0...1 at a constant speed, its start and end eased over `ends` each

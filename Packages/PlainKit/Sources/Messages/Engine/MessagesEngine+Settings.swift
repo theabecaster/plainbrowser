@@ -306,8 +306,9 @@ extension MessagesEngine {
             guard self.token == token else { return false }
             switch outcome {
             case .read(let record, let revision):
-                await adoptSettings(record, revision: revision)
-                return true
+                // Read but not applied (a write that failed, a newer record applied meanwhile):
+                // not a pass the tap can trust (design §3 step 2).
+                return await adoptSettings(record, revision: revision)
             case .wrote(let record, let revision):
                 // A hide the full record could not take stays on this phone before it leaves the
                 // pending list (review round 1: the mirror would drop it). Not kept: everything
@@ -323,8 +324,7 @@ extension MessagesEngine {
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
                 }
-                await adoptSettings(record, revision: revision)
-                return true
+                return await adoptSettings(record, revision: revision)
             case .conflict: continue
             case .skipped: return false
             case .failed(let error):
@@ -423,28 +423,32 @@ extension MessagesEngine {
     }
 
     /// Makes this device match the account's record (with any change still pending on top).
-    private func adoptSettings(_ record: [String: Any], revision: UInt64) async {
-        guard let store else { return }
-        if Self.generation(record) < (await knownGeneration()) { return }
+    /// True only when the record was stored and applied; false when it was left alone (older
+    /// than the one applied here, its overflow not kept) or a write failed.
+    private func adoptSettings(_ record: [String: Any], revision: UInt64) async -> Bool {
+        guard let store else { return false }
+        if Self.generation(record) < (await knownGeneration()) { return false }
         var shown = record
         let pending = await pendingSettings()
         for op in pending { Self.apply(op, to: &shown) }
         // Not kept: the record is not applied, so mirroring it never drops a mark it lacks.
-        guard await keepOverflow(pending, missingFrom: shown) else { return }
+        guard await keepOverflow(pending, missingFrom: shown) else { return false }
         lastSettings = shown
         let data = Self.settingsData(shown)
         // Lost, the record is read again at the next settings sync.
-        await store.attempt("messages.settingsRecord") { db -> Void in
+        let stored = await store.attempt("messages.settingsRecord") { db -> Void in
             try db.setEngineValue("settings.record", data)
             try db.setEngineValue("settings.restored", Data([1]))
         }
-        await applySettings(shown)
+        let applied = await applySettings(shown)
+        return stored != nil && applied
     }
 
     /// Applies a record to the store: every value, for the conversations this device holds. Run
-    /// again when a conversation arrives.
-    func applySettings(_ record: [String: Any]) async {
-        guard let store else { return }
+    /// again when a conversation arrives. False when its transaction failed (nothing applied).
+    @discardableResult
+    func applySettings(_ record: [String: Any]) async -> Bool {
+        guard let store else { return false }
         let recordData = Self.settingsData(record)
         let wasOn = await readReceiptsOn()
         let keys = accountDataKeys()
@@ -515,6 +519,7 @@ extension MessagesEngine {
             await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
         }
         await publishAll()
+        return applied != nil
     }
 
     /// Makes this phone's Hide Media and hidden marks the record's (with what is pending on top,

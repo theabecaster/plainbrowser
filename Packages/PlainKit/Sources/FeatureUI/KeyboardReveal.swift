@@ -104,6 +104,8 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// The keyboard's frame on the screen as it last came to rest, or is coming to rest; nil
     /// with no keyboard.
     private var keyboard: CGRect?
+    /// The window scene's geometry, watched for a window that moves over a still keyboard.
+    private var sceneGeometry: NSKeyValueObservation?
 
     init(rootView: Content) {
         hosting = UIHostingController(rootView: KeyboardFree(content: rootView))
@@ -175,9 +177,17 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// sheet rises over the keyboard on a wide screen); then the focused field into view.
     @objc private func keyboardDidMove(_ note: Notification) {
         keyboard = Self.keyboardFrame(note)
+        refit()
+    }
+
+    /// The room for the keyboard where the sheet stands now, laid out at once, then the focused
+    /// field into view against that layout (not the one before it). Only at rest: when the
+    /// keyboard settles, after a turn or fold, when the window moves; never per frame.
+    private func refit() {
         let room = keyboardRoom()
         if let foot, abs(foot.constant + room) > 0.5 {
             foot.constant = -room
+            view.layoutIfNeeded()
         }
         revealFocusedField()
     }
@@ -185,10 +195,7 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         // A turn or a fold: the room for the keyboard where the sheet lands.
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            guard let self, let foot = self.foot else { return }
-            foot.constant = -self.keyboardRoom()
-        }
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.refit() }
     }
 
     /// The keyboard's frame on the screen, from a keyboard notification.
@@ -241,6 +248,16 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         super.viewDidAppear(animated)
         // A keyboard that moved while the sheet was on its way in: its room where the sheet stands.
         if let foot, abs(foot.constant + keyboardRoom()) > 0.5 { foot.constant = -keyboardRoom() }
+        // A window moved or resized over a still keyboard (Stage Manager): no keyboard
+        // notification and no size change come, so the scene's geometry says it.
+        if sceneGeometry == nil, let scene = view.window?.windowScene {
+            sceneGeometry = scene.observe(\.effectiveGeometry) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.keyboard != nil else { return }
+                    self.refit()
+                }
+            }
+        }
         #if DEBUG
         SheetDragTrace.attach(sheet: self, content: hosting.view)
         #endif

@@ -163,6 +163,45 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// Show Website in the post viewer, pressed while the viewer still opens (the local server
+    /// stands in for the platform). Beside the page the press lands during the viewer's fade:
+    /// the page becomes a tab at once, the change of place leaves from the screen as drawn (no
+    /// jump to full opacity: codex review, 2026-12-10), the website loads in that tab and
+    /// Messages stays. Over the page (a phone, the Duo closed) the press lands once the zoom has
+    /// landed, and Messages closes for the page.
+    func testShowWebsiteWhileTheViewerOpens() throws {
+        let origin = "http://" + server.address("")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainPostViewTestSite", origin,
+            "-PlainFixturePost", origin + "/post/www.instagram.com/p/ABC123/", "-PlainShowWebsiteAfter", "60",
+        ]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30), "the chat")
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 10), "the post's card")
+        card.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 20), "Show Website loads the post's page")
+        let pressed = app.descendants(matching: .any)["debug.showWebsite"].firstMatch
+        XCTAssertTrue(pressed.waitFor(timeout: 5), "the press happened")
+        let said = pressed.value as? String ?? ""
+        let picture = app.descendants(matching: .any)["debug.showWebsite.picture"].firstMatch.value as? String
+        XCTAssertFalse(app.descendants(matching: .any)["postViewer"].firstMatch.exists, "the viewer is gone")
+        XCTAssertEqual(app.descendants(matching: .any)["postViewer.promoted"].firstMatch.value as? String, "same",
+                       "the viewer's page became the tab with nothing loaded on the way")
+        attachScreenInUse(app, "show-website-mid-opening")
+        if said.contains("form=pane") {
+            XCTAssertTrue(said.contains("phase=opening"), "pressed while the viewer still faded in: \(said)")
+            XCTAssertEqual(picture, "screen", "the change of place left from the screen as drawn: \(said)")
+            let messages = app.descendants(matching: .any)["chat.conversation"].firstMatch
+            XCTAssertTrue(messages.exists && messages.isHittable, "beside the page Messages stays")
+        } else {
+            XCTAssertTrue(said.contains("form=surface"), "the press reported its form: \(said)")
+            XCTAssertFalse(messagesOnScreen(app), "over the page Messages closes for it")
+        }
+        app.terminate()
+    }
+
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered

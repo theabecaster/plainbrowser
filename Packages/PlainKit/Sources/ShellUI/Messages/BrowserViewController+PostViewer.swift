@@ -110,6 +110,7 @@ extension BrowserViewController {
         viewer.promotedNavigations = nil
         viewer.tappedAt = .now
         postViewerMarker("postViewer.ready").accessibilityValue = "waiting"
+        debugShowWebsiteAfterOpening(generation)
         #endif
 
         let viewerView = viewer.view ?? makePostViewerView()
@@ -593,6 +594,7 @@ extension BrowserViewController {
         #if DEBUG
         viewer.promotedNavigations = (navigationsBefore, tab.navigationCount)
         postViewerNotePromotion()
+        postViewerMarker("debug.showWebsite.picture").accessibilityValue = onScreen != nil ? "screen" : "viewer"
         #endif
         UIAccessibility.post(notification: .screenChanged, argument: nil)
         return true
@@ -624,6 +626,44 @@ extension BrowserViewController {
     private func postViewerNotePromotion() {
         guard let navigations = viewerUI.promotedNavigations else { return }
         postViewerMarker("postViewer.promoted").accessibilityValue = navigations.before == navigations.after ? "same" : "reloaded"
+    }
+
+    /// `-PlainShowWebsiteAfter <ms>` (isolated UI test runs): the viewer's Show Website pressed
+    /// that long after a card opened it, through the button itself, once a finger could reach it
+    /// (the window's hit test finds it: beside the page during the fade, over a chat once the
+    /// zoom has landed). XCUITest waits for an idle app before a tap, so it cannot press mid-fade.
+    /// The marker `debug.showWebsite` says the viewer's phase and opacity at the press, and the form.
+    private func debugShowWebsiteAfterOpening(_ generation: Int) {
+        guard TestIsolation.isActive, let after = Self.debugNumber("-PlainShowWebsiteAfter") else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(after)))
+            for _ in 0..<500 {
+                guard let self, viewerUI.generation == generation, let viewerView = viewerUI.view, let window = view.window else { return }
+                if !viewerView.isHidden, messagesUI.zoom == nil,
+                   let button = Self.debugReachable("postFrame.open", in: viewerView, window: window) {
+                    let opacity = (viewerView.layer.presentation() ?? viewerView.layer).opacity
+                    let said = "phase=\(viewerUI.rules.phase) opacity=\(String(format: "%.2f", opacity)) "
+                        + "form=\(messagesShowsInPane ? "pane" : "surface")"
+                    button.sendActions(for: .primaryActionTriggered)
+                    postViewerMarker("debug.showWebsite").accessibilityValue = said
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    /// The control named `identifier` under `root` that a finger at its center would reach.
+    private static func debugReachable(_ identifier: String, in root: UIView, window: UIWindow) -> UIControl? {
+        var stack = [root]
+        while let next = stack.popLast() {
+            if next.accessibilityIdentifier == identifier, let control = next as? UIControl, control.window === window {
+                let center = control.convert(CGPoint(x: control.bounds.midX, y: control.bounds.midY), to: window)
+                if let hit = window.hitTest(center, with: nil), hit === control || hit.isDescendant(of: control) { return control }
+            }
+            stack.append(contentsOf: next.subviews)
+        }
+        return nil
     }
 
     /// An invisible element a UI test reads a value from (isolated runs only; elsewhere a view

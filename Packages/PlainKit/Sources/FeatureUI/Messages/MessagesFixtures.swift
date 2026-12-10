@@ -1161,12 +1161,13 @@ extension MessagesFixtureModel {
     ]
 
     /// The square photo's card. `-PlainFixturePost <address>` (captures and UI tests of the post
-    /// viewer) gives it a real post's address, so its tap opens something that plays.
+    /// viewer) gives it a real post's address, so its tap opens something that plays, or the
+    /// local test server's stand-in for one (`http`, with `-PlainPostViewTestSite`).
     private nonisolated static let squareCard: PostCard = {
         let arguments = ProcessInfo.processInfo.arguments
         var url = URL(string: "https://www.instagram.com/p/DSquare4567/")!
         if let index = arguments.firstIndex(of: "-PlainFixturePost"), index + 1 < arguments.count,
-           let asked = URL(string: arguments[index + 1]), asked.scheme == "https" {
+           let asked = URL(string: arguments[index + 1]), asked.scheme == "https" || asked.scheme == "http" {
             url = asked
         }
         return PostCard(

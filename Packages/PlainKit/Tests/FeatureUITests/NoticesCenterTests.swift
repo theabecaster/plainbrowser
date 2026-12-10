@@ -528,6 +528,41 @@ import Testing
         #expect(await server.acknowledged.isEmpty)
     }
 
+    /// A row that left the screen while its acknowledgment was on the way: the newer revision
+    /// the answer brings is not acknowledged in turn (its appeal window never starts unseen).
+    @Test func aNewerRevisionOfARowThatLeftIsNotAcknowledged() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await center.becameActive()
+        await server.setDelay(.milliseconds(300))
+        center.entryAppeared(try #require(center.notice("a")))
+        // The acknowledgment of revision 1 is on its way (arrived, not answered).
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(await server.arrived.contains("seen")), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await server.arrived.contains("seen"), "the first acknowledgment went")
+        await server.operatorChanges("a") { $0.phase = .removed; $0.rule = 6 }
+        center.entryDisappeared("a")
+        await center.settled()
+        let sent = await server.acknowledged
+        #expect(sent.map(\.rev) == [1], "only the revision on screen: \(sent)")
+    }
+
+    /// An appeal answered "at the next open": reads while Notices is still in front do not
+    /// bring it; the first read after Plain left the front does.
+    @Test func anAnswerAfterLeavingWaitsForTheNextOpen() async throws {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.answerNextAppeal(note: "Kept.", afterLeaving: true)
+        await center.sendAppeal("r1")
+        await center.refresh(force: true)
+        #expect(center.notice("r1")?.appeal?.state == .waiting, "still in front: no answer")
+        await server.leftTheFront()
+        await center.refresh(force: true)
+        #expect(center.notice("r1")?.appeal?.state == .upheld)
+    }
+
     @Test func answersAboutOneRevisionOnlyMoveForward() {
         var sent = Self.removed()
         sent.seen = true

@@ -44,10 +44,15 @@ public actor NoticesFixtureServer: NoticesTransport {
     /// The operator answers an appeal at the next read of the list after it: upheld with this
     /// note, or reversed (a comment restored).
     private var answerNext: (reverse: Bool, note: String?)?
+    /// With `afterLeaving`, the answer waits for Plain to leave the front first (`leftTheFront`):
+    /// "at the next open", whatever the screen still reads before then.
+    private var answerArmed = true
     /// The operator removes the hidden comment under the next appeal, so it meets `409 changed`.
     private var removeOnAppeal: Int?
     /// Requests seen, by route, for the tests.
     public private(set) var calls: [String] = []
+    /// Requests that arrived, by route, before their delay: one under way shows here first.
+    public private(set) var arrived: [String] = []
     /// Every acknowledgment, as sent.
     public private(set) var acknowledged: [ModerationNotice.Key] = []
 
@@ -85,9 +90,13 @@ public actor NoticesFixtureServer: NoticesTransport {
     public func setDelay(_ value: Duration) { delay = value }
 
     /// The operator answers the next appeal at the next read of the list.
-    public func answerNextAppeal(reverse: Bool = false, note: String? = nil) {
+    public func answerNextAppeal(reverse: Bool = false, note: String? = nil, afterLeaving: Bool = false) {
         answerNext = (reverse, note)
+        answerArmed = !afterLeaving
     }
+
+    /// Plain left the front (the app's background notification, fixtures runs only).
+    public func leftTheFront() { answerArmed = true }
 
     /// The next appeal finds its hidden comment removed under `rule` (a draft written against a hold).
     public func removeOnNextAppeal(rule: Int) { removeOnAppeal = rule }
@@ -120,8 +129,9 @@ public actor NoticesFixtureServer: NoticesTransport {
     // MARK: NoticesTransport
 
     public func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if delay > .zero { try? await Task.sleep(for: delay) }
         let path = request.url?.path ?? ""
+        arrived.append(path.hasSuffix("/notices/seen") ? "seen" : path.hasSuffix("/notices") ? "list" : "other")
+        if delay > .zero { try? await Task.sleep(for: delay) }
         let route: String
         if path.hasSuffix("/notices") { route = "list" } else if path.hasSuffix("/notices/seen") { route = "seen" } else if path.hasSuffix("/appeal") {
             route = "appeal"
@@ -159,7 +169,7 @@ public actor NoticesFixtureServer: NoticesTransport {
     // MARK: Routes
 
     private func list(_ request: URLRequest) -> (Data, HTTPURLResponse) {
-        if let pending = answerNext, let index = entries.firstIndex(where: { $0.notice.appeal?.state == .waiting }) {
+        if let pending = answerNext, answerArmed, let index = entries.firstIndex(where: { $0.notice.appeal?.state == .waiting }) {
             answerNext = nil
             let at = now()
             if pending.reverse {

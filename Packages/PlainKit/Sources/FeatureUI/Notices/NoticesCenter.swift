@@ -554,7 +554,7 @@ public final class NoticesCenter {
             // was never read. By entry, at the revision held now: a read that moved one on
             // meanwhile keeps its placeholder up, and the newer revision is what will be drawn.
             let entries = self.notices.filter { ids.contains($0.id) && self.onScreen.contains($0.id) && !self.isDrawable($0) }
-            if !entries.isEmpty { await self.acknowledge(entries) }
+            if !entries.isEmpty { await self.acknowledge(entries, onScreen: true) }
             // Only this call's own end: a screen closed and opened again meanwhile has its own.
             guard self.askingID == mine else { return }
             self.asking = nil
@@ -589,7 +589,7 @@ public final class NoticesCenter {
     /// Try Again: the placeholders on screen are asked for again.
     public func retryOnScreen() async {
         let entries = unacknowledged.filter { onScreen.contains($0.id) }
-        if !entries.isEmpty { await acknowledge(entries) }
+        if !entries.isEmpty { await acknowledge(entries, onScreen: true) }
     }
 
     /// Waits for the acknowledgment under way, if any (the open's signpost ends with it).
@@ -606,18 +606,28 @@ public final class NoticesCenter {
     /// deserves a toast keeps one, at the revision sent, until its row is drawn (`told`). An
     /// answer lost to a closed screen or a quit may still have counted it seen, and a later open
     /// then owes its toast.
+    ///
+    /// `onScreen`: the rows asked for are the list's placeholders, so each batch and each round
+    /// sends only those still on screen (`entryDisappeared`): a row scrolled away before its newer
+    /// revision is asked never has that revision counted seen, nor its appeal window started.
     @discardableResult
-    public func acknowledge(_ entries: [ModerationNotice], asking: (([ModerationNotice.Key]) -> Void)? = nil) async -> Bool {
+    public func acknowledge(
+        _ entries: [ModerationNotice], onScreen: Bool = false, asking: (([ModerationNotice.Key]) -> Void)? = nil
+    ) async -> Bool {
         let generation = self.generation
         var pending = entries.map(\.key)
         var owed: [Toast] = []
-        for _ in 0..<FixedChoices.noticesSeenRounds where !pending.isEmpty {
+        for _ in 0..<FixedChoices.noticesSeenRounds {
+            if onScreen { pending.removeAll { !self.onScreen.contains($0.id) } }
+            if pending.isEmpty { break }
             var newer: [ModerationNotice.Key] = []
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
                 // A screen that went away (its task cancelled) acknowledges nothing more: what
                 // nobody can read is never counted seen, nor its appeal window started.
                 guard !Task.isCancelled else { return false }
-                let batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
+                var batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
+                if onScreen { batch.removeAll { !self.onScreen.contains($0.id) } }
+                if batch.isEmpty { continue }
                 if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]
                 let started = nextTick()

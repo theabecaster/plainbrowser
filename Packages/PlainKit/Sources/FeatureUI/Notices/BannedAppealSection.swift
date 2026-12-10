@@ -19,6 +19,9 @@ struct BannedAppealSection: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asked = false
+    /// The last acknowledgment of the ban's entry failed; `retries` asks again.
+    @State private var ackFailed = false
+    @State private var retries = 0
     /// The Notices link shows: set from the list with an explicit animation, so Sign Out and
     /// Delete Account below move with it (a strip showed them step 27 pt in one frame under a
     /// value-scoped `.animation`, 2026-12-10).
@@ -84,14 +87,24 @@ struct BannedAppealSection: View {
         // is the one acknowledged. A read that brought the entry restarts it with the entry
         // held, so it is not forced twice. Leaving the screen cancels it: nothing off screen is
         // acknowledged.
-        .task(id: standingBan?.key) {
+        .task(id: BanAsk(ban: standingBan?.key, retry: retries)) {
             if !asked {
                 await notices.refresh(force: standingBan == nil)
                 guard !Task.isCancelled else { return }
             }
-            await acknowledgeBan()
-            if !Task.isCancelled { asked = true }
+            let done = await acknowledgeBan()
+            guard !Task.isCancelled else { return }
+            asked = true
+            ackFailed = !done
         }
+        // An acknowledgment that failed (offline) is asked again after the next read of the list
+        // (an activation, a push), while the ban's entry is still not drawn.
+        .onChange(of: notices.pagesOf) { if ackFailed { retries &+= 1 } }
+    }
+
+    private struct BanAsk: Equatable {
+        var ban: ModerationNotice.Key?
+        var retry: Int
     }
 
     /// The standing ban's entry as held, drawn or not.
@@ -99,9 +112,10 @@ struct BannedAppealSection: View {
         notices.notices.first { $0.kind == .ban && $0.state == .active }
     }
 
-    private func acknowledgeBan() async {
-        guard let ban = standingBan, !notices.isDrawable(ban) else { return }
-        await notices.acknowledge([ban])
+    /// True when the ban's entry is drawn, or there is none.
+    private func acknowledgeBan() async -> Bool {
+        guard let ban = standingBan, !notices.isDrawable(ban) else { return true }
+        return await notices.acknowledge([ban])
     }
 
     /// Asked and not answered yet: the server may still turn the link into the appeal.

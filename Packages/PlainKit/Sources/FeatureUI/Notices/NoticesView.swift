@@ -144,6 +144,8 @@ struct NoticesView: View {
     private func reload() async {
         await center.refresh(force: true)
         await center.retryOnScreen()
+        // As at the open: nothing came back (every entry went meanwhile), nothing to stay for.
+        if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
     }
 }
 

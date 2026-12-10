@@ -124,8 +124,10 @@ struct PassportSetupTests {
         #expect(ChatSetup.keyMissing.isBusy && !ChatSetup.keyMissing.waits)
         #expect(ChatSetup.publishing.isBusy && ChatSetup.waitingForKey.isBusy)
         #expect(!ChatSetup.tooManyDevices.isBusy)
-        #expect(MessagesWording.startFreshWarning(isPad: false).contains("iPhone"))
-        #expect(MessagesWording.startFreshWarning(isPad: true).contains("iPad"))
+        // The tightened line (key-recovery-design §0.1): what stays, who is signed out, what friends see.
+        #expect(MessagesWording.startFreshWarning(isPad: false)
+            == "Earlier messages stay on your other devices, which are signed out. Friends see a new key.")
+        #expect(MessagesWording.startFreshTitle(isPad: true) == "Start fresh on this iPad?")
     }
 
     /// "Update Plain to use Messages." comes with its button.

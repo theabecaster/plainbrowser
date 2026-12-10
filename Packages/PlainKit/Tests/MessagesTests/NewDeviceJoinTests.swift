@@ -31,8 +31,11 @@ struct NewDeviceJoinTests {
     @Test func aScanLetsAPhoneOnAnotherAppleAccountIn() async throws {
         let server = FakeServer()
         let (old, new) = try await twoPhones(server)
-        await new.engine.refreshJoinAvailability()
-        #expect(await new.probe.joinAvailability == .ready)
+        // Setup's own check may still be on its way; the answer settles on ready.
+        try await eventually("a scan can work") {
+            await new.engine.refreshJoinAvailability()
+            return await new.probe.joinAvailability == .ready
+        }
 
         await new.engine.startJoinCode(isPad: false)
         let text = try await shownCode(new)
@@ -149,8 +152,10 @@ struct NewDeviceJoinTests {
         let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
         try await new.engine.signInForDevelopment(name: "ana")
         try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
-        await new.engine.refreshJoinAvailability()
-        #expect(await new.probe.joinAvailability == .update)
+        try await eventually("update") {
+            await new.engine.refreshJoinAvailability()
+            return await new.probe.joinAvailability == .update
+        }
     }
 
     @Test func signOutOfAJoinedPhoneForgetsTheKey() async throws {

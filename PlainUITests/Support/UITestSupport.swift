@@ -81,18 +81,21 @@ extension XCUIElement {
     /// rise a second after the typing ends and slide a form sheet up: a tap computed before the
     /// slide lands where the button was and does nothing (seen in the Notices appeal and the
     /// banned Passport, 2026-12-10). Waits for the button to hold still and taps. It taps once
-    /// more only when the first tap changed nothing: `landed` stayed false, `failure` never
-    /// showed and the button never read anything but `label` (no send started). A send that
-    /// started and failed is never sent again here. Returns whether `landed` came true.
+    /// more only when the first tap changed nothing: `landed` stayed false, the button never
+    /// read anything but `label` (no send started) and `failure` stayed as it was: absent, or,
+    /// when an earlier send's failure was showing, still there (a send that starts clears it).
+    /// A send that started and failed is never sent again here. Returns whether `landed` came
+    /// true.
     @discardableResult
     func tapWhenSettled(label: String, failure: XCUIElement, within timeout: TimeInterval = 3,
                         landed: () -> Bool) -> Bool {
         waitForStableFrame(timeout: 3, interval: 0.3)
+        let failedBefore = failure.exists
         tap()
         var reacted = false
         let outcome = waitUntil(timeout: timeout) {
             if exists, self.label != label { reacted = true }
-            if failure.exists { reacted = true }
+            if failure.exists != failedBefore { reacted = true }
             return landed()
         }
         if outcome { return true }
@@ -100,7 +103,7 @@ extension XCUIElement {
         waitForStableFrame(timeout: 3, interval: 0.3)
         // Looked at again just before the second tap: anything that changed since means the
         // first one took after all.
-        guard exists, isEnabled, self.label == label, !failure.exists, !landed() else { return landed() }
+        guard exists, isEnabled, self.label == label, failure.exists == failedBefore, !landed() else { return landed() }
         tap()
         return waitUntil(timeout: timeout, landed)
     }

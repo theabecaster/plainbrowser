@@ -986,3 +986,108 @@ func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
 		t.Fatalf("the decision noted %d lifts of %d: it is not the hold in force", seen, lifts)
 	}
 }
+
+// 0032's decision inserts lock the comments they read, not only its first
+// scan: a comment visible at that scan (here while the scan waits on another
+// held comment's row), held right after, then restored in a transaction
+// still open when the decisions are made, is waited for and read again.
+// One restored and held again gets a decision that notes that lift; one left
+// visible gets none.
+func TestModNoticesMigrationLocksWhatEachDecisionReads(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	author := [16]byte{0xAE, 3}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	first, rehold, lifted := [16]byte{0xC0, 12}, [16]byte{0xC0, 13}, [16]byte{0xC0, 14}
+	for c, state := range map[[16]byte]string{first: "held", rehold: "visible", lifted: "visible"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, 'example.org', $2, 'x', '\x00', $3, '\x00000000', now(), now(), now() + interval '300 days')`, c, author, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// waitBlockedBy waits until the migration waits on the given backend.
+	waitBlockedBy := func(pid uint32, what string) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); ; {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, int(pid)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the migration never waited on %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	// The first scan waits on the first held comment, open in another transaction.
+	scanWait, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scanWait.Rollback(ctx)
+	if _, err := scanWait.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	waitBlockedBy(scanWait.Conn().PgConn().PID(), "the first held comment")
+	// The two visible comments are held now, after the scan's snapshot.
+	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'held' WHERE id = ANY($1)`, [][16]byte{rehold, lifted}); err != nil {
+		t.Fatal(err)
+	}
+	// The previous build restores both, holds one again, and is still open.
+	restore, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore.Rollback(ctx)
+	for _, step := range []struct {
+		id    [16]byte
+		state string
+	}{{rehold, "visible"}, {rehold, "held"}, {lifted, "visible"}} {
+		if _, err := restore.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, step.id, step.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := scanWait.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The decisions wait on the restore (well inside 0032's 3-second cap: no retry).
+	waitBlockedBy(restore.Conn().PgConn().PID(), "the open restore")
+	if err := restore.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	var seen, lifts int
+	if err := pool.QueryRow(ctx, `SELECT e.lifts_seen, l.n FROM mod_events e JOIN comment_lifts l ON l.comment_id = e.comment_id
+		WHERE e.comment_id = $1 AND e.state = 'active'`, rehold).Scan(&seen, &lifts); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 1 || lifts != 1 {
+		t.Fatalf("the decision noted %d lifts of %d: it is not the hold in force", seen, lifts)
+	}
+	var stale int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE comment_id = $1`, lifted).Scan(&stale); err != nil || stale != 0 {
+		t.Fatalf("a restored comment got %d decisions: %v", stale, err)
+	}
+}

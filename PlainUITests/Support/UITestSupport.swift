@@ -42,9 +42,11 @@ func fastWait(for expectations: [XCTNSPredicateExpectation], timeout: TimeInterv
 }
 
 /// Waits until the Passport sheet's presentation has ended (Debug builds mark its view
-/// `presented` then). A tap before that can be dropped: on a busy host the first tap on Add
-/// Friends' field missed in 4 to 8 of 40 runs, each probed miss within 0.2 s of the
-/// presentation's end and none later (2026-12-10, on origin/dev too).
+/// `presented` then). A tap started before that can be dropped: on a busy host the first tap
+/// on Add Friends' field missed in 4 to 8 of 40 runs (origin/dev too). In a probe every miss
+/// was a tap started 0.06 to 0.19 s before the presentation ended, and none of the 22 taps
+/// started after it missed (2026-12-10). What a user's tap during the slide-in does is not
+/// tested here.
 @MainActor
 @discardableResult
 func waitForPassportPresented(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {

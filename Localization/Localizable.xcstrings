@@ -37,56 +37,6 @@
         }
       }
     },
-    "%@ Photos" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ fotos"
-          }
-        }
-      }
-    },
-    "%@ Photos, %@ Videos" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ Photo, %2$@ Video"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ Photos, %2$@ Videos"
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ foto, %2$@ video"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ fotos, %2$@ videos"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%@ Short" : {
       "comment" : "YouTube's short video, by its own name",
       "localizations" : {
@@ -94,16 +44,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Short de %@"
-          }
-        }
-      }
-    },
-    "%@ Videos" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ videos"
           }
         }
       }
@@ -166,86 +106,6 @@
         }
       }
     },
-    "%@ addresses" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ address"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ addresses"
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ dirección"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ direcciones"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%@ addresses, %@ cards" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ address, %2$@ cards"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ addresses, %2$@ cards"
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ dirección, %2$@ tarjetas"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ direcciones, %2$@ tarjetas"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%@ and %@ are typing…" : {
       "localizations" : {
         "en" : {
@@ -264,40 +124,10 @@
     },
     "%@ and %lld more · %lld new" : {
       "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ and %2$lld more · %3$lld new"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ and %2$lld more · %3$lld new"
-                }
-              }
-            }
-          }
-        },
         "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ y %2$lld más · %3$lld sin leer"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ y %2$lld más · %3$lld sin leer"
-                }
-              }
-            }
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ y %2$lld más · %3$lld sin leer"
           }
         }
       }
@@ -370,46 +200,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ no puede mostrar esta publicación aquí."
-          }
-        }
-      }
-    },
-    "%@ cards" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ card"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ cards"
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ tarjeta"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ tarjetas"
-                }
-              }
-            }
           }
         }
       }
@@ -586,16 +376,6 @@
         }
       }
     },
-    "%@ new" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ sin leer"
-          }
-        }
-      }
-    },
     "%@ post" : {
       "localizations" : {
         "es" : {
@@ -714,47 +494,6 @@
         }
       }
     },
-    "%@ tabs, %@" : {
-      "comment" : "VoiceOver: the open tabs and the window's profile",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ tab, %2$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ tabs, %2$@"
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ pestaña, %2$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$@ pestañas, %2$@"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%@ to %@" : {
       "localizations" : {
         "en" : {
@@ -797,46 +536,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ quiere agregarte"
-          }
-        }
-      }
-    },
-    "%@ were already in Plain." : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ was already in Plain."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ were already in Plain."
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ ya estaba en Plain."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%@ ya estaban en Plain."
-                }
-              }
-            }
           }
         }
       }
@@ -1112,6 +811,116 @@
         }
       }
     },
+    "%lld Photos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fotos"
+          }
+        }
+      }
+    },
+    "%lld Photos, %lld Videos" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@photos@, %#@videos@"
+          },
+          "substitutions" : {
+            "photos" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg Photo"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg Photos"
+                    }
+                  }
+                }
+              }
+            },
+            "videos" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg Video"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg Videos"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@photos@, %#@videos@"
+          },
+          "substitutions" : {
+            "photos" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg foto"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg fotos"
+                    }
+                  }
+                }
+              }
+            },
+            "videos" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg video"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg videos"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld Reading List Pages" : {
       "localizations" : {
         "en" : {
@@ -1192,6 +1001,156 @@
         }
       }
     },
+    "%lld Videos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld videos"
+          }
+        }
+      }
+    },
+    "%lld addresses" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld address"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld addresses"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld dirección"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld direcciones"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld addresses, %lld cards" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@addresses@, %#@cards@"
+          },
+          "substitutions" : {
+            "addresses" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg address"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg addresses"
+                    }
+                  }
+                }
+              }
+            },
+            "cards" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg card"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg cards"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@addresses@, %#@cards@"
+          },
+          "substitutions" : {
+            "addresses" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg dirección"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg direcciones"
+                    }
+                  }
+                }
+              }
+            },
+            "cards" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg tarjeta"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg tarjetas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld blocked" : {
       "localizations" : {
         "en" : {
@@ -1225,6 +1184,46 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld bloqueados"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld cards" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld card"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tarjeta"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tarjetas"
                 }
               }
             }
@@ -1694,6 +1693,16 @@
         }
       }
     },
+    "%lld new" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld sin leer"
+          }
+        }
+      }
+    },
     "%lld new messages" : {
       "localizations" : {
         "en" : {
@@ -2091,6 +2100,67 @@
         }
       }
     },
+    "%lld tabs, %@" : {
+      "comment" : "VoiceOver: the open tabs and the window's profile",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@tabs@, %2$@"
+          },
+          "substitutions" : {
+            "tabs" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg tab"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg tabs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@tabs@, %2$@"
+          },
+          "substitutions" : {
+            "tabs" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg pestaña"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg pestañas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld trackers" : {
       "localizations" : {
         "en" : {
@@ -2284,6 +2354,46 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld por enviar"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld were already in Plain." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld was already in Plain."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld were already in Plain."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ya estaba en Plain."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ya estaban en Plain."
                 }
               }
             }
@@ -5297,60 +5407,60 @@
         }
       }
     },
-    "Fill %@ ending in %lld" : {
+    "Fill %@ ending in %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fill %1$@ ending in %2$lld"
+            "value" : "Fill %1$@ ending in %2$@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rellenar %1$@ que termina en %2$lld"
+            "value" : "Rellenar %1$@ que termina en %2$@"
           }
         }
       }
     },
-    "Fill %@ ending in %lld, on %@" : {
+    "Fill %@ ending in %@, on %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fill %1$@ ending in %2$lld, on %3$@"
+            "value" : "Fill %1$@ ending in %2$@, on %3$@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rellenar %1$@ que termina en %2$lld, en %3$@"
+            "value" : "Rellenar %1$@ que termina en %2$@, en %3$@"
           }
         }
       }
     },
-    "Fill Card ending in %lld" : {
+    "Fill Card ending in %@" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rellenar tarjeta que termina en %lld"
+            "value" : "Rellenar tarjeta que termina en %@"
           }
         }
       }
     },
-    "Fill Card ending in %lld, on %@" : {
+    "Fill Card ending in %@, on %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fill Card ending in %1$lld, on %2$@"
+            "value" : "Fill Card ending in %1$@, on %2$@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rellenar tarjeta que termina en %1$lld, en %2$@"
+            "value" : "Rellenar tarjeta que termina en %1$@, en %2$@"
           }
         }
       }
@@ -5595,36 +5705,56 @@
     "From %lld pages, written on this %@" : {
       "localizations" : {
         "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "From %1$lld page, written on this %2$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "From %1$lld pages, written on this %2$@"
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From %#@pages@, written on this %2$@"
+          },
+          "substitutions" : {
+            "pages" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg page"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg pages"
+                    }
+                  }
                 }
               }
             }
           }
         },
         "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "De %1$lld página, escrito en este %2$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "De %1$lld páginas, escrito en este %2$@"
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De %#@pages@, escrito en este %2$@"
+          },
+          "substitutions" : {
+            "pages" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg página"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg páginas"
+                    }
+                  }
                 }
               }
             }
@@ -6807,39 +6937,59 @@
         }
       }
     },
-    "Messages on this %@ are deleted. %@ unsent messages are deleted." : {
+    "Messages on this %@ are deleted. %lld unsent messages are deleted." : {
       "localizations" : {
         "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Messages on this %1$@ are deleted. %2$@ unsent message is deleted."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Messages on this %1$@ are deleted. %2$@ unsent messages are deleted."
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages on this %1$@ are deleted. %#@unsent@"
+          },
+          "substitutions" : {
+            "unsent" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg unsent message is deleted."
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg unsent messages are deleted."
+                    }
+                  }
                 }
               }
             }
           }
         },
         "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Se eliminan los mensajes de este %1$@. Se elimina %2$@ mensaje sin enviar."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Se eliminan los mensajes de este %1$@. Se eliminan %2$@ mensajes sin enviar."
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminan los mensajes de este %1$@. %#@unsent@"
+          },
+          "substitutions" : {
+            "unsent" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Se elimina %arg mensaje sin enviar."
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "Se eliminan %arg mensajes sin enviar."
+                    }
+                  }
                 }
               }
             }
@@ -10517,6 +10667,16 @@
         }
       }
     },
+    "Send to %lld" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar a %lld"
+          }
+        }
+      }
+    },
     "Sending" : {
       "localizations" : {
         "es" : {
@@ -11787,28 +11947,28 @@
         }
       }
     },
-    "Tab %@ of %lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tab %1$@ of %2$lld"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pestaña %1$@ de %2$lld"
-          }
-        }
-      }
-    },
     "Tab %lld" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pestaña %lld"
+          }
+        }
+      }
+    },
+    "Tab %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab %1$lld of %2$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pestaña %1$lld de %2$lld"
           }
         }
       }
@@ -12502,36 +12662,56 @@
     "This deletes %lld open tabs, archived tabs, history, favorites, website logins and site data in %@. This can't be undone." : {
       "localizations" : {
         "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "This deletes %1$lld open tab, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "This deletes %1$lld open tabs, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This deletes %#@tabs@, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
+          },
+          "substitutions" : {
+            "tabs" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg open tab"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg open tabs"
+                    }
+                  }
                 }
               }
             }
           }
         },
         "es" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Esto elimina %1$lld pestaña abierta, las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %2$@. No se puede deshacer."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Esto elimina %1$lld pestañas abiertas, las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %2$@. No se puede deshacer."
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto elimina %#@tabs@, las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %2$@. No se puede deshacer."
+          },
+          "substitutions" : {
+            "tabs" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg pestaña abierta"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg pestañas abiertas"
+                    }
+                  }
                 }
               }
             }
@@ -14403,7 +14583,7 @@
         }
       }
     },
-    "and %@ more tabs" : {
+    "and %lld more tabs" : {
       "localizations" : {
         "es" : {
           "variations" : {
@@ -14411,13 +14591,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "y %@ pestaña más"
+                  "value" : "y %lld pestaña más"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "y %@ pestañas más"
+                  "value" : "y %lld pestañas más"
                 }
               }
             }

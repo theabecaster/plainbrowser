@@ -516,7 +516,10 @@ def respec_entry(entry, key):
         return SPEC_RE.sub(one, v)
     def walk(o):
         if isinstance(o, dict):
-            return {k: (value(v) if k == "value" and isinstance(v, str) else walk(v)) for k, v in o.items()}
+            out = {k: (value(v) if k == "value" and isinstance(v, str) else walk(v)) for k, v in o.items()}
+            if "argNum" in out and "formatSpecifier" in out and 0 < out["argNum"] <= len(kinds):
+                out["formatSpecifier"] = kinds[out["argNum"] - 1]  # a substitution's own argument
+            return out
         return o
     return walk(entry)
 
@@ -577,11 +580,12 @@ def match_catalog(cat_keys, code_keys):
         if k in exact:
             mapping[k] = k; used.add(k); continue
         if "%arg" in k:
+            # One interpolated call can stand for several keys that differ only in their
+            # specifiers ("Send to \(name)" and "Send to \(count)"): every match is used.
             rx = key_pattern(k)
-            hit = next((c for c in by_len if rx.match(c)), None)
-            mapping[k] = hit
-            if hit:
-                used.add(hit)
+            hits = [c for c in by_len if rx.match(c)]
+            mapping[k] = hits[0] if hits else None
+            used.update(hits)
         else:
             mapping[k] = None
     return mapping, used
@@ -677,6 +681,15 @@ def check_translation(key, entry, problems, pend):
         return
     locs = entry.get("localizations", {})
     en_units = flat_units(locs["en"]) if "en" in locs else [("", key, "")]
+    # (d) the English variants take the key's arguments: the compiler passes those types, and a
+    # plural needs a number (a "%@" plural fails the build).
+    key_specs = set(specs(key))
+    for name, val, _ in en_units:
+        if not set(specs(val)) <= key_specs:
+            problems.append(f"(d) English specifiers differ from the key's: {key!r}{' [' + name + ']' if name else ''}: key {sorted(key_specs)}, English {sorted(set(specs(val)))}")
+    for lang, loc in locs.items():
+        if "plural" in loc.get("variations", {}) and not any(k in ("int", "int64", "uint", "uint64") for _, k in specs(key)):
+            problems.append(f"(d) a plural needs a number in its key: {key!r} ({lang})")
     for lang in LANGS:
         if ("key", key) in pend:
             continue

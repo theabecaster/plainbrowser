@@ -120,9 +120,19 @@ final class MessagesButtonTapsTests: XCTestCase {
             button.tap(withNumberOfTaps: count, numberOfTouches: 1)
             pause(2)
             let shown = messagesOnScreen(app)
-            // A phone's full-screen Messages covers the bar: its Done goes back.
+            // A phone's full-screen Messages covers the bar: its Done goes back. Where the pane
+            // narrows the bar (an iPad), a later touch can land on the address that moved under
+            // the finger: its search covers the bar, and Cancel goes back.
             guard button.exists, button.isHittable else {
                 XCTAssertFalse(stays, "\(count) taps: the button left a bar it stays in")
+                if !shown, app.keyboards.firstMatch.exists {
+                    app.closeSearchSheet()
+                    pause(1.5)
+                    XCTAssertTrue(button.exists && button.isHittable, "\(count) taps: the bar is back after the search")
+                    XCTAssertEqual(button.isSelected, messagesOnScreen(app), "\(count) taps: the button shows what is on screen")
+                    if messagesOnScreen(app) { button.tap(); pause(1.5) }
+                    continue
+                }
                 XCTAssertTrue(shown, "\(count) taps: the bar is covered only by Messages")
                 app.buttons["messages.done"].firstMatch.tap()
                 pause(1.5)
@@ -161,7 +171,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         let wide = lines.first?.contains("form=pane") == true
         XCTAssertEqual(lines.map(tabs), wide ? [2, 3, 6, 6, 7] : [2, 3, 4, 4, 5], "each link opened its tab: \(text)")
         let page = app.webViews.staticTexts["Page A"].waitFor(timeout: 10)
-        attachMainScreen("link-from-chat-end")
+        attachScreenInUse(app, "link-from-chat-end")
         XCTAssertTrue(page, "the link's page is on screen")
         app.terminate()
     }
@@ -222,7 +232,7 @@ final class MessagesButtonTapsTests: XCTestCase {
             button.tap()
             XCTAssertTrue(chat.waitFor(timeout: 5), "opened again, Messages is on the same chat")
         }
-        attachMainScreen("link-from-outside")
+        attachScreenInUse(app, "link-from-outside")
         app.terminate()
     }
 
@@ -245,7 +255,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         for run in 1...3 {
             guard waitUntil(timeout: 40, { report.label == "run \(run)" }) else { continue }
             for frame in 0..<28 {
-                attachMainScreen(String(format: "taps-run%d-%02d", run, frame))
+                attachScreenInUse(app, String(format: "taps-run%d-%02d", run, frame))
             }
         }
         app.terminate()
@@ -263,12 +273,32 @@ final class MessagesButtonTapsTests: XCTestCase {
         guard waitUntil(timeout: 40, { report.label == "run 1" }) else { return XCTFail("the run started") }
         pause(4.7)
         for frame in 0..<28 {
-            attachMainScreen(String(format: "link-%02d", frame))
+            attachScreenInUse(app, String(format: "link-%02d", frame))
         }
         app.terminate()
     }
 
     // MARK: Helpers
+
+    /// The screen the app is on, picked once: the Duo has two, and `XCUIScreen.main` is the
+    /// folded-away outer one while the inner shows the app (its shots came out black). The one
+    /// whose shape matches the app's window.
+    private var screenInUse: XCUIScreen?
+
+    private func attachScreenInUse(_ app: XCUIApplication, _ name: String) {
+        if screenInUse == nil {
+            let window = app.windows.firstMatch.frame.size
+            let shape = window.height > 0 ? window.width / window.height : 0
+            screenInUse = XCUIScreen.screens.count < 2 ? XCUIScreen.main : XCUIScreen.screens.first { screen in
+                let size = screen.screenshot().image.size
+                return size.height > 0 && abs(size.width / size.height - shape) < 0.03
+            } ?? XCUIScreen.main
+        }
+        let attachment = XCTAttachment(screenshot: (screenInUse ?? XCUIScreen.main).screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 
     /// Waits for the script's end and returns its report.
     private func finish(_ app: XCUIApplication, runs script: String) -> String {

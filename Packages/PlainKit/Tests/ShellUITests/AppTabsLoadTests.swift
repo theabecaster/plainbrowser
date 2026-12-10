@@ -25,6 +25,19 @@ import Testing
         #expect(Set(saved.windows.flatMap(\.tabIDs)) == [kept, tab])
     }
 
+    @Test func leavingBeforeTheLoadStartedReadsAndWrites() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        let tab = app.store.open(URL(string: "https://example.com/launch"), in: window)
+        // The app leaves before the session's start asked for the read.
+        await app.flush()
+        #expect(app.isLoaded)
+        let saved = try await database.loadTabSession()
+        #expect(Set(saved.tabs.map(\.id)) == [kept, tab])
+    }
+
     @Test func aSaveOnLeavingWaitsForTheLoad() async throws {
         let database = try AppDatabase.inMemory()
         let kept = try await savedTab(in: database)

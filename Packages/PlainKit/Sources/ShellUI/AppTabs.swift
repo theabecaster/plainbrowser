@@ -157,13 +157,14 @@ public final class AppTabs {
 
     /// Writes what is waiting, once the saved session is in: until then the store has no writer,
     /// and tabs opened before it are written by the load. Call when the app moves to the
-    /// background. While the read is under way one call waits for it; a later one returns at
-    /// once, since the waiting one writes the store as it is when the read is in.
+    /// background. The read starts here when nothing has started it yet (the app left before the
+    /// session's start), and one call waits for it; a later one returns at once, since the
+    /// waiting one writes the store as it is when the read is in.
     func flush() async {
-        if let loading, !isLoadDone {
+        if !isLoadDone {
             guard !isFlushWaitingForLoad else { return }
             isFlushWaitingForLoad = true
-            await loading.value
+            await load()
             isFlushWaitingForLoad = false
         }
         await store.flush()

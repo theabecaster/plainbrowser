@@ -174,6 +174,9 @@ func (f *Friend) onReviewEnvelope(ctx context.Context, in *Incoming) {
 		to := *cs.LastIn
 		f.later(jitter(1500*time.Millisecond, 2500*time.Millisecond), "react", func(ctx context.Context) error {
 			defer func() { cs.Reacting = false }()
+			if cs.LastIn == nil || cs.LastIn.ClientID != to.ClientID {
+				return nil // that message was unsent meanwhile
+			}
 			body := mustJSON(map[string]any{"t": "reaction", "target": to.ClientID, "target_author": to.SenderAccount, "emoji": reviewWords.Reaction, "remove": false})
 			_, _, err := f.send(ctx, Send{Conv: conv, Body: body, Class: proto.ClassMessage,
 				Notify: func(a proto.ID) uint8 {
@@ -195,8 +198,8 @@ func (f *Friend) onReviewEnvelope(ctx context.Context, in *Incoming) {
 		cs.Tips++
 	}
 	var quote *proto.Reply
-	if k == kindReply {
-		quote = &target
+	if h.Reply != nil && (k == kindReply || k == kindCard || k == kindLink || k == kindPhoto || k == kindFile) {
+		quote = &target // they replied to a message: answer in the thread
 	}
 	// Answers keep the order of the messages: one is never due before the
 	// one before it (the tips come in a fixed order).

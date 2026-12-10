@@ -233,7 +233,7 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    It prints `@plain.team … created`, `@plain.review … created`, `friends yes`.
 4. **Start Plain Team on test Mac 2** (`<mac2>` below is its ssh host name: `mac2` in
    `PLAIN_BUILD_HOSTS`, in the gitignored `scripts/local.env`):
-   - Build: `cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .`
+   - Build: `(cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .)`
    - Copy the build to test Mac 2: `scp /tmp/plain-friends <mac2>:/tmp/`
    - Copy the bot's code to test Mac 2: `scripts/review-account.sh bot-keychain mac2`
    - Install it: `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`

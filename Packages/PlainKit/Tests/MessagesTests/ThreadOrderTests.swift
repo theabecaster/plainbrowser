@@ -5,10 +5,23 @@ import PlainSQLite
 import Testing
 
 /// A thread's order is the same on every phone in it (docs/state-rules.md, "Messages: thread
-/// order"): the server's sequence decides, and a message written before the other side accepted
-/// a request keeps its place before the reply that accepted it.
+/// order"): the server's sequence decides. A request's own message has its place from the start;
+/// words held for the accept take theirs when they go, so a reply sent before that comes first,
+/// on both phones (LiveThreadOrderTests shows the same on the real server).
 @Suite(.serialized) struct ThreadOrderTests {
     private func stop(_ pair: Pair) async { await pair.stop() }
+
+    /// At least `count` of the device's messages wait for the accept (the server answered
+    /// `request_pending`; one sent after it may still be queued behind it).
+    private func held(_ d: TestDevice, count: Int) async throws {
+        try await eventually("held for the accept") {
+            let store = await d.engine.store
+            let n: Int64? = (try? await store?.read { db -> Int64? in
+                try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state = 0 AND last_error = 'request_pending'")
+            }) ?? nil
+            return (n ?? 0) >= Int64(count)
+        }
+    }
 
     /// The order both phones show, by words.
     private func same(_ pair: Pair) async -> ([String], [String]) {
@@ -34,9 +47,9 @@ import Testing
     }
 
     /// Added as a friend (the request's one message is the add's own, empty `met`), the first
-    /// words go before the other side accepts and wait for it; the other side accepts and replies
-    /// at once. Both phones show the first words first.
-    @Test func wordsWrittenBeforeAnAddIsAcceptedStayBeforeTheReply() async throws {
+    /// words wait for the accept; the other side accepts and replies at once. Which goes first
+    /// is the server's to say (the release races the reply); both phones show the same.
+    @Test func wordsWrittenBeforeAnAddIsAcceptedTakeOnePlaceOnBothPhones() async throws {
         let pair = try await Pair.make(requests: true)
         // A fresh third person, added the Add Friends way.
         let cat = await TestDevice.make(transport: pair.server, baseURL: Pair.base, secret: "x")
@@ -46,7 +59,7 @@ import Testing
         let chat = try await pair.ana.engine.add(try await pair.ana.engine.check(handle: "cat", k: nil, scanned: false), n: nil).lowercased()
         try await eventually("the request arrives") { await cat.probe.requests.contains { $0.id == chat } }
         _ = await pair.ana.send("first", in: chat)
-        try await Task.sleep(for: .milliseconds(300))
+        try await held(pair.ana, count: 1)
         try await cat.acceptRequest(chat)
         _ = await cat.send("reply", in: chat)
         try await eventually("both have both", seconds: 30) {
@@ -55,7 +68,7 @@ import Testing
         }
         let a = await pair.ana.said(in: chat), c = await cat.said(in: chat)
         #expect(a == c, "requester \(a), accepter \(c)")
-        #expect(a == ["first", "reply"], "requester \(a)")
+        #expect(Set(a) == ["first", "reply"], "requester \(a)")
         await cat.engine.setActive(false)
         await cat.probe.stop()
         await stop(pair)
@@ -86,7 +99,7 @@ import Testing
         try await eventually("the request arrives") { await pair.ben.texts(in: pair.conversation) == ["first"] }
         _ = await pair.ana.send("second", in: pair.conversation)
         _ = await pair.ana.send("third", in: pair.conversation)
-        try await Task.sleep(for: .milliseconds(200))
+        try await held(pair.ana, count: 1)
         try await pair.ben.acceptRequest(pair.conversation)
         _ = await pair.ben.send("reply", in: pair.conversation)
         try await eventually("both have all four", seconds: 30) {

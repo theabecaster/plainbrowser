@@ -1516,7 +1516,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 restMidX: pill.center.x, rowMidX: row.midX
             )
         }
-        pill.setCollapseOutset(outset, widened: progress >= ChromeRest.pill.progress)
+        pill.setCollapseOutset(outset)
         pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)
         pill.alpha = ChromeGeometry.pillAlpha(progress: progress)

@@ -403,9 +403,8 @@ final class AddressPill: UIView {
     private var glassRight: NSLayoutConstraint!
     /// How far the glass reaches past the pill's frame on each side.
     private(set) var collapseOutset: CGFloat = 0
-    /// The small pill's host is fitted to the wide glass's room, not the frame's (`hostRoom`).
-    private var hostTakesWideRoom = false
-    /// The host's width while the glass widens: its resting room (`setCollapseOutset`).
+    /// The host's width while the glass reaches past the frame: its resting room
+    /// (`setCollapseOutset`).
     private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
     /// The pill's frame widened by the collapse's outset: what is drawn, and what takes a tap.
@@ -415,21 +414,13 @@ final class AddressPill: UIView {
     /// (`ChromeGeometry.phoneBarPill`), frame by frame with the bar's transform: the host stays
     /// centred in it, and the frame (and the room the host was fitted to) stays as it rests, so
     /// the text never changes on the way. Only a change touches the layout: the pill's own
-    /// views, never the chrome around it.
-    /// `widened`: the collapse has reached the small pill (or is past it), so the glass is as wide
-    /// as it gets. Until then the host keeps the room it was fitted to at rest, so the widening
-    /// never measures or draws its text again; at the small pill it takes the wide glass's room,
-    /// one fit (a long host shows whole there), and gives it back as the bar starts to return.
-    func setCollapseOutset(_ outset: CGFloat, widened: Bool = false) {
+    /// views, never the chrome around it. While the glass is wider than the frame the host keeps
+    /// the width it rests at (a cap), so no frame of the collapse, the small pill included,
+    /// measures or draws its text again: the host the small pill shows is the resting one
+    /// (`chooseHostForm` keeps its form the same way).
+    func setCollapseOutset(_ outset: CGFloat) {
         let outset = max(0, outset)
-        // First, so the held room below is the resting one.
-        let takesWideRoom = outset > 0 && widened
-        if takesWideRoom != hostTakesWideRoom {
-            hostTakesWideRoom = takesWideRoom
-            // The host's text is fitted again in the next layout pass, to the room it now has.
-            setNeedsLayout()
-        }
-        let holdsHostRoom = outset > 0 && !widened
+        let holdsHostRoom = outset > 0
         if holdsHostRoom != hostCollapseRoom.isActive {
             if holdsHostRoom { hostCollapseRoom.constant = max(0, hostRoom) }
             hostCollapseRoom.isActive = holdsHostRoom
@@ -1823,7 +1814,7 @@ final class AddressPill: UIView {
     private var hostRoom: CGFloat {
         let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
         let leading = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
-        return yieldWidth - leading + hostTrailing.constant + (hostTakesWideRoom ? 2 * collapseOutset : 0)
+        return yieldWidth - leading + hostTrailing.constant
     }
 
     /// Ink, or `Palette.privateGlyph` on the always-dark private glass, as the bar's glyphs (the

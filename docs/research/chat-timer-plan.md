@@ -1595,16 +1595,23 @@ disagree, the model says what Plain does, and the prose is fixed.
   removals never stall a pass and never wait for the effect lock; a pass removes under a stop mark
   as under an NSE mark; a history gap is found only by a running Plain.
 
-**Results (2026-12-10, commit with this text; GitHub Actions `swift test`, the explorer clean).**
-Every property held. Iterative deepening with a cap of 4 million states per depth found no
-failure, and every seed was searched completely to these depths. Answers: depth 10 from nothing
-held, 8 from the other seeds. Reminders: 8 from every seed. Cards: 9 from nothing held, and 8 or 9
-from the rest, with C14 (f) both ways. People: 9 from every seed, both ways. That is 1.3 to 3.7
-million distinct states per seed, every one checked, plus a completion check on about one state in
-31. Random walks covered 20,000 walks of 60 events from each seed, with C14 (f) both ways (4.8
-million states each way), with every event family enabled. `tablesMatchPlan` and `coverage` pass:
-every modeled row was reached. The slow tier (`PLAIN_SLOW_TESTS=1`) searches to depth 14 with a
-cap of 60 million and 200,000 walks per seed.
+**Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
+explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
+states per depth found no failure, and every seed was searched completely to these depths:
+- Answers: 11 from nothing held, 10 from held, 8 from the two In seeds.
+- Reminders: 8, 9, 7 and 7.
+- Cards: 9, 9, 7 and 7, with C14 (f) both ways (8 from held when it fails).
+- People: 9, 10, 9 and 9, both ways.
+- Members, failures and suspension: 7, 8, 7 and 7, both ways.
+- The sender's phone: 10, 10, 9 and 9.
+
+That is 1.0 to 3.95 million distinct states per seed, every one checked, plus a completion check
+on about one state in 31. Random walks: 20,000 walks of 60 events from each seed, with every event
+family enabled, three ways (C14 (f) holds, it fails, and with S's phone): 1.2 million states per
+seed. `tablesMatchPlan` and `coverage` pass: every modeled row was reached.
+
+Round 1 (before the round-2 events) was clean at the depths it then had: 10 and 8 for answers, 8
+for reminders, 8 or 9 for cards and 9 for people.
 
 Counterexamples the explorer found on the way, each fixed in the model and then in the prose
 above:
@@ -1616,6 +1623,12 @@ above:
 - Three were the checker's own errors: the limited phone had no fast path; the tap property
   checked cards that started after the tap; the completion launched the app before a due request
   fired, which iOS does first.
+- Round 2: a removal waited for the effect lock behind a stalled call (a queue read of a cancel, a
+  sign-out, a block, a history gap), so the reminder rang; now no removal waits for the lock
+  (§13.9). A pass did not remove under a stop mark after a crash. A failed redraw left a tap
+  undrawn; it is retried now. Four were the checker's own errors: a removal call modelled as able
+  to stall; the wall-clock check moving values an unsampled phone never derived; convergence
+  checked for a send the server never accepted; a history gap appearing with no Plain running.
 
 ### 13.9 When no Plain process runs at the moment that matters (2026-12-10)
 

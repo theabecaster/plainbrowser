@@ -17,6 +17,8 @@ import UIKit
     /// The strip in a view of its own, so SwiftUI sizes the container and the strip keeps its
     /// own height inside it.
     let stripContainer = UIView()
+    /// Counts the strip's opens and closes, so only the latest close hides its rows.
+    private var stripCloses = 0
     private(set) lazy var mentions: MentionFieldController = makeController()
 
     /// The friends a name may still stand for (eligible: an active DM, not blocked), by the
@@ -74,6 +76,7 @@ import UIKit
         strip.translatesAutoresizingMaskIntoConstraints = false
         stripContainer.clipsToBounds = true
         stripContainer.accessibilityElementsHidden = true
+        strip.isHidden = true
         stripContainer.addSubview(strip)
         NSLayoutConstraint.activate([
             strip.topAnchor.constraint(equalTo: stripContainer.topAnchor),
@@ -106,8 +109,20 @@ import UIKit
         controller.onFit = { [weak self] in self?.onSize() }
         controller.onListShown = { [weak self] shown in
             guard let self else { return }
-            // A closed strip keeps its rows at no height; VoiceOver must not reach them.
+            // A closed strip keeps its rows at no height; VoiceOver must not reach them. Out of
+            // reach at once; the rows themselves hide once the close has played (a hidden view
+            // is gone for every accessibility client, a hidden container's rows are not always).
             self.stripContainer.accessibilityElementsHidden = !shown
+            self.stripCloses += 1
+            if shown {
+                self.strip.isHidden = false
+            } else {
+                let close = self.stripCloses
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.contentSpring.settlingDuration) { [weak self] in
+                    guard let self, self.stripCloses == close, !self.mentions.isListShown else { return }
+                    self.strip.isHidden = true
+                }
+            }
             self.onStrip(shown, shown ? self.stripHeight() : 0)
         }
         return controller

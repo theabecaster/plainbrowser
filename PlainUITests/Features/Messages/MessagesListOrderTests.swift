@@ -14,14 +14,14 @@ final class MessagesListOrderTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Noor's conversation is the last row; four seconds in, her "Home safe" arrives and the row
+    /// Noor's conversation is the last row; eight seconds in, her "Home safe" arrives and the row
     /// moves to the top, saying it.
     func testAnIncomingMessageMovesItsConversationToTheTop() throws {
         let app = launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
         let firstBefore = topRow(in: app)
         XCTAssertFalse(firstBefore?.label.hasPrefix("Noor Haddad") ?? true, "Noor is not on top before: \(firstBefore?.label ?? "-")")
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(20)
         while Date() < deadline, !(topRow(in: app)?.label.hasPrefix("Noor Haddad") ?? false) { pause(0.25) }
         let top = try XCTUnwrap(topRow(in: app), "a row")
         XCTAssertTrue(top.label.hasPrefix("Noor Haddad"), "Noor's conversation leads: \(top.label)")
@@ -63,7 +63,7 @@ final class MessagesListOrderTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
         pause(1.5)
         shot("order-before")
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(20)
         while Date() < deadline, !(topRow(in: app)?.label.hasPrefix("Noor Haddad") ?? false) { pause(0.25) }
         pause(1)
         shot("order-after")
@@ -77,12 +77,13 @@ final class MessagesListOrderTests: XCTestCase {
     /// The move at a quarter speed, shot after shot.
     func testCaptureArrival() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let launched = Date()
         let app = launch(["-PlainAnimationSpeed", "0.25"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
-        // The message lands four seconds after the model is made; the list is up by then.
-        let start = Date()
+        // The message lands eight seconds after the model is made: shots from just before it.
+        while Date().timeIntervalSince(launched) < 7 { pause(0.1) }
         var index = 0
-        while Date().timeIntervalSince(start) < 7 {
+        while Date().timeIntervalSince(launched) < 11 {
             shot(String(format: "arrival-%02d", index))
             index += 1
         }

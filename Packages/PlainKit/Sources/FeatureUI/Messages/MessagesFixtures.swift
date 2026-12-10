@@ -63,7 +63,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
-        /// A message arriving (the list's order): the standard world; four seconds after the list
+        /// A message arriving (the list's order): the standard world; eight seconds after the list
         /// opens, Noor's conversation, the list's last row, gets "Home safe" and moves to the top
         /// (`playArrival`), for the order's UI test and its frame strip.
         case arrival
@@ -130,11 +130,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     @ObservationIgnored private var arrivalPlay: Task<Void, Never>?
 
-    /// Noor's "Home safe", a minute after the made-up now, four seconds from the start.
+    /// Noor's "Home safe", a minute after the made-up now, eight seconds from the start (a cold
+    /// launch under load can take four before the list shows).
     private func playArrival() {
         guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
         arrivalPlay = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(8))
             guard let self, !Task.isCancelled else { return }
             let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
             self.history[Conversation.studio, default: []].append(message)

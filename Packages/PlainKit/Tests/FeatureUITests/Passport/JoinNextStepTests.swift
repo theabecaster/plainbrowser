@@ -34,6 +34,11 @@ import Testing
         #expect(ScannerPresentation.coversScreen(windowIsRegular: false))
     }
 
+    /// The spinner while a scanned code is checked has a name for VoiceOver.
+    @Test func theCheckingSpinnerIsNamed() {
+        #expect(JoinWording.checkingCode == "Checking code")
+    }
+
     /// No word before the wait ran out: no code to scan, so OK; the line says where to look. A
     /// check that failed says so, not "Couldn't send.": nothing was sent.
     @Test func anUnconfirmedJoinPointsToTheNewDevice() {

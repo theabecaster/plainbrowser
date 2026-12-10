@@ -18,6 +18,8 @@ nonisolated enum JoinWording {
     static let codeOffline = String(localized: "You're offline. Connect to get a code.")
     static let codeUnreachable = String(localized: "Can't reach Plain. Trying again.")
     static let bringing = String(localized: "Bringing your messages")
+    /// VoiceOver's name for the spinner while a scanned code is checked.
+    static let checkingCode = String(localized: "Checking code")
     static let cancel = String(localized: "Cancel")
     static let codeSpoken = String(localized: "Code for your other device.")
 
@@ -475,7 +477,10 @@ struct JoinAllowView: View {
     @ViewBuilder private var content: some View {
         switch phase {
         case .checking:
+            // The spinner is the state (concise text: no line for a moment's wait); VoiceOver
+            // hears what it is.
             ProgressView().frame(minHeight: 120)
+                .accessibilityLabel(JoinWording.checkingCode)
         case .ask(let request):
             title(JoinWording.allowTitle(isPad: request.isPad))
             Text(JoinWording.allowLine).font(.body).foregroundStyle(Style.inkSecondary).multilineTextAlignment(.center)

@@ -77,6 +77,8 @@ extension EnvironmentValues {
     /// than `FixedChoices.helpPlaceMarkScalesBelow` of it keeps the tint and does not scale, as
     /// its card would grow past its margins. 0 until measured.
     @Entry var placeMarkListWidth: CGFloat = 0
+    /// The list's frame on screen: a row is marked only while it lies in it.
+    @Entry var placeMarkViewport: CGRect = .zero
 }
 
 extension View {
@@ -113,14 +115,15 @@ private struct PlaceMarkScrolling: ViewModifier {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * PlaceMark.debugSlowdown) { request.report(false) }
     }
 
-    @State private var listWidth: CGFloat = 0
+    @State private var listFrame: CGRect = .zero
 
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             content
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listFrame = $0 }
                 .environment(\.placeMark, request)
-                .environment(\.placeMarkListWidth, listWidth)
+                .environment(\.placeMarkListWidth, listFrame.width)
+                .environment(\.placeMarkViewport, listFrame)
                 // `initial`: a request fired before this screen's first frame still runs.
                 .onChange(of: request?.scrollTrigger, initial: true) { _, trigger in
                     // A request set but not fired yet (token 0) waits for its `fire()`.
@@ -165,11 +168,15 @@ private struct PlaceMarkRow: ViewModifier {
     let isRow: Bool
     @Environment(\.placeMark) private var request
     @Environment(\.placeMarkListWidth) private var listWidth
+    @Environment(\.placeMarkViewport) private var viewport
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sheetIsNight) private var isNight
     @State private var tint: Double = 0
     @State private var scale: CGFloat = 1
-    @State private var width: CGFloat = 0
+    @State private var frame: CGRect = .zero
+    /// The list has the row on screen (made and not pushed under another screen).
+    @State private var appeared = false
+    private var width: CGFloat { frame.width }
     /// Bumped by each pulse: an earlier pulse's return leaves a later one's growth alone.
     @State private var pulses = 0
     @AccessibilityFocusState private var focused: Bool
@@ -195,7 +202,9 @@ private struct PlaceMarkRow: ViewModifier {
                     .scaleEffect(scale)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+        .onAppear { appeared = true }
+        .onDisappear { appeared = false }
         .accessibilityFocused($focused)
         .id(id)
         // On a change, and on appearing: a row the list makes only once it scrolls in (a footer
@@ -208,9 +217,26 @@ private struct PlaceMarkRow: ViewModifier {
 
     /// Out to `pulseScale` on `quick`, back on `zoomReturn`; the tint in on `quick`, fading on
     /// `content`. Reduce Motion: the tint alone.
-    private func pulse(_ request: PlaceMarkRequest) {
+    /// The row is in view: shown by the list, and at least half of it inside the list's frame.
+    private var isInView: Bool {
+        guard appeared, !frame.isEmpty, !viewport.isEmpty else { return false }
+        let inside = frame.intersection(viewport)
+        return !inside.isNull && inside.height >= frame.height / 2 && inside.width >= frame.width / 2
+    }
+
+    private func pulse(_ request: PlaceMarkRequest, again: Bool = true) {
         // The sheet began to leave (or a newer Open came) during the scroll: no pulse, no focus.
         guard request.stillWanted() else { return request.report(false) }
+        // Not in view (scrolled away, a screen pushed over it, its frame a moment late after
+        // the scroll): looked at once more a moment later, then missing.
+        guard isInView else {
+            guard again else { return request.report(false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15 * PlaceMark.debugSlowdown) {
+                guard !request.isEnded, request.marked == nil else { return }
+                pulse(request, again: false)
+            }
+            return
+        }
         // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's; so does
         // one not measured yet, or in a list not measured yet: never a growth past the margins.
         let scales = !(reduceMotion || Motion.prefersCrossfade) && width > 0 && listWidth > 0

@@ -20,6 +20,8 @@ final class HelpPlacesUIState {
     /// The SwiftUI screen's mark of the Open in progress (Settings, the Passport): cancelled when
     /// the Open ends any other way, so it never scrolls or pulses later.
     var placeMark: PlaceMarkRequest?
+    /// The Passport's waiter for this Open (`PassportHost.whenShown`): cancelled when it ends.
+    var passportWaiter: Int?
 }
 
 /// How an Open ended, the interval's end message.
@@ -111,6 +113,10 @@ extension BrowserViewController: HelpPlaceOpening {
         state.onPageSheetSettled = nil
         state.placeMark?.cancel()
         state.placeMark = nil
+        if let waiter = state.passportWaiter {
+            state.passportWaiter = nil
+            PassportHost.shared.cancelWaiter(waiter)
+        }
         state.interval = Signposts.signposter.beginInterval(Signposts.teamPlaceOpen, "\(place.id, privacy: .public)")
         // Checked again at the tap: the tab may have closed since the card was drawn.
         guard place.availability(in: helpPlaceContext()) == .available else {
@@ -164,6 +170,10 @@ extension BrowserViewController: HelpPlaceOpening {
         state.interval = nil
         state.placeMark?.cancel()
         state.placeMark = nil
+        if let waiter = state.passportWaiter {
+            state.passportWaiter = nil
+            PassportHost.shared.cancelWaiter(waiter)
+        }
         Signposts.signposter.endInterval(Signposts.teamPlaceOpen, interval, "\(outcome.rawValue, privacy: .public)")
         #if DEBUG
         noteOutcomeForTests(outcome.rawValue)
@@ -237,7 +247,7 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
         let mark = PlaceMarkRequest(target: place.id)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
-        mark.stillWanted = { [weak self] in self?.isSheetMarkWanted(generation) ?? false }
+        mark.stillWanted = sheetMarkWanted(generation)
         helpPlacesUI.placeMark = mark
         endPlaceIfNoMark(generation)
         clearSheetsForPlace(generation) { [weak self] in
@@ -252,14 +262,25 @@ extension BrowserViewController: HelpPlaceOpening {
         helpPlacesUI.generation == generation && helpPlacesUI.interval != nil
     }
 
-    /// A SwiftUI sheet's mark may still play: the Open is in progress and the sheet is up, with
-    /// nothing in the chain of presented screens on its way out.
-    private func isSheetMarkWanted(_ generation: Int) -> Bool {
-        guard isPlaceOpen(generation), var next = presentedViewController else { return false }
-        while true {
-            if next.isBeingDismissed { return false }
-            guard let above = next.presentedViewController else { return true }
-            next = above
+    /// A SwiftUI sheet's mark may still play: the Open is in progress, nothing in the chain of
+    /// presented screens is on its way out, and the screen on top is the one that was on top when
+    /// the mark was first asked about (nothing came over the sheet since).
+    private func sheetMarkWanted(_ generation: Int) -> () -> Bool {
+        weak var first: UIViewController?
+        var asked = false
+        return { [weak self] in
+            guard let self, self.isPlaceOpen(generation), var top = self.presentedViewController else { return false }
+            while true {
+                if top.isBeingDismissed { return false }
+                guard let above = top.presentedViewController else { break }
+                top = above
+            }
+            guard asked else {
+                asked = true
+                first = top
+                return true
+            }
+            return top === first
         }
     }
 
@@ -285,7 +306,7 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let self, self.isPlaceOpen(generation) else { return }
             guard let coordinator = host.present() else { return self.finishPlace(.missing, generation: generation) }
             guard place != .passport else {
-                host.whenShown { [weak self] shown in
+                self.helpPlacesUI.passportWaiter = host.whenShown { [weak self] shown in
                     guard let self, self.isPlaceOpen(generation) else { return }
                     guard shown, let top = self.topPresented else { return self.finishPlace(.missing, generation: generation) }
                     PlaceMark.noteShown(in: top.view, place: place.id)
@@ -298,10 +319,10 @@ extension BrowserViewController: HelpPlaceOpening {
             // first, and the words under it come into view with it.
             let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
             mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
-            mark.stillWanted = { [weak self] in self?.isSheetMarkWanted(generation) ?? false }
+            mark.stillWanted = self.sheetMarkWanted(generation)
             self.helpPlacesUI.placeMark = mark
             coordinator.placeMark = mark
-            host.whenShown { [weak self] shown in
+            self.helpPlacesUI.passportWaiter = host.whenShown { [weak self] shown in
                 guard let self, self.isPlaceOpen(generation) else { return }
                 guard shown else { return self.finishPlace(.missing, generation: generation) }
                 mark.fire()
@@ -513,7 +534,11 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let sheet = self.pageSheet else { return self.finishPlace(.missing, generation: generation) }
             body(sheet)
         }
-        showPageSheet(from: source)
+        // Still this Open's, Messages not back over the page, and More (or the pill) still there.
+        showPageSheet(from: source) { [weak self] in
+            guard let self else { return false }
+            return self.isPlaceOpen(generation) && !self.messagesUI.isSurfaceShown && Self.isOnScreen(source)
+        }
         // The sheet reads the page's marks first (off the main thread), so it comes a moment
         // later. One that never came (a sheet still going, the switcher up): the place says so.
         Task { [weak self] in

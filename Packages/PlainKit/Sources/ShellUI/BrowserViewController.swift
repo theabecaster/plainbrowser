@@ -2040,7 +2040,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page sheet (docs/decisions.md, "Address focus and the page sheet"): from More, a long
     /// press on the pill or the Duo's top bar. It reads whether the page is a favorite first (one
     /// indexed read off the main thread), so the sheet opens complete.
-    func showPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)? = nil) {
+    /// - Parameter stillWanted: asked when the read is back, before the sheet shows: false (the
+    ///   Open that asked for it ended, the screen changed) and nothing shows.
+    func showPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)? = nil, stillWanted: (() -> Bool)? = nil) {
         guard presentedViewController == nil else { return }
         if isEditingAddress { endAddressEditing() }
         Signposts.signposter.emitEvent(Signposts.pageMenu)
@@ -2056,6 +2058,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Task { [weak self, data] in
             let marks = await data.pageMarks(for: url)
             guard let self else { return }
+            // Asked for by something that has moved on, or a screen came over meanwhile: no
+            // sheet arrives late over whatever is there now.
+            guard stillWanted?() ?? true, self.presentedViewController == nil else { return self.endPageSheetShow() }
             // The page changed meanwhile: the answer is for another page.
             self.lastPageMarks = self.pageAddress == url ? marks : nil
             self.presentPageSheet(from: source)

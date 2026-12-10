@@ -59,7 +59,7 @@ struct HelpPlaceDriver {
     }
 
     /// Launches the app on `id` and returns it with the mark's probe found (nil: none came).
-    func open(_ id: String, timeout: TimeInterval = 30) -> (XCUIApplication, XCUIElement?) {
+    func open(_ id: String, timeout: TimeInterval = 30, slowed: Bool = false) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
@@ -68,6 +68,8 @@ struct HelpPlaceDriver {
         // narrow it and every other place keep it (the app ends "not full width" if it could not).
         if wide { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
         if reduceMotion { app.launchArguments.append("-PlainReduceMotion") }
+        // A quarter speed: the mark lasts long enough to be seen in a screenshot.
+        if slowed { app.launchArguments += ["-PlainAnimationSpeed", "0.25"] }
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
@@ -221,6 +223,44 @@ struct HelpPlaceDriver {
             XCTAssertTrue(reached, "\(id): \(shown) takes a tap (nothing covers it)", file: file, line: line)
         }
         test.attachEveryScreen(id)
+    }
+
+    /// The mark is drawn, not only played: slowed to a quarter, the marked element as it shows
+    /// mid-mark differs in color from the same element at rest (the tint was on screen), and at
+    /// rest it is back to how it looked. One per way a mark is drawn (UIKit's pulse, a SwiftUI
+    /// row, a SwiftUI footer): every place goes through one of them.
+    func expectVisiblyMarked(_ id: String, element identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        let (app, probe) = open(id, timeout: 60, slowed: true)
+        defer { app.terminate() }
+        guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
+        let element = app.descendants(matching: .any)[identifier].firstMatch
+        XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(identifier) shows", file: file, line: line)
+        // As soon as the probe says the mark began, before it came back.
+        let during = Self.meanColor(element.screenshot().image)
+        let rests = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in Self.probedState(probe).hasPrefix("rested:") }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [rests], timeout: 20), .completed, "\(id): the mark came back to rest", file: file, line: line)
+        let after = Self.meanColor(element.screenshot().image)
+        let change = zip(during, after).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertGreaterThan(change, 0.01, "\(id): the mark showed on \(identifier) (mean color \(during) mid-mark, \(after) at rest)", file: file, line: line)
+        test.attachEveryScreen("\(id)-drawn")
+    }
+
+    /// The image's mean red, green and blue, 0 to 1.
+    static func meanColor(_ image: UIImage) -> [Double] {
+        guard let cg = image.cgImage else { return [0, 0, 0] }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return [0, 0, 0] }
+        context.interpolationQuality = .medium
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var sums = [0.0, 0.0, 0.0]
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            for c in 0..<3 { sums[c] += Double(pixels[i + c]) }
+        }
+        return sums.map { $0 / Double(side * side) / 255 }
     }
 
     /// A place that does not apply on this screen opens nothing (its card says why).

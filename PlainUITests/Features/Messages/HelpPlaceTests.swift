@@ -52,12 +52,22 @@ final class HelpPlaceTests: XCTestCase {
     /// Dark picked for the site: the pill's own control, its current choice marked.
     func testPageAppearanceInThePill() { driver.expectMarked("page.appearance+pill") }
 
-    /// Reduce Motion: a sheet's row and a menu's control each marked with the tint alone, and
-    /// back at rest after.
+    /// Each way a mark is drawn shows on screen, then goes: UIKit's pulse (the page sheet's
+    /// Reader tile), a SwiftUI row (Settings), a SwiftUI footer's control (the Passport's Delete
+    /// Account).
+    func testMarksAreDrawn() {
+        driver.expectVisiblyMarked("page.reader", element: "menu.reader")
+        driver.expectVisiblyMarked("settings.searchEngine", element: "settings.searchEngine")
+        driver.expectVisiblyMarked("passport.deleteAccount", element: "passportDelete")
+    }
+
+    /// Reduce Motion: a sheet's row (SwiftUI) and a page sheet's tile (UIKit) each marked with
+    /// the tint alone, drawn, and back at rest after.
     func testReduceMotionMarksWithTheTintAlone() {
         driver.reduceMotion = true
         driver.expectMarked("settings.searchEngine")
-        driver.expectMarked("tabs.switcher")
+        driver.expectMarked("page.reader")
+        driver.expectVisiblyMarked("page.reader", element: "menu.reader")
     }
 
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }

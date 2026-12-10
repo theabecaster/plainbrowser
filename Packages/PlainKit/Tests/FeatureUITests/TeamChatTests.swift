@@ -20,6 +20,8 @@ import Testing
         var failSends = false
         /// Every report reads as still on its way (the test decides its fate once it has seen it).
         var holdsAll = false
+        /// Ids the outbox never got (the app ended between choosing one and queuing it).
+        var unknownIDs: Set<String> = []
 
         func isTrusted() async -> Bool { trusted }
         func assistProvider() async -> String? { provider }
@@ -31,7 +33,7 @@ import Testing
             return id
         }
         func states(_ ids: [String]) async -> [String: TeamSendState] {
-            Dictionary(uniqueKeysWithValues: ids.map {
+            Dictionary(uniqueKeysWithValues: ids.filter { !unknownIDs.contains($0) }.map {
                 ($0, holdsAll || pendingIDs.contains($0) ? .pending : refusedIDs.contains($0) ? .refused : .taken)
             })
         }
@@ -345,6 +347,24 @@ import Testing
         #expect(recorder.sent[0]["build"] as? Int == 7)
         #expect(recorder.sent[0]["device"] as? String == "phone-large")
         #expect(recorder.sent[0]["words"] as? String == card.report?.words)
+    }
+
+    @Test func aReportNeverQueuedThatCannotBeQueuedAgainIsReadyNotStuck() async {
+        let recorder = Recorder()
+        recorder.unknownIDs = ["lost"]
+        recorder.failSends = true
+        var entry = TeamEntry(role: .assistant, text: "Send this to Abe?", report: TeamReportDraft(subject: "Back is blank", words: "Back shows a blank page."))
+        entry.reportState = .sending
+        entry.reportClient = "lost"
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, entries: [entry], helpData: { Self.data() }
+        )
+        var settled: Bool?
+        chat.onReportSettled = { settled = $0 }
+        await until("the report ready again") { chat.entries.first?.reportState == .ready }
+        #expect(chat.entries.first?.reportClient == nil)
+        #expect(settled == false)
     }
 
     @Test func closeErasesAndStopsEverything() async {

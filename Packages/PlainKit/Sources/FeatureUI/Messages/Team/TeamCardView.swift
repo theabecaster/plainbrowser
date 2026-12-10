@@ -32,19 +32,39 @@ nonisolated enum TeamCardMetrics {
         return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 0) } ?? base
     }
 
-    /// At least the 44 pt tap target (ui-reference), growing with the text.
-    static func buttonHeight(_ fonts: ChatFonts) -> CGFloat { max(44, ceil(fonts.cardCaption.lineHeight) + 16) }
+    /// A capsule's room around its title (`TeamCapsule`'s content insets).
+    static let buttonInsets = NSDirectionalEdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20)
 
-    /// Whether a quiet and a filled button fit side by side; at the largest text sizes they stack,
-    /// the filled one on top, so neither is ever cut.
-    static func buttonsFit(quiet: String, filled: String, width: CGFloat, fonts: ChatFonts) -> Bool {
-        func w(_ s: String, _ f: UIFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) + 40 }
-        return w(quiet, fonts.cardCaption) + w(filled, fonts.cardAuthor) + 4 <= width
+    /// A quiet and a filled button, in the room `width` gives them (origin at the room's top
+    /// leading corner; the trailing side as laid out left to right).
+    struct Buttons {
+        var height: CGFloat
+        var filled: CGRect
+        var quiet: CGRect
     }
 
-    /// The buttons' room: one row, or two stacked rows.
-    static func buttonsHeight(quiet: String, filled: String, width: CGFloat, fonts: ChatFonts) -> CGFloat {
-        buttonsFit(quiet: quiet, filled: filled, width: width, fonts: fonts) ? buttonHeight(fonts) : buttonHeight(fonts) * 2 + gap
+    /// Side by side at the trailing edge, each its title's width, where both fit on one row;
+    /// otherwise stacked full width, the filled one on top, each as tall as its title wrapped to
+    /// that width: no title is ever cut, at any text size. At least the 44 pt tap target.
+    static func buttons(quiet: String, filled: String, width: CGFloat, fonts: ChatFonts) -> Buttons {
+        let across = buttonInsets.leading + buttonInsets.trailing
+        let down = buttonInsets.top + buttonInsets.bottom
+        func lineWidth(_ s: String, _ f: UIFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) + across }
+        let quietWidth = lineWidth(quiet, fonts.cardCaption)
+        let filledWidth = lineWidth(filled, fonts.cardAuthor)
+        if quietWidth + filledWidth + 4 <= width {
+            let row = max(44, ceil(max(fonts.cardCaption.lineHeight, fonts.cardAuthor.lineHeight)) + down)
+            let filledFrame = CGRect(x: width - filledWidth, y: 0, width: filledWidth, height: row)
+            return Buttons(height: row, filled: filledFrame, quiet: CGRect(x: filledFrame.minX - 4 - quietWidth, y: 0, width: quietWidth, height: row))
+        }
+        let titleWidth = max(1, width - across)
+        let filledHeight = max(44, ChatMeasurer.height(of: filled, font: fonts.cardAuthor, width: titleWidth) + down)
+        let quietHeight = max(44, ChatMeasurer.height(of: quiet, font: fonts.cardCaption, width: titleWidth) + down)
+        return Buttons(
+            height: filledHeight + gap + quietHeight,
+            filled: CGRect(x: 0, y: 0, width: width, height: filledHeight),
+            quiet: CGRect(x: 0, y: filledHeight + gap, width: width, height: quietHeight)
+        )
     }
 
     /// At the accessibility text sizes Open takes its own line under the place's name, so
@@ -156,7 +176,7 @@ nonisolated enum TeamCardMetrics {
         let footer = block(ChatMeasurer.height(of: TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
         y += gap
         let buttons = CGRect(
-            x: pad, y: y, width: inner, height: buttonsHeight(quiet: TeamWording.edit, filled: TeamWording.sendToAbe, width: inner, fonts: fonts)
+            x: pad, y: y, width: inner, height: buttons(quiet: TeamWording.edit, filled: TeamWording.sendToAbe, width: inner, fonts: fonts).height
         )
         y = buttons.maxY + pad
         return Report(height: y, title: title, subject: subject, words: words, device: device, footer: footer, buttons: buttons)
@@ -177,7 +197,7 @@ nonisolated enum TeamCardMetrics {
         let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
         let buttons = CGRect(
             x: pad, y: body.maxY + gap * 2, width: inner,
-            height: buttonsHeight(quiet: TeamWording.noThanks, filled: TeamWording.continueTitle, width: inner, fonts: fonts)
+            height: buttons(quiet: TeamWording.noThanks, filled: TeamWording.continueTitle, width: inner, fonts: fonts).height
         )
         return Consent(height: buttons.maxY + pad, title: title, body: body, buttons: buttons)
     }
@@ -365,25 +385,17 @@ final class TeamPlaceRow: UIControl {
     }
 }
 
-/// Places a quiet and a filled button: side by side at the trailing edge, or stacked full width
-/// (the filled one on top) where they don't fit (`TeamCardMetrics.buttonsFit`).
-private func layoutPair(quiet: UIButton, filled: UIButton, in rect: CGRect, fonts: ChatFonts) {
-    let row = TeamCardMetrics.buttonHeight(fonts)
+/// Places a quiet and a filled button where `TeamCardMetrics.buttons` measured them (the same
+/// numbers the card's height came from), mirrored for right-to-left.
+private func layoutPair(quiet: UIButton, quietTitle: String, filled: UIButton, filledTitle: String, in rect: CGRect, fonts: ChatFonts) {
+    let frames = TeamCardMetrics.buttons(quiet: quietTitle, filled: filledTitle, width: rect.width, fonts: fonts)
     let rtl = quiet.effectiveUserInterfaceLayoutDirection == .rightToLeft
-    if rect.height > row + 1 {
-        filled.frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: row)
-        quiet.frame = CGRect(x: rect.minX, y: rect.minY + row + TeamCardMetrics.gap, width: rect.width, height: row)
-        return
+    func place(_ frame: CGRect) -> CGRect {
+        let x = rtl ? rect.width - frame.maxX : frame.minX
+        return CGRect(x: rect.minX + x, y: rect.minY + frame.minY, width: frame.width, height: frame.height)
     }
-    let filledWidth = min(rect.width * 0.6, filled.sizeThatFits(rect.size).width + 8)
-    let quietWidth = min(rect.width - filledWidth - 4, quiet.sizeThatFits(rect.size).width)
-    if rtl {
-        filled.frame = CGRect(x: rect.minX, y: rect.minY, width: filledWidth, height: row)
-        quiet.frame = CGRect(x: filled.frame.maxX + 4, y: rect.minY, width: quietWidth, height: row)
-    } else {
-        filled.frame = CGRect(x: rect.maxX - filledWidth, y: rect.minY, width: filledWidth, height: row)
-        quiet.frame = CGRect(x: filled.frame.minX - quietWidth - 4, y: rect.minY, width: quietWidth, height: row)
-    }
+    filled.frame = place(frames.filled)
+    quiet.frame = place(frames.quiet)
 }
 
 /// A capsule button: the filled one acts, the plain one is quieter.
@@ -391,6 +403,11 @@ private final class TeamCapsule: UIButton {
     convenience init(filled: Bool) {
         var config: UIButton.Configuration = filled ? .filled() : .plain()
         config.cornerStyle = .capsule
+        // The insets and wrapping `TeamCardMetrics.buttons` measures with: a title too long for
+        // one line wraps inside its capsule, never cut.
+        config.contentInsets = TeamCardMetrics.buttonInsets
+        config.titleLineBreakMode = .byWordWrapping
+        config.titleAlignment = .center
         config.baseBackgroundColor = Palette.accentFill
         config.baseForegroundColor = filled ? .white : Palette.accentOnPaper
         self.init(configuration: config)
@@ -460,7 +477,7 @@ final class TeamReportCard: UIView {
         for label in [words, device, footer] { label.isHidden = value == .sent }
         edit.set(TeamWording.edit, font: fonts.cardCaption)
         send.set(TeamWording.sendToAbe, font: fonts.cardAuthor)
-        layoutPair(quiet: edit, filled: send, in: metrics.buttons, fonts: fonts)
+        layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: TeamWording.sendToAbe, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardAuthor
         state.frame = metrics.buttons
         state.textAlignment = value == .sent ? .natural : .right
@@ -522,7 +539,7 @@ final class TeamConsentCardView: UIView {
         body.frame = metrics.body
         no.set(TeamWording.noThanks, font: fonts.cardCaption)
         yes.set(TeamWording.continueTitle, font: fonts.cardAuthor)
-        layoutPair(quiet: no, filled: yes, in: metrics.buttons, fonts: fonts)
+        layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.continueTitle, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardMeta
         state.frame = metrics.buttons
         let open = card.answer == nil

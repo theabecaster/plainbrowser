@@ -42,6 +42,43 @@ import UIKit
         #expect(frames.title.height > ceil(TeamCardMetrics.titleFont(fonts).lineHeight) * 1.5)
     }
 
+    /// The card as drawn: every label and button of a place, a report and a consent card, at
+    /// the largest sizes and narrowest widths, is as tall as its words need at its width.
+    @Test func everyDrawnControlFitsItsWords() {
+        for category in sizes {
+            let fonts = ChatFonts(category: category)
+            for width in widths {
+                let mark = ChatTeamMark(
+                    byline: .automatic, places: [.settingsClearHistory, .pagePermissions],
+                    report: TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank."),
+                    reportState: .ready, reportLine: "Plain 1.0 (7) · iOS 27.2 · iPhone", isLocal: true
+                )
+                let card = TeamCardView()
+                card.configure(mark, width: width, fonts: fonts, places: nil)
+                let consent = TeamCardView()
+                consent.configure(
+                    ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "openai", question: "q"), isLocal: true),
+                    width: width, fonts: fonts, places: nil
+                )
+                for view in Self.leaves(card) + Self.leaves(consent) where !view.isHidden && view.bounds.width > 0 {
+                    let needed = view.sizeThatFits(CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude)).height
+                    #expect(needed <= view.bounds.height + 1, "\(type(of: view)) '\(Self.text(view))' at \(category.rawValue), \(width): \(needed) > \(view.bounds.height)")
+                }
+            }
+        }
+    }
+
+    private static func leaves(_ view: UIView) -> [UIView] {
+        view.subviews.flatMap { sub -> [UIView] in
+            if sub is UILabel || sub is UIButton { return [sub] }
+            return leaves(sub)
+        }
+    }
+
+    private static func text(_ view: UIView) -> String {
+        (view as? UILabel)?.text ?? (view as? UIButton)?.configuration?.attributedTitle.map { String($0.characters) } ?? ""
+    }
+
     @Test func aReportShowsAllItSends() {
         let fonts = ChatFonts(category: .accessibilityExtraExtraExtraLarge)
         let words = String(repeating: "The page goes blank after I tap Back twice. ", count: 20)

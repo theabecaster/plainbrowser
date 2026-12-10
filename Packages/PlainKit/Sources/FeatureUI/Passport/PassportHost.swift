@@ -109,13 +109,26 @@ public final class PassportHost {
     /// on its way out is not shown: the action waits for the next one. It runs with `false` when
     /// the sheet goes (or never came up) first, or a later call takes its place: every action
     /// runs exactly once.
-    public func whenShown(_ action: @escaping (Bool) -> Void) {
+    /// - Returns: the waiter's token, for `cancelWaiter` (nil when it ran at once).
+    @discardableResult
+    public func whenShown(_ action: @escaping (Bool) -> Void) -> Int? {
         if let presented, presented.presentingViewController != nil, !presented.isBeingPresented, !presented.isBeingDismissed {
-            return action(true)
+            action(true)
+            return nil
         }
         let earlier = afterShown
+        waiters += 1
         afterShown = action
+        afterShownToken = waiters
         earlier?(false)
+        return waiters
+    }
+
+    /// The waiter `token` is no longer wanted (its Open ended): it runs now with `false`, and
+    /// never later. A newer waiter is left alone.
+    public func cancelWaiter(_ token: Int) {
+        guard afterShownToken == token else { return }
+        takeAfterShown()?(false)
     }
 
     /// The Passport is up on its signed-in card with nothing over it and nothing coming or going
@@ -128,9 +141,14 @@ public final class PassportHost {
     }
 
     private var afterShown: ((Bool) -> Void)?
+    private var afterShownToken = 0
+    private var waiters = 0
 
     private func takeAfterShown() -> ((Bool) -> Void)? {
-        defer { afterShown = nil }
+        defer {
+            afterShown = nil
+            afterShownToken = 0
+        }
         return afterShown
     }
     /// The account the Passport shows, for Settings' first row: the same one, so the row and the

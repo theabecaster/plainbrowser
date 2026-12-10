@@ -458,7 +458,11 @@ public final class TeamChat {
         guard let wait = waiting.removeValue(forKey: id) else { return }
         wait.deadline.cancel()
         isWriting = !waiting.isEmpty
-        append(wait.fallback)
+        // Dated when it shows, not when the question went: entries that came during the wait
+        // stay before it.
+        var fallback = wait.fallback
+        fallback.date = Date()
+        append(fallback)
         Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "1")
     }
 
@@ -642,7 +646,16 @@ public final class TeamChat {
         // Chosen but never queued (the app ended in between): queued now, under the same id.
         for client in sending where states[client] == nil {
             guard let entry = entries.first(where: { $0.reportClient == client }), let draft = entry.report else { continue }
-            open = await queueReport(draft, client: client) || open
+            if await queueReport(draft, client: client) {
+                open = true
+                continue
+            }
+            // It could not be queued again: the card is ready to send, never stuck on Sending.
+            guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
+            entries[i].reportState = .ready
+            entries[i].reportClient = nil
+            if !reportsToday.isEmpty { reportsToday.removeLast() }
+            onReportSettled?(false)
         }
         for (client, state) in states {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
@@ -701,6 +714,9 @@ public final class TeamChat {
 
     private func append(_ entry: TeamEntry) {
         guard !isClosed else { return }
+        // The log stays in time order (`merged` relies on it): never dated before the last entry.
+        var entry = entry
+        if let last = entries.last?.date, entry.date < last { entry.date = last }
         entries.append(entry)
         if entries.count > FixedChoices.teamHelpLogLimit { entries.removeFirst(entries.count - FixedChoices.teamHelpLogLimit) }
         save()

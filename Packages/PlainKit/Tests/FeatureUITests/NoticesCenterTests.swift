@@ -123,7 +123,9 @@ import Testing
         await center.loadMore()
         let far = center.notices[55].id
         let gone = center.notices[56].id
+        center.rowAppeared(far) // the person sees the row they appeal from
         center.startAppeal(far)
+        center.rowAppeared(gone) // the person sees the row they appeal from
         center.startAppeal(gone)
         center.drafts[far] = "It was my own shop, not spam."
         await server.retract(gone)
@@ -153,6 +155,7 @@ import Testing
         await center.refresh(force: true)
         await center.loadMore()
         let far = center.notices[55].id
+        center.rowAppeared(far) // the person sees the row they appeal from
         center.startAppeal(far)
         center.drafts[far] = "It was my own shop, not spam."
         box.armed = true
@@ -315,6 +318,7 @@ import Testing
     private static func ready(_ server: NoticesFixtureServer, _ center: NoticesCenter, online: Bool = true) async {
         await server.add(Self.removed(), seen: true)
         await center.becameActive()
+        center.rowAppeared("r1") // the person sees the row they appeal from
         center.startAppeal("r1")
         center.drafts["r1"] = "It was my own shop, not spam."
     }
@@ -379,6 +383,7 @@ import Testing
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await server.removeOnNextAppeal(rule: 6)
         await center.becameActive()
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         center.drafts["h1"] = "This was a fair point."
         await center.sendAppeal("h1")
@@ -441,6 +446,7 @@ import Testing
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         center.drafts["h1"] = "This was a fair point."
         // The hold became a removal, seen on another device; this phone reads it.
@@ -461,6 +467,7 @@ import Testing
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         center.drafts["h1"] = "This was a fair point."
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
@@ -482,6 +489,7 @@ import Testing
         await server.fail("appeal", with: .limited(seconds: 3600))
         await center.sendAppeal("r1")
         center.cancelAppeal("r1")
+        center.rowAppeared("r1") // the person sees the row they appeal from
         center.startAppeal("r1")
         #expect(!center.canSend("r1"))
         #expect(center.appeals["r1"] == .failed(.limited(until: Self.now.addingTimeInterval(3600))), "the limit's line comes back with the field")
@@ -491,12 +499,14 @@ import Testing
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         center.drafts["h1"] = "This was a fair point."
         center.cancelAppeal("h1")
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
         _ = try? await NoticesClient(transport: server, now: { Self.now }).seen([.init(id: "h1", rev: 2)])
         await center.refresh(force: true)
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         await center.sendAppeal("h1")
         #expect(center.notice("h1")?.appeal == nil, "the hold's words were not spent on the removal")
@@ -615,6 +625,52 @@ import Testing
         #expect(center.line == nil)
     }
 
+    /// The person left the row before the server said the decision moved on: the new decision
+    /// is not acknowledged (its window would start unseen); the words stay for the next look.
+    @Test func aMovedDecisionIsNotAcknowledgedAfterThePersonLeft() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await server.removeOnNextAppeal(rule: 6)
+        await center.becameActive()
+        center.rowAppeared("h1")
+        center.startAppeal("h1")
+        center.drafts["h1"] = "This was a fair point."
+        center.rowDisappeared("h1")
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.phase == .removed)
+        #expect(!center.shown.contains { $0.id == "h1" }, "not drawn: never acknowledged")
+        #expect(await server.acknowledged.isEmpty)
+        #expect(center.drafts["h1"] == "This was a fair point." && center.appeals["h1"] == .failed(.couldNotSend))
+    }
+
+    /// An acknowledgment asked before a read, whose answer leaves the entry out, arrives after
+    /// that read confirmed the entry: the older request removes nothing (the next read decides).
+    @Test func aLateAnswerDoesNotRemoveWhatALaterReadConfirmed() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await center.becameActive()
+        await server.holdSeen(true)
+        do {
+            center.entryAppeared(try #require(center.notice("a")))
+            #expect(try await Self.held(server, 1), "the acknowledgment went")
+            // A read that starts after it confirms the entry; then the server drops it, so the
+            // held acknowledgment's answer leaves it out.
+            await center.refresh(force: true)
+            #expect(center.notice("a") != nil)
+            await server.retract("a")
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        await center.settled()
+        #expect(center.notice("a") != nil, "an older request's answer removed what a later read confirmed")
+        await center.refresh(force: true)
+        #expect(center.notice("a") == nil, "the next read removes it")
+    }
+
     /// An appeal answered "at the next open": reads while Notices is still in front do not
     /// bring it; the first read after Plain left the front does.
     @Test func anAnswerAfterLeavingWaitsForTheNextOpen() async throws {
@@ -687,6 +743,7 @@ import Testing
         #expect(center.others.map(\.id) == ["r1"])
         await center.acknowledge(center.notices.filter { $0.kind == .ban })
         #expect(center.ban?.canAppeal == true)
+        center.rowAppeared("b1") // the person sees the row they appeal from
         center.startAppeal("b1")
         center.drafts["b1"] = "I never sent those messages."
         await center.sendAppeal("b1")
@@ -840,6 +897,7 @@ import Testing
         await center.loadMore()
         let far = center.notices[55].id
         box.log = [far]
+        center.rowAppeared(far) // the person sees the row they appeal from
         center.startAppeal(far)
         center.drafts[far] = "It was my own shop, not spam."
         box.armed = true
@@ -869,6 +927,7 @@ import Testing
         await center.refresh(force: true)
         await center.loadMore()
         let far = center.notices[55].id
+        center.rowAppeared(far) // the person sees the row they appeal from
         center.startAppeal(far)
         center.drafts[far] = "It was my own shop, not spam."
         box.armed = true
@@ -902,6 +961,7 @@ import Testing
         await center.loadMore()
         let far = center.notices[55].id
         box.log = [far]
+        center.rowAppeared(far) // the person sees the row they appeal from
         center.startAppeal(far)
         center.drafts[far] = "It was my own shop, not spam."
         box.armed = true
@@ -921,6 +981,7 @@ import Testing
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         let mine = UUID(), other = UUID()
         let typing = NoticesCenter.TypingIn(screen: mine, id: "h1")
@@ -1187,6 +1248,7 @@ import Testing
         let toast = try #require(await center.claimToast())
         center.hold(toast)
         await center.loadMore()
+        center.rowAppeared("r1") // the person sees the row they appeal from
         center.startAppeal("r1")
         #expect(center.appeals["r1"] != nil)
         await server.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
@@ -1370,6 +1432,7 @@ import Testing
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         center.drafts["h1"] = "This was a fair point."
         await center.sendAppeal("h1")
@@ -1378,6 +1441,7 @@ import Testing
         _ = try? await NoticesClient(transport: server, now: { Self.now }).seen([.init(id: "h1", rev: 2)])
         await center.refresh(force: true)
         #expect(center.notice("h1")?.canAppeal == true)
+        center.rowAppeared("h1") // the person sees the row they appeal from
         center.startAppeal("h1")
         #expect(center.sentWords["h1"] == nil && (center.drafts["h1"] ?? "").isEmpty)
     }

@@ -40,6 +40,8 @@ struct BannedAppealSection: View {
                     .task(id: ban.key) { notices.told([ban.key]) }
                 standing(ban)
                     .transition(.opacity)
+                    .onAppear { notices.rowAppeared(ban.id) }
+                    .onDisappear { notices.rowDisappeared(ban.id) }
             } else {
                 link
                     // Held invisible while the server is asked, so the review line never swaps
@@ -139,7 +141,10 @@ struct BannedAppealSection: View {
             }
             .font(.subheadline)
         default:
-            link
+            // No appeal open (the window closed, or a standing this build doesn't know):
+            // "Questions:", never a review it can't give (docs/state-rules.md). "Ask for a Review"
+            // stays for an open window and for a server without Notices.
+            SupportLink(url: supportURL)
         }
     }
 

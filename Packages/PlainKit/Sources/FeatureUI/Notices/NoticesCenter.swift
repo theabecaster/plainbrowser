@@ -141,6 +141,8 @@ public final class NoticesCenter {
     /// Entries an answer removed (retracted, gone), by the tick of that answer: an older read
     /// never brings them back.
     @ObservationIgnored private var removedAt: [String: Int] = [:]
+    /// Entries a surface draws now (a row in Notices, the banned Passport's ban), by how many.
+    @ObservationIgnored private var rowsShown: [String: Int] = [:]
     /// Bumped by each first-page read: a later page of an older list is dropped.
     /// Which read of the list the pages follow. Observed: the list's end asks for its next page
     /// again when a read replaces the list (a page asked before is dropped), even when the new
@@ -562,6 +564,18 @@ public final class NoticesCenter {
             if !Task.isCancelled { self.askSoon() }
         }
     }
+
+    /// A drawn entry came into view (a row in Notices, the banned Passport's ban).
+    public func rowAppeared(_ id: String) { rowsShown[id, default: 0] += 1 }
+
+    /// A drawn entry left the view.
+    public func rowDisappeared(_ id: String) {
+        guard let n = rowsShown[id] else { return }
+        rowsShown[id] = n > 1 ? n - 1 : nil
+    }
+
+    /// Someone can see this entry now: drawn in view, or its placeholder on screen.
+    private func isShown(_ id: String) -> Bool { rowsShown[id] != nil || onScreen.contains(id) }
 
     /// A placeholder left the screen before its entry was acknowledged. `screen` is the Notices
     /// screen it was on.
@@ -1029,7 +1043,9 @@ public final class NoticesCenter {
                 // A new decision: show it once acknowledged, and keep the draft; the field stays
                 // open if the new decision can be appealed.
                 put(moved, at: started)
-                let shown = await acknowledge([moved])
+                // Only while the entry is in view: an answer that comes after the person left
+                // starts no window unseen (the next look at it acknowledges it).
+                let shown = await acknowledge([moved], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
                 if let now = notice(id), now.canAppeal, let phase = now.appealPhase {
                     targets[id] = (phase, now.rev)
@@ -1046,14 +1062,14 @@ public final class NoticesCenter {
                 // A lost answer: the appeal is in.
                 targets[id] = nil
                 put(entry, at: started)
-                await acknowledge([entry])
+                await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
                 drafts[id] = nil
                 appeals[id] = nil
             case .appealClosed(let entry):
                 targets[id] = nil
                 put(entry, at: started)
-                await acknowledge([entry])
+                await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
                 appeals[id] = nil
             case .notFound:
@@ -1091,10 +1107,13 @@ public final class NoticesCenter {
                     stays()
                     return
                 }
+                // The probe's own tick: its 404 is newer than any read before it, older than any
+                // read that starts after it.
+                let probed = nextTick()
                 do {
                     let entry = try await client.one(id)
                     guard generation == self.generation else { return }
-                    put(entry, at: started)
+                    put(entry, at: probed)
                     stays()
                     return
                 } catch {
@@ -1104,7 +1123,11 @@ public final class NoticesCenter {
                         return
                     }
                 }
-                remove(id, at: started)
+                // A later read that confirmed the entry keeps it, with the words: the arrow sends again.
+                guard remove(id, at: probed) else {
+                    stays()
+                    return
+                }
                 appeals[id] = nil
                 drafts[id] = nil
             case .unavailable:
@@ -1212,7 +1235,11 @@ public final class NoticesCenter {
         answeredDuringRead.insert(notice.id)
     }
 
-    private func remove(_ id: String, at started: Int) {
+    /// An entry an answer left out (retracted, gone). An answer older than what a later request
+    /// wrote for the entry (a read that confirmed it, a newer revision) removes nothing: false.
+    @discardableResult
+    private func remove(_ id: String, at started: Int) -> Bool {
+        if let wrote = written[id], wrote > started { return false }
         notices.removeAll { $0.id == id }
         appeals[id] = nil
         drafts[id] = nil
@@ -1226,6 +1253,7 @@ public final class NoticesCenter {
         written[id] = nil
         heldPast.remove(id)
         outOfPlace.remove(id)
+        return true
     }
 
     private func handle(_ error: NoticesError, line shows: Bool) {

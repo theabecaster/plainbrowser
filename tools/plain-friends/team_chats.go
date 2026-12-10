@@ -594,6 +594,11 @@ func (t *Team) chatsReply(o *cliOut, operator, account, raw string) error {
 // answerKind reports whether a team_a may carry kind: only the assistant's
 // own kinds, so no answer ever names the owner's (chat, reply, welcome).
 func answerKind(kind string) bool {
+	// A device ask (device.go): the service gives it only to a build that
+	// said it can show the card (team_q "can").
+	if kind == assist.KindDevice {
+		return true
+	}
 	for _, k := range assist.Kinds {
 		if k == kind {
 			return true

@@ -85,6 +85,13 @@ type Request struct {
 	// Releases is the person's version and the newer builds' note lines
 	// (releases.go); empty for a build the notes cannot place.
 	Releases Releases
+	// Device details on request (device.go). DeviceOn: the feature is on, so
+	// the instructions carry its section. DeviceAsk: kind device is offered
+	// for this question (in the schema). Device: the shared details' block,
+	// or the Not Now block, shown before the question; "" for none.
+	DeviceOn  bool
+	DeviceAsk bool
+	Device    string
 }
 
 // Usage is what the provider billed for one answer, retry included.
@@ -102,7 +109,9 @@ type Reply struct {
 	Text  string
 	Place string
 	Offer string
-	Usage Usage // the usage every attempt reported, retry included
+	// Reason is a device ask's reason (device.go); "" for every other kind.
+	Reason string
+	Usage  Usage // the usage every attempt reported, retry included
 	// Unknown counts attempts whose usage the provider did not report (an
 	// error status, a timeout, a response without usage). The service keeps
 	// the worst case reserved for each.

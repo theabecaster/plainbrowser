@@ -48,13 +48,13 @@ func (p *anthropicProvider) Answer(ctx context.Context, req Request) (Reply, err
 		Model:     anthropic.Model(p.model),
 		MaxTokens: MaxOutputTokens,
 		System: []anthropic.TextBlockParam{{
-			Text:         Instructions,
+			Text:         InstructionsFor(req),
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		}},
 		Thinking: anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}},
 		OutputConfig: anthropic.OutputConfigParam{
 			Effort: anthropic.OutputConfigEffortLow,
-			Format: anthropic.JSONOutputFormatParam{Schema: Schema(req.Places)},
+			Format: anthropic.JSONOutputFormatParam{Schema: SchemaFor(req)},
 		},
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(Prompt(req))),

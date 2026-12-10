@@ -65,6 +65,18 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 		if row.Expect.Sent != nil {
 			wantSent = *row.Expect.Sent
 		}
+		if row.Expect.Offered != nil && tr.DeviceOffered != *row.Expect.Offered {
+			failed = append(failed, fmt.Sprintf("device offered %v, want %v", tr.DeviceOffered, *row.Expect.Offered))
+		}
+		if want := row.Expect.Device; want != "" {
+			got := tr.Device
+			if got == "" {
+				got = "none"
+			}
+			if got != want {
+				failed = append(failed, fmt.Sprintf("device block %s, want %s", got, want))
+			}
+		}
 	}
 	if tr.Sent != wantSent {
 		failed = append(failed, fmt.Sprintf("sent %v, want %v (stage %s %s)", tr.Sent, wantSent, tr.Stage, tr.Reason))

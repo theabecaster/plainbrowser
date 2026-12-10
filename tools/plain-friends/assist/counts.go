@@ -26,6 +26,15 @@ const (
 	CountModerationReply    = "moderation_flag_reply"
 	CountModerationError    = "moderation_error"
 	CountGrade              = "grade:"
+	// Device details on request (device.go): asks sent, shares and Not Nows
+	// recorded, choices dropped (no such ask, chosen already, or a field
+	// outside the closed formats), and device replies over the cap or not
+	// offered, sent as the fixed "not sure" line.
+	CountDeviceAsk      = "device:ask"
+	CountDeviceShared   = "device:shared"
+	CountDeviceDeclined = "device:declined"
+	CountDeviceInvalid  = "device:invalid"
+	CountDeviceCapped   = "device:capped"
 )
 
 // CountsKeptDays is how long a day's counts are kept.

@@ -384,7 +384,8 @@ var defaultLines = map[string]map[string]string{
 		"en": "No, I answer automatically. When you need a person, I'll pass it to Abe, and his replies show his name.",
 		"es": "No, respondo automáticamente. Si necesitas a una persona, se lo paso a Abe, y sus respuestas llevan su nombre.",
 	},
-	"rough": {"en": "Sorry it's been rough. What were you trying to do?", "es": "Siento que esté siendo difícil. ¿Qué intentabas hacer?"},
+	"rough":   {"en": "Sorry it's been rough. What were you trying to do?", "es": "Siento que esté siendo difícil. ¿Qué intentabas hacer?"},
+	"notSure": {"en": "Not sure. I can pass it to Abe.", "es": "No estoy seguro. Puedo pasárselo a Abe."},
 }
 
 // HelpSource gives the help of a build, or false for a build it does not know.
@@ -405,6 +406,9 @@ func (s SeedSource) Help(build int64) (*Help, bool) {
 	}
 	return s.H, true
 }
+
+// NewestBuild is the seed's build (0 for every build: no bound).
+func (s SeedSource) NewestBuild() int64 { return s.Build }
 
 // LoadSeedFile reads a help seed file for SeedSource.
 func LoadSeedFile(path string, build int64) (*Help, error) {
@@ -460,6 +464,21 @@ func (d *DirSource) Help(build int64) (*Help, bool) {
 	}
 	d.cache[build] = h
 	return h, true
+}
+
+// NewestBuild is the newest build with a help file in the directory: no
+// shipped build is newer, so shared details naming a newer one are made up
+// (device.go). 0 when the directory has none.
+func (d *DirSource) NewestBuild() int64 {
+	names, _ := filepath.Glob(filepath.Join(d.Dir, "help-*.json"))
+	var newest int64
+	for _, n := range names {
+		var b int64
+		if _, err := fmt.Sscanf(filepath.Base(n), "help-%d.json", &b); err == nil && b > newest {
+			newest = b
+		}
+	}
+	return newest
 }
 
 // HashBytes is the hex sha256 of data: help_hash and prompt_hash.

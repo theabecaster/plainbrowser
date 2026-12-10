@@ -442,6 +442,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var reportLine: String?
     /// The consent card under it.
     public var consent: TeamConsentCard?
+    /// The device card under it (docs/research/team-assistant-next.md §2).
+    public var device: TeamDeviceCard?
     /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
     public var isLocal: Bool
     /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
@@ -449,7 +451,7 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportLine: String? = nil, consent: TeamConsentCard? = nil, isLocal: Bool, notice: Int? = nil) {
+                reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
         self.notice = notice
         self.byline = byline
         self.places = places
@@ -457,10 +459,11 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
         self.reportState = reportState
         self.reportLine = reportLine
         self.consent = consent
+        self.device = device
         self.isLocal = isLocal
     }
 
-    public var hasCard: Bool { !places.isEmpty || report != nil || consent != nil }
+    public var hasCard: Bool { !places.isEmpty || report != nil || consent != nil || device != nil }
 }
 
 /// Where someone's key change stands, for its row in the conversation.

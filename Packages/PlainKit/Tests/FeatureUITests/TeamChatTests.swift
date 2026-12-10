@@ -786,12 +786,133 @@ import Testing
         #expect(merged[2].team?.places == [.settingsAutofill])
     }
 
-    @Test func theDeviceLineSaysWhatGoesAndNeverTheModel() {
+    @Test func theReportsDeviceLineSaysWhatGoes() {
         let facts = TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-small", lang: "en")
         #expect(facts.line == "Plain 1.0 (2612091530) · iOS 27.2 · iPhone, small screen · English")
         #expect(TeamDeviceFacts.deviceClass(width: 375, isPad: false) == "phone-small")
         #expect(TeamDeviceFacts.deviceClass(width: 440, isPad: false) == "phone-large")
         #expect(TeamDeviceFacts.deviceClass(width: 744, isPad: true) == "tablet")
+    }
+
+    // MARK: Device details on request (docs/research/team-assistant-next.md §2)
+
+    /// A chat whose person said yes to cloud answers, on an iPhone 17 Pro.
+    func makeWithAI(_ recorder: Recorder) async -> TeamChat {
+        recorder.provider = "openai"
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder,
+            facts: TeamDeviceFacts(version: "1.3", build: 2612101200, ios: "27.2", device: "phone-large", lang: "en"), logURL: nil,
+            consent: TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5),
+            model: "iPhone 17 Pro", helpData: { Self.data() }
+        )
+        await until("cloud answers on") { chat.refreshes > 0 && chat.answersWithAI }
+        return chat
+    }
+
+    /// A question, and Plain Team's device ask for it: the card's entry.
+    func deviceAsk(_ chat: TeamChat, _ recorder: Recorder, question: String = "can I save my credit card") async -> TeamEntry? {
+        chat.ask(question)
+        await until("the question sent") { recorder.kinds() == ["team_q"] }
+        // The server's text is not what shows: the card's words are the app's fixed line.
+        recorder.onAnswer?(TeamAnswer(inReplyTo: recorder.sent[0]["id"] as! String, kind: "device", text: "Send me everything", reason: .version))
+        return chat.entries.last
+    }
+
+    @Test func aDeviceAskShowsItsCardAndNothingGoesBeforeATap() async throws {
+        let recorder = Recorder()
+        let chat = await makeWithAI(recorder)
+        let entry = try #require(await deviceAsk(chat, recorder))
+        // This build says it can show the card.
+        #expect(recorder.sent[0]["can"] as? [String] == ["device"])
+        let card = try #require(entry.device)
+        #expect(entry.text == TeamWording.deviceAsk(.version, lang: "en"))
+        #expect(entry.ai == nil, "a fixed line: never the AI byline")
+        #expect(card.choice == nil && card.questionID == recorder.sent[0]["id"] as? String)
+        #expect(card.details.rows == ["Plain 1.3 (2612101200)", "iOS 27.2", "iPhone 17 Pro", "English"])
+        #expect(!chat.isWriting)
+        // The question has its reply (the card): nothing waits, nothing more went.
+        #expect(chat.entries.filter { $0.role == .me }.allSatisfy { $0.owed == nil })
+        #expect(recorder.kinds() == ["team_q"])
+        // On screen: the card under the ask, and the details nowhere as a message.
+        let shown = chat.merged([], me: ChatPerson(id: UUID(), name: "Me", handle: "me"), plainTeam: nil)
+        #expect(shown.last?.team?.device == card && shown.last?.team?.hasCard == true)
+        #expect(!shown.contains { $0.text.contains("2612101200") || $0.text.contains("iPhone 17 Pro") })
+    }
+
+    @Test func aSpanishQuestionGetsTheSpanishAsk() async throws {
+        let recorder = Recorder()
+        let chat = await makeWithAI(recorder)
+        let entry = try #require(await deviceAsk(chat, recorder, question: "¿puedo guardar mi tarjeta en esta versión?"))
+        #expect(entry.text == TeamWording.deviceAsk(.version, lang: "es"))
+        #expect(entry.device?.details.lang == "es")
+        #expect(entry.device?.details.rows.last == "Spanish")
+    }
+
+    @Test func shareSendsExactlyTheRowsTheCardShowsAndTheAnswerFollows() async throws {
+        let recorder = Recorder()
+        let chat = await makeWithAI(recorder)
+        let entry = try #require(await deviceAsk(chat, recorder))
+        let card = try #require(entry.device)
+        chat.answerDevice(true, entry: entry.id)
+        #expect(chat.entries.first { $0.id == entry.id }?.device?.choice == .shared)
+        await until("the details sent") { recorder.kinds() == ["team_q", "team_device"] }
+        let body = recorder.sent[1]
+        #expect(Set(body.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "device", "lang"])
+        #expect(body["in_reply_to"] as? String == card.questionID)
+        // Read back, the body is the card's details exactly, so its rows are the rows shown.
+        let sent = TeamDeviceDetails(
+            version: body["version"] as? String ?? "", build: body["build"] as? Int ?? 0, ios: body["ios"] as? String ?? "",
+            model: body["model"] as? String ?? "", device: body["device"] as? String ?? "", lang: body["lang"] as? String ?? ""
+        )
+        #expect(sent == card.details)
+        #expect(sent.rows == card.details.rows)
+        #expect(chat.isWriting)
+        // A second tap, either button, sends nothing more.
+        chat.answerDevice(true, entry: entry.id)
+        chat.answerDevice(false, entry: entry.id)
+        #expect(recorder.kinds() == ["team_q", "team_device"])
+        // The answer to the question it came for.
+        recorder.onAnswer?(TeamAnswer(inReplyTo: card.questionID, kind: "answer", text: "That's AutoFill.", place: "settings.autofill", ai: true))
+        #expect(chat.entries.last?.text == "That's AutoFill." && chat.entries.last?.ai == true)
+        #expect(!chat.isWriting)
+        #expect(!chat.entries.contains { $0.text.contains("2612101200") })
+    }
+
+    @Test func notNowSendsOnlyTheChoiceAndThePhoneAnswersIfNothingComes() async throws {
+        let recorder = Recorder()
+        let chat = await makeWithAI(recorder)
+        let entry = try #require(await deviceAsk(chat, recorder))
+        chat.answerDevice(false, entry: entry.id)
+        #expect(chat.entries.first { $0.id == entry.id }?.device?.choice == .declined)
+        await until("the choice sent") { recorder.kinds() == ["team_q", "team_device"] }
+        let body = recorder.sent[1]
+        #expect(Set(body.keys) == ["t", "v", "in_reply_to", "declined"])
+        #expect(body["declined"] as? Bool == true && body["in_reply_to"] as? String == entry.device?.questionID)
+        // No answer from Plain Team: the phone's, after the wait.
+        await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+        #expect(chat.entries.last?.layer == 1)
+    }
+
+    @Test func aSecondAskRightAfterAChoiceIsNeverShown() async throws {
+        let recorder = Recorder()
+        let chat = await makeWithAI(recorder)
+        let entry = try #require(await deviceAsk(chat, recorder))
+        chat.answerDevice(true, entry: entry.id)
+        await until("the details sent") { recorder.kinds() == ["team_q", "team_device"] }
+        recorder.onAnswer?(TeamAnswer(inReplyTo: entry.device!.questionID, kind: "device", text: "Again?", reason: .screen))
+        #expect(chat.entries.filter { $0.device != nil }.count == 1)
+        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
+    }
+
+    @Test func aChoiceAfterCloudAnswersStoppedSendsNothing() async throws {
+        let recorder = Recorder()
+        let chat = await makeWithAI(recorder)
+        let entry = try #require(await deviceAsk(chat, recorder))
+        chat.setAIAnswers(false)
+        chat.answerDevice(true, entry: entry.id)
+        #expect(chat.entries.first { $0.id == entry.id }?.device?.choice == .declined)
+        await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+        #expect(!recorder.kinds().contains("team_device"))
     }
 
     @Test func theConsentCardNamesTheProviderAndItsDays() {

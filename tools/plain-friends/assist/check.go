@@ -36,6 +36,11 @@ type Checked struct {
 	Reason string // why Send is false, for logs and the eval; never shown to anyone
 	// Model is true when Text is the model's own text, false for a fixed line.
 	Model bool
+	// DeviceReason is a device ask's reason (Kind device). DeviceCapped: the
+	// model asked when the kind was not offered (over the cap), so the fixed
+	// "not sure" line goes instead.
+	DeviceReason string
+	DeviceCapped bool
 }
 
 // Check applies the output checks in code (§4.5; the model's text is never
@@ -50,6 +55,21 @@ func Check(r Reply, req Request, h *Help) Checked {
 			return Checked{Reason: "no fixed line for " + r.Kind}
 		}
 		return Checked{Send: true, Kind: r.Kind, Text: line}
+	case KindDevice:
+		// The ask's words are never the model's: a fixed line per reason, and
+		// only when the kind was offered; otherwise the fixed "not sure" line.
+		if !req.DeviceAsk {
+			line := h.Line("notSure", req.Lang)
+			if line == "" {
+				return Checked{Reason: "no fixed line for notSure"}
+			}
+			return Checked{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport, DeviceCapped: true}
+		}
+		line := DeviceAskLine(r.Reason, req.Lang)
+		if !ValidReason(r.Reason) || line == "" {
+			return Checked{Reason: "device reason"}
+		}
+		return Checked{Send: true, Kind: KindDevice, Text: line, DeviceReason: r.Reason}
 	case KindIdentity:
 		// Who it is is never left to the model: the fixed lines say it.
 		name := "who"

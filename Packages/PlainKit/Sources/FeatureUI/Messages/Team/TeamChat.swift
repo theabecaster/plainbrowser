@@ -50,9 +50,12 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     /// A question asked after this device showed the welcome that says Abe can read the chat: it
     /// and the answer shown go to Plain Team for him (TeamChat+Log.swift).
     public var log: Bool?
+    /// The device card (docs/research/team-assistant-next.md §2): the details that would go, and
+    /// the person's choice once made.
+    public var device: TeamDeviceCard?
 
     public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
-                consent: TeamConsentCard? = nil, layer: Int = 1, ai: Bool = false) {
+                consent: TeamConsentCard? = nil, layer: Int = 1, ai: Bool = false, device: TeamDeviceCard? = nil) {
         self.id = id
         self.date = date
         self.role = role
@@ -63,6 +66,31 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
         self.consent = consent
         self.layer = layer
         self.ai = ai ? true : nil
+        self.device = device
+    }
+}
+
+/// Plain Team's ask for the device details (docs/research/team-assistant-next.md §2): its fixed
+/// words, the rows that would go, Share and Not Now. Nothing goes before Share; after a choice the
+/// card folds to a capsule ("Shared", "Not shared") and the details never show as a message.
+nonisolated public struct TeamDeviceCard: Codable, Hashable, Sendable {
+    public enum Choice: String, Codable, Sendable { case shared, declined }
+
+    /// The question the ask came for (its `team_q` id): Share or Not Now answers it.
+    public var questionID: String
+    /// That question's words: the phone answers it when no answer comes after the choice.
+    public var question: String
+    public var reason: TeamDeviceReason
+    /// Exactly what Share sends, fixed when the card is made.
+    public var details: TeamDeviceDetails
+    public var choice: Choice?
+
+    public init(questionID: String, question: String, reason: TeamDeviceReason, details: TeamDeviceDetails, choice: Choice? = nil) {
+        self.questionID = questionID
+        self.question = question
+        self.reason = reason
+        self.details = details
+        self.choice = choice
     }
 }
 
@@ -175,7 +203,8 @@ public protocol TeamChatTransport: AnyObject {
     var onAnswer: (@MainActor (TeamAnswer) -> Void)? { get set }
 }
 
-/// Facts about this build and device that a report and a question carry (§9.2): never the model.
+/// Facts about this build and device that a report and a question carry (§9.2). A report carries
+/// no model; a device card adds it (`TeamDeviceDetails`).
 nonisolated public struct TeamDeviceFacts: Codable, Hashable, Sendable {
     public var version: String
     public var build: Int
@@ -220,6 +249,11 @@ private struct CloudWait {
     var epoch: Int
     var deadline: Task<Void, Never>
     var interval: OSSignpostIntervalState
+    /// The interval's name: `teamAnswer` for a question, `teamDevice` for the answer after a
+    /// device card's choice.
+    var signpost: StaticString = Signposts.teamAnswer
+    /// The answer after a device card's choice: never another ask (never two in a row).
+    var afterDevice = false
 }
 
 @MainActor
@@ -249,6 +283,8 @@ public final class TeamChat {
 
     @ObservationIgnored private let transport: any TeamChatTransport
     @ObservationIgnored private var facts: TeamDeviceFacts
+    /// The exact model a device card shows ("iPhone 17 Pro"), read once.
+    @ObservationIgnored private let model: String
     @ObservationIgnored private let logURL: URL?
     @ObservationIgnored private let writer = TeamLogWriter()
     @ObservationIgnored private var decider: HelpDecider?
@@ -278,14 +314,20 @@ public final class TeamChat {
     /// - Parameters:
     ///   - helpData: the bundled help (`help.json`), read off the main thread.
     ///   - logURL: where the help log lives on this phone; nil keeps it in memory (fixtures).
+    ///   - consent: the person's answer to the consent card when there is no log to read it from
+    ///     (fixtures).
+    ///   - model: the model a device card shows; this device's by default (`TeamDeviceModels`).
     public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
-                entries: [TeamEntry] = [], helpData: @escaping @Sendable () -> Data?) {
+                entries: [TeamEntry] = [], consent: TeamConsent? = nil, model: String = TeamDeviceModels.current(),
+                helpData: @escaping @Sendable () -> Data?) {
         self.conversation = conversation
         self.transport = transport
         self.facts = facts
+        self.model = model
         self.logURL = logURL
         self.helpData = helpData
         self.entries = entries
+        self.consent = consent
         transport.onAnswer = { [weak self] answer in self?.received(answer) }
         loaded = Task { await self.start() }
     }
@@ -531,9 +573,10 @@ public final class TeamChat {
         }
         waiting[id] = CloudWait(question: text, asker: asker, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval)
         let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
+        // This build shows the device card: Plain Team may ask for the details (§2).
         let body = TeamBodies.question(
             id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
-            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker)
+            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker), can: [TeamAnswer.deviceKind]
         )
         let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
             guard let self else { return false }
@@ -555,7 +598,7 @@ public final class TeamChat {
         settle(wait.asker)
         append(fallback)
         logShown(fallback, for: wait.asker, asked: id)
-        Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "1")
+        Signposts.signposter.endInterval(wait.signpost, wait.interval, "1")
     }
 
     private func received(_ answer: TeamAnswer) {
@@ -563,15 +606,87 @@ public final class TeamChat {
         // consent it was asked with.
         guard let wait = waiting[answer.inReplyTo] else { return }
         guard !isClosed, consent?.yes == true, consent?.epoch == wait.epoch else { return giveUp(answer.inReplyTo) }
+        // A device ask comes only for a question, never right after a choice (never two in a row).
+        if answer.kind == TeamAnswer.deviceKind, wait.afterDevice || answer.reason == nil { return giveUp(answer.inReplyTo) }
         waiting[answer.inReplyTo] = nil
         wait.deadline.cancel()
         isWriting = !waiting.isEmpty
+        if answer.kind == TeamAnswer.deviceKind, let reason = answer.reason {
+            // The card's words are the app's own fixed line for the reason, never the server's
+            // text; its rows are fixed now, and are exactly what Share sends.
+            let lang = HelpText.language(of: wait.question)
+            let card = TeamDeviceCard(questionID: answer.inReplyTo, question: wait.question, reason: reason, details: deviceDetails(lang: lang))
+            settle(wait.asker)
+            append(TeamEntry(role: .assistant, text: TeamWording.deviceAsk(reason, lang: lang), layer: 2, device: card))
+            Signposts.signposter.endInterval(wait.signpost, wait.interval, "device")
+            return
+        }
         let place = answer.place.flatMap(HelpPlace.init(id:)).map { [$0.id] } ?? []
         let report = answer.offer == "report" || answer.kind == "report"
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
         settle(wait.asker)
         append(TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai))
-        Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "2")
+        Signposts.signposter.endInterval(wait.signpost, wait.interval, "2")
+    }
+
+    // MARK: Device details (docs/research/team-assistant-next.md §2)
+
+    /// What a device card shows and Share sends: this build, this iOS, this model, this kind of
+    /// device, and the question's language.
+    func deviceDetails(lang: String) -> TeamDeviceDetails {
+        TeamDeviceDetails(version: facts.version, build: facts.build, ios: facts.ios, model: model, device: facts.device, lang: lang == "es" ? "es" : "en")
+    }
+
+    /// Share or Not Now on a device card. Share sends exactly the rows the card shows; Not Now
+    /// sends only the choice. Either way the card folds, and the question it came for gets one
+    /// more answer from the cloud, or the phone's after the wait.
+    public func answerDevice(_ share: Bool, entry id: UUID) {
+        guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var card = entries[index].device, card.choice == nil else { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.teamDevice)
+        // Cloud answers stopped since the ask (withdrawn, the key changed, switched off): nothing
+        // goes, so the card says Not shared and the phone answers.
+        guard isTrusted, let provider, let consent, consent.yes, consent.provider == provider else {
+            card.choice = .declined
+            entries[index].device = card
+            save()
+            Task {
+                let decision = await decide(card.question)
+                answerLocally(card.question, decision: decision, lang: card.details.lang, asker: nil)
+                Signposts.signposter.endInterval(Signposts.teamDevice, interval, "1")
+            }
+            return
+        }
+        card.choice = share ? .shared : .declined
+        entries[index].device = card
+        save()
+        let qid = card.questionID
+        let epoch = consent.epoch
+        let generation = consentGeneration
+        isWriting = true
+        let end = ContinuousClock.now.advanced(by: FixedChoices.teamCloudAnswerWait)
+        Task {
+            let decision = await decide(card.question)
+            let fallback = localEntry(for: card.question, decision: decision, lang: card.details.lang)
+            guard !isClosed, waiting[qid] == nil else {
+                Signposts.signposter.endInterval(Signposts.teamDevice, interval, "closed")
+                return
+            }
+            let deadline = Task { [weak self] in
+                try? await Task.sleep(until: end, clock: .continuous)
+                guard !Task.isCancelled, let self else { return }
+                self.giveUp(qid)
+            }
+            waiting[qid] = CloudWait(
+                question: card.question, asker: nil, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval,
+                signpost: Signposts.teamDevice, afterDevice: true
+            )
+            let body = share ? TeamBodies.device(card.details, inReplyTo: qid) : TeamBodies.deviceDeclined(inReplyTo: qid)
+            let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
+                guard let self else { return false }
+                return !self.isClosed && self.consentGeneration == generation && self.waiting[qid] != nil && self.consent?.yes == true
+            })
+            if sent == nil { giveUp(qid) }
+        }
     }
 
     // MARK: Consent (§10.5)
@@ -916,7 +1031,8 @@ public final class TeamChat {
             )
             message.team = ChatTeamMark(
                 byline: entry.role != .assistant ? nil : entry.ai == true ? .ai : .automatic, places: entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
-                reportState: entry.reportState, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent, isLocal: true
+                reportState: entry.reportState, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
+                device: entry.device, isLocal: true
             )
             return message
         }
@@ -986,7 +1102,7 @@ public final class TeamChat {
         // A cloud answer still awaited ends here, its interval with it: nothing will answer it.
         for wait in waiting.values {
             wait.deadline.cancel()
-            Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "closed")
+            Signposts.signposter.endInterval(wait.signpost, wait.interval, "closed")
             closedWaits += 1
         }
         waiting = [:]
@@ -1066,6 +1182,26 @@ nonisolated public enum TeamWording {
     public static let continueTitle = "Continue"
     public static let noThanks = "No Thanks"
     public static let aiAnswers = "AI Answers"
+
+    // Device details on request (docs/research/team-assistant-next.md §2). Every string below is a
+    // draft: pending owner approval (2026-12-10). Plain Team's server holds the same ask lines
+    // (tools/plain-friends/assist/device.go, deviceAskLines); its test reads them here.
+    public static let share = "Share"
+    public static let notNow = "Not Now"
+    public static let shared = "Shared"
+    public static let notShared = "Not shared"
+
+    /// The ask's fixed line for its reason, in the question's language (English or Spanish).
+    public static func deviceAsk(_ reason: TeamDeviceReason, lang: String) -> String {
+        switch (reason, lang == "es") {
+        case (.version, false): "To check this for your version, can I see these details?"
+        case (.version, true): "Para comprobarlo en tu versión, ¿puedo ver estos datos?"
+        case (.screen, false): "It depends on your device. Can I see these details?"
+        case (.screen, true): "Depende de tu dispositivo. ¿Puedo ver estos datos?"
+        case (.problem, false): "To look into this, can I see these details?"
+        case (.problem, true): "Para revisarlo, ¿puedo ver estos datos?"
+        }
+    }
 
     /// The consent card's words (§10.5), naming the provider and what it keeps.
     public static func consentBody(provider: String) -> String {

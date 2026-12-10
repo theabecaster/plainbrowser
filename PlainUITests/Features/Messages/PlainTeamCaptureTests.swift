@@ -1,8 +1,9 @@
 import XCTest
 
 /// Captures of Plain Team's chat (docs/research/team-friend-design.md §2): the chat with every
-/// answer state, the report editor, the consent card, Info's AI Answers, and the frame strip of an
-/// answer and its card arriving. Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
+/// answer state, the report editor, the consent card, Info's AI Answers, the device card and its
+/// capsule, and the frame strips of an answer and its card arriving and of the device card's
+/// arrival and Share (normal motion and Reduce Motion). Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
 /// `scripts/matrix.sh --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3
 /// -only-testing:PlainUITests/PlainTeamCaptureTests`.
 @MainActor
@@ -80,6 +81,59 @@ final class PlainTeamCaptureTests: XCTestCase {
             index += 1
         }
         app.terminate()
+    }
+
+    /// The device card (docs/research/team-assistant-next.md §2): the card as it arrives, then
+    /// folded to "Shared"; an earlier ask answered Not Now sits above as "Not shared".
+    func testCapture4DeviceCard() throws {
+        let app = launch("team-device")
+        openPlainTeam(app)
+        askDevice(app)
+        let share = app.buttons["team.device.share"].firstMatch
+        XCTAssertTrue(share.waitFor(timeout: 5), "the device card")
+        pause(1)
+        shot("team-device-card")
+        share.tap()
+        pause(2.5)
+        shot("team-device-shared")
+        app.terminate()
+    }
+
+    /// Frame strips at a quarter speed: the device card arriving, then Share folding it, in normal
+    /// motion and in Reduce Motion (`-PlainReduceMotion`, the app's stand-in for the setting).
+    func testCapture5DeviceStrips() throws {
+        for (motion, extra) in [("motion", [String]()), ("reduce", ["-PlainReduceMotion"])] {
+            let app = launch("team-device", extra: ["-PlainAnimationSpeed", "0.25"] + extra)
+            openPlainTeam(app)
+            askDevice(app)
+            // The fixture answers 1.2 s after the question goes (`FixtureTeamTransport`).
+            strip("team-device-arrive-\(motion)", seconds: 4)
+            let share = app.buttons["team.device.share"].firstMatch
+            XCTAssertTrue(share.waitFor(timeout: 5), "the device card")
+            pause(1)
+            share.tap()
+            strip("team-device-share-\(motion)", seconds: 4)
+            app.terminate()
+        }
+    }
+
+    private func askDevice(_ app: XCUIApplication) {
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("can I save my card on this version")
+        pause(0.5)
+        app.buttons["chat.composer.send"].firstMatch.tap()
+    }
+
+    /// Shots as fast as the screen gives them, for `seconds`.
+    private func strip(_ name: String, seconds: TimeInterval) {
+        let start = Date()
+        var index = 0
+        while Date().timeIntervalSince(start) < seconds {
+            shot(String(format: "%@-%02d", name, index))
+            index += 1
+        }
     }
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {

@@ -41,14 +41,14 @@ func (p *geminiProvider) thinking() map[string]any {
 
 func (p *geminiProvider) Answer(ctx context.Context, req Request) (Reply, error) {
 	body, err := json.Marshal(map[string]any{
-		"systemInstruction": map[string]any{"parts": []map[string]any{{"text": Instructions}}},
+		"systemInstruction": map[string]any{"parts": []map[string]any{{"text": InstructionsFor(req)}}},
 		"contents":          []map[string]any{{"role": "user", "parts": []map[string]any{{"text": Prompt(req)}}}},
 		"generationConfig": map[string]any{
 			"temperature":        0,
 			"maxOutputTokens":    MaxOutputTokens,
 			"thinkingConfig":     p.thinking(),
 			"responseMimeType":   "application/json",
-			"responseJsonSchema": Schema(req.Places),
+			"responseJsonSchema": SchemaFor(req),
 		},
 	})
 	if err != nil {

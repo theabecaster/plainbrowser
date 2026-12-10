@@ -51,6 +51,10 @@ type Config struct {
 
 	// ModerationOff is PLAIN_TEAM_AI_MODERATION=off (moderation.go).
 	ModerationOff bool
+	// DeviceAsk is PLAIN_TEAM_DEVICE_ASK=on (device.go): the model may ask
+	// for the device details. Unset or anything else is off, and off the
+	// prompt and the schema are exactly as before.
+	DeviceAsk bool
 	// SafetyKey derives each account's safety identifier (openai.go): the
 	// bot derives it from its own secret (team_assist_real.go); nil sends none.
 	SafetyKey []byte
@@ -123,6 +127,7 @@ func ConfigFromEnv() Config {
 		}
 	}
 	c.ModerationOff = strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_MODERATION")), "off")
+	c.DeviceAsk = strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_DEVICE_ASK")), "on")
 	for _, a := range strings.Split(os.Getenv("PLAIN_TEAM_EVAL_ACCOUNTS"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			c.EvalAccounts = append(c.EvalAccounts, a)
@@ -166,8 +171,8 @@ func (c Config) String() string {
 	if c.Key != "" {
 		key = "set"
 	}
-	return fmt.Sprintf("provider=%q model=%q key=%s off=%v help=%q daily=$%.2f monthly=$%.2f",
-		c.Provider, c.Model, key, c.Off, c.HelpDir, c.DailyUSD, c.MonthlyUSD)
+	return fmt.Sprintf("provider=%q model=%q key=%s off=%v help=%q daily=$%.2f monthly=$%.2f device_ask=%v",
+		c.Provider, c.Model, key, c.Off, c.HelpDir, c.DailyUSD, c.MonthlyUSD, c.DeviceAsk)
 }
 
 func (c *Config) fill() {
@@ -224,6 +229,12 @@ type Question struct {
 	// consent, from the last day, oldest first (the bot core reads it). It
 	// reaches the model only past the consent check, in the <abe> block.
 	Abe []string
+	// CanDevice: the asking build can show the device card (team_q "can").
+	CanDevice bool
+	// FollowUp is the id of the device ask this question follows (device.go):
+	// the person chose Share or Not Now, and the question the ask was for gets
+	// its one more call. Text is then the stored question's.
+	FollowUp string
 }
 
 // QuestionLifetime is how long a question lives after the server queued it
@@ -235,7 +246,9 @@ const QuestionLifetime = 5 * time.Second
 type Outcome struct {
 	Send                     bool
 	Kind, Text, Place, Offer string
-	Deadline                 time.Time // deliver only before this
+	// Reason is a device ask's reason (Kind device; device.go).
+	Reason   string
+	Deadline time.Time // deliver only before this
 	// AI is true only when Text is the model's own words (Check passed the
 	// model's text); every fixed line (local answers, the safety, off-topic
 	// and identity lines) is false. The app shows the "AI" byline on it.
@@ -466,6 +479,9 @@ func (s *Service) migrate(ctx context.Context) error {
 			name TEXT NOT NULL,
 			n INTEGER NOT NULL,
 			PRIMARY KEY (day, name))`,
+		// Device asks, kept with the thread (device.go).
+		deviceTable,
+		`CREATE INDEX IF NOT EXISTS assist_asks_account ON assist_asks(account, at)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
@@ -500,7 +516,11 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		return s.handle(ctx, q, nil, nil)
 	}
 	wall := time.Now()
-	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
+	hash := PromptHash()
+	if s.cfg.DeviceAsk {
+		hash = PromptHashDevice()
+	}
+	tr := &Trace{Run: ev.Run, PromptHash: hash, Articles: []string{}, Places: []string{}}
 	if s.ans != nil {
 		tr.Provider, tr.Model = s.ans.Provider(), s.ans.Model()
 	}
@@ -508,7 +528,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 	tr.Ms = time.Since(wall).Milliseconds()
 	tr.Sent = out.Send
 	if out.Send {
-		tr.Answer = &TraceReply{Kind: out.Kind, Text: out.Text, Place: out.Place, Offer: out.Offer}
+		tr.Answer = &TraceReply{Kind: out.Kind, Text: out.Text, Place: out.Place, Offer: out.Offer, Reason: out.Reason}
 	}
 	if tr.Stage == "" {
 		tr.Stage = StageOff
@@ -531,6 +551,25 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		tr.at(StageDeadline, "expired")
 		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
+	}
+	// A follow-up after a device card's choice: the question it was for, the
+	// thread before it, and the choice's block (device.go).
+	var followThread []Turn
+	followBlock := ""
+	if q.FollowUp != "" {
+		if !s.cfg.DeviceAsk {
+			tr.at(StageOff, "device")
+			return Outcome{}, nil
+		}
+		text, thread, block, ok, err := s.followUp(ctx, q, start)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !ok {
+			tr.at(StageConsent, "no ask")
+			return Outcome{}, nil
+		}
+		q.Text, followThread, followBlock = text, thread, block
 	}
 	n := utf8.RuneCountInString(q.Text)
 	if q.Account == "" || n == 0 || n > MaxQuestionChars {
@@ -587,18 +626,64 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 
 	var thread []Turn
 	abe := q.Abe
-	if ev != nil && (ev.History != nil || ev.Abe != nil) {
+	scripted := ev != nil && (ev.History != nil || ev.Turns != nil)
+	var capTurns []capTurn
+	var shared map[int]DeviceDetails
+	switch {
+	case q.FollowUp != "":
+		thread = followThread
+	case scripted:
 		// The eval's scripted earlier turns stand in for the stored thread,
 		// trimmed as production trims; held in memory, so questions in flight
-		// together never read each other's turns.
-		thread, abe = scriptedThread(ev.History), ev.Abe
-	} else if thread, err = s.thread(ctx, q.Account, q.Epoch, start); err != nil {
-		return Outcome{}, err
+		// together never read each other's turns. Their device turns stand in
+		// for the stored asks.
+		var invalid int
+		thread, capTurns, shared, invalid = evalDevice(ev.Turns, lang)
+		abe = ev.Abe
+		if ev.Turns == nil {
+			thread = scriptedThread(ev.History)
+			for range ev.History {
+				capTurns = append(capTurns, capTurn{Role: "user"}, capTurn{Role: "assistant"})
+			}
+		} else {
+			thread = scriptedTurns(thread)
+		}
+		for range invalid {
+			s.count(ctx, start, CountDeviceInvalid)
+		}
+	default:
+		if thread, err = s.thread(ctx, q.Account, q.Epoch, start); err != nil {
+			return Outcome{}, err
+		}
 	}
 	req := BuildRequest(h, q.Text, lang, thread)
 	req.Abe = ownerTurns(abe)
 	req.SafetyID = s.safetyID(q.Account)
 	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
+	if s.cfg.DeviceAsk {
+		req.DeviceOn = true
+		switch {
+		case q.FollowUp != "":
+			req.Device = followBlock // never another ask right after a choice
+		default:
+			if !scripted {
+				if capTurns, shared, err = s.deviceThread(ctx, q.Account, start); err != nil {
+					return Outcome{}, err
+				}
+			}
+			req.Device = deviceBlock(capTurns, shared)
+			req.DeviceAsk = q.CanDevice && deviceAllowed(capTurns)
+		}
+		if tr != nil {
+			tr.DeviceOffered = req.DeviceAsk
+			switch {
+			case req.Device == declinedBlock:
+				tr.Device = ChoiceDeclined
+			case req.Device != "":
+				tr.Device = ChoiceShared
+			}
+		}
+	}
 	if tr != nil {
 		for _, a := range req.Articles {
 			tr.Articles = append(tr.Articles, a.ID)
@@ -775,7 +860,19 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 		s.count(ctx, start, CountChecks+cat)
 		return Outcome{}, nil
 	}
-	stored, err := s.remember(ctx, q.Account, q.Provider, q.Epoch, q.Text, c.Text, start)
+	if c.DeviceCapped {
+		s.count(ctx, start, CountDeviceCapped)
+	}
+	var stored bool
+	var err error
+	switch {
+	case q.FollowUp != "":
+		stored, err = s.rememberFollowUp(ctx, q, c.Text, start)
+	case c.Kind == KindDevice:
+		stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, start)
+	default:
+		stored, err = s.remember(ctx, q.Account, q.Provider, q.Epoch, q.Text, c.Text, start)
+	}
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -786,7 +883,10 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 	}
 	tr.at(StageSent, "")
 	s.count(ctx, start, CountSent)
-	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline, AI: c.Model}, nil
+	if c.Kind == KindDevice {
+		s.count(ctx, start, CountDeviceAsk)
+	}
+	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Reason: c.DeviceReason, Deadline: deadline, AI: c.Model}, nil
 }
 
 // questionDeadline is the earliest of the question's expiry (sent + 5 s, from
@@ -910,8 +1010,10 @@ func (s *Service) SetConsent(ctx context.Context, account string, c Consent) err
 			}
 		}
 		if changed {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM assist_turns WHERE account = ?`, account); err != nil {
-				return err
+			for _, q := range []string{`DELETE FROM assist_turns WHERE account = ?`, `DELETE FROM assist_asks WHERE account = ?`} {
+				if _, err := tx.ExecContext(ctx, q, account); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_consent (account, provider, state, card_v, epoch, at, withdrawn_epoch) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -935,6 +1037,7 @@ func (s *Service) ForgetAccount(ctx context.Context, account string) error {
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		for _, q := range []string{
 			`DELETE FROM assist_turns WHERE account = ?`,
+			`DELETE FROM assist_asks WHERE account = ?`,
 			`DELETE FROM assist_consent WHERE account = ?`,
 			`UPDATE assist_calls SET account = '' WHERE account = ?`,
 		} {
@@ -1064,6 +1167,10 @@ func (s *Service) purge(ctx context.Context, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_turns WHERE at <= ?`, now.Add(-ThreadLifetime).Unix()); err != nil {
 		return err
 	}
+	// The device details live only with the thread (device.go).
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_asks WHERE at <= ?`, now.Add(-ThreadLifetime).Unix()); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_calls WHERE at < ?`, now.AddDate(0, -2, 0).Unix()); err != nil {
 		return err
 	}
@@ -1094,7 +1201,7 @@ func MaxTokens(text string) int {
 // for caching), plus MaxOutputTokens out, plus room for the request's own
 // framing.
 func (s *Service) attemptWorst(req Request) int64 {
-	in := int64(MaxTokens(Instructions) + MaxTokens(Prompt(req)) + MaxTokens(SchemaText(req.Places)) + 200)
+	in := int64(MaxTokens(InstructionsFor(req)) + MaxTokens(Prompt(req)) + MaxTokens(SchemaTextFor(req)) + 200)
 	inPrice := s.price.In
 	if s.price.CacheWrite > inPrice {
 		inPrice = s.price.CacheWrite

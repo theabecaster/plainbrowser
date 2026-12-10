@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Messages
+import MessagesCore
 import Observation
 import UniformTypeIdentifiers
 
@@ -72,6 +73,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case teamAI = "team-ai"
         /// Plain Team whose key is not the shipped one: plain text, no bylines, nothing sent.
         case teamUntrusted = "team-untrusted"
+        /// Plain Team asking for the device details (docs/research/team-assistant-next.md §2):
+        /// cloud answers already on, an earlier ask answered Not Now, and every question asked
+        /// gets the device card; Share or Not Now gets the answer a moment later.
+        case teamDevice = "team-device"
         /// A message arriving (the list's order): the standard world; once a conversation has
         /// been opened and left, Noor's conversation, the list's last row, gets "Home safe" and
         /// moves to the top (`playArrival`), for the order's UI test and its frame strip. The test
@@ -140,7 +145,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
-        if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted { buildTeam(scenario) }
+        if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted || scenario == .teamDevice { buildTeam(scenario) }
         if scenario == .arrival {
             // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
             // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
@@ -919,13 +924,34 @@ extension MessagesFixtureModel {
             reply.team = ChatTeamMark(byline: nil, isLocal: false)
             messages.append(reply)
         }
+        let deviceFacts = TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en")
+        let deviceModel = "iPhone 17 Pro"
+        if scenario == .teamDevice {
+            let question = "the video goes black in full screen"
+            let details = TeamDeviceDetails(version: deviceFacts.version, build: deviceFacts.build, ios: deviceFacts.ios, model: deviceModel,
+                                            device: deviceFacts.device, lang: "en")
+            entries = [
+                TeamEntry(date: at(20), role: .me, text: question),
+                TeamEntry(
+                    date: at(20), role: .assistant, text: TeamWording.deviceAsk(.problem, lang: "en"), layer: 2,
+                    device: TeamDeviceCard(questionID: "00000000-0000-4000-8000-000000001310", question: question, reason: .problem,
+                                           details: details, choice: .declined)
+                ),
+                TeamEntry(date: at(19.5), role: .assistant, text: "I can't check that without them. Sorry about that. I can pass it to Abe.",
+                          layer: 2, ai: true),
+            ]
+        }
         add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
-        let transport = FixtureTeamTransport(trusted: trusted, provider: scenario == .teamAI ? "openai" : nil)
+        let transport = FixtureTeamTransport(
+            trusted: trusted, provider: scenario == .teamAI || scenario == .teamDevice ? "openai" : nil, asksDevice: scenario == .teamDevice
+        )
+        // The device scenario has said yes to cloud answers already.
+        let consent = scenario == .teamDevice
+            ? TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
-            conversation: Conversation.plainTeam, transport: transport,
-            facts: TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, entries: entries, helpData: { TeamHelpResource.data() }
+            conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
+            logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }
         )
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments

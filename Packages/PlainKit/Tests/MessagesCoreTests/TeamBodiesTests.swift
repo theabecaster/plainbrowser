@@ -64,6 +64,62 @@ import Testing
             as? [String: Any])
         #expect(c["t"] as? String == "team_consent" && c["state"] as? String == "off" && c["card_v"] as? Int == 1)
     }
+
+    // Device details on request (docs/research/team-assistant-next.md §2).
+
+    @Test func aDeviceAskReadsOnlyWithAReasonTheAppKnows() {
+        func parse(_ members: String) -> TeamAnswer? {
+            TeamAnswer.parse(Data(#"{"t":"team_a","v":1,"in_reply_to":"q1","text":"Can I see these details?"\#(members)}"#.utf8))
+        }
+        for reason in TeamDeviceReason.allCases {
+            #expect(parse(#","kind":"device","reason":"\#(reason.rawValue)""#)?.reason == reason)
+        }
+        // A device ask with no reason, or one the app does not know, is no answer at all.
+        #expect(parse(#","kind":"device""#) == nil)
+        #expect(parse(#","kind":"device","reason":"imei""#) == nil)
+        // Another kind never carries a reason, whatever the server put there.
+        #expect(parse(#","kind":"answer","reason":"version""#)?.reason == nil)
+        // The ask is a fixed line: the AI byline needs the server's word, as for any answer.
+        #expect(parse(#","kind":"device","reason":"screen""#)?.ai == false)
+    }
+
+    @Test func shareSendsExactlyTheDetailsAndNotNowOnlyTheChoice() throws {
+        let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPhone 17 Pro", device: "phone-large", lang: "es")
+        #expect(details.rows == ["Plain 1.3 (2612101200)", "iOS 27.2", "iPhone 17 Pro", "Spanish"])
+        let shared = try #require(try JSONSerialization.jsonObject(with: TeamBodies.device(details, inReplyTo: "q1")) as? [String: Any])
+        #expect(Set(shared.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "device", "lang"])
+        #expect(shared["t"] as? String == "team_device" && shared["v"] as? Int == 1 && shared["in_reply_to"] as? String == "q1")
+        #expect(shared["version"] as? String == "1.3" && shared["build"] as? Int == 2612101200 && shared["ios"] as? String == "27.2")
+        #expect(shared["model"] as? String == "iPhone 17 Pro" && shared["device"] as? String == "phone-large" && shared["lang"] as? String == "es")
+        let declined = try #require(try JSONSerialization.jsonObject(with: TeamBodies.deviceDeclined(inReplyTo: "q1")) as? [String: Any])
+        #expect(Set(declined.keys) == ["t", "v", "in_reply_to", "declined"])
+        #expect(declined["declined"] as? Bool == true)
+    }
+
+    @Test func aQuestionSaysWhichCardsTheBuildCanShow() throws {
+        let with = try #require(try JSONSerialization.jsonObject(with: TeamBodies.question(
+            id: "q1", text: "x", build: 5, lang: "en", provider: "openai", epoch: 2, expires: 100, max: 500, can: ["device"]
+        )) as? [String: Any])
+        #expect(with["can"] as? [String] == ["device"])
+        let without = try #require(try JSONSerialization.jsonObject(with: TeamBodies.question(
+            id: "q1", text: "x", build: 5, lang: "en", provider: "openai", epoch: 2, expires: 100, max: 500
+        )) as? [String: Any])
+        #expect(without["can"] == nil)
+    }
+
+    @Test func theModelIsItsNameOrTheIdentifierItself() {
+        #expect(TeamDeviceModels.name(for: "iPhone18,1") == "iPhone 17 Pro")
+        #expect(TeamDeviceModels.name(for: "iPhone19,4") == "iPhone Duo")
+        #expect(TeamDeviceModels.name(for: "iPad16,2") == "iPad mini (A17 Pro)")
+        // Unknown: shown as it is, never a guess.
+        #expect(TeamDeviceModels.name(for: "iPhone99,9") == "iPhone99,9")
+        // The simulator stands for a device; on hardware, the machine's own name.
+        #expect(TeamDeviceModels.currentIdentifier(environment: ["SIMULATOR_MODEL_IDENTIFIER": "iPhone18,3"]) == "iPhone18,3")
+        #expect(!TeamDeviceModels.currentIdentifier(environment: [:]).isEmpty)
+        // Every name is the closed list Plain Team's server checks against: no identifier-like name.
+        #expect(TeamDeviceModels.names.values.allSatisfy { !$0.contains(",") && !$0.isEmpty })
+        #expect(TeamDeviceModels.names.keys.allSatisfy { $0.wholeMatch(of: /(iPhone|iPad)\d{1,2},\d{1,2}/) != nil })
+    }
 }
 
 private extension Body {

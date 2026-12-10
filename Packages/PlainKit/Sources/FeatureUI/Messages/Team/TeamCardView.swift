@@ -1,10 +1,12 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import MessagesCore
 import UIKit
 
 // The cards inside Plain Team's answers (docs/research/team-friend-design.md §2.1, §6.1, §9.2,
-// §10.5): a place card ("Open ›"), the Send to Abe card and the consent card. Part of the bubble:
+// §10.5): a place card ("Open ›"), the Send to Abe card, the consent card and the device card
+// (docs/research/team-assistant-next.md §2). Part of the bubble:
 // the answer's text and its card arrive together, with no second pop (§6.3). Measured off the
 // main thread by `TeamCardMetrics`; the view places its parts with the same numbers.
 
@@ -14,6 +16,8 @@ enum TeamCardAction: Hashable {
     case send
     case edit
     case consent(Bool)
+    /// Share (true) or Not Now on a device card.
+    case device(Bool)
 }
 
 /// The cards' sizes, from the fonts and the width alone: what is on screen (a value, an
@@ -216,6 +220,58 @@ nonisolated enum TeamCardMetrics {
         return Consent(height: buttons.maxY + pad, title: title, body: body, buttons: buttons)
     }
 
+    struct Device {
+        var height: CGFloat
+        /// The open card: one row per detail, then Not Now and Share.
+        var rows: [CGRect]
+        var buttons: CGRect
+        /// The open card's own height, kept while it fades out after a choice.
+        var openHeight: CGFloat
+        /// After a choice: the capsule, its check (zero for Not shared) and its words.
+        var capsule: CGRect
+        var glyph: CGRect
+        var label: CGRect
+    }
+
+    /// The capsule's room around its words.
+    static let capsuleInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+
+    /// What a folded device card says.
+    static func deviceState(_ choice: TeamDeviceCard.Choice) -> String { choice == .shared ? TeamWording.shared : TeamWording.notShared }
+
+    /// The device card: open, every row it would send in full (each wraps, nothing is cut), then
+    /// the buttons; after a choice, a capsule only as wide as its words (a check and "Shared", or
+    /// "Not shared").
+    static func device(_ card: TeamDeviceCard, width: CGFloat, fonts: ChatFonts) -> Device {
+        let inner = width - pad * 2
+        var y = pad
+        var rows: [CGRect] = []
+        for row in card.details.rows {
+            let height = ChatMeasurer.height(of: row, font: fonts.cardCaption, width: inner)
+            rows.append(CGRect(x: pad, y: y, width: inner, height: height))
+            y += height + gap
+        }
+        y += gap
+        let pair = buttons(quiet: TeamWording.notNow, filled: TeamWording.share, width: inner, fonts: fonts)
+        let buttonsFrame = CGRect(x: pad, y: y, width: inner, height: pair.height)
+        let openHeight = buttonsFrame.maxY + pad
+        guard let choice = card.choice else {
+            return Device(height: openHeight, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: .zero, glyph: .zero, label: .zero)
+        }
+        let text = deviceState(choice)
+        let insets = capsuleInsets
+        let glyphSide = choice == .shared ? ceil(fonts.cardMeta.lineHeight) + 4 : 0
+        let glyphRoom = glyphSide > 0 ? glyphSide + 6 : 0
+        let room = max(1, width - insets.leading - insets.trailing - glyphRoom)
+        let textWidth = min(room, ceil((text as NSString).size(withAttributes: [.font: fonts.cardMeta]).width))
+        let textHeight = ChatMeasurer.height(of: text, font: fonts.cardMeta, width: textWidth)
+        let height = max(28, max(textHeight, glyphSide) + insets.top + insets.bottom)
+        let capsule = CGRect(x: 0, y: 0, width: insets.leading + glyphRoom + textWidth + insets.trailing, height: height)
+        let glyph = CGRect(x: insets.leading, y: (height - glyphSide) / 2, width: glyphSide, height: glyphSide)
+        let label = CGRect(x: insets.leading + glyphRoom, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
+        return Device(height: height, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: capsule, glyph: glyph, label: label)
+    }
+
     /// The cards' total height under the text, spacing above included; 0 with no card.
     static func height(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts) -> CGFloat {
         guard mark.hasCard else { return 0 }
@@ -225,6 +281,7 @@ nonisolated enum TeamCardMetrics {
             h += spacing + report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent).height
         }
         if let card = mark.consent { h += spacing + consent(card, width: width, fonts: fonts).height }
+        if let card = mark.device { h += spacing + device(card, width: width, fonts: fonts).height }
         return h
     }
 }
@@ -242,8 +299,10 @@ final class TeamCardView: UIView {
     private var placeRows: [TeamPlaceRow] = []
     private lazy var reportCard = TeamReportCard()
     private lazy var consentCard = TeamConsentCardView()
+    private lazy var deviceCard = TeamDeviceCardView()
     private var hasReport = false
     private var hasConsent = false
+    private var hasDevice = false
 
     func configure(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts, places: (any TeamCardPlaces)?) {
         var y: CGFloat = 0
@@ -295,8 +354,23 @@ final class TeamCardView: UIView {
             consentCard.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
             consentCard.isHidden = false
             consentCard.show(card, metrics: metrics, fonts: fonts)
+            y += metrics.height
         } else if hasConsent {
             consentCard.isHidden = true
+        }
+        if let card = mark.device {
+            if !hasDevice {
+                hasDevice = true
+                deviceCard.onAction = { [weak self] in self?.onAction?($0) }
+                addSubview(deviceCard)
+            }
+            let metrics = TeamCardMetrics.device(card, width: width, fonts: fonts)
+            y += TeamCardMetrics.spacing
+            deviceCard.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
+            deviceCard.isHidden = false
+            deviceCard.show(card, metrics: metrics, fonts: fonts)
+        } else if hasDevice {
+            deviceCard.isHidden = true
         }
     }
 
@@ -304,6 +378,7 @@ final class TeamCardView: UIView {
     var controls: [UIView] {
         placeRows.filter { !$0.isHidden } + (hasReport && !reportCard.isHidden ? reportCard.controls : [])
             + (hasConsent && !consentCard.isHidden ? consentCard.controls : [])
+            + (hasDevice && !deviceCard.isHidden ? deviceCard.controls : [])
     }
 }
 
@@ -586,6 +661,116 @@ final class TeamConsentCardView: UIView {
         no.isEnabled = open
         yes.isEnabled = open
         accessibilityElements = open ? [body, no, yes] : [body, state]
+    }
+
+    var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
+}
+
+/// The device card (docs/research/team-assistant-next.md §2): the rows that would go, Not Now and
+/// Share; after a choice, a small capsule. The bubble's text above it is the ask's fixed line.
+final class TeamDeviceCardView: UIView {
+    var onAction: ((TeamCardAction) -> Void)?
+    /// The open card: its rows and buttons, on the card's paper.
+    private let box = UIView()
+    private var rowLabels: [UILabel] = []
+    private let notNow = TeamCapsule(filled: false)
+    private let share = TeamCapsule(filled: true)
+    /// The folded card: a check and "Shared", or "Not shared".
+    private let capsule = UIView()
+    private let glyph = UIImageView()
+    private let state = UILabel()
+    /// The card last shown here and its choice: only a choice made on this card folds it with
+    /// motion (a reused view showing another card never does).
+    private var shown: (question: String, choice: TeamDeviceCard.Choice?)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        styleCard(box)
+        styleCard(capsule)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamDeviceCardView, _) in
+            for view in [card.box, card.capsule] {
+                view.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
+            }
+        }
+        registerForTraitChanges([UITraitLayoutDirection.self]) { (card: TeamDeviceCardView, _) in card.setNeedsLayout() }
+        glyph.image = UIImage(systemName: Glyph.checked.rawValue)
+        glyph.tintColor = Palette.accentOnPaper
+        glyph.contentMode = .center
+        state.numberOfLines = 0
+        state.textColor = Palette.inkSecondary
+        for view in [glyph, state] as [UIView] { capsule.addSubview(view) }
+        for view in [notNow, share] as [UIView] { box.addSubview(view) }
+        addSubview(box)
+        addSubview(capsule)
+        notNow.addAction(UIAction { [weak self] _ in self?.onAction?(.device(false)) }, for: .touchUpInside)
+        share.addAction(UIAction { [weak self] _ in self?.onAction?(.device(true)) }, for: .touchUpInside)
+        notNow.accessibilityIdentifier = "team.device.notNow"
+        share.accessibilityIdentifier = "team.device.share"
+        capsule.isAccessibilityElement = true
+        capsule.accessibilityIdentifier = "team.device.state"
+        capsule.accessibilityTraits = .staticText
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ card: TeamDeviceCard, metrics: TeamCardMetrics.Device, fonts: ChatFonts) {
+        let rows = card.details.rows
+        while rowLabels.count < rows.count {
+            let label = UILabel()
+            label.numberOfLines = 0
+            label.textColor = Palette.ink
+            label.accessibilityIdentifier = "team.device.row"
+            box.addSubview(label)
+            rowLabels.append(label)
+        }
+        for (index, label) in rowLabels.enumerated() {
+            label.isHidden = index >= rows.count
+            guard index < rows.count else { continue }
+            label.font = fonts.cardCaption
+            label.text = rows[index]
+            label.frame = metrics.rows[index]
+            label.textAlignment = .natural
+        }
+        notNow.set(TeamWording.notNow, font: fonts.cardCaption)
+        share.set(TeamWording.share, font: fonts.cardAuthor)
+        // The open card keeps its own size, also while it fades out after a choice.
+        box.frame = CGRect(x: 0, y: 0, width: bounds.width, height: metrics.openHeight)
+        layoutPair(quiet: notNow, quietTitle: TeamWording.notNow, filled: share, filledTitle: TeamWording.share, in: metrics.buttons, fonts: fonts)
+        // The capsule at the leading edge (the right one, right to left).
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        var frame = metrics.capsule
+        if rtl { frame.origin.x = bounds.width - frame.maxX }
+        capsule.frame = frame
+        capsule.layer.cornerRadius = min(frame.height / 2, TeamCardMetrics.radius * 2)
+        var glyphFrame = metrics.glyph, labelFrame = metrics.label
+        if rtl {
+            glyphFrame.origin.x = frame.width - glyphFrame.maxX
+            labelFrame.origin.x = frame.width - labelFrame.maxX
+        }
+        glyph.frame = glyphFrame
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.cardMeta)
+        glyph.isHidden = card.choice != .shared
+        state.font = fonts.cardMeta
+        state.frame = labelFrame
+        state.text = card.choice.map(TeamCardMetrics.deviceState)
+        capsule.accessibilityLabel = state.text
+        let open = card.choice == nil
+        // A choice folds the card in place (docs/ui-motion.md, "a card folding to a line"): the rows and buttons fade
+        // first (`stepFadeOut`), then the capsule fades in where the card began, while the chat
+        // closes the room on `Motion.content`. Reduce Motion: the chat crossfades it all.
+        let changed = shown.map { $0.question == card.questionID && $0.choice != card.choice } ?? false
+        shown = (card.questionID, card.choice)
+        if window != nil, changed, !open, !Motion.prefersCrossfade {
+            UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.beginFromCurrentState]) { self.box.alpha = 0 }
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: Motion.stepFadeOut, options: [.beginFromCurrentState]) { self.capsule.alpha = 1 }
+        } else {
+            box.alpha = open ? 1 : 0
+            capsule.alpha = open ? 0 : 1
+        }
+        notNow.isEnabled = open
+        share.isEnabled = open
+        accessibilityElements = open ? rowLabels.filter { !$0.isHidden } + [notNow, share] : [capsule]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

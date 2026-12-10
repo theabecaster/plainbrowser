@@ -2,17 +2,20 @@ import Foundation
 import MessagesCore
 
 /// Plain Team as the fixtures play it (`MessagesFixtureModel`'s team scenarios): sends are taken
-/// a moment later, and a cloud question gets its answer after a short write.
+/// a moment later, and a cloud question gets its answer after a short write. With `asksDevice`,
+/// a question gets the device card instead, and Share or Not Now gets the answer.
 @MainActor
 final class FixtureTeamTransport: TeamChatTransport {
     private let trusted: Bool
     private let provider: String?
+    private let asksDevice: Bool
     private var inFlight: Set<String> = []
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
 
-    init(trusted: Bool, provider: String?) {
+    init(trusted: Bool, provider: String?, asksDevice: Bool = false) {
         self.trusted = trusted
         self.provider = provider
+        self.asksDevice = asksDevice
     }
 
     func isTrusted() async -> Bool { trusted }
@@ -26,18 +29,35 @@ final class FixtureTeamTransport: TeamChatTransport {
             try? await Task.sleep(for: .milliseconds(600))
             inFlight.remove(id)
         }
-        if let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], object["t"] as? String == "team_q",
-           let question = object["id"] as? String {
+        let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        if object?["t"] as? String == "team_q", let question = object?["id"] as? String {
+            let device = asksDevice
             Task {
                 try? await Task.sleep(for: .milliseconds(1200))
-                onAnswer?(TeamAnswer(
-                    inReplyTo: question, kind: "answer",
-                    text: "That's AutoFill. Your cards stay on this iPhone, and Plain asks for Face ID, Touch ID or your passcode each time it fills one.",
-                    place: "settings.autofill"
-                ))
+                if device {
+                    onAnswer?(TeamAnswer(
+                        inReplyTo: question, kind: TeamAnswer.deviceKind, text: TeamWording.deviceAsk(.version, lang: "en"), reason: .version
+                    ))
+                    return
+                }
+                onAnswer?(Self.autofill(question, ai: false))
+            }
+        }
+        if object?["t"] as? String == "team_device", let question = object?["in_reply_to"] as? String {
+            Task {
+                try? await Task.sleep(for: .milliseconds(1200))
+                onAnswer?(Self.autofill(question, ai: true))
             }
         }
         return id
+    }
+
+    private static func autofill(_ question: String, ai: Bool) -> TeamAnswer {
+        TeamAnswer(
+            inReplyTo: question, kind: "answer",
+            text: "That's AutoFill. Your cards stay on this iPhone, and Plain asks for Face ID, Touch ID or your passcode each time it fills one.",
+            place: "settings.autofill", ai: ai
+        )
     }
 
     func states(_ ids: [String]) async -> [String: TeamSendState] {

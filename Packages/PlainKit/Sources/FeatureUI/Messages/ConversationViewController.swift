@@ -63,6 +63,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var editsShown: Set<UUID> = []
     /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
     var animateNextLayout = false
+    /// A Plain Team card folds in the next layout (a device card's choice): its cell's own
+    /// frames move with the rows, on the same spring.
+    var teamFolds = false
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
@@ -379,6 +382,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // now (a value is not part of the context, so they redraw whatever it says).
         helpPlacesMayHaveChanged(force: true)
         noteTeamNotice()
+        team?.update(facts: deviceFacts())
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -444,6 +448,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let width = columnWidth
         if width > 0, width != measuredWidth {
             measure(shownMessages(), width: width)
+            // A device card made from now on says this window's kind of device.
+            resolvedTeam?.update(facts: deviceFacts())
         }
         // The keyboard (or the composer growing) took room: what was at the bottom stays there.
         let height = collectionView.bounds.height
@@ -664,6 +670,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
             } || animateNextLayout || seenMoved
             animateNextLayout = false
+            let folds = teamFolds && moves.isEmpty
+            teamFolds = false
             if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
                 // Reduce Motion: Hide covers in one frame, nothing fades.
                 collectionView.layoutIfNeeded()
@@ -672,6 +680,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             } else if settles, Motion.prefersCrossfade {
                 // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
                 Motion.crossfade(collectionView) {
+                    self.reconfigureVisible()
+                    self.collectionView.layoutIfNeeded()
+                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                }
+            } else if settles, folds {
+                // A Plain Team card folding (a device card's choice): the bubble and the card
+                // shrink in the same spring as the rows close up, so no edge jumps.
+                Motion.animate(Motion.content) {
                     self.reconfigureVisible()
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }

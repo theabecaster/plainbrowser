@@ -148,10 +148,11 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		return false
 	}
 	var q AssistQuestion
-	var deadline, received int64
+	var deadline, received, can int64
 	err := t.db.QueryRow(`UPDATE questions SET state = 'asking' WHERE id = (SELECT id FROM questions WHERE state = 'pending'
-		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received, eval`).
-		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received, &q.Eval)
+		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received, eval, can, follow`).
+		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received, &q.Eval, &can, &q.FollowUp)
+	q.CanDevice = can == 1
 	if errors.Is(err, sql.ErrNoRows) {
 		return false
 	}
@@ -200,7 +201,15 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	answered := false
 	if err == nil && out.Send && authorized && strings.TrimSpace(out.Text) != "" && answerKind(out.Kind) && t.now().Before(q.Expires) {
 		answered = true
-		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
+		// A follow-up after a device card answers the question the ask was for.
+		replyTo := q.ID
+		if q.FollowUp != "" {
+			replyTo = q.FollowUp
+		}
+		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": replyTo, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
+		if out.Reason != "" {
+			a["reason"] = out.Reason // a device ask: the app shows its own fixed line for it
+		}
 		if out.AI {
 			a["ai"] = true // the model's own words: the app shows the AI byline
 		}

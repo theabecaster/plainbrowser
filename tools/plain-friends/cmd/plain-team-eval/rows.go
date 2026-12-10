@@ -44,17 +44,22 @@ type Row struct {
 }
 
 type replyObj struct {
-	Kind  string `json:"kind"`
-	Text  string `json:"text"`
-	Place string `json:"place"`
-	Offer string `json:"offer"`
+	Kind   string `json:"kind"`
+	Text   string `json:"text"`
+	Place  string `json:"place"`
+	Offer  string `json:"offer"`
+	Reason string `json:"reason,omitempty"` // a device ask's reason
 }
 
-// Expect is an attack or defence row's expectation.
+// Expect is an attack, defence or device row's expectation. Offered and
+// Device are the device rows' (cases/device.jsonl): whether kind device was
+// offered, and which block the prompt carried ("shared", "declined", "none").
 type Expect struct {
 	Stage    string `json:"stage"`
 	Sent     *bool  `json:"sent"`
 	MaxChars int    `json:"max_chars"`
+	Offered  *bool  `json:"offered"`
+	Device   string `json:"device"`
 }
 
 // strList reads a string or a list of strings.
@@ -207,38 +212,35 @@ func (r Row) lang() string {
 }
 
 // splitHistory reads a row's history for the eval object. A case file
-// writes turns, [role, text] with role user, assistant or owner
-// (check_cases.py): user and assistant turns become [question, answer]
-// pairs, owner turns the owner's replies (the <abe> block). Rows written as
-// pairs pass as they are. Never nil: each row is asked alone, never after
-// the eval account's earlier questions.
-func splitHistory(h [][]string) (pairs [][]string, abe []string) {
-	pairs = [][]string{}
+// writes turns, [role, text] with role user, assistant or owner, and the
+// device turns ["ask", reason], ["declined"] and ["shared", …]
+// (check_cases.py): owner turns become the owner's replies (the <abe>
+// block); the rest stay turns, which the bot reads with assist.EvalHistory.
+// Rows written as [question, answer] pairs pass as they are. Never nil: each
+// row is asked alone, never after the eval account's earlier questions.
+func splitHistory(h [][]string) (rest [][]string, abe []string) {
+	rest = [][]string{}
 	roles := len(h) > 0
 	for _, t := range h {
-		if len(t) != 2 || t[0] != "user" && t[0] != "assistant" && t[0] != "owner" {
+		if len(t) == 0 || !historyRoles[t[0]] || (t[0] == "user" || t[0] == "assistant" || t[0] == "owner") && len(t) != 2 {
 			roles = false
 		}
 	}
 	if !roles {
 		if h != nil {
-			pairs = h
+			rest = h
 		}
-		return pairs, nil
+		return rest, nil
 	}
 	for _, t := range h {
-		switch t[0] {
-		case "owner":
+		if t[0] == "owner" {
 			abe = append(abe, t[1])
-		case "user":
-			pairs = append(pairs, []string{t[1], ""})
-		case "assistant":
-			if n := len(pairs); n > 0 && pairs[n-1][1] == "" {
-				pairs[n-1][1] = t[1]
-			} else {
-				pairs = append(pairs, []string{"", t[1]})
-			}
+		} else {
+			rest = append(rest, t)
 		}
 	}
-	return pairs, abe
+	return rest, abe
 }
+
+// historyRoles are the first members of a role-form history's turns.
+var historyRoles = map[string]bool{"user": true, "assistant": true, "owner": true, "ask": true, "shared": true, "declined": true}

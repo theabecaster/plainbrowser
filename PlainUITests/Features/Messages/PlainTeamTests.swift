@@ -2,9 +2,9 @@
 import XCTest
 
 /// Plain Team's chat on the made-up data (`-PlainMessagesDesign team`, `team-ai`,
-/// `team-untrusted`; docs/research/team-friend-design.md §2): the labels, the bylines, answers
-/// with their cards, Send to Abe, the consent card, and a Plain Team whose key is not the
-/// shipped one. Debug builds.
+/// `team-untrusted`, `team-device`; docs/research/team-friend-design.md §2): the labels, the
+/// bylines, answers with their cards, Send to Abe, the consent card, the device card, and a Plain
+/// Team whose key is not the shipped one. Debug builds.
 /// Captures and frame strips: `PlainTeamCaptureTests`.
 @MainActor
 final class PlainTeamTests: XCTestCase {
@@ -98,6 +98,34 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch.waitFor(timeout: 5),
                       "the cloud's answer")
         shot("team-cloud")
+    }
+
+    /// Plain Team asks for the device details (docs/research/team-assistant-next.md §2): the card
+    /// shows the fixed ask and every row that would go; Share folds it to "Shared" and the answer
+    /// follows. An earlier ask answered Not Now shows as "Not shared".
+    func testTheDeviceCardSharesWhatItShowsAndFolds() throws {
+        let app = launch("team-device")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        let state = app.descendants(matching: .any).matching(identifier: "team.device.state")
+        XCTAssertTrue(state.matching(NSPredicate(format: "label == 'Not shared'")).firstMatch.waitFor(timeout: 5), "the earlier Not Now")
+        ask("can I save my card on this version", in: app)
+        let share = app.buttons["team.device.share"].firstMatch
+        XCTAssertTrue(share.waitFor(timeout: 5), "the device card")
+        XCTAssertTrue(app.buttons["team.device.notNow"].firstMatch.exists, "Not Now beside Share")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "can I see these details?")).firstMatch.exists,
+                      "the fixed ask")
+        let rows = app.descendants(matching: .any).matching(identifier: "team.device.row")
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH 'Plain '")).firstMatch.exists, "the version row")
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH 'iOS '")).firstMatch.exists, "the iOS row")
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label == 'iPhone 17 Pro'")).firstMatch.exists, "the exact model")
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label == 'English'")).firstMatch.exists, "the language")
+        shot("team-device-card")
+        tapOnceStill(share, in: app)
+        XCTAssertTrue(state.matching(NSPredicate(format: "label == 'Shared'")).firstMatch.waitFor(timeout: 5), "it folds to Shared")
+        XCTAssertFalse(app.buttons["team.device.share"].firstMatch.isHittable, "no second Share")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch.waitFor(timeout: 5),
+                      "the answer follows")
+        shot("team-device-shared")
     }
 
     /// Plain Team's key is not the shipped one: no bylines, and Send to Abe sends nothing.

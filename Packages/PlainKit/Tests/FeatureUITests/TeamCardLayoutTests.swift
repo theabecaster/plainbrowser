@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import MessagesCore
 import Testing
 import UIKit
 @testable import FeatureUI
@@ -66,6 +67,17 @@ import UIKit
                     )
                     cards.append(card)
                 }
+                let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPad Pro 12.9-inch (6th generation)",
+                                                 device: "tablet", lang: "es")
+                for choice in [nil, TeamDeviceCard.Choice.shared, .declined] {
+                    let card = TeamCardView()
+                    card.configure(
+                        ChatTeamMark(byline: .automatic, device: TeamDeviceCard(questionID: "q", question: "q", reason: .screen, details: details, choice: choice),
+                                     isLocal: true),
+                        width: width, fonts: fonts, places: nil
+                    )
+                    cards.append(card)
+                }
                 for view in cards.flatMap(Self.leaves) where !view.isHidden && view.alpha > 0 && view.bounds.width > 0 {
                     let needed = view.sizeThatFits(CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude))
                     let where_ = "\(type(of: view)) '\(Self.text(view))' at \(category.rawValue), \(width)"
@@ -77,6 +89,46 @@ import UIKit
                 }
             }
         }
+    }
+
+    /// The device card shows every row it would send in full, then Not Now and Share; after a
+    /// choice it folds to a capsule only as wide as its words, a check only for Shared.
+    @Test func theDeviceCardShowsEveryRowAndFoldsToACapsule() {
+        let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPhone 17 Pro Max", device: "phone-large", lang: "en")
+        for category in sizes {
+            let fonts = ChatFonts(category: category)
+            for width in widths {
+                let where_ = "\(category.rawValue), \(width)"
+                let open = TeamCardMetrics.device(TeamDeviceCard(questionID: "q", question: "q", reason: .version, details: details), width: width, fonts: fonts)
+                #expect(open.rows.count == details.rows.count, "\(where_)")
+                for (row, frame) in zip(details.rows, open.rows) {
+                    #expect(frame.height + 0.5 >= ChatMeasurer.height(of: row, font: fonts.cardCaption, width: frame.width), "\(row) at \(where_)")
+                    #expect(frame.maxX <= width - TeamCardMetrics.pad + 0.5)
+                }
+                #expect(open.buttons.minY >= (open.rows.last?.maxY ?? 0) && open.height >= open.buttons.maxY, "\(where_)")
+                #expect(open.height == open.openHeight)
+                for choice in [TeamDeviceCard.Choice.shared, .declined] {
+                    let card = TeamDeviceCard(questionID: "q", question: "q", reason: .version, details: details, choice: choice)
+                    let folded = TeamCardMetrics.device(card, width: width, fonts: fonts)
+                    let words = TeamCardMetrics.deviceState(choice)
+                    #expect(folded.height < open.height, "\(choice) at \(where_)")
+                    #expect(folded.openHeight == open.height)
+                    #expect(folded.capsule.width <= width + 0.5 && folded.capsule.minX == 0)
+                    #expect(folded.label.height + 0.5 >= ChatMeasurer.height(of: words, font: fonts.cardMeta, width: folded.label.width))
+                    #expect(folded.label.maxX <= folded.capsule.width + 0.5 && folded.label.maxY <= folded.capsule.height + 0.5)
+                    #expect((folded.glyph.width > 0) == (choice == .shared))
+                }
+            }
+        }
+        // In the chat, the card is part of the bubble, under the ask's words.
+        let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
+        var message = ChatMessage(id: UUID(), sender: team, isOwn: false, text: TeamWording.deviceAsk(.version, lang: "en"), date: Date())
+        message.team = ChatTeamMark(byline: .automatic, device: TeamDeviceCard(questionID: "q", question: "q", reason: .version, details: details),
+                                    isLocal: true)
+        let fonts = ChatFonts(category: .large)
+        let rows = ChatMeasurer.measure(ChatTimeline(messages: [message], isGroup: false, now: Date()).rows, width: 390, isGroup: false, fonts: fonts)
+        let card = rows.compactMap(\.teamCard).first
+        #expect(card != nil && (card?.height ?? 0) >= TeamCardMetrics.device(message.team!.device!, width: card?.width ?? 0, fonts: fonts).height)
     }
 
     /// A Plain Team answer of a single emoji with a place keeps its card (never the large emoji

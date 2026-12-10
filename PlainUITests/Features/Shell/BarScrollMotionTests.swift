@@ -73,9 +73,10 @@ final class BarScrollMotionTests: XCTestCase {
             webView.swipeUp(velocity: .fast)
             point(0.4).press(forDuration: 0.05, thenDragTo: point(0.6), withVelocity: .fast, thenHoldForDuration: 0.3)
         }
-        // A turn mid-collapse: down into the widening and held there (no coasting), then back up,
-        // as a reader who went too far. Two touches: a test's touch takes one straight drag.
-        check("turn mid-collapse", probe, state, reaches: 0.6, returns: 0) {
+        // A turn mid-collapse: down into the widening (past a third; the same drag reaches about 0.5
+        // on the Duo's outer screen) and held there (no coasting), then back up, as a reader who
+        // went too far. Two touches: a test's touch takes one straight drag.
+        check("turn mid-collapse", probe, state, reaches: 0.4, returns: 0) {
             point(0.7).press(forDuration: 0.02, thenDragTo: point(0.635), withVelocity: .slow, thenHoldForDuration: 0.3)
             point(0.5).press(forDuration: 0.02, thenDragTo: point(0.6), withVelocity: .slow, thenHoldForDuration: 0.3)
         }

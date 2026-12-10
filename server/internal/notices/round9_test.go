@@ -228,6 +228,21 @@ func TestABackfilledRemovalHoldsFromItsOwnTime(t *testing.T) {
 	if !at.Equal(removed) {
 		t.Fatalf("the hold runs from %v, not the removal at %v", at, removed)
 	}
+	// A removal logged a minute ahead of this clock (another machine's) is
+	// still the removal's time.
+	d := e.post(ana, "held, removed by an older build ahead of this clock")
+	s := e.report(ben, d)
+	e.mustOps("comments", "hold", d.String(), "--account", "@ana")
+	ahead := e.clock.Now().Add(time.Minute)
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, d)
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, ahead, d.String())
+	e.mustOps("notices", "backfill")
+	if err := e.app.Pool.QueryRow(t.Context(), `SELECT at FROM report_holds WHERE kind = 'comment' AND report_id = $1`, s).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if !at.Equal(ahead) {
+		t.Fatalf("the hold runs from %v, not the removal at %v", at, ahead)
+	}
 }
 
 // A ban's send holds the account's row: a new ban under way is waited

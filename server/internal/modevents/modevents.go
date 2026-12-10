@@ -1037,9 +1037,10 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 				return c, nil // no log row to name the rule: left for the operator
 			}
 			// The removal is decided when that build made it, not now: its
-			// evidence and its 180 days count from then.
+			// evidence and its 180 days count from then, even a time a little
+			// ahead of this clock (another machine's).
 			decided := now
-			if removedAt != nil && removedAt.Before(now) {
+			if removedAt != nil {
 				decided = *removedAt
 			}
 			reports, err := reportsOf(ctx, tx, cm.ID, decided, now)

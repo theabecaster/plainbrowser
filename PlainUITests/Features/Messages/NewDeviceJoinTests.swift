@@ -109,7 +109,7 @@ final class NewDeviceJoinTests: XCTestCase {
         let app = launchPassport("join-refused", extra: ["-PlainScanFixture", Self.sampleCode])
         XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["The new code is on your other device."].firstMatch.exists, "no way on said")
-        app.buttons["joinAllowScanAgain"].firstMatch.tap()
+        tapInTheSheet(app.buttons["joinAllowScanAgain"].firstMatch, shown: app.staticTexts["This code has expired."].firstMatch)
         XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitForNonExistence(timeout: 5), "the question stayed")
         XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 15), "Scan Again opened no scanner, or it read nothing")
         app.terminate()
@@ -121,7 +121,7 @@ final class NewDeviceJoinTests: XCTestCase {
         let app = launchPassport("join-stopped", extra: ["-PlainScanFixture", Self.sampleCode])
         XCTAssertTrue(app.staticTexts["Your iPhone closed its code."].firstMatch.waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["On your iPhone, tap Use Another Device, then scan."].firstMatch.exists, "no way on said")
-        app.buttons["joinAllowScanAgain"].firstMatch.tap()
+        tapInTheSheet(app.buttons["joinAllowScanAgain"].firstMatch, shown: app.staticTexts["Your iPhone closed its code."].firstMatch)
         XCTAssertTrue(app.staticTexts["Your iPhone closed its code."].firstMatch.waitForNonExistence(timeout: 5), "the sheet stayed")
         XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 15), "Scan Again opened no scanner, or it read nothing")
         app.terminate()
@@ -132,7 +132,7 @@ final class NewDeviceJoinTests: XCTestCase {
         let app = launchPassport("join-unfinished")
         XCTAssertTrue(app.staticTexts["Your iPhone couldn't finish."].firstMatch.waitFor(timeout: 10))
         XCTAssertTrue(app.buttons["joinAllowScanAgain"].firstMatch.exists, "no Scan Again")
-        app.buttons["joinAllowClose"].firstMatch.tap()
+        tapInTheSheet(app.buttons["joinAllowClose"].firstMatch, shown: app.staticTexts["Your iPhone couldn't finish."].firstMatch)
         XCTAssertTrue(app.staticTexts["Your iPhone couldn't finish."].firstMatch.waitForNonExistence(timeout: 5))
         // The Passport's top row (Sign Out is under the fold on a short screen).
         XCTAssertTrue(app.buttons["passportProfile"].firstMatch.waitFor(timeout: 5), "the Passport is not back")
@@ -143,7 +143,7 @@ final class NewDeviceJoinTests: XCTestCase {
     func testANetworkFailureTriesAgain() throws {
         let app = launchPassport("join-failed")
         XCTAssertTrue(app.staticTexts["Couldn't check this code."].firstMatch.waitFor(timeout: 10))
-        app.buttons["joinAllowTryAgain"].firstMatch.tap()
+        tapInTheSheet(app.buttons["joinAllowTryAgain"].firstMatch, shown: app.staticTexts["Couldn't check this code."].firstMatch)
         XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 10), "Try Again did not check again")
         app.terminate()
     }
@@ -153,7 +153,7 @@ final class NewDeviceJoinTests: XCTestCase {
         let app = launchPassport("join-full")
         XCTAssertTrue(app.staticTexts["Messages is on too many devices."].firstMatch.waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["Sign out on one you don't use."].firstMatch.exists)
-        app.buttons["joinAllowOK"].firstMatch.tap()
+        tapInTheSheet(app.buttons["joinAllowOK"].firstMatch, shown: app.staticTexts["Messages is on too many devices."].firstMatch)
         XCTAssertTrue(app.staticTexts["Messages is on too many devices."].firstMatch.waitForNonExistence(timeout: 5))
         app.terminate()
     }
@@ -165,7 +165,7 @@ final class NewDeviceJoinTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Your iPhone may still be setting up."].firstMatch.waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["Check Messages on your iPhone."].firstMatch.exists)
         XCTAssertFalse(app.buttons["joinAllowScanAgain"].firstMatch.exists)
-        app.buttons["joinAllowOK"].firstMatch.tap()
+        tapInTheSheet(app.buttons["joinAllowOK"].firstMatch, shown: app.staticTexts["Your iPhone may still be setting up."].firstMatch)
         XCTAssertTrue(app.staticTexts["Your iPhone may still be setting up."].firstMatch.waitForNonExistence(timeout: 5))
         app.terminate()
     }
@@ -191,6 +191,16 @@ final class NewDeviceJoinTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", scene] + extra
         app.launch()
         return app
+    }
+
+    /// Taps a button of the sheet that opened with the launch. The sheet takes no touches until
+    /// its slide in has ended, which is later than its text shows: a tap then is lost (check-9,
+    /// Try Again, 2026-12-10). So the button's frame must hold still first, and a tap that left
+    /// `shown` on screen with the button still there is made once more, as a person would.
+    private func tapInTheSheet(_ button: XCUIElement, shown: XCUIElement) {
+        XCTAssertTrue(button.waitForStableFrame(timeout: 5, interval: 0.25), "the sheet never settled")
+        button.tap()
+        if !shown.waitForNonExistence(timeout: 2), button.exists, button.isHittable { button.tap() }
     }
 
     /// A Darwin notification to the app's fixture (`JoinLandingTrigger`).

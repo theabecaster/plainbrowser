@@ -401,20 +401,20 @@ func TestBudgetCapsHoldWithWorstCase(t *testing.T) {
 	s.cfg.DailyUSD = float64(2*worst+worst/2) / 1e9
 	consent(t, s, "acct", 1)
 	// Hold two reservations open by hand.
-	id1, _, _ := s.reserve(ctx, question(c, "acct", "q"), req, c.Now())
-	id2, _, _ := s.reserve(ctx, question(c, "acct", "q"), req, c.Now())
-	id3, _, _ := s.reserve(ctx, question(c, "acct", "q"), req, c.Now())
+	id1, _, _, _ := s.reserve(ctx, question(c, "acct", "q"), nil, req, c.Now())
+	id2, _, _, _ := s.reserve(ctx, question(c, "acct", "q"), nil, req, c.Now())
+	id3, _, _, _ := s.reserve(ctx, question(c, "acct", "q"), nil, req, c.Now())
 	if id1 == 0 || id2 == 0 || id3 != 0 {
 		t.Fatalf("reservations %d %d %d", id1, id2, id3)
 	}
-	s.settle(ctx, id1, 10)
-	if id, _, _ := s.reserve(ctx, question(c, "acct", "q"), req, c.Now()); id == 0 {
+	s.settle(ctx, false, id1, 10)
+	if id, _, _, _ := s.reserve(ctx, question(c, "acct", "q"), nil, req, c.Now()); id == 0 {
 		t.Fatal("settled spend did not free the budget")
 	}
 	// The monthly cap holds across days.
 	s.cfg.DailyUSD = 100
 	s.cfg.MonthlyUSD = float64(3*worst) / 1e9
-	if id, _, _ := s.reserve(ctx, question(c, "acct", "q"), req, c.Now()); id != 0 {
+	if id, _, _, _ := s.reserve(ctx, question(c, "acct", "q"), nil, req, c.Now()); id != 0 {
 		t.Fatal("monthly cap did not hold")
 	}
 	st, _ := s.Status(ctx)

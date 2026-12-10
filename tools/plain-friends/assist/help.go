@@ -2,6 +2,8 @@ package assist
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -20,6 +22,9 @@ type Help struct {
 	Phrases  map[string]map[string][]string // group → language → phrases
 	Lines    map[string]map[string]string   // fixed line name → language → text
 	Strings  []string                       // optional: the build's control names
+	// Hash is the sha256 of the bundle's bytes (hex), set once when a bundle
+	// is read (ParseHelpJSON); the eval trace reports it as help_hash.
+	Hash string
 
 	index     *bm25Index
 	names     map[string]bool // folded control names the build's help writes, for the path check
@@ -78,7 +83,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 		return nil, fmt.Errorf("help bundle: bad build or no articles")
 	}
 	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings,
-		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}}
+		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data)}
 	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
 	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
 	// and hand-made bundles are group first: phrases[group][lang], lines[key][lang] or a string.
@@ -444,4 +449,10 @@ func (d *DirSource) Help(build int64) (*Help, bool) {
 	}
 	d.cache[build] = h
 	return h, true
+}
+
+// HashBytes is the hex sha256 of data: help_hash and prompt_hash.
+func HashBytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }

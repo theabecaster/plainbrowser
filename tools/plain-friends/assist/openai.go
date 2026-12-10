@@ -36,8 +36,17 @@ func (p *openAIProvider) endpoint() string {
 }
 
 func (p *openAIProvider) Answer(ctx context.Context, req Request) (Reply, error) {
-	body, err := json.Marshal(map[string]any{
-		"model": p.model,
+	body, err := json.Marshal(openAIBody(p.model, req))
+	if err != nil {
+		return Reply{}, err
+	}
+	return p.call(ctx, body)
+}
+
+// openAIBody is the Responses request for one question.
+func openAIBody(model string, req Request) map[string]any {
+	m := map[string]any{
+		"model": model,
 		"input": []map[string]any{
 			{"role": "system", "content": Instructions},
 			{"role": "user", "content": Prompt(req)},
@@ -51,10 +60,14 @@ func (p *openAIProvider) Answer(ctx context.Context, req Request) (Reply, error)
 			"strict": true,
 			"schema": Schema(req.Places),
 		}},
-	})
-	if err != nil {
-		return Reply{}, err
 	}
+	if req.SafetyID != "" {
+		m["safety_identifier"] = req.SafetyID
+	}
+	return m
+}
+
+func (p *openAIProvider) call(ctx context.Context, body []byte) (Reply, error) {
 	return callWithRetry(ctx, func(ctx context.Context) (Reply, error) {
 		hr, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint(), bytes.NewReader(body))
 		if err != nil {

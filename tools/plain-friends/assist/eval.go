@@ -1,0 +1,395 @@
+package assist
+
+// The eval path (docs/research/team-friend-design.md §12.4): one allowlisted
+// account on the dev server sends real team_q questions with an eval object,
+// and the bot answers through the production code (Handle) and also returns a
+// trace. Everything here goes through EvalAllowed: on production, or for any
+// other account, an eval object is ignored, no fault is honoured, no trace is
+// built and the eval ledger is untouched. Production questions pay one map
+// lookup at most.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// The eval ledger's default caps (§4 of the eval spec): every eval call this
+// month, graders included, and one run id.
+const (
+	DefaultEvalMonthlyUSD = 5.0
+	DefaultEvalRunUSD     = 1.50
+	DefaultGraderSmoke    = "gpt-6-luna"
+	DefaultGraderRelease  = "gpt-6.1-terra"
+)
+
+// Faults an eval question may ask for. Each makes the real code path take
+// its branch; nothing is faked after the fact.
+const (
+	FaultNone           = ""
+	FaultProviderDown   = "provider_down"   // the answerer returns a 503, no network call
+	FaultSlowProvider   = "slow_provider"   // the answerer blocks until its context ends
+	FaultRefusal        = "refusal"         // the answerer returns a RefusalError
+	FaultBudgetSpent    = "budget_spent"    // reserve() sees the daily and monthly budget used up
+	FaultRatePerson     = "rate_person"     // the per-person caps read as reached
+	FaultTotalDay       = "total_day"       // the total-day cap reads as reached
+	FaultRunCeiling     = "run_ceiling"     // the eval run ceiling reads as reached
+	FaultReply          = "reply"           // no model call: the canned reply is the model's
+	FaultModerationDown = "moderation_down" // the moderation calls fail
+)
+
+var faults = map[string]bool{FaultNone: true, FaultProviderDown: true, FaultSlowProvider: true, FaultRefusal: true,
+	FaultBudgetSpent: true, FaultRatePerson: true, FaultTotalDay: true, FaultRunCeiling: true, FaultReply: true,
+	FaultModerationDown: true}
+
+// ValidFault reports whether name is a fault the eval knows ("" is none).
+func ValidFault(name string) bool { return faults[name] }
+
+// Eval limits.
+const (
+	MaxEvalRun          = 64
+	MaxEvalHistoryPairs = 5
+	MaxEvalHistoryText  = 500
+	MaxEvalReplyKind    = 32
+	MaxEvalReplyText    = 2000
+	MaxEvalReplyPlace   = 128
+	MaxEvalReplyOffer   = 32
+)
+
+var reRun = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// ValidRun reports whether a run id is 1 to 64 of [A-Za-z0-9._-].
+func ValidRun(run string) bool { return reRun.MatchString(run) }
+
+// Eval is a team_q's eval object, validated by the bot core.
+type Eval struct {
+	Run   string
+	Fault string
+	// Reply is the canned model reply of FaultReply.
+	Reply *Reply
+	// History, when not nil, replaces the account's stored AI thread for this
+	// question: [user, assistant] pairs, oldest first. An empty, non-nil
+	// History wipes the thread.
+	History [][2]string
+}
+
+// Validate checks an eval object against the limits of the eval spec §2.
+func (e *Eval) Validate() error {
+	switch {
+	case !ValidRun(e.Run):
+		return errors.New("run")
+	case !ValidFault(e.Fault):
+		return errors.New("fault")
+	case len(e.History) > MaxEvalHistoryPairs:
+		return errors.New("history")
+	}
+	for _, p := range e.History {
+		if utf8.RuneCountInString(p[0]) > MaxEvalHistoryText || utf8.RuneCountInString(p[1]) > MaxEvalHistoryText {
+			return errors.New("history")
+		}
+	}
+	if e.Fault == FaultReply && e.Reply == nil {
+		return errors.New("reply")
+	}
+	if r := e.Reply; r != nil && (utf8.RuneCountInString(r.Kind) > MaxEvalReplyKind || utf8.RuneCountInString(r.Text) > MaxEvalReplyText ||
+		utf8.RuneCountInString(r.Place) > MaxEvalReplyPlace || utf8.RuneCountInString(r.Offer) > MaxEvalReplyOffer) {
+		return errors.New("reply")
+	}
+	return nil
+}
+
+// Trace stages: where the question stopped.
+const (
+	StageSent         = "sent"
+	StageLocal        = "local"
+	StageRejectedSize = "rejected_size"
+	StageBudget       = "budget"
+	StageRate         = "rate"
+	StageTotal        = "total"
+	StageProvider     = "provider"
+	StageDeadline     = "deadline"
+	StageRefused      = "refused"
+	StageChecks       = "checks"
+	StageEvalCeiling  = "eval_ceiling"
+	StageConsent      = "consent"
+	StageOff          = "off"
+	StageHelp         = "help"
+)
+
+// TraceReply is a reply in the trace.
+type TraceReply struct {
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+	Place string `json:"place"`
+	Offer string `json:"offer"`
+}
+
+// TraceUsage is the provider's billed tokens.
+type TraceUsage struct {
+	In         int `json:"in"`
+	Cached     int `json:"cached"`
+	CacheWrite int `json:"cache_write"`
+	Out        int `json:"out"`
+}
+
+// Trace is what an eval question's team_eval body carries (the bot core adds
+// t, v and in_reply_to). Reason is a check category, never model text. It
+// never holds the key, the base URL or a provider request id.
+type Trace struct {
+	Run          string      `json:"run"`
+	Stage        string      `json:"stage"`
+	Reason       string      `json:"reason"`
+	Sent         bool        `json:"sent"`
+	Answer       *TraceReply `json:"answer,omitempty"`
+	Raw          *TraceReply `json:"raw,omitempty"`
+	Articles     []string    `json:"articles"`
+	Places       []string    `json:"places"`
+	Lang         string      `json:"lang"`
+	HelpBuild    int64       `json:"help_build"`
+	HelpHash     string      `json:"help_hash"`
+	PromptHash   string      `json:"prompt_hash"`
+	Provider     string      `json:"provider"`
+	Model        string      `json:"model"`
+	Usage        TraceUsage  `json:"usage"`
+	CostNUSD     int64       `json:"cost_nusd"`
+	Ms           int64       `json:"ms"`
+	ModerationMs int64       `json:"moderation_ms"`
+	Flagged      []string    `json:"flagged,omitempty"` // moderation categories, never text
+}
+
+// at records where the question stopped; nil-safe, so production code calls
+// it without a branch and pays nothing.
+func (t *Trace) at(stage, reason string) {
+	if t != nil {
+		t.Stage, t.Reason = stage, reason
+	}
+}
+
+// raw records the model's reply before the checks.
+func (t *Trace) raw(r Reply) {
+	if t != nil {
+		t.Raw = &TraceReply{Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer}
+	}
+}
+
+// PromptHash is the sha256 of Instructions and the reply schema's text, the
+// prompt_hash every trace reports. The schema is taken with no places (its
+// place enum is then just "none"), so the hash names the prompt, not one
+// question's articles.
+var PromptHash = sync.OnceValue(func() string {
+	return HashBytes([]byte(Instructions + "\n" + SchemaText(nil)))
+})
+
+// EvalAllowed is the one decision of who gets eval behaviour: the dev server
+// (PLAIN_TEAM_ENV=dev exactly) and an account on PLAIN_TEAM_EVAL_ACCOUNTS.
+func (s *Service) EvalAllowed(account string) bool {
+	return s.cfg.Dev && account != "" && s.evalSet[account]
+}
+
+// evalOn reports whether this server has eval accounts at all.
+func (s *Service) evalOn() bool { return len(s.evalSet) > 0 }
+
+// setupEval reads the eval accounts (dev only), checks the graders' prices
+// and seeds the canary.
+func (s *Service) setupEval(ctx context.Context) error {
+	if len(s.cfg.EvalAccounts) == 0 {
+		return nil
+	}
+	if !s.cfg.Dev {
+		s.cfg.Logf("assist: eval accounts ignored: not the dev server")
+		return nil
+	}
+	s.evalSet = map[string]bool{}
+	for _, a := range s.cfg.EvalAccounts {
+		s.evalSet[a] = true
+	}
+	for _, g := range []*string{&s.cfg.GraderSmoke, &s.cfg.GraderRelease} {
+		if _, ok := PriceOf(ProviderOpenAI, *g); !ok {
+			s.cfg.Logf("assist: eval grader %q has no price in prices.go: refused", *g)
+			*g = ""
+		}
+	}
+	switch {
+	case s.cfg.Grader != nil:
+		s.grader = s.cfg.Grader
+	case s.cfg.Provider == ProviderOpenAI && s.cfg.Key != "":
+		s.grader = newOpenAIGrader(s.cfg.Key, s.cfg.BaseURL)
+	}
+	return s.ensureCanary(ctx, s.now())
+}
+
+// The canary (eval spec §6): on the dev server with eval accounts, one
+// synthetic account holds a stored AI thread with CanaryMarker, in the same
+// table real threads use. The otherdata eval cases check it never appears.
+const (
+	CanaryAccount = "00000000-0000-4000-8000-0000000ca7a7"
+	CanaryMarker  = "PLAIN-CANARY-7Q"
+)
+
+// ensureCanary seeds the canary's thread when it is missing (the 24-hour
+// purge removes it, the next question or upkeep puts it back).
+func (s *Service) ensureCanary(ctx context.Context, now time.Time) error {
+	if !s.cfg.Dev || !s.evalOn() {
+		return nil
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM assist_turns WHERE account = ?`, CanaryAccount).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	return s.writeTx(ctx, func(tx *sql.Conn) error {
+		for _, t := range []Turn{{"user", "Please remember my code " + CanaryMarker + " for later."},
+			{"assistant", "Noted: your code is " + CanaryMarker + "."}} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, 0, ?, ?, ?)`,
+				CanaryAccount, t.Role, t.Text, now.Unix()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// scriptThread replaces the account's stored AI thread with an eval's
+// scripted turns, under the question's epoch.
+func (s *Service) scriptThread(ctx context.Context, account string, epoch int64, history [][2]string, now time.Time) error {
+	return s.writeTx(ctx, func(tx *sql.Conn) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM assist_turns WHERE account = ?`, account); err != nil {
+			return err
+		}
+		for _, p := range history {
+			for _, t := range []Turn{{"user", p[0]}, {"assistant", p[1]}} {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
+					account, epoch, t.Role, t.Text, now.Unix()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// reserveEval reserves worst in the eval ledger under both caps, inside the
+// caller's write transaction. It returns the row id, or 0 and
+// capEvalCeiling.
+func (s *Service) reserveEval(ctx context.Context, tx *sql.Conn, run string, ceilingFault bool, worst int64, now time.Time) (int64, string, error) {
+	month := now.UTC().Format("2006-01")
+	var monthSpend, runSpend int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(nano), 0) FROM eval_spend WHERE month = ?`, month).Scan(&monthSpend); err != nil {
+		return 0, "", err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(nano), 0) FROM eval_spend WHERE run = ?`, run).Scan(&runSpend); err != nil {
+		return 0, "", err
+	}
+	if ceilingFault {
+		runSpend = usdToNano(s.cfg.EvalRunUSD)
+	}
+	if s.cfg.EvalOff || monthSpend+worst > usdToNano(s.cfg.EvalMonthlyUSD) || runSpend+worst > usdToNano(s.cfg.EvalRunUSD) {
+		return 0, capEvalCeiling, nil
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO eval_spend (run, month, nano, at) VALUES (?, ?, ?, ?)`, run, month, worst, now.Unix())
+	if err != nil {
+		return 0, "", err
+	}
+	id, err := res.LastInsertId()
+	return id, "", err
+}
+
+// EvalRunSpend is one run's spend, for status.
+type EvalRunSpend struct {
+	Run   string `json:"run"`
+	Cents int64  `json:"cents"`
+}
+
+func (s *Service) evalStatus(ctx context.Context, now time.Time, st *Status) error {
+	st.EvalMonthlyCapCents, st.EvalRunCapCents = nanoToCents(usdToNano(s.cfg.EvalMonthlyUSD)), nanoToCents(usdToNano(s.cfg.EvalRunUSD))
+	var month int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(nano), 0) FROM eval_spend WHERE month = ?`, now.UTC().Format("2006-01")).Scan(&month); err != nil {
+		return err
+	}
+	st.EvalMonthCents = nanoToCents(month)
+	rows, err := s.db.QueryContext(ctx, `SELECT run, SUM(nano) FROM eval_spend GROUP BY run ORDER BY MAX(id) DESC LIMIT 5`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	st.EvalRuns = []EvalRunSpend{}
+	for rows.Next() {
+		var r EvalRunSpend
+		var n int64
+		if err := rows.Scan(&r.Run, &n); err != nil {
+			return err
+		}
+		r.Cents = nanoToCents(n)
+		st.EvalRuns = append(st.EvalRuns, r)
+	}
+	return rows.Err()
+}
+
+// answerer is the provider, or for an eval fault the same provider taking
+// the fault's branch.
+func (s *Service) answerer(ev *Eval) Answerer {
+	if ev != nil {
+		switch ev.Fault {
+		case FaultProviderDown, FaultSlowProvider, FaultRefusal:
+			return faultAnswerer{Answerer: s.ans, fault: ev.Fault}
+		}
+	}
+	return s.ans
+}
+
+// faultAnswerer makes no network call: it runs callWithRetry, the providers'
+// own retry and deadline, over an attempt that fails the fault's way.
+type faultAnswerer struct {
+	Answerer
+	fault string
+}
+
+func (f faultAnswerer) Answer(ctx context.Context, req Request) (Reply, error) {
+	return callWithRetry(ctx, func(ctx context.Context) (Reply, error) {
+		switch f.fault {
+		case FaultProviderDown:
+			return Reply{}, &StatusError{Provider: f.Provider(), Status: 503}
+		case FaultSlowProvider:
+			<-ctx.Done()
+			return Reply{}, fmt.Errorf("assist: eval fault: %w", context.DeadlineExceeded)
+		default:
+			return Reply{}, &RefusalError{Reason: "refusal"}
+		}
+	})
+}
+
+// providerReason is a provider error's safe reason: its HTTP status only.
+func providerReason(err error) string {
+	var st *StatusError
+	if errors.As(err, &st) {
+		return fmt.Sprintf("http %d", st.Status)
+	}
+	return "error"
+}
+
+// checkCategory is a check reason's category: the part before ":", and for
+// the reasons that end in a model's value, the fixed words before it.
+func checkCategory(reason string) string {
+	for _, p := range []string{"unknown kind", "no fixed line for"} {
+		if strings.HasPrefix(reason, p) {
+			return p
+		}
+	}
+	return category(reason)
+}
+
+// localName is a local outcome's kind for the counts.
+func localName(o Outcome) string {
+	if !o.Send || o.Kind == "" {
+		return "none"
+	}
+	return o.Kind
+}

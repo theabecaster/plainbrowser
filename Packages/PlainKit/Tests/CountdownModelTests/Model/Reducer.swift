@@ -318,7 +318,7 @@ extension World {
             }
             if running, ph.account == .r, server.accepted {
                 let all: UInt64 = (1 << UInt64(server.log.count)) - 1
-                if ph.stored & all != all {
+                if ph.stored & all != all || !ph.readSinceTap {
                     add(.queueRead(p))
                     if cfg.individualDelivery && full {
                         for i in server.log.indices where ph.stored & (1 << UInt64(i)) == 0 { add(.deliver(p, i)) }

@@ -1,6 +1,6 @@
 # Terms of Use
 
-Updated December 9, 2026.
+Updated December 10, 2026.
 
 These terms apply when you use Plain's Messages and Site Comments. Browsing with Plain needs no account and no agreement beyond the app's license. By creating or using an account, you agree to them.
 
@@ -40,7 +40,7 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 ## Your content
 
 - What you write is yours. Comments you post in Site Comments are public, with your handle, and you let Plain store and show them to anyone who opens that site's comments, until you delete them.
-- Plain may remove content and suspend or end accounts that break these terms or the law. Only a person bans an account, never a machine. An account that never picks a handle is deleted after 30 days.
+- Plain may hide or remove content and close accounts that break these terms or the law. Only a person closes an account, never a machine. A person decides; a comment that several people report is hidden until that person has looked. Plain tells you in the app what it did and under which rule; only deceptive bulk spam is removed without a notice. An older version of Plain shows only a closed account: update Plain to see the rest. You can appeal each decision once, in the Passport under Notices, within 90 days of first seeing it there, or at the address below. Plain is run by one person, who also reads appeals, and aims to answer within 14 days. An account that never picks a handle is deleted after 30 days.
 
 ## Changes and contact
 

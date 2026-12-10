@@ -37,7 +37,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   still while you scroll or swipe. The search field is a capsule by its own shape now; it had
   read its height before layout. Two holes found after it shipped (review, 2026-12-10), fixed on
   branch `ship-gaps-msgs`: a chat whose only message was deleted kept that message's time, and a
-  restored "Message unsent" dated its chat by the unsend; a second migration heals both. The
+  restored "Message unsent" dated its chat by the unsend; a second migration heals both (the
+  second only where the time is provably the unsend's; a chat whose newest row is such a
+  placeholder may stay up to about 2 minutes late until its next message). The
   repair is now proven on a store the previous TestFlight build wrote, not only on fresh data.
   docs/decisions.md, "Messages: the list's order and time".
 

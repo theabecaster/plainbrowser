@@ -986,19 +986,42 @@ extension MessagesEngine {
 
     /// "Message unsent" placeholders written before 2026-12-10 (storage migration
     /// `m16.unsent-list-time`): a phone that read an unsend from the history log without its
-    /// message stored the unsend's server time as the message's (`server_at`), and the list reads
-    /// `server_at` first, so the chat was dated by the unsend, up to the 2-minute unsend window
-    /// later (or more, when the unsend left late). Such a placeholder (unsent, no sending device,
-    /// membership version 0, as both placeholder paths write it) keeps only its own time
-    /// (`sent_at`, its client id's), as the placeholder path writes it now. A message restored
-    /// from a snapshot and unsent later looks the same and is dated by its sender's clock: off by
-    /// that clock's skew at most. Idempotent.
+    /// message stored the unsend's server time as the message's (`server_at`), which the list
+    /// reads first, so the chat was dated by the unsend: up to the 2-minute Undo Send window
+    /// later, more when the unsend waited to leave.
+    ///
+    /// Only a time proven not the message's own is cleared. A message restored from a snapshot
+    /// and unsent later carries the same marks as a placeholder (unsent, no sending device,
+    /// membership version 0, nothing the unsend erases left) and its own server time, so the
+    /// marks alone prove nothing. The proof is the server's order: it numbers a conversation's
+    /// messages (`seq`) as it takes them and stamps each then (`server_at`), so a later message
+    /// (one that came with its sending device, so its time is the server's) stamped more than a
+    /// minute (`placeholderTimeSlackMs`: the server stamps a message just before it numbers it,
+    /// so two close ones may cross by a moment) before this row's time shows that time came
+    /// after the message: the unsend's. Such a row keeps only its own time (`sent_at`, its client
+    /// id's), as the placeholder paths write it now. A row with nothing after it stays as it is
+    /// (docs/decisions.md, "Messages: the list's order and time": the residual). Idempotent.
     nonisolated static func repairUnsentPlaceholderTimes(in db: Database) throws {
         try db.execute(
-            sql: "UPDATE message SET server_at = NULL WHERE state = ? AND author_device IS NULL AND membership_version = 0 AND server_at IS NOT NULL",
-            arguments: [StoredMessageState.unsent.rawValue]
+            sql: """
+                UPDATE message SET server_at = NULL
+                WHERE state = ? AND author_device IS NULL AND membership_version = 0 AND kind = ? AND snapshot_seq = 0
+                  AND last_effect_seq = 0 AND mentions IS NULL AND seq IS NOT NULL AND server_at IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM message n
+                    WHERE n.conversation_id = message.conversation_id AND n.sort_key > message.sort_key AND n.sort_key < ?
+                      AND n.seq > message.seq AND n.author_device IS NOT NULL AND n.server_at IS NOT NULL
+                      AND n.server_at + ? < message.server_at
+                  )
+                """,
+            arguments: [
+                StoredMessageState.unsent.rawValue, StoredMessageKind.text.rawValue, Int64(1) << 62, Self.placeholderTimeSlackMs,
+            ]
         )
     }
+
+    /// How far apart two messages' server times must be to prove an order (`repairUnsentPlaceholderTimes`).
+    static let placeholderTimeSlackMs: Int64 = 60_000
 
     /// A conversation's list time read again after a message left it (deleted for me, a send
     /// that never left taken back, a cleared history): the row falls back to the message before,

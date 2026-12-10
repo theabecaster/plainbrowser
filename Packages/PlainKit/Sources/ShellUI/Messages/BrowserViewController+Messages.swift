@@ -671,9 +671,11 @@ extension BrowserViewController {
         if messagesOpenSiteComment(url) { return }
         let beside = isMessagesInPane
         hideMessagesSurface(animated: true)
+        // Loading before it shows, as a link from another app does: a tab that only carries its
+        // address was left blank under the leaving surface (UI test, 2026-12-09).
         let tab = session.tabs.newTab(url: url)
+        tab.load(url)
         show(tab)
-        if tab.url == nil { tab.load(url) }
         if beside { messagesMakeWayForPage() }
     }
 

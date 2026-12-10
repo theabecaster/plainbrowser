@@ -27,6 +27,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// Done on the list.
     public var onDone: (() -> Void)?
+    /// The window's places, for Plain Team's cards (docs/research/team-friend-design.md §6): what
+    /// a card shows and where its Open goes. Set by the shell; each conversation reads it here.
+    public weak var helpPlaces: (any HelpPlaceOpening)?
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from

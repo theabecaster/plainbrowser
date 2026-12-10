@@ -247,7 +247,7 @@ final class RecordedMusic: PassportMusic {
         #expect(online.failure?.line == "Couldn't sign in. Try again.")
         service.script.nextFailure = .rateLimited(retryAfter: 30)
         await online.continueWithApple()
-        #expect(online.failure?.line == "Too many tries. Try again in a minute.")
+        #expect(online.failure?.line == "Too many tries. Try again in 1 minute.")
         // The server's account cap: no code to ask for, one plain line.
         service.script.signUpsClosed = true
         await online.continueWithApple()
@@ -411,7 +411,9 @@ final class RecordedMusic: PassportMusic {
         service.unsentCount = 2
         #expect(home.signOutMessage(device: "iPad") == "Messages on this iPad are deleted. 2 unsent messages are deleted.")
         service.unsentCount = 1
-        #expect(home.signOutMessage(device: "iPhone").hasSuffix("1 unsent message is deleted."))
+        // One plural key: without the catalog (package tests) it reads "1 unsent messages".
+        let device = "iPhone", one = 1
+        #expect(home.signOutMessage(device: device) == String(localized: "Messages on this \(device) are deleted. \(one) unsent messages are deleted."))
         await home.signOut()
         #expect(service.account == .signedOut)
     }
@@ -723,7 +725,7 @@ final class RecordedMusic: PassportMusic {
         let limited = found("ben", .scan)
         service.script.nextFailure = .rateLimited(retryAfter: 60)
         await limited.check()
-        #expect(limited.line == "Too many searches. Try again in a minute.")
+        #expect(limited.line == "Too many searches. Try again in 1 minute.")
         #expect(!limited.canRetry)
     }
 

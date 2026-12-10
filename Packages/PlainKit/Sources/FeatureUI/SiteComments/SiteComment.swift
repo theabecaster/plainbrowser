@@ -192,10 +192,10 @@ enum SiteCommentsWording {
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 Reply") : String(localized: "\(count) Replies")
+        String(localized: "\(count) Replies")
     }
     static func moreReplies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 More Reply") : String(localized: "\(count) More Replies")
+        String(localized: "\(count) More Replies")
     }
     /// The rule by its name, never its number: a number means nothing to the person reading it.
     static func banned(rule: Int?) -> String {
@@ -242,24 +242,29 @@ enum SiteCommentsWording {
         message(SiteCommentsPostFailure.limited(seconds: max(1, Int(end.timeIntervalSince(now).rounded(.up)))))
     }
 
-    /// The real wait: seconds under a minute, minutes under an hour, then hours.
+    /// The real wait: seconds under a minute, minutes under an hour, then hours, each rounded up
+    /// and in the system's short words ("40 sec", "4 min", "2 hr").
     static func wait(_ seconds: Int) -> String {
-        if seconds < 60 { return String(localized: "\(max(1, seconds)) s") }
-        if seconds < 3600 { return String(localized: "\(Int((Double(seconds) / 60).rounded(.up))) min") }
-        return String(localized: "\(Int((Double(seconds) / 3600).rounded(.up))) h")
+        let rounded: Duration = if seconds < 60 {
+            .seconds(max(1, seconds))
+        } else if seconds < 3600 {
+            .seconds(Int((Double(seconds) / 60).rounded(.up)) * 60)
+        } else {
+            .seconds(Int((Double(seconds) / 3600).rounded(.up)) * 3600)
+        }
+        return rounded.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
     }
 
     /// A comment's age beside its handle: "now", "4m", "4h", "3d", "11mo", "2y".
     static func age(of date: Date, now: Date) -> String {
         let seconds = max(0, now.timeIntervalSince(date))
-        switch seconds {
-        case ..<60: return String(localized: "now")
-        case ..<3600: return String(localized: "\(Int(seconds / 60))m")
-        case ..<86400: return String(localized: "\(Int(seconds / 3600))h")
-        case ..<(86400 * 30): return String(localized: "\(Int(seconds / 86400))d")
-        case ..<(86400 * 365): return String(localized: "\(Int(seconds / (86400 * 30)))mo")
-        default: return String(localized: "\(Int(seconds / (86400 * 365)))y")
-        }
+        if seconds < 60 { return String(localized: "now") }
+        // The system's shortest words, one unit: "4m", "4h", "3d", "11mo", "2y".
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = [.year, .month, .day, .hour, .minute]
+        formatter.maximumUnitCount = 1
+        return formatter.string(from: seconds) ?? String(localized: "now")
     }
 
     /// The same for VoiceOver: "4 hours ago".
@@ -273,17 +278,17 @@ enum SiteCommentsWording {
     }
 
     static func likes(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 like") : String(localized: "\(count) likes")
+        String(localized: "\(count) likes")
     }
     static func spokenReplies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 reply") : String(localized: "\(count) replies")
+        String(localized: "\(count) replies")
     }
     static func charactersLeft(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 character left") : String(localized: "\(count) characters left")
+        String(localized: "\(count) characters left")
     }
     /// Past the limit, VoiceOver hears by how much, not "0 characters left" (review §4).
     static func charactersOver(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 character over the limit") : String(localized: "\(count) characters over the limit")
+        String(localized: "\(count) characters over the limit")
     }
     /// The counter, spoken: what is left, or how far over.
     static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }

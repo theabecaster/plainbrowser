@@ -180,7 +180,7 @@ final class ScannerCameraView: UIView {
 
     private func configure() {
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            onInterruption?("The camera isn't available right now.")
+            onInterruption?(String(localized: "The camera isn't available right now."))
             return
         }
         let session = session
@@ -242,11 +242,11 @@ final class ScannerCameraView: UIView {
 
     private func interrupted(_ reason: AVCaptureSession.InterruptionReason?) {
         switch reason {
-        case .videoDeviceNotAvailableWithMultipleForegroundApps?: setInterruption("Open Plain full screen to scan.")
-        case .videoDeviceInUseByAnotherClient?: setInterruption("The camera is in use by another app.")
+        case .videoDeviceNotAvailableWithMultipleForegroundApps?: setInterruption(String(localized: "Open Plain full screen to scan."))
+        case .videoDeviceInUseByAnotherClient?: setInterruption(String(localized: "The camera is in use by another app."))
         // The app going to the background stops the camera too; nothing to say then.
         case .videoDeviceNotAvailableInBackground?: break
-        default: setInterruption("The camera isn't available right now.")
+        default: setInterruption(String(localized: "The camera isn't available right now."))
         }
     }
 
@@ -260,7 +260,7 @@ final class ScannerCameraView: UIView {
     private func runtimeError() {
         guard wantsRunning else { return }
         guard !didRestart else {
-            setInterruption("The camera isn't available right now.")
+            setInterruption(String(localized: "The camera isn't available right now."))
             return
         }
         didRestart = true
@@ -417,7 +417,7 @@ struct PassportScannerView: View {
         .accessibilityIdentifier("scanner")
     }
 
-    private func capsule(_ title: String, _ systemImage: String?, id: String, action: @escaping () -> Void) -> some View {
+    private func capsule(_ title: LocalizedStringKey, _ systemImage: String?, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: Spacing.s) {
                 if let systemImage { Image(systemName: systemImage) }
@@ -478,15 +478,15 @@ struct PassportScannerView: View {
         guard found == nil, !showsMyCode else { return }
         guard let code = PassportCode.parse(string, environment: coordinator.environment) else {
             // Plain opens no other links here; the system camera already does that.
-            say("Not a Plain code.")
+            say(String(localized: "Not a Plain code."))
             return
         }
         if code.handle == coordinator.home.handle {
-            say("That's your code.")
+            say(String(localized: "That's your code."))
             return
         }
         if let boundHandle, code.handle != boundHandle {
-            say("That's @\(code.handle)'s code.")
+            say(String(localized: "That's @\(code.handle)'s code."))
             return
         }
         foundInterval = Signposts.signposter.beginInterval(Signposts.scannerFound)

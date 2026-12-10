@@ -166,7 +166,7 @@ enum MediaPreparer {
             let keep = MessagesRules.maxFileNameScalars - (ext.isEmpty ? 0 : ext.unicodeScalars.count + 1)
             name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(keep))) + (ext.isEmpty ? "" : "." + ext)
         }
-        return name.isEmpty ? "File" : name
+        return name.isEmpty ? String(localized: "File") : name
     }
 
     // MARK: Helpers

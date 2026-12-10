@@ -29,14 +29,14 @@ extension MessagesEngine {
     }
 
     private nonisolated static func previewText(kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?) -> String {
-        if state == StoredMessageState.unsent.rawValue { return "Message unsent" }
+        if state == StoredMessageState.unsent.rawValue { return String(localized: "Message unsent") }
         switch StoredMessageKind(rawValue: kind) {
         case .text: return body ?? ""
-        case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? "Link"
-        case .media: return body ?? cardTitle ?? "Photo"
-        case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? "File"
-        case .undecryptable: return "Message could not be decrypted"
-        default: return "Update Plain to see this message."
+        case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? String(localized: "Link")
+        case .media: return body ?? cardTitle ?? String(localized: "Photo")
+        case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? String(localized: "File")
+        case .undecryptable: return String(localized: "Message could not be decrypted")
+        default: return String(localized: "Update Plain to see this message.")
         }
     }
 
@@ -274,7 +274,7 @@ extension MessagesEngine {
                 let title: String
                 if isGroup {
                     // A group without a name shows its members.
-                    title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? "Group"
+                    title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? String(localized: "Group")
                 } else {
                     title = peer?.shownName ?? ""
                 }

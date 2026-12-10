@@ -512,10 +512,10 @@ public enum ShareTargets {
                 )
             case .group:
                 let names = others.map { ShownName.of(name: $0.name, handle: $0.handle) }
-                let title = c.name ?? (names.isEmpty ? "Group" : names.prefix(3).joined(separator: ", "))
+                let title = c.name ?? (names.isEmpty ? String(localized: "Group") : names.prefix(3).joined(separator: ", "))
                 let faces = others.prefix(2).map { ShareFace(account: $0.accountID, name: ShownName.of(name: $0.name, handle: $0.handle), avatar: $0.avatar) }
                 return ShareTarget(
-                    id: c.id, title: title, detail: "\(c.members.count) people", avatar: c.avatar, isGroup: true, faces: Array(faces),
+                    id: c.id, title: title, detail: String(localized: "\(c.members.count) people"), avatar: c.avatar, isGroup: true, faces: Array(faces),
                     haystack: (title + " " + others.map(\.name).joined(separator: " ") + " " + others.map(\.handle).joined(separator: " ")).lowercased()
                 )
             }
@@ -536,32 +536,36 @@ public enum ShareTargets {
         func failed(_ reason: ShareFailure) -> [ShareTarget] { result.failed.filter { $0.reason == reason }.map(\.target) }
         var lines: [String] = []
         let offline = failed(.offline)
-        if !offline.isEmpty { lines.append("No connection. Not sent to \(names(offline)).") }
+        if !offline.isEmpty { lines.append(String(localized: "No connection. Not sent to \(names(offline)).")) }
         let waiting = failed(.waitingForAccept)
         if !waiting.isEmpty {
-            lines.append("\(names(waiting)) " + (waiting.count == 1 && !waiting[0].isGroup ? "hasn't" : "haven't") + " accepted your request yet.")
+            lines.append(waiting.count == 1 && !waiting[0].isGroup
+                ? String(localized: "\(names(waiting)) hasn't accepted your request yet.")
+                : String(localized: "\(names(waiting)) haven't accepted your request yet."))
         }
         let changed = failed(.keyChanged)
-        if !changed.isEmpty { lines.append("Plain needs to check a new key before it sends to \(names(changed)).") }
+        if !changed.isEmpty { lines.append(String(localized: "Plain needs to check a new key before it sends to \(names(changed)).")) }
         let other = failed(.needsPlain)
-        if !other.isEmpty { lines.append("Couldn't send to \(names(other)) from here.") }
+        if !other.isEmpty { lines.append(String(localized: "Couldn't send to \(names(other)) from here.")) }
         let gone = failed(.conversationGone)
         if !gone.isEmpty {
-            lines.append("Couldn't send to \(names(gone)): " + (gone.count == 1 ? "that chat is gone." : "those chats are gone."))
+            lines.append(gone.count == 1
+                ? String(localized: "Couldn't send to \(names(gone)): that chat is gone.")
+                : String(localized: "Couldn't send to \(names(gone)): those chats are gone."))
         }
         let signedOut = failed(.signedOut)
         if !signedOut.isEmpty {
-            lines.append("Couldn't send to \(names(signedOut)): Messages signed out. Open Plain to sign in.")
+            lines.append(String(localized: "Couldn't send to \(names(signedOut)): Messages signed out. Open Plain to sign in."))
         }
         let banned = failed(.banned)
         if !banned.isEmpty {
-            lines.append("Couldn't send to \(names(banned)): \(ShareSession.bannedLine)")
+            lines.append(String(localized: "Couldn't send to \(names(banned)): This account can't use Messages."))
         }
         let unsaved = failed(.notSaved)
         if !unsaved.isEmpty {
-            lines.append("Couldn't send to \(names(unsaved)). Free up space, then try again.")
+            lines.append(String(localized: "Couldn't send to \(names(unsaved)). Free up space, then try again."))
         }
-        if !result.sent.isEmpty, !result.failed.isEmpty { lines.append("Sent to \(names(result.sent)).") }
+        if !result.sent.isEmpty, !result.failed.isEmpty { lines.append(String(localized: "Sent to \(names(result.sent)).")) }
         return lines.joined(separator: "\n")
     }
 
@@ -574,10 +578,10 @@ public enum ShareTargets {
     /// The same for any picker (Send in Plain's grid): each pick's name and whether it is a group.
     public static func sendTitle(names picked: [(title: String, isGroup: Bool)]) -> String {
         switch picked.count {
-        case 0: "Send"
-        case 1 where picked[0].isGroup: "Send to " + picked[0].title
-        case 1: "Send to " + (picked[0].title.split(separator: " ").first.map(String.init) ?? picked[0].title)
-        default: "Send to \(picked.count)"
+        case 0: String(localized: "Send")
+        case 1 where picked[0].isGroup: String(localized: "Send to \(picked[0].title)")
+        case 1: String(localized: "Send to \(picked[0].title.split(separator: " ").first.map(String.init) ?? picked[0].title)")
+        default: String(localized: "Send to \(picked.count)", comment: "A count of picked people and groups")
         }
     }
 
@@ -585,8 +589,8 @@ public enum ShareTargets {
     public static func sendLabel(_ names: [String]) -> String? {
         switch names.count {
         case 0: nil
-        case 1: "Send to " + names[0]
-        default: "Send separately to " + ListFormatter.localizedString(byJoining: names)
+        case 1: String(localized: "Send to \(names[0])")
+        default: String(localized: "Send separately to \(ListFormatter.localizedString(byJoining: names))")
         }
     }
 }
@@ -663,7 +667,7 @@ public struct ShareSession: Sendable {
     }
 
     /// The banned account's line, the Passport's words.
-    public static let bannedLine = "This account can't use Messages."
+    public static let bannedLine = String(localized: "This account can't use Messages.")
 
     public let environment: MessagesSharedEnvironment
     let secrets: any SecretStore

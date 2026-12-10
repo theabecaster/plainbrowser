@@ -22,7 +22,7 @@ struct PassportBannedView: View {
             onSignOut: { Task { await home.signOut() } },
             onDeleteAccount: { Task { await home.deleteAccount() } }
         )
-        .sheetTitle("Passport", onDone: onDone)
+        .sheetTitle(String(localized: "Passport"), onDone: onDone)
         // The rule by name: a ban met on a call may not have said which yet.
         .task { await coordinator.service.refreshBan() }
         // An email account confirms with a fresh code (docs/messages-auth.md §4A).

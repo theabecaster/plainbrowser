@@ -218,7 +218,7 @@ struct PassportSignInForm: View {
                             .transition(arrival)
                         }
                     }
-                    Button(action: finished) { PassportButtonLabel(title: "Continue") }
+                    Button(action: finished) { PassportButtonLabel(title: String(localized: "Continue")) }
                         .passportMainButton()
                         .accessibilityIdentifier("introMessagesContinue")
                 }
@@ -231,7 +231,7 @@ struct PassportSignInForm: View {
                     .accessibilityIdentifier(place.lineID)
                 if flow.isUpdateRequired {
                     // The way to the update, not only the line that asks for it (review §4).
-                    Button { PassportUpdate.open() } label: { PassportButtonLabel(title: "Update Plain") }
+                    Button { PassportUpdate.open() } label: { PassportButtonLabel(title: String(localized: "Update Plain")) }
                         .passportMainButton()
                         .accessibilityIdentifier("passportUpdate")
                 }
@@ -280,7 +280,7 @@ struct PassportSignInForm: View {
         .onChange(of: focus) { _, field in fieldFocused(field) }
         .onChange(of: flow.emailStep) { _, step in
             if step == .code, let sentTo = flow.sentTo {
-                UIAccessibility.post(notification: .announcement, argument: "Code sent to \(sentTo)")
+                UIAccessibility.post(notification: .announcement, argument: String(localized: "Code sent to \(sentTo)"))
             }
         }
         .onChange(of: flow.failure) { _, failure in
@@ -291,7 +291,7 @@ struct PassportSignInForm: View {
         // An alert, centered: the sign-in raised it, not a control (a dialog on the whole form
         // pointed at the screen's top on a wide screen).
         .alert(
-            "This is a different account",
+            LocalizedStringKey("This is a different account"),
             isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } })
         ) {
             Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
@@ -300,8 +300,8 @@ struct PassportSignInForm: View {
             Text("Messages on this device from your other account will be deleted.")
         }
         .onChange(of: flow.busy) { _, busy in
-            if busy == .code { UIAccessibility.post(notification: .announcement, argument: "Checking code") }
-            if busy == .email { UIAccessibility.post(notification: .announcement, argument: "Sending code") }
+            if busy == .code { UIAccessibility.post(notification: .announcement, argument: String(localized: "Checking code")) }
+            if busy == .email { UIAccessibility.post(notification: .announcement, argument: String(localized: "Sending code")) }
         }
     }
 
@@ -391,12 +391,12 @@ struct PassportSignInForm: View {
     private var line: String? {
         if let line = flow.failure?.line { return line }
         switch phase {
-        case .email: return flow.endLine ?? "We'll email you a 6-digit code."
-        case .code: return flow.codeResent ? "New code sent. Use the newest email." : "Enter the code we emailed you."
+        case .email: return flow.endLine ?? String(localized: "We'll email you a 6-digit code.")
+        case .code: return flow.codeResent ? String(localized: "New code sent. Use the newest email.") : String(localized: "Enter the code we emailed you.")
         default:
             // The heading over the form says what Messages is, on the sheet and the intro alike:
             // the line speaks only after a session ended.
-            if flow.offerLine == "Message friends who use Plain." { return nil }
+            if flow.offerLine == PassportFlow.whatMessagesIsLine { return nil }
             return flow.offerLine
         }
     }
@@ -624,7 +624,7 @@ struct PassportSignInForm: View {
             .id(PassportFormAnchor.handle).formBottom(of: .handle, in: fit)
             PassportLine(
                 text: flow.handleStatus.line ?? flow.failure?.line
-                    ?? (flow.handleText.isEmpty ? "Choose a username so friends can find you." : "People you message see your name and username."),
+                    ?? (flow.handleText.isEmpty ? String(localized: "Choose a username so friends can find you.") : String(localized: "People you message see your name and username.")),
                 isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
             )
             .accessibilityIdentifier("passportHandleLine")
@@ -637,7 +637,7 @@ struct PassportSignInForm: View {
                     .accessibilityIdentifier("passportHandleRetry")
             }
             Button { Task { await flow.setHandle() } } label: {
-                PassportButtonLabel(title: "Continue", isBusy: flow.busy == .handle)
+                PassportButtonLabel(title: String(localized: "Continue"), isBusy: flow.busy == .handle)
             }
             .passportMainButton()
             .disabled(!flow.canSetHandle)
@@ -665,11 +665,11 @@ struct PassportSignInForm: View {
                 .passportField(ring: .rest)
                 .formTop(of: .name, in: fit)
                 .id(PassportFormAnchor.handle).formBottom(of: .handle, in: fit)
-            PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
+            PassportLine(text: flow.failure?.line ?? String(localized: "People you message see your name."), isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
                 .id(PassportFormAnchor.nameLine).formBottom(of: .nameLine, in: fit)
             Button { Task { await flow.saveName() } } label: {
-                PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
+                PassportButtonLabel(title: String(localized: "Continue"), isBusy: flow.busy == .name)
             }
             .passportMainButton()
             .disabled(!flow.canSaveName)
@@ -806,7 +806,7 @@ private struct CodeHelp: View {
         Button {
             Task { await flow.resendCode() }
         } label: {
-            Text(left > 0 ? "Resend in 0:\(String(format: "%02d", left))" : "Resend Code")
+            Text(left > 0 ? String(localized: "Resend in \(Duration.seconds(left).formatted(.time(pattern: .minuteSecond)))") : String(localized: "Resend Code"))
                 .monospacedDigit()
                 .contentTransition(.numericText(countsDown: true))
         }
@@ -853,7 +853,7 @@ private struct OpenMailButton: View {
         Signposts.signposter.emitEvent(Signposts.passportOpenMail)
         UIApplication.shared.open(app.url) { opened in
             if !opened {
-                UIAccessibility.post(notification: .announcement, argument: "Couldn't open \(app.name). Open your email app to get the code.")
+                UIAccessibility.post(notification: .announcement, argument: String(localized: "Couldn't open \(app.name). Open your email app to get the code."))
             }
         }
     }

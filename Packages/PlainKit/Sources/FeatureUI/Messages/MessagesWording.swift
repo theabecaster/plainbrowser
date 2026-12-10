@@ -56,7 +56,7 @@ nonisolated enum MessagesWording {
     static let addFriend = String(localized: "Add Friends")
     static let passport = String(localized: "Passport")
     static let noMatches = String(localized: "No conversations match.")
-    static let messagePlaceholder = String(localized: "Message")
+    static let messagePlaceholder = String(localized: "Message", comment: "Placeholder of a message field (a noun)")
     static let send = String(localized: "Send")
     static let sentALink = String(localized: "Sent a link")
     static let youName = String(localized: "You")
@@ -214,7 +214,7 @@ nonisolated enum MessagesWording {
     static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
     /// VoiceOver, when the suggestions above the composer appear: how many people they offer.
     static func mentionPeople(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 person") : String(localized: "\(count) people")
+        String(localized: "\(count) people")
     }
     /// VoiceOver: a mention's action in a message ("Open Ana Martín").
     static func openPerson(_ name: String) -> String { String(localized: "Open \(name)") }
@@ -235,7 +235,10 @@ nonisolated enum MessagesWording {
     static let photo = String(localized: "Photo")
     static let video = String(localized: "Video")
     static let file = String(localized: "File")
-    static let removeAttachment = String(localized: "Remove")
+    /// The composer tray's × buttons, spoken: what they take out of the message (Remove Photo
+    /// is `removePhoto`).
+    static func removeNamed(_ name: String) -> String { String(localized: "Remove \(name)") }
+    static let removeVideo = String(localized: "Remove Video")
     static let cancelUpload = String(localized: "Cancel Upload")
     static let noLongerAvailable = String(localized: "No longer available")
     static let tapToLoad = String(localized: "Tap to load")
@@ -262,10 +265,7 @@ nonisolated enum MessagesWording {
         case (1, 0): return photo
         case (0, _): return String(localized: "\(videos) Videos")
         case (_, 0): return String(localized: "\(photos) Photos")
-        default:
-            let p = photos == 1 ? String(localized: "1 Photo") : String(localized: "\(photos) Photos")
-            let v = videos == 1 ? String(localized: "1 Video") : String(localized: "\(videos) Videos")
-            return "\(p), \(v)"
+        default: return String(localized: "\(photos) Photos, \(videos) Videos")
         }
     }
 
@@ -275,8 +275,7 @@ nonisolated enum MessagesWording {
     /// A video's length, "0:34", "1:02:05".
     static func duration(_ seconds: Double) -> String {
         let total = Int(seconds.rounded())
-        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        return Duration.seconds(total).formatted(.time(pattern: total >= 3600 ? .hourMinuteSecond : .minuteSecond))
     }
 
     /// "2.4 MB".
@@ -291,7 +290,7 @@ nonisolated enum MessagesWording {
 
     /// "Edited · 2 earlier versions" for VoiceOver's footer.
     static func earlierVersions(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 earlier version") : String(localized: "\(count) earlier versions")
+        String(localized: "\(count) earlier versions")
     }
     static let readOnlyLeft = String(localized: "You left this group.")
     static let readOnlyRemoved = String(localized: "You were removed from this group.")
@@ -355,11 +354,11 @@ nonisolated enum MessagesWording {
     /// The frame's header says the same ("Open in Instagram"): one name for one action.
     static func openOn(_ platform: String) -> String { String(localized: "Open in \(platform)") }
     static func requests(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 friend request") : String(localized: "\(count) friend requests")
+        String(localized: "\(count) friend requests")
     }
     static func waiting(_ count: Int) -> String { String(localized: "\(count) waiting to send") }
     static func newBelow(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 new message") : String(localized: "\(count) new messages")
+        String(localized: "\(count) new messages")
     }
     static func leaveConfirm(_ name: String) -> String {
         String(localized: "You'll stop getting messages from \(name). Its messages stay on this device until you delete the conversation.")
@@ -369,7 +368,7 @@ nonisolated enum MessagesWording {
     }
     static func removeConfirm(_ name: String) -> String { String(localized: "Remove \(name) from the group?") }
     static func memberCount(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 member") : String(localized: "\(count) members")
+        String(localized: "\(count) members")
     }
     static func sendToName(_ name: String) -> String { String(localized: "Send to \(name)") }
     static func sentTo(_ name: String) -> String { String(localized: "Sent to \(name)") }

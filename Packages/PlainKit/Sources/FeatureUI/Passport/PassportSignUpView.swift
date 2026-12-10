@@ -90,10 +90,16 @@ struct PassportTermsLine: View {
     }
 
     /// "By continuing, you agree to the Terms of Use and Privacy Policy.", the two names links.
+    /// One sentence for the translator: the parts between `*` are the links, in this order.
     static func text(_ environment: PassportEnvironment) -> AttributedString {
-        var line = AttributedString(localized: "By continuing, you agree to the Terms of Use and Privacy Policy.")
-        for (name, url) in [("Terms of Use", environment.termsURL), ("Privacy Policy", environment.privacyPolicyURL)] {
-            if let range = line.range(of: name) { line[range].link = url }
+        let sentence = String(localized: "By continuing, you agree to the *Terms of Use* and *Privacy Policy*.",
+                              comment: "The two parts between asterisks become links: first the Terms of Use, then the Privacy Policy")
+        let urls = [environment.termsURL, environment.privacyPolicyURL]
+        var line = AttributedString()
+        for (index, piece) in sentence.components(separatedBy: "*").enumerated() {
+            var part = AttributedString(piece)
+            if index % 2 == 1, index / 2 < urls.count { part.link = urls[index / 2] }
+            line += part
         }
         return line
     }
@@ -476,10 +482,10 @@ struct PassportSignUpCard: View {
 
     private var label: String {
         switch flow.stage {
-        case .handle where !flow.handleText.isEmpty: "Your card, @\(flow.handleText)"
-        case .name: "Your card, @\(flow.account?.handle ?? "")"
-        case .print: "Your card, @\(flow.account?.handle ?? flow.handleText)"
-        default: "Your card"
+        case .handle where !flow.handleText.isEmpty: String(localized: "Your card, @\(flow.handleText)")
+        case .name: String(localized: "Your card, @\(flow.account?.handle ?? "")")
+        case .print: String(localized: "Your card, @\(flow.account?.handle ?? flow.handleText)")
+        default: String(localized: "Your card")
         }
     }
 
@@ -522,7 +528,7 @@ struct PassportSignUpCard: View {
         }
         Haptic.tap.play()
         flow.stamped()
-        UIAccessibility.post(notification: .announcement, argument: "You're in")
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "You're in"))
     }
 }
 

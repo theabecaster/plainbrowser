@@ -373,7 +373,8 @@ import Testing
         #expect(!model.offersWriting)
         #expect(!model.canReply(ana) && !model.canReport(ana))
         #expect(SiteCommentsWording.counter(-3) == "3 characters over the limit")
-        #expect(SiteCommentsWording.counter(1) == "1 character left")
+        // One plural key: without the catalog (package tests) 1 reads "1 characters left".
+        #expect(SiteCommentsWording.counter(2) == "2 characters left")
         model.close()
     }
 
@@ -382,7 +383,7 @@ import Testing
         #expect(SiteCommentsWording.message(SiteCommentsOff.host) == "Comments are off for this site.")
         #expect(SiteCommentsWording.message(SiteCommentsOff.everywhere) == "Site Comments are off right now.")
         #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 240)) == "You can post again in 4 min.")
-        #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 s.")
+        #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 sec.")
     }
 
     @Test func aLimitCountsDownToItsEnd() async {
@@ -407,9 +408,9 @@ import Testing
         let limit = start.addingTimeInterval(240)
         #expect(SiteCommentsWording.limitLine(until: limit, now: start) == "You can post again in 4 min.")
         #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(61)) == "You can post again in 3 min.")
-        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(200)) == "You can post again in 40 s.")
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(200)) == "You can post again in 40 sec.")
         // Past the end, before Post is back: never "0 s".
-        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(241)) == "You can post again in 1 s.")
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(241)) == "You can post again in 1 sec.")
     }
 
     @Test func twoLinksToOneSiteAreSpokenApart() {

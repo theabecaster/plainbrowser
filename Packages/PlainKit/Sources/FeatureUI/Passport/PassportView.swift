@@ -65,7 +65,7 @@ public struct PassportView: View {
                     }
                     .transition(swap)
                 case .loading:
-                    Color.clear.paperSheet().sheetTitle("Passport", onDone: onDone).transition(swap)
+                    Color.clear.paperSheet().sheetTitle(String(localized: "Passport"), onDone: onDone).transition(swap)
                 case .banned:
                     PassportBannedView(coordinator: coordinator, onDone: onDone).transition(swap)
                 case .notifications:
@@ -227,7 +227,7 @@ struct PassportHomeView: View {
                 if typeSize.isAccessibilitySize, let account = home.account ?? leavingAccount {
                     Section {
                         LabeledContent("Username", value: "@" + (account.handle ?? ""))
-                        LabeledContent("Member Since", value: PassportCardText.memberSince(account.createdAt).replacingOccurrences(of: "Member since ", with: ""))
+                        LabeledContent("Member Since", value: PassportCardText.memberSinceDate(account.createdAt))
                         LabeledContent("Number", value: PassportCardText.number(account.memberNumber))
                     }
                     .paperRows()
@@ -386,7 +386,7 @@ struct PassportHomeView: View {
         .modifier(PassportEmailCodeAlert(home: home, deviceName: deviceName))
         .onGeometryChange(for: CGFloat.self) { PassportCardMetrics.width(in: $0.size.width) } action: { cardWidth = $0 }
         .paperSheet()
-        .sheetTitle("Passport", onDone: onDone)
+        .sheetTitle(String(localized: "Passport"), onDone: onDone)
         .onChange(of: showsBack) { _, back in
             // The code is drawn when the back shows; the sheen's motion stops under it.
             if back {
@@ -398,7 +398,7 @@ struct PassportHomeView: View {
             }
         }
         .onChange(of: home.scan) { _, scan in
-            if let scan { UIAccessibility.post(notification: .announcement, argument: "@\(scan.from.handle) scanned your code.") }
+            if let scan { UIAccessibility.post(notification: .announcement, argument: String(localized: "@\(scan.from.handle) scanned your code.")) }
         }
         .onChange(of: home.account, initial: true) { _, account in
             if let account { leavingAccount = account }
@@ -545,7 +545,7 @@ struct PassportHomeView: View {
         }
     }
 
-    private func row(_ title: String, _ systemImage: String) -> some View {
+    private func row(_ title: LocalizedStringKey, _ systemImage: String) -> some View {
         Label {
             Text(title).foregroundStyle(Style.ink)
         } icon: {
@@ -567,7 +567,7 @@ struct PassportEmailCodeAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert(
-            "Enter the code we just emailed you",
+            LocalizedStringKey("Enter the code we just emailed you"),
             // Its buttons answer; a dismissal any other way (the Passport closing) is a Cancel.
             isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0, home.asksForEmailCode { home.answerEmailCode(nil) } })
         ) {
@@ -583,7 +583,7 @@ struct PassportEmailCodeAlert: ViewModifier {
             Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
         } message: {
             Text(home.emailCodeHint ?? (home.emailCodePurpose == .delete
-                ? "To delete your account, confirm it's you." : "To start fresh on this \(deviceName), confirm it's you."))
+                ? String(localized: "To delete your account, confirm it's you.") : String(localized: "To start fresh on this \(deviceName), confirm it's you.")))
         }
     }
 }

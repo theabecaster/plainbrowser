@@ -124,7 +124,7 @@ import Testing
         model.setQuery("leo")
         model.submit()
         await settle { if case .failed = model.search { true } else { false } }
-        #expect(model.search == .failed("leo", line: "Too many searches. Try again in a minute.", canRetry: false))
+        #expect(model.search == .failed("leo", line: "Too many searches. Try again in 1 minute.", canRetry: false))
     }
 
     @Test func ownUsernameIsYou() async {

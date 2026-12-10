@@ -115,9 +115,9 @@ public enum PassportNotifications {
     /// (review M30): "Not set up", and the row asks.
     public static func rowValue(_ state: State) -> String? {
         switch state {
-        case .off: "Off"
-        case .quiet: "Delivered Quietly"
-        case .notAsked: "Not set up"
+        case .off: String(localized: "Off")
+        case .quiet: String(localized: "Delivered Quietly")
+        case .notAsked: String(localized: "Not set up")
         case .on: nil
         }
     }
@@ -318,9 +318,9 @@ public final class PassportCoordinator {
         case .allowed, .notDetermined:
             showsScanner = true
         case .restricted:
-            show(PassportToast(message: "Camera is restricted"))
+            show(PassportToast(message: String(localized: "Camera is restricted")))
         case .denied, .servicesOff:
-            show(PassportToast(message: "Camera is off for Plain", opensSettings: true))
+            show(PassportToast(message: String(localized: "Camera is off for Plain"), opensSettings: true))
         }
     }
 

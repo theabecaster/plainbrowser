@@ -115,22 +115,22 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     /// The one line shown where it happened; nil shows nothing.
     public var line: String? {
         switch self {
-        case .offline: "You're offline. Check your connection, then try again."
-        case .unreachable: "Messages can't be reached right now."
-        case .rateLimited(let seconds): String(localized: "Too many tries. Try again \(MessagesLimit.when(seconds)).")
-        case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
-        case .signUpsClosed: "New accounts are paused for now."
-        case .signUpsPausedToday: "New accounts are paused for now. Try again tomorrow."
-        case .emailInvalid: "Enter a full email address, like name@example.com."
-        case .codeWrong: "That code didn't match. Try the newest email."
-        case .codeExpired: "That code has expired. Tap Resend Code for a new one."
-        case .codeNotSent: "We couldn't send your code. Try again in a moment."
-        case .banned: "This account can't use Messages."
-        case .updateRequired: "Update Plain to use Messages."
+        case .offline: String(localized: "You're offline. Check your connection, then try again.")
+        case .unreachable: String(localized: "Messages can't be reached right now.")
+        case .rateLimited(let seconds): String(localized: "Too many tries. Try again in \(MessagesLimit.wait(seconds)).")
+        case .signIn, .reauthRequired, .notAllowed, .notFound: String(localized: "Couldn't sign in. Try again.")
+        case .signUpsClosed: String(localized: "New accounts are paused for now.")
+        case .signUpsPausedToday: String(localized: "New accounts are paused for now. Try again tomorrow.")
+        case .emailInvalid: String(localized: "Enter a full email address, like name@example.com.")
+        case .codeWrong: String(localized: "That code didn't match. Try the newest email.")
+        case .codeExpired: String(localized: "That code has expired. Tap Resend Code for a new one.")
+        case .codeNotSent: String(localized: "We couldn't send your code. Try again in a moment.")
+        case .banned: String(localized: "This account can't use Messages.")
+        case .updateRequired: String(localized: "Update Plain to use Messages.")
         case .handle(let problem): problem.line
-        case .noAccount: "No account uses that. Sign in the way you did before."
+        case .noAccount: String(localized: "No account uses that. Sign in the way you did before.")
         case .differentAccount: nil
-        case .tooManyDevices: "Messages is on too many devices. Sign out on one you don't use, then try again."
+        case .tooManyDevices: String(localized: "Messages is on too many devices. Sign out on one you don't use, then try again.")
         case .cancelled: nil
         }
     }

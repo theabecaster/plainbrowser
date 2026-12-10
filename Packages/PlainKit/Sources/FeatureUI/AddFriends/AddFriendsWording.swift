@@ -15,7 +15,13 @@ nonisolated enum AddFriendsWording {
     static let add = String(localized: "Add")
     static let accept = String(localized: "Accept")
     static let join = String(localized: "Join")
-    static let message = String(localized: "Message")
+    static let message = String(localized: "addFriends.message", defaultValue: "Message", comment: "Button: opens a chat with this person (a verb)")
+    /// The row buttons' VoiceOver labels: the action and whom it is for.
+    static func addLabel(_ name: String) -> String { String(localized: "Add \(name)", comment: "VoiceOver: a button that sends this person a friend request") }
+    static func acceptLabel(_ name: String) -> String { String(localized: "Accept \(name)", comment: "VoiceOver: a button that accepts this person's or group's request") }
+    static func joinLabel(_ group: String) -> String { String(localized: "Join \(group)", comment: "VoiceOver: a button that joins this group") }
+    /// Message's VoiceOver label on a request: whom it opens a chat with.
+    static func messageLabel(_ name: String) -> String { String(localized: "Message \(name)", comment: "VoiceOver: a button that opens a chat with this person (a verb)") }
     static let open = String(localized: "Open")
     static let unblock = String(localized: "Unblock")
     static let tryAgain = String(localized: "Try Again")
@@ -31,7 +37,7 @@ nonisolated enum AddFriendsWording {
 
     static func showAll(_ count: Int) -> String { String(localized: "Show All (\(count))") }
     static func requestCount(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 friend request") : String(localized: "\(count) friend requests")
+        String(localized: "\(count) friend requests")
     }
 
     static let showMyCode = String(localized: "Show My Code")

@@ -207,7 +207,7 @@ struct ReportView: View {
         case .limited where model.blockFailed:
             // Both outcomes: the report waits for tomorrow, and the block asked with it failed
             // (Block above tries again).
-            Text(String(localized: "You can send more reports tomorrow. \(blockFailedText)")).foregroundStyle(Style.ink)
+            Text(String(localized: "You can send more reports tomorrow. Couldn't block \(model.person?.atHandle ?? "").")).foregroundStyle(Style.ink)
         case .limited:
             Text(MessagesLimit.reports.message(retryAfter: 0)).foregroundStyle(Style.ink)
         case .failed:

@@ -244,7 +244,7 @@ public final class PassportHomeModel {
     static func requestLine(_ action: RequestAction, _ failure: PassportFailure) -> String {
         switch failure {
         case .offline, .unreachable, .rateLimited: failure.line ?? ""
-        default: action == .accept ? "Couldn't accept. Try again." : "Couldn't delete. Try again."
+        default: action == .accept ? String(localized: "Couldn't accept. Try again.") : String(localized: "Couldn't delete. Try again.")
         }
     }
 
@@ -253,15 +253,13 @@ public final class PassportHomeModel {
     /// "Messages on this iPhone are deleted. 2 unsent messages are deleted."
     public func signOutMessage(device: String) -> String {
         let unsent = service.unsentCount
-        let base = "Messages on this \(device) are deleted."
         switch unsent {
-        case 0: return base
-        case 1: return base + " 1 unsent message is deleted."
-        default: return base + " \(unsent) unsent messages are deleted."
+        case 0: return String(localized: "Messages on this \(device) are deleted.")
+        default: return String(localized: "Messages on this \(device) are deleted. \(unsent) unsent messages are deleted.")
         }
     }
 
-    public static let deleteMessage = "Your Passport, username and messages are deleted. Friends keep their copies."
+    public static let deleteMessage = String(localized: "Your Passport, username and messages are deleted. Friends keep their copies.")
 
     public func signOut() async {
         guard leaving == nil else { return }
@@ -451,9 +449,9 @@ public final class PassportHomeModel {
         switch leaveFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?: leaveFailure?.line
-        case .codeExpired?: "That code has expired. Tap Delete Account for a new one."
+        case .codeExpired?: String(localized: "That code has expired. Tap Delete Account for a new one.")
         case .codeNotSent?: leaveFailure?.line
-        default: "Couldn't delete the account."
+        default: String(localized: "Couldn't delete the account.")
         }
     }
 
@@ -530,8 +528,8 @@ public final class PassportHomeModel {
 
     /// The server's codes, emailed and App Review's fixed ones alike, are 6 digits.
     static let emailCodeDigits = 6
-    static let codeHintWrong = "That code didn't match. Try again."
-    static let codeHintLength = "Enter the 6-digit code."
+    static let codeHintWrong = String(localized: "That code didn't match. Try again.")
+    static let codeHintLength = String(localized: "Enter the 6-digit code.")
 
     /// Sign-out drops what this phone held for the account.
     private func forget() {
@@ -742,8 +740,8 @@ public final class PassportFoundModel: Identifiable {
             switch check.state {
             case .new, .contact, .devicesChanged: return nil
             // A changed key is the conversation's to show; a scan that matched the new one says so.
-            case .identityChanged: return source == .scan || check.friend.conversationID == nil ? "\(person)'s identity changed." : nil
-            case .mismatch: return "This code doesn't match @\(handle)."
+            case .identityChanged: return source == .scan || check.friend.conversationID == nil ? String(localized: "\(person)'s identity changed.") : nil
+            case .mismatch: return String(localized: "This code doesn't match @\(handle).")
             case .notReady: return AddFriendsWording.notReady(handle)
             case .blocked: return AddFriendsWording.blocked(handle)
             }
@@ -814,8 +812,8 @@ public final class PassportFoundModel: Identifiable {
         case .notFound:
             source == .search
                 ? .failed(line: AddFriendsWording.noAccount(handle), canRetry: false, invites: true)
-                : .failed(line: "This code no longer works.", canRetry: false, invites: false)
-        default: .failed(line: "Couldn't check @\(handle)'s code.", canRetry: true, invites: false)
+                : .failed(line: String(localized: "This code no longer works."), canRetry: false, invites: false)
+        default: .failed(line: String(localized: "Couldn't check @\(handle)'s code."), canRetry: true, invites: false)
         }
     }
 

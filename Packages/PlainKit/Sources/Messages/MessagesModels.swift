@@ -621,9 +621,9 @@ public enum MessagesError: Error, Hashable, Sendable {
 /// What stands for a hidden message outside its chat: the list's line, a quote, a notification
 /// (docs/decisions.md, "Hidden messages"). The kind at most, never a count or a word of it.
 public enum HiddenLines {
-    public static let message = "Hidden message"
-    public static let photo = "Photo"
-    public static let video = "Video"
-    public static let file = "File"
-    public static let link = "Link"
+    public static let message = String(localized: "Hidden message")
+    public static let photo = String(localized: "Photo")
+    public static let video = String(localized: "Video")
+    public static let file = String(localized: "File")
+    public static let link = String(localized: "Link")
 }

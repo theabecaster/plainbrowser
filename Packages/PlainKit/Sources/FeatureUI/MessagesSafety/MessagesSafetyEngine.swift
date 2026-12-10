@@ -65,7 +65,7 @@ extension MessageItem {
         case .card(let card, let text):
             [card.title ?? card.caption ?? card.url.host(), text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         case .media(let items, let text):
-            [items.count == 1 ? (items[0].kind == .video ? "Video" : "Photo") : "\(items.count) items", text].compactMap { $0 }
+            [items.count == 1 ? (items[0].kind == .video ? String(localized: "Video") : String(localized: "Photo")) : String(localized: "\(items.count) items"), text].compactMap { $0 }
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         case .file(let file, let text): [file.name, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         case .unsent, .unreadable, .unsupported, .notice: nil

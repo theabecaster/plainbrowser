@@ -120,8 +120,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             identifier: NotificationChoices.category,
             actions: [
                 UNTextInputNotificationAction(
-                    identifier: NotificationChoices.replyAction, title: "Reply", options: [],
-                    textInputButtonTitle: "Send", textInputPlaceholder: "Message"
+                    identifier: NotificationChoices.replyAction, title: String(localized: "Reply"), options: [],
+                    textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Message", comment: "Placeholder of a message field (a noun)")
                 ),
             ],
             intentIdentifiers: ["INSendMessageIntent"],

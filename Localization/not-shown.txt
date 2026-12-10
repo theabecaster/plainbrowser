@@ -28,6 +28,55 @@ Packages/PlainKit/Sources/BrowserCore/Proofs/PostCard.swift	Spotify	brand name, 
 Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift	*	engine ids, URL templates, URL charset; engine names are brands (Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity, ChatGPT), not translated
 Packages/PlainKit/Sources/BrowserCore/ShortTitles/ShortTitleGuard.swift	*	labels stripped from the model's answer, never shown
 Packages/PlainKit/Sources/BrowserCore/ShortTitles/TitleShortener.swift	*	separators matched in page titles, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift	*	made-up Messages world: only under the -PlainMessagesFixtures/-PlainMessagesDesign launch arguments (captures, UI tests, App Store shots), never for a person
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportAuthorizer.swift	Abe	fixture sign-in given name; PassportFixtureAuthorizer is built only by Debug-only PassportHost.startDebug
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCoordinator.swift	Plain	share sheet's title: the app's name (brand, stays English)
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Abe	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	add:\(…):\(…)	fixture call log for tests, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Ana	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Ben	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	check:\(…):\(…)	fixture call log for tests, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Climbing Saturdays	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Hey, it's Leo from the climbing gym.	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Hey, it's Leo from the climbing gym. This is the trail.	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Max	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Mia	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Mist Ridge Loop	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Sam	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	\(…)://join#	invite link URL prefix
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	today at 	PassportCardText.footerDate has no caller in the app (tests only)
+Packages/PlainKit/Sources/Messages/AIReportClient.swift	apple-intelligence \(…).\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/Messages/AIReportClient.swift	ios/\(…)/\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/Messages/CardBuilder.swift	bad url	diagnostic error field of a probe result, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	Attachments	folder name on disk
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	no answer	log text
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AcceptProof.swift	accept_owed = 0, accepted_contact_id = 0, accept_refused = 1	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AcceptProof.swift	c.kind = 0 AND c.state = 0 AND c.accept_owed != 0 AND \(…) AND (c.accepted_contact_id = c.peer_contact_id OR \(…))	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift	Plain	passkey user name fallback: the app name (brand)
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	AND m.seq IS NOT NULL AND m.seq <= \(…)	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	avatar-\(…).jpg	file name on disk
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	kind = \(…) AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Media.swift	 AND conversation_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Outbox.swift	 AND contact_id NOT IN (\(…))	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Outbox.swift	id = ? AND client_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Photos.swift	avatar-\(…).jpg	file name on disk
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	&through=\(…)	URL query
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	conversation_server_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	reason = 2	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	sender_account = ?	SQL
+Packages/PlainKit/Sources/Messages/MessagesPreview.swift	*	MessagesService.preview(): only under the -PlainMessagesFixtures launch argument and the Debug-only safety design, never for a person
+Packages/PlainKit/Sources/Messages/MessagesService+Live.swift	ios/\(…)/\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/Messages/MessagesService+Live.swift	Messages	folder name on disk
+Packages/PlainKit/Sources/Messages/Notifications/NotificationProcessor.swift	ios/\(…)/\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/MessagesCore/Bytes.swift	labels are short ASCII	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	not a lowercase UUID (wire §3)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	not base64url without padding (wire §3)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	not standard base64 (wire §9)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	number \(…) outside 0 to 2^53 - 1 (wire §3)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	relevance-score outside 0 to 1 (wire §13)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	unknown class (wire §5)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	unknown notify (wire §5)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WirePush.swift	push members do not fit kind \(…) (wire §13)	decoding error / precondition text for logs, never shown
 Packages/PlainKit/Sources/PlainSQLite/Backend/Connection.swift	*	SQL and SQLite error text for logs and crashes, never shown (errors shown are Plain's own)
 Packages/PlainKit/Sources/PlainSQLite/Backend/ObservationRegistry.swift	*	SQLite internal error text, never shown
 Packages/PlainKit/Sources/PlainSQLite/Frontend/DatabaseError.swift	*	SQLite error descriptions for logs, never shown

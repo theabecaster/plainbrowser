@@ -339,15 +339,15 @@ struct PassportCard: View {
         .onChange(of: showsBack) { _, back in settle(to: back, flicked: false) }
         .onAppear { angle = showsBack ? 180 : 0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(showsBack ? "Your code" : label)
+        .accessibilityLabel(showsBack ? String(localized: "Your code") : label)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: showsBack ? "Show Front" : "Show Code") { flip() }
+        .accessibilityAction(named: showsBack ? Text("Show Front") : Text("Show Code")) { flip() }
         .accessibilityIdentifier("passportCard")
-        .accessibilityValue(showsBack ? "Code" : "Front")
+        .accessibilityValue(showsBack ? Text("Code", comment: "The side of the Passport card that shows: its QR code") : Text("Front", comment: "The side of the Passport card that shows: its front"))
     }
 
     private var label: String {
-        ["Passport", face.handle.map { "@" + $0 }, face.memberSince, face.number].compactMap(\.self).joined(separator: ", ")
+        [String(localized: "Passport"), face.handle.map { "@" + $0 }, face.memberSince, face.number].compactMap(\.self).joined(separator: ", ")
     }
 
     private func flip() {

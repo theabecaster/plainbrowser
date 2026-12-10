@@ -61,7 +61,7 @@ struct AddFriendsView: View {
             guard UIAccessibility.isVoiceOverRunning else { return }
             let arrived = model.nearbyPeople.filter { !old.contains($0.id) }
             guard !arrived.isEmpty else { return }
-            let line = arrived.count == 1 ? "\(Self.shownName(arrived[0])) is nearby." : "\(arrived.count) people nearby."
+            let line = arrived.count == 1 ? String(localized: "\(Self.shownName(arrived[0])) is nearby.") : String(localized: "\(arrived.count) people nearby.")
             UIAccessibility.post(notification: .announcement, argument: line)
         }
         .onChange(of: model.query) { _, query in if query != HandleRules.normalize(text) { text = query } }
@@ -344,7 +344,7 @@ struct AddFriendsView: View {
                         avatar: { PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id) }
                     ) {
                         RowButton(title: AddFriendsWording.message, style: .plain) { coordinator.open(conversation: request.id) }
-                            .accessibilityLabel("\(AddFriendsWording.message) \(request.from.shownName)")
+                            .accessibilityLabel(AddFriendsWording.messageLabel(request.from.shownName))
                     }
                     .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.requested")
@@ -542,17 +542,17 @@ struct PersonRow: View {
         switch relation {
         case .none:
             RowButton(title: AddFriendsWording.add, style: .filled, identifier: "addFriends.add.\(friend.handle)") { act(.add) }
-                .accessibilityLabel("\(AddFriendsWording.add) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
+                .accessibilityLabel(AddFriendsWording.addLabel(AddFriendsWording.name(friend.name, handle: friend.handle)))
         case .adding:
             RowButton(title: AddFriendsWording.add, style: .filled, isBusy: isSlow) {}
                 .disabled(true)
-                .accessibilityLabel("\(AddFriendsWording.add) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
+                .accessibilityLabel(AddFriendsWording.addLabel(AddFriendsWording.name(friend.name, handle: friend.handle)))
         case .requested(let conversation), .friends(let conversation):
             RowButton(title: AddFriendsWording.message, style: .plain, identifier: "addFriends.message.\(friend.handle)") { act(.message(conversation)) }
-                .accessibilityLabel("\(AddFriendsWording.message) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
+                .accessibilityLabel(AddFriendsWording.messageLabel(AddFriendsWording.name(friend.name, handle: friend.handle)))
         case .wantsYou:
             RowButton(title: AddFriendsWording.accept, style: .filled, identifier: "addFriends.accept.\(friend.handle)") { act(.accept) }
-                .accessibilityLabel("\(AddFriendsWording.accept) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
+                .accessibilityLabel(AddFriendsWording.acceptLabel(AddFriendsWording.name(friend.name, handle: friend.handle)))
         case .blocked:
             RowButton(title: AddFriendsWording.unblock, style: .plain) { act(.unblock) }
         case .failed:
@@ -648,7 +648,7 @@ private struct RequestRow: View {
                             Task { await model.accept(request) }
                         }
                         .disabled(work != nil)
-                        .accessibilityLabel("\(request.isGroup ? AddFriendsWording.join : AddFriendsWording.accept) \(who)")
+                        .accessibilityLabel(request.isGroup ? AddFriendsWording.joinLabel(who) : AddFriendsWording.acceptLabel(who))
                         .accessibilityIdentifier("addFriends.requestAccept")
                         menu
                     }

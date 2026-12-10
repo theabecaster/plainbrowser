@@ -427,19 +427,23 @@ public final class PassportFlow {
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
         switch (service.account, service.sessionEnd) {
-        case (.signInAgain, .replaced?): "Messages was set up on another device. Sign in again to use it here."
-        case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
-        case (.signInAgain, _): "Sign in again to use Messages."
-        case (.signedOut, .accountDeleted?): "Your account was deleted from another device."
-        default: "Message friends who use Plain."
+        case (.signInAgain, .replaced?): String(localized: "Messages was set up on another device. Sign in again to use it here.")
+        case (.signInAgain, .removed?): String(localized: "This device was removed from your account. Sign in again to use Messages here.")
+        case (.signInAgain, _): Self.signInAgainLine
+        case (.signedOut, .accountDeleted?): String(localized: "Your account was deleted from another device.")
+        default: Self.whatMessagesIsLine
         }
     }
 
     /// Only the lines that say why a session ended (shown over the email step too).
     public var endLine: String? {
         let line = offerLine
-        return line == "Message friends who use Plain." || line == "Sign in again to use Messages." ? nil : line
+        return line == Self.whatMessagesIsLine || line == Self.signInAgainLine ? nil : line
     }
+
+    /// The offer's line when no session ended: what Messages is.
+    static var whatMessagesIsLine: String { String(localized: "Message friends who use Plain.") }
+    static var signInAgainLine: String { String(localized: "Sign in again to use Messages.") }
 
     /// "Sign in again" found no account for that sign-in, and the person wants a new one: this
     /// device's Messages data for the old account goes first (they confirmed), then the offer

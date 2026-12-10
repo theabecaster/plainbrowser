@@ -38,13 +38,12 @@ extension MessagesEngine {
 
     nonisolated static func mediaTitle(videos: Int, total: Int) -> String {
         let photos = total - videos
-        func count(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
         switch (photos, videos) {
-        case (0, 1): return "Video"
-        case (1, 0): return "Photo"
-        case (0, _): return count(videos, "Video", "Videos")
-        case (_, 0): return count(photos, "Photo", "Photos")
-        default: return count(photos, "Photo", "Photos") + ", " + count(videos, "Video", "Videos")
+        case (0, 1): return String(localized: "Video")
+        case (1, 0): return String(localized: "Photo")
+        case (0, _): return String(localized: "\(videos) Videos")
+        case (_, 0): return String(localized: "\(photos) Photos")
+        default: return String(localized: "\(photos) Photos, \(videos) Videos")
         }
     }
 
@@ -648,7 +647,7 @@ extension MessagesEngine {
             if item.kind == .video { ref["duration_ms"] = NSNumber(value: max(0, item.durationMs ?? 0)) }
             if let thumb = item.thumb, thumb.count <= 2048 { ref["thumb"] = thumb.base64EncodedString() }
         } else {
-            ref["name"] = item.title ?? "File"
+            ref["name"] = item.title ?? String(localized: "File")
         }
         return ref
     }

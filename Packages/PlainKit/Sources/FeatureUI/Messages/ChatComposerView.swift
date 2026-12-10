@@ -890,7 +890,7 @@ private final class ComposerTrayItem: UIView {
         // A 44 pt target in the item's corner; the × stays small in its top trailing corner.
         remove.contentHorizontalAlignment = .trailing
         remove.contentVerticalAlignment = .top
-        remove.accessibilityLabel = "\(MessagesWording.removeAttachment) \(draft.kind == .file ? draft.name : draft.kind == .video ? MessagesWording.video : MessagesWording.photo)"
+        remove.accessibilityLabel = draft.kind == .file ? MessagesWording.removeNamed(draft.name) : draft.kind == .video ? MessagesWording.removeVideo : MessagesWording.removePhoto
         remove.accessibilityIdentifier = "chat.composer.tray.remove"
         remove.addAction(UIAction { [weak self] _ in self?.onRemove() }, for: .primaryActionTriggered)
         remove.translatesAutoresizingMaskIntoConstraints = false

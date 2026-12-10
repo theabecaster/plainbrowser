@@ -9,12 +9,12 @@ public enum NotificationChoices {
     /// The inline reply action. One action only: a notification is for reading and answering.
     public static let replyAction = "msg.reply"
     /// Shown for any push the extension cannot verify or open, and under hidden previews (§6, §8).
-    public static let genericBody = "New message"
+    public static let genericBody = String(localized: "NEW_MESSAGE", defaultValue: "New message")
     /// The row for an inline reply that could not be sent or queued (review N3): its title, and
     /// its body when the reply is kept as the chat's draft. With nowhere to keep it, the body is
     /// the reply itself, so the words are not lost.
-    public static let replyNotSentTitle = "Reply not sent"
-    public static let replyKeptAsDraft = "It's saved as a draft in the chat."
+    public static let replyNotSentTitle = String(localized: "Reply not sent")
+    public static let replyKeptAsDraft = String(localized: "It's saved as a draft in the chat.")
     /// The title when no sender is known: none, so iOS shows the app's own name ("Plain", or
     /// "Plain Dev" for the device build) where the title would be.
     public static let genericTitle = ""
@@ -27,12 +27,12 @@ public enum NotificationChoices {
     public static let requestThread = "requests"
     /// What a request row says when the extension cannot open it, and under hidden previews. The
     /// server sends the same words, so a build without kind `r` shows them too.
-    public static let requestGenericBody = "New friend request"
+    public static let requestGenericBody = String(localized: "New friend request")
     /// A request row's text: who asks, never what they wrote. A name when this device knows one,
     /// else the handle (the one rule, `ShownName.given`).
     public static func requestBody(name: String?, handle: String) -> String {
-        if let name = ShownName.given(name) { return "\(name) wants to add you" }
-        return "@\(handle) wants to add you"
+        if let name = ShownName.given(name) { return String(localized: "\(name) wants to add you") }
+        return String(localized: "@\(handle) wants to add you")
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.
@@ -256,7 +256,7 @@ public enum NotificationComposer {
     static func bodyText(_ body: Body, me: ID16?, words: String? = nil) -> String? {
         switch body {
         case .text(let text, _): clipped(words ?? text)
-        case .card(_, let text): firstLine(words ?? text) ?? "Sent a link"
+        case .card(_, let text): firstLine(words ?? text) ?? String(localized: "Sent a link")
         case .media(let items, let text): firstLine(words ?? text) ?? Self.mediaLine(items)
         // The file's name, without an emoji of Plain's (§8: "no emoji added by Plain").
         case .file(let file, let text): firstLine(words ?? text) ?? clipped(file.name)
@@ -274,18 +274,18 @@ public enum NotificationComposer {
     /// deleted ones; nil says "your message". Nil result: a removal, which never shows.
     static func reactionText(_ body: Body, me: ID16?, target: ReactionTarget?) -> String? {
         guard case .reaction(_, let author, let emoji, let remove) = body, !remove else { return nil }
-        if let me, author != me { return "Reacted \(emoji) to a message" }
-        guard let target else { return "Reacted \(emoji) to your message" }
+        if let me, author != me { return String(localized: "Reacted \(emoji) to a message") }
+        guard let target else { return String(localized: "Reacted \(emoji) to your message") }
         switch target {
         case .quote(let text):
-            guard let quote = quoted(text) else { return "Reacted \(emoji) to your message" }
-            return "Reacted \(emoji) to \u{201C}\(quote)\u{201D}"
-        case .photo: return "Reacted \(emoji) to your photo"
-        case .photos: return "Reacted \(emoji) to your photos"
-        case .video: return "Reacted \(emoji) to your video"
-        case .videos: return "Reacted \(emoji) to your videos"
-        case .photosAndVideos: return "Reacted \(emoji) to your photos and videos"
-        case .link: return "Reacted \(emoji) to your link"
+            guard let quote = quoted(text) else { return String(localized: "Reacted \(emoji) to your message") }
+            return String(localized: "Reacted \(emoji) to \u{201C}\(quote)\u{201D}")
+        case .photo: return String(localized: "Reacted \(emoji) to your photo")
+        case .photos: return String(localized: "Reacted \(emoji) to your photos")
+        case .video: return String(localized: "Reacted \(emoji) to your video")
+        case .videos: return String(localized: "Reacted \(emoji) to your videos")
+        case .photosAndVideos: return String(localized: "Reacted \(emoji) to your photos and videos")
+        case .link: return String(localized: "Reacted \(emoji) to your link")
         }
     }
 
@@ -305,11 +305,11 @@ public enum NotificationComposer {
         let videos = items.filter { $0.type == .mp4 }.count
         let photos = items.count - videos
         switch (photos, videos) {
-        case (0, 1): return "Video"
-        case (1, 0): return "Photo"
-        case (0, _): return "\(videos) Videos"
-        case (_, 0): return "\(photos) Photos"
-        default: return "\(photos == 1 ? "1 Photo" : "\(photos) Photos"), \(videos == 1 ? "1 Video" : "\(videos) Videos")"
+        case (0, 1): return String(localized: "Video")
+        case (1, 0): return String(localized: "Photo")
+        case (0, _): return String(localized: "\(videos) Videos")
+        case (_, 0): return String(localized: "\(photos) Photos")
+        default: return String(localized: "\(photos) Photos, \(videos) Videos")
         }
     }
 
@@ -317,9 +317,9 @@ public enum NotificationComposer {
     static func subtitle(info: Wire.PushPayload.Info, sender: NotificationPlan.Person, isGroup: Bool) -> String? {
         let n = info.n ?? 1, w = info.w ?? 0
         guard n > 1 else { return nil }
-        if info.k == .mentions { return "\(n) mentions" }
-        if isGroup, w > 0 { return "\(sender.name) and \(w) more · \(n) new" }
-        return "\(n) new"
+        if info.k == .mentions { return String(localized: "\(Int(clamping: n)) mentions") }
+        if isGroup, w > 0 { return String(localized: "\(sender.name) and \(Int(clamping: w)) more · \(Int(clamping: n)) new") }
+        return String(localized: "\(Int(clamping: n)) new")
     }
 
     private static func firstLine(_ text: String?) -> String? {

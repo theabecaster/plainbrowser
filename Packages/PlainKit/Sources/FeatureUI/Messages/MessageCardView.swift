@@ -171,9 +171,7 @@ final class MessageCardView: UIView {
     }
 
     static func duration(_ seconds: Int) -> String {
-        seconds >= 3600
-            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+        Duration.seconds(seconds).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
     }
 
     func configure(_ card: PostCard, layout: ChatCardLayout, fonts: ChatFonts) {

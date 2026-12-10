@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 struct ProfileEditView: View {
     /// The row's and the screen's name: what can be set here (review M26: "Name" while no photo
     /// could be set).
-    static var title: String { FixedChoices.profilePhotoToFriends ? "Name and Photo" : "Name" }
+    static var title: String { FixedChoices.profilePhotoToFriends ? String(localized: "Name and Photo") : String(localized: "Name") }
 
     #if DEBUG
     /// `-PlainPassport profile-crop`: a photo the screen opens in the crop circle.
@@ -181,8 +181,8 @@ struct ProfileEditView: View {
     private func takePhoto() {
         switch PassportCamera.access {
         case .allowed, .notDetermined: takesPhoto = true
-        case .restricted: coordinator.show(PassportToast(message: "Camera is restricted"))
-        case .denied, .servicesOff: coordinator.show(PassportToast(message: "Camera is off for Plain", opensSettings: true))
+        case .restricted: coordinator.show(PassportToast(message: String(localized: "Camera is restricted")))
+        case .denied, .servicesOff: coordinator.show(PassportToast(message: String(localized: "Camera is off for Plain"), opensSettings: true))
         }
     }
 
@@ -211,7 +211,7 @@ struct ProfileEditView: View {
             }
             guard !Task.isCancelled else { return }
             guard let image else {
-                coordinator.show(PassportToast(message: "Can't open this photo"))
+                coordinator.show(PassportToast(message: String(localized: "Can't open this photo")))
                 return
             }
             try? await Task.sleep(until: settled)

@@ -507,12 +507,13 @@ import Testing
     }
 
     /// A held removal past the first page, reversed meanwhile: the server's word on the entry
-    /// keeps the old toast from showing.
+    /// keeps the old toast from showing. (The holds are newer than the reversal, so it stays on
+    /// the second page.)
     @Test func aHeldToastForADecisionReversedMeanwhileNeverShows() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
         for i in 0..<50 {
-            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i)), text: "x"))
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
         }
         await center.becameActive()
         let toast = try #require(await center.claimToast())

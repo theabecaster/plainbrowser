@@ -15,6 +15,7 @@ import (
 	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/notices"
 )
 
@@ -916,5 +917,40 @@ func TestARecipientAfterTheMarkWaitsForTheNextRun(t *testing.T) {
 	e.runJob("mod_notices")
 	if len(told) != 1 || told[0] == "<null>" {
 		t.Fatalf("told_at as the push left: %v", told)
+	}
+}
+
+// Nobody to tell (no push sender, mail turned off, or a comment decision's
+// email): told_at stays unset, nothing is sent, and each row says why, as
+// the senders themselves would.
+func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	e.withEmail(ana)
+	e.app.Notes.Push = nil
+	e.app.Notes.Mail = mail.Off{}
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ev := e.banEvent(ana)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	outcome := func(id, channel string) string {
+		return e.str(`SELECT coalesce(max(outcome), '') FROM mod_outbox WHERE event_id::text = $1 AND channel = $2`, id, channel)
+	}
+	if outcome(ev.ID, "push") != "no_push" || outcome(ev.ID, "email") != "mail_off" ||
+		e.str(`SELECT told_at::text FROM mod_events WHERE id::text = $1`, ev.ID) != "<null>" {
+		t.Fatalf("ban rows: push %q, email %q", outcome(ev.ID, "push"), outcome(ev.ID, "email"))
+	}
+	// Mail on, a comment decision: no email row says more than no_email.
+	e.app.Notes.Mail = e.mail
+	c := e.post(ben, "words")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ben", "--rule", "6")
+	cev := e.commentEvent(c)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if got := outcome(cev.ID, "email"); got != "" && got != "no_email" {
+		t.Fatalf("comment email row: %q", got)
+	}
+	if len(e.mail.Sent()) != 0 || len(e.push.Sent()) != 0 {
+		t.Fatal("something was sent")
 	}
 }

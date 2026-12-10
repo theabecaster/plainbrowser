@@ -37,7 +37,7 @@ import Testing
     /// says, and how often each was asked.
     final class Remote: CommentMentionsRemote, @unchecked Sendable {
         private let lock = NSLock()
-        private var stored: [UUID: Comment] = [:]
+        private var stored: [UUID: Messages.Comment] = [:]
         private var deletes: [CommentDeleteResult] = []
         private var mineAnswer: Bool?
         private var removeAnswer: Result<Void, CommentsError> = .success(())
@@ -47,7 +47,7 @@ import Testing
         /// Runs as a DELETE is answered (the clock moving meanwhile).
         var onDelete: (@Sendable () -> Void)?
 
-        func keep(_ comment: Comment) { lock.withLock { stored[comment.id] = comment } }
+        func keep(_ comment: Messages.Comment) { lock.withLock { stored[comment.id] = comment } }
         func script(deletes: [CommentDeleteResult]) { lock.withLock { self.deletes = deletes } }
         func setMine(_ value: Bool?) { lock.withLock { mineAnswer = value } }
         func setRemove(_ value: Result<Void, CommentsError>) { lock.withLock { removeAnswer = value } }
@@ -131,8 +131,8 @@ import Testing
 
     private func newComment() -> UUID { UUID(uuidString: Identifiers.makeClientID(nowMs: clock.now).uuidString)! }
 
-    private func comment(_ id: UUID, by author: String, mentioning: [String]?) -> Comment {
-        Comment(
+    private func comment(_ id: UUID, by author: String, mentioning: [String]?) -> Messages.Comment {
+        Messages.Comment(
             id: id, authorID: author, handle: "ana", body: "hi @ben look", created: Date(),
             mentions: mentioning.map { $0.map { CommentMention(accountID: $0, handle: nil, start: 3, length: 4, name: nil) } }
         )
@@ -144,8 +144,8 @@ import Testing
 
     @discardableResult
     private func post(
-        _ ana: TestDevice, _ draft: CommentMentionDraft, _ answer: @escaping @Sendable () async -> Result<Comment, CommentsError>
-    ) async -> Result<Comment, CommentsError> {
+        _ ana: TestDevice, _ draft: CommentMentionDraft, _ answer: @escaping @Sendable () async -> Result<Messages.Comment, CommentsError>
+    ) async -> Result<Messages.Comment, CommentsError> {
         await ana.engine.postComment(draft, post: answer)
     }
 

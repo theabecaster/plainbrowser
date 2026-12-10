@@ -59,8 +59,10 @@ final class PlainTeamCaptureTests: XCTestCase {
     }
 
     /// The frame strip: a question, then its answer and card arriving together, at a quarter speed.
+    /// The answer waits 2.5 s (`-PlainTeamAnswerDelay`): the send's tap returns only once the
+    /// app is idle, so an answer that came with the question had landed before the first frame.
     func testCapture3AnswerArriving() throws {
-        let app = launch("team", extra: ["-PlainAnimationSpeed", "0.25"])
+        let app = launch("team", extra: ["-PlainAnimationSpeed", "0.25", "-PlainTeamAnswerDelay", "2.5"])
         openPlainTeam(app)
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 5))
@@ -70,7 +72,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.buttons["chat.composer.send"].firstMatch.tap()
         let start = Date()
         var index = 0
-        while Date().timeIntervalSince(start) < 3 {
+        while Date().timeIntervalSince(start) < 5 {
             shot(String(format: "team-arrive-%02d", index))
             index += 1
         }

@@ -815,6 +815,13 @@ extension MessagesFixtureModel {
             facts: TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en"),
             logURL: nil, entries: entries, helpData: { TeamHelpResource.data() }
         )
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-PlainTeamAnswerDelay"), index + 1 < arguments.count,
+           let seconds = Double(arguments[index + 1]) {
+            teamChat?.debugAnswerDelay = seconds
+        }
+        #endif
     }
 
     /// The previews scenario's links: public posts of every platform a card is built for.

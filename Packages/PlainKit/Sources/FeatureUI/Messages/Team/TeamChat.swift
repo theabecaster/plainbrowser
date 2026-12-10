@@ -207,6 +207,12 @@ public final class TeamChat {
     /// "Automatic answers", or "Answers with AI" once cloud answers run for this person (§2.1).
     public var label: String { answersWithAI ? TeamWording.answersWithAI : TeamWording.automaticAnswers }
 
+    #if DEBUG
+    /// The made-up data's frame strips (`-PlainTeamAnswerDelay <seconds>`): the phone's answer
+    /// waits this long, so a capture sees it arrive after the tap's own motion has ended.
+    @ObservationIgnored var debugAnswerDelay: Double = 0
+    #endif
+
     @ObservationIgnored private let transport: any TeamChatTransport
     @ObservationIgnored private var facts: TeamDeviceFacts
     @ObservationIgnored private let logURL: URL?
@@ -329,6 +335,9 @@ public final class TeamChat {
                     return
                 }
             }
+            #if DEBUG
+            if debugAnswerDelay > 0 { try? await Task.sleep(for: .seconds(debugAnswerDelay)) }
+            #endif
             answerLocally(text, decision: decision, lang: lang)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
         }

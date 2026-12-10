@@ -585,7 +585,39 @@ import Testing
         #expect(await row()?.at == own)
         let listed = try await store2.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
         #expect(listed == own)
-        await stop(ana1, ana2, ben)
+
+        // The account seeds its log again from this phone (Codex round 4): the unsent message
+        // goes out as an "unsent" record carrying its server time, and a third phone restoring
+        // it keeps that time, not the sender's clock in its client id.
+        let waiting2: @Sendable () async -> Int64? = {
+            (try? await store2.read { db in try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out)") }) ?? nil
+        }
+        await server.dropHistory("ana")
+        _ = try await store2.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        try await eventually("ana2 seeded") {
+            await ana2.engine.flushHistory()
+            let left = await waiting2()
+            let logged = await server.historyCount("ana")
+            return left == 0 && logged >= 2
+        }
+        let ana3 = try await phone(of: ana1, name: "ana")
+        let store3 = try #require(await ana3.engine.store)
+        let third: @Sendable () async -> Newest? = {
+            (try? await store3.read { db in
+                try Row.fetchOne(db, sql: "SELECT state, author_device, membership_version, server_at FROM message ORDER BY sort_key DESC LIMIT 1").map {
+                    Newest(state: $0["state"], device: $0["author_device"], version: $0["membership_version"], at: $0["server_at"])
+                }
+            }) ?? nil
+        }
+        try await eventually("ana3 restored the unsent place") { await third()?.state == StoredMessageState.unsent.rawValue }
+        #expect(await third()?.at == own)
+        try await eventually("ana3's chat dated by it") {
+            let t = try? await store3.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
+            return t == own
+        }
+        await stop(ana1, ana2, ana3, ben)
     }
 
     /// Ana's new phone without the account key, Set Up Again, active, on this suite's clock.

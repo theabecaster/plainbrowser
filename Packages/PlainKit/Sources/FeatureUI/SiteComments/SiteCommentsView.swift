@@ -176,8 +176,9 @@ public struct SiteCommentsView: View {
                 await Task.yield()
                 let id = typeSize.isAccessibilitySize ? target.reply ?? target.id : target.id
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: target.atTop ? .top : .center) }
-                // A shared reply under a long parent: the least more scrolling that shows all of it
-                // (none when it already does). The parent stays as high as it can.
+                // A shared reply (design lead, 2026-12-10): its parent's first line above it when
+                // there is room, the parent at the top. When the parent is too long for both, the
+                // least more scrolling that shows all of the reply (none when it already shows).
                 guard let reply = target.reply, reply != id else { return }
                 await Task.yield()
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(reply, anchor: nil) }

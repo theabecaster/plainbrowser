@@ -165,9 +165,14 @@ enum SiteCommentsMotion {
     /// the import screen's step change, so two states' words never show at once.
     static var stateLeave: Animation { .linear(duration: Motion.stepFadeOut) }
     static var stateArrive: Animation { .linear(duration: Motion.suggestionFade).delay(Motion.stepFadeOut) }
-    /// A root with replies turning into "Deleted comment" in place, and the shared comment's tint
-    /// fading.
+    /// A root with replies turning into "Deleted comment" in place.
     static var inPlace: Animation { crossfade }
+    /// The tint on the comment the sheet opened at (design lead, 2026-12-10): the tint alone is
+    /// the signal, no scale on a full-width row. It comes in as a small state change (`quick`)
+    /// and goes on the crossfade. Under Reduce Motion the same tint, in and out on plain linear
+    /// fades.
+    static var tintIn: Animation { Motion.prefersCrossfade ? .linear(duration: Motion.suggestionFade) : Motion.quick }
+    static var tintOut: Animation { Motion.prefersCrossfade ? .linear(duration: Motion.crossfadeDuration) : crossfade }
 }
 
 /// Every sentence Site Comments shows (docs/research/site-comments.md, "Strings").

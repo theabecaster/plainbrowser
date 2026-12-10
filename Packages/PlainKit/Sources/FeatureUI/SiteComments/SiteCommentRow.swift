@@ -26,8 +26,9 @@ struct SiteCommentRow: View {
     @Environment(\.colorScheme) private var colorScheme
     /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
-    /// The comment the sheet opened at, out on its pulse.
-    @State private var pulsed = false
+    /// The comment the sheet opened at: its ground holds the accent, in and out on its own
+    /// motion (`SiteCommentsMotion.tintIn`, `tintOut`), so a row the scroll brings in fades in too.
+    @State private var tinted = false
     /// VoiceOver lands on the comment the sheet opened at: its first element, the username.
     @AccessibilityFocusState private var isFocusTarget: Bool
 
@@ -50,8 +51,7 @@ struct SiteCommentRow: View {
         .frame(maxWidth: .infinity)
         .opacity(comment.isPending ? FixedChoices.commentPendingOpacity : 1)
         // Opened from a card in Messages: the comment's ground holds the accent, then lets go.
-        .background(Style.accent.opacity(isHighlighted ? FixedChoices.commentSharedTintOpacity : 0))
-        .scaleEffect(pulsed ? Motion.pulseScale : 1)
+        .background(Style.accent.opacity(tinted ? FixedChoices.commentSharedTintOpacity : 0))
         .contentShape(Rectangle())
         // One piece when the list moves it: the heart and the menu keep their place in the row.
         .geometryGroup()
@@ -63,15 +63,11 @@ struct SiteCommentRow: View {
     }
 
     /// The comment the sheet opened at, as it shows (design lead, 2026-12-10): VoiceOver moves to
-    /// it, so it is the first thing read, and it pulses once (ui-motion.md §3, "a pulse on the
-    /// thing the screen jumped to"). Under Reduce Motion no pulse: the tint alone, fading.
+    /// it, so it is the first thing read, and its tint comes in fast; when the hold ends it fades.
     private func arrived() {
-        guard isHighlighted else { return }
-        isFocusTarget = true
-        guard !Motion.prefersCrossfade else { return }
-        withAnimation(Motion.quick) { pulsed = true } completion: {
-            withAnimation(Motion.zoomReturn) { pulsed = false }
-        }
+        if isHighlighted { isFocusTarget = true }
+        guard tinted != isHighlighted else { return }
+        withAnimation(isHighlighted ? SiteCommentsMotion.tintIn : SiteCommentsMotion.tintOut) { tinted = isHighlighted }
     }
 
     // MARK: Who, when and the text

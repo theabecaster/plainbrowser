@@ -20,10 +20,11 @@ final class CommentMentionTapTests: XCTestCase {
         server = try startTestServer()
     }
 
-    private func launch(thread: String, later: Bool = false) -> XCUIApplication {
+    /// - Parameter tintHold: seconds the opened-at comment keeps its tint (long, for still shots).
+    private func launch(thread: String, later: Bool = false, tintHold: String = "30") -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
-            "-PlainTestComments", thread, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30",
+            "-PlainTestComments", thread, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", tintHold,
             // The card's page: a full address, as a stored card's `page` is.
             "-PlainTestCommentMentionTap", "nytimes.com/\(Self.comment)", "http://" + server.address("/long"),
         ]
@@ -109,7 +110,7 @@ final class CommentMentionTapTests: XCTestCase {
         let list = app.scrollViews["siteComments.list"].firstMatch
         let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
         XCTAssertTrue(list.exists && field.exists, "the list and the composer")
-        // After the scroll and the pulse: all of the row between the list's top and the composer.
+        // After the scroll: all of the row between the list's top and the composer.
         XCTAssertTrue(
             waitUntil(timeout: 10) {
                 let row = opened.frame
@@ -118,6 +119,21 @@ final class CommentMentionTapTests: XCTestCase {
             "the comment is fully in view: \(opened.frame) in \(list.frame), composer at \(field.frame.minY)"
         )
         attachEveryScreen("cold-routed")
+    }
+
+    /// The open, frame by frame, for the design review (`scripts/matrix.sh --rows 17,17-motion
+    /// -only-testing:PlainUITests/CommentMentionTapTests/testCaptureTheOpenedAtStrip`): the sheet
+    /// arriving at the routed comment, its tint coming in, held for the real second, and fading.
+    /// A root comment (`loaded`), then a reply under its parent (`shared-reply`). Capture only.
+    func testCaptureTheOpenedAtStrip() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        for thread in ["loaded", "shared-reply"] {
+            let app = launch(thread: thread, tintHold: "1")
+            XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
+            // As fast as the screen can be read: about 2 s of frames.
+            for frame in 0..<14 { attachMainScreen("opened-at-\(thread)-\(String(format: "%02d", frame))") }
+            app.terminate()
+        }
     }
 
     /// Row 35: the comment is gone. The thread opens at its top with "This comment is no longer

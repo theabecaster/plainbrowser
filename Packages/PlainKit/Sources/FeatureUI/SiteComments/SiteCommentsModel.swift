@@ -782,7 +782,8 @@ public struct SiteCommentPerson: Identifiable {
         run { [weak self, tintHold] in
             try? await Task.sleep(for: tintHold)
             guard let self, !self.isClosed else { return }
-            withAnimation(SiteCommentsMotion.inPlace) { self.highlighted = nil }
+            // The row fades its own tint (`SiteCommentRow.arrived`).
+            self.highlighted = nil
         }
     }
 

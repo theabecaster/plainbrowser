@@ -87,7 +87,8 @@ public final class NoticesCenter {
     /// a closed field, until it is sent.
     public var drafts: [String: String] = [:]
     /// The entry whose appeal field has the keyboard. A row that turns into a placeholder (a push
-    /// changed its decision while the person typed) takes the keyboard back when it returns.
+    /// changed its decision while the person typed) takes the keyboard back when it returns, on
+    /// the same screen only: a placeholder scrolled away, the screen closing or a sign-out end it.
     @ObservationIgnored public var typingIn: String?
     /// The words of an appeal just sent, shown by its field while the field closes.
     public private(set) var sentWords: [String: String] = [:]
@@ -482,12 +483,16 @@ public final class NoticesCenter {
     public func entryDisappeared(_ id: String) {
         onScreen.remove(id)
         asked.remove(id)
+        // A placeholder scrolled away before it was shown: its row no longer takes the keyboard
+        // back (one shown already is the row replacing it, which does).
+        if typingIn == id, let entry = notice(id), !isDrawable(entry) { typingIn = nil }
     }
 
     /// The screen closed: nothing it asked for and did not draw is acknowledged.
     public func screenClosed() {
         onScreen = []
         asked = []
+        typingIn = nil
         asking?.cancel()
         asking = nil
         askingID &+= 1

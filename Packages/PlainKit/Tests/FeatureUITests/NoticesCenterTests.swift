@@ -746,6 +746,28 @@ import Testing
         #expect(center.notices.filter { $0.id == far }.count == 1)
     }
 
+    /// The keyboard comes back to a field whose row turned into a placeholder only on the same
+    /// screen: a placeholder scrolled away before it was shown, or the screen closing, ends it.
+    @Test func theKeyboardReturnsOnlyToTheRowItLeft() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.typingIn = "h1"
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
+        await center.refresh(force: true)
+        // Scrolled away while still a placeholder: ended.
+        center.entryDisappeared("h1")
+        #expect(center.typingIn == nil)
+        // Shown, then its placeholder goes as the row replaces it: kept for the row.
+        center.typingIn = "h1"
+        await center.acknowledge([try #require(center.notice("h1"))])
+        center.entryDisappeared("h1")
+        #expect(center.typingIn == "h1")
+        center.screenClosed()
+        #expect(center.typingIn == nil)
+    }
+
     /// An acknowledgment answered with an older revision than it asked: the entry is asked again,
     /// never left a placeholder with no Try Again.
     @Test func anOlderAcknowledgmentIsAskedAgain() async throws {

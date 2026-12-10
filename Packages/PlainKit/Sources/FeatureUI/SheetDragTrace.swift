@@ -265,14 +265,15 @@ enum SheetDragTrace {
         // goes, on an iPad). One that never left (the page's scroll alone moved) was not. When the
         // keyboard's note came on the very frame the sheet arrived (sparse frames on a loaded Mac),
         // the frames after it decide: a sheet that stays at rest, or leaves it for good (the iPad's
-        // new place), was done; one that leaves rest and comes back was a spring still crossing it.
+        // new place), was done; one that leaves rest and comes back was a spring still crossing it,
+        // however small its last step before the note.
         let sheetMovedAfter = cut < frames.count && frames[cut...].contains { abs($0.sheetY - frames[cut - 1].sheetY) > 0.5 }
         let sheetLeft = all.contains { abs($0.sheetY - rest.sheetY) > 0.5 }
         let backAtRest = sheetLeft && abs(frames[cut - 1].sheetY - rest.sheetY) <= 0.5
         let springCrossing = cut < frames.count && frames[cut...]
             .drop { abs($0.sheetY - rest.sheetY) <= 0.5 }
             .contains { abs($0.sheetY - rest.sheetY) <= 0.5 }
-        let settled = keyboardMovedStill || (backAtRest && !springCrossing)
+        let settled = backAtRest ? !springCrossing : keyboardMovedStill
         let keyboardMoved = keyboardMovedAt == nil ? 0 : settled && (backAtRest || !sheetMovedAfter) ? 1 : 2
         frames = []
         stillFrames = 0

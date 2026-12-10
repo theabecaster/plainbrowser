@@ -15311,4 +15311,12 @@ the screen.
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run. They reach each control with window-space drags and check "on the screen"
   by frames, not `isHittable` (docs/testing.md, the Duo's inner screen), and pass on the Duo's
-  inner screen through Device Hub (ship-gaps, 2026-12-10).
+  inner screen through Device Hub (ship-gaps, 2026-12-10). Whether a popover points at its
+  control is read from frames (`PopoverAim`): accessibility gives the arrow's band, not where
+  along the edge its tip is, and the system centres a popover on its source, moving it only
+  against the window's edge. So a popover must be centred on its control and not pushed. One
+  placement is left to fail by design (Codex review round 4, finding 1, kept as a failure): a
+  popover centred on its control but lopsided near the window's edge looks the same as one
+  pushed there from a neighbour, so the test says it can't tell instead of passing. No screen
+  these tests run on places a Passport question so; a control that does needs its arrow
+  measured from pixels.

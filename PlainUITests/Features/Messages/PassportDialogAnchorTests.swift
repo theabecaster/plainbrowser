@@ -83,12 +83,13 @@ final class PassportDialogAnchorTests: XCTestCase {
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")
         let signOut = app.buttons["banned.signOut"]
-        let window = app.frameWindow.frame
-        XCTAssertTrue(signOut.isWhollyVisible(in: window), "the banned Sign Out is off the screen: \(signOut.frame) in \(window)")
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-banned-signout-confirm")
         let delete = app.buttons["banned.deleteAccount"]
-        XCTAssertTrue(delete.isWhollyVisible(in: window), "the banned Delete Account is off the screen: \(delete.frame) in \(window)")
+        // The notice's words grow with the text size and its buttons scroll below them (SE at AX5).
+        reach(signOut, in: app, "the banned Sign Out")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-banned-signout-confirm")
+        reach(delete, in: app, "the banned Delete Account")
         assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-banned-delete-confirm")
+        reach(signOut, in: app, "the banned Sign Out")
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),
                       "the banned Passport's Sign Out did not sign out")
@@ -344,6 +345,14 @@ final class PopoverAimTests: XCTestCase {
         // Centred on the neighbour beside the control, at the same height.
         XCTAssertNotNil(PopoverAim.fault(edge: .maxYEdge, tip: 500, popover: CGRect(x: 300, y: 200, width: 200, height: 300),
                                          control: CGRect(x: 100, y: 500, width: 100, height: 44), window: CGRect(x: 0, y: 0, width: 800, height: 900)))
+        // Beside its control and centred on it, but close to the window's lower edge and
+        // lopsided (review round 4): a popover pushed there from a neighbour looks the same in
+        // frames, so the rule says it can't tell rather than pass. None of the screens these
+        // tests run on place a Passport question so (every one points up or down, clear of the
+        // edges); a control that does needs the arrow measured from pixels.
+        XCTAssertEqual(PopoverAim.fault(edge: .minXEdge, tip: 551, popover: CGRect(x: 551, y: 379, width: 240, height: 266),
+                                        control: CGRect(x: 400, y: 490, width: 151, height: 44), window: CGRect(x: 0, y: 0, width: 951, height: 669))?
+                           .hasPrefix("the popover is pushed against the window's edge"), true)
         // The arrow at the row above.
         XCTAssertNotNil(PopoverAim.fault(edge: .maxYEdge, tip: 440, popover: CGRect(x: 300, y: 140, width: 200, height: 300),
                                          control: CGRect(x: 300, y: 500, width: 200, height: 44), window: CGRect(x: 0, y: 0, width: 800, height: 900)))

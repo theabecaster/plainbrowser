@@ -27,44 +27,66 @@ final class PassportDialogAnchorTests: XCTestCase {
         _ = app.buttons["passportDelete"].waitFor(timeout: 2)
     }
 
+    private static let signOutTitle = "Messages on this"
+    private static let deleteTitle = "Your Passport, username and messages are deleted."
+
+    /// Asked, cancelled, asked again (nothing left stuck), then answered: the account signs out.
     func testSignOutAsksFromItsRow() {
         let app = launch("home", ready: "passportCard")
         scrollToEnd(app)
         let signOut = app.buttons["passportSignOut"]
         XCTAssertTrue(signOut.waitFor(timeout: 3) && signOut.isHittable, "Sign Out can't be reached")
         signOut.tap()
-        assertDialog(in: app, title: "Messages on this", confirm: "Sign Out", comesFrom: signOut, shot: "passport-signout-confirm")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-signout-confirm")
+        signOut.tap()
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
+        XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), "the answer did not sign out")
     }
 
+    /// Asked and cancelled, then the other question (one question's state never blocks the
+    /// other), then answered: an Apple account is deleted.
     func testDeleteAccountAsksFromItsWords() {
-        let app = launch("home", ready: "passportCard")
+        let app = launch("delete-apple", ready: "passportCard")
         scrollToEnd(app)
         let delete = app.buttons["passportDelete"]
+        let signOut = app.buttons["passportSignOut"]
         XCTAssertTrue(delete.isHittable, "Delete Account can't be reached")
         delete.tap()
-        assertDialog(in: app, title: "Your Passport, username and messages are deleted.", confirm: "Delete Account", comesFrom: delete,
-                     shot: "passport-delete-confirm")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-delete-confirm")
+        signOut.tap()
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut)
+        delete.tap()
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, answer: true)
+        XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), "the answer did not delete")
     }
 
+    /// Asked twice, cancelled twice: the choice stays where it was.
     func testStartFreshAsksFromItsButton() {
         let app = launch("setup-missing", ready: "passportStartFresh")
         let button = app.buttons["passportStartFresh"]
         XCTAssertTrue(button.isHittable, "Start Fresh can't be reached")
-        button.tap()
-        assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button, shot: "passport-startfresh-confirm")
+        for round in 0..<2 {
+            button.tap()
+            assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
+                         shot: round == 0 ? "passport-startfresh-confirm" : nil)
+        }
+        XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
     }
 
-    /// The banned Passport's two buttons, each with its own question.
+    /// The banned Passport's two buttons, each with its own question; Sign Out's answer works.
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")
         let signOut = app.buttons["banned.signOut"]
         signOut.tap()
-        assertDialog(in: app, title: "Messages on this", confirm: "Sign Out", comesFrom: signOut, shot: "passport-banned-signout-confirm")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-banned-signout-confirm")
         let delete = app.buttons["banned.deleteAccount"]
         XCTAssertTrue(delete.isHittable, "the banned Delete Account can't be reached")
         delete.tap()
-        assertDialog(in: app, title: "Your Passport, username and messages are deleted.", confirm: "Delete Account", comesFrom: delete,
-                     shot: "passport-banned-delete-confirm")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-banned-delete-confirm")
+        signOut.tap()
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
+        XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),
+                      "the banned Passport's Sign Out did not sign out")
     }
 
     /// A frame strip of Delete Account's question arriving from its words, at a tenth of the
@@ -90,10 +112,11 @@ final class PassportDialogAnchorTests: XCTestCase {
 extension XCTestCase {
     /// The confirmation titled `title` (its start) is up with `confirm`, and comes from `source`:
     /// in a regular width a popover beside it, on the screen, its arrow toward it; in a compact
-    /// width the bottom sheet. Then a dismissal closes it and leaves `source` usable.
+    /// width the bottom sheet. Its answer is enabled and can be tapped. Then `answer` taps it, or
+    /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
-                      file: StaticString = #filePath, line: UInt = #line) {
+                      answer: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
         let button = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier)).firstMatch
@@ -112,11 +135,17 @@ extension XCTestCase {
         let screen = app.windows.firstMatch.frame
         // The compact form is a sheet across the screen; a regular width's popover is narrow.
         let isSheet = dialog.width >= screen.width * 0.75
+        // Which one this screen must show: 600 pt or wider is a regular width (the Duo's inner
+        // screen, an iPad), the phones (440 pt at most) compact; the Duo's outer screen (466 pt)
+        // is checked as whichever it shows, with the same rules.
+        let expected: Bool? = screen.width >= 600 ? false : screen.width <= 440 ? true : nil
         // The dialog's own Cancel (the compact sheet always has one), not another screen's.
         let cancel = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).allElementsBoundByIndex.first {
             $0.isHittable && $0.frame.midX >= dialog.minX && $0.frame.midX <= dialog.maxX && $0.frame.minY >= titleText.frame.minY
         }
         let report = "dialog \(dialog), control \(anchor), window \(screen), sheet \(isSheet)"
+        if let expected { XCTAssertEqual(isSheet, expected, "the wrong form for this width: \(report)", file: file, line: line) }
+        XCTAssertTrue(button.isEnabled && button.isHittable, "the confirmation's \(confirm) is dead: \(report)", file: file, line: line)
         XCTAssertTrue(screen.contains(dialog.insetBy(dx: 1, dy: 1)), "the dialog is off the screen: \(report)", file: file, line: line)
         if isSheet {
             // The phone's form, unchanged: the sheet at the bottom of the screen.
@@ -130,6 +159,11 @@ extension XCTestCase {
             let pointsAlong = anchor.midY >= dialog.minY - 32 && anchor.midY <= dialog.maxY + 32
             XCTAssertTrue(pointsAcross || pointsAlong, "the popover does not point at its control: \(report)", file: file, line: line)
             XCTAssertFalse(dialog.intersects(anchor.insetBy(dx: 4, dy: 4)), "the popover covers its control: \(report)", file: file, line: line)
+        }
+        if answer {
+            button.tap()
+            XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its answer", file: file, line: line)
+            return
         }
         // A way out: Cancel, or a tap away from the popover and its control.
         if let cancel {

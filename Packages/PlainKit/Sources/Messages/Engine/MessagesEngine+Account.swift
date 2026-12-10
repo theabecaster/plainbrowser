@@ -540,16 +540,25 @@ extension MessagesEngine {
                         idempotencyKey: idempotency
                     )
                 }
-                // Only now, with the server's yes, does the key reach iCloud Keychain. This device
-                // keeps its own copy too, with the key it replaced (§7.3): a late copy of that key
-                // in iCloud Keychain is written over again, and a joined key is forgotten.
-                // Signed out while the answer was on its way: the account's new key still goes to
-                // iCloud Keychain (the server took it, and no one else holds it), as a key made
-                // here stays there at Sign Out; this phone keeps no copy of its own.
-                let current = (try? stillCurrent(epoch, token)) != nil
-                if current { try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account) }
-                try promoteAccountKey(newKey, account: account)
+                // Signed out while the answer was on its way: this session writes nothing more.
+                // The new key stays pending, unresolved; the sign-out's pass settles it with its
+                // token while that still works (`settleUnresolvedKeys`).
                 try stillCurrent(epoch, token)
+                // The server's yes is a moment old, and another phone may have started fresh
+                // since: the key reaches iCloud Keychain only once a list read now is signed by
+                // it, as every key that goes there (a lost answer, a sign-out's pass). No answer:
+                // it stays pending, and the next try reads the list first.
+                let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                try stillCurrent(epoch, token)
+                guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
+                    try? config.secrets.delete(.pendingAccountKey(account))
+                    throw MessagesError.server(code: "replaced_since")
+                }
+                // This device keeps its own copy too, with the key it replaced (§7.3): a late copy
+                // of that key in iCloud Keychain is written over again, and a joined key is
+                // forgotten.
+                try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
+                try promoteAccountKey(newKey, account: account)
                 accountKey = newKey
             }
         } else {
@@ -1426,8 +1435,18 @@ extension MessagesEngine {
     }
 
     private func signOutPendingTokens() async {
+        // A Start Fresh of a signed-out session still on its way finishes first: its answer
+        // decides what is unresolved.
+        let unresolved = accountsWaitingForSignOut().contains { (try? config.secrets.read(.pendingAccountKey($0))).flatMap { $0 } != nil }
+        while unresolved, let running = enrollTask {
+            _ = try? await running.value
+            if enrollTask == running { break }
+        }
         for id in pendingSignOutIDs() {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
+            // A key only this phone may hold is settled while the token still works; without an
+            // answer the sign-out waits for the next try (its token is the way to ask).
+            if let raw, !(await settleUnresolvedKeys(token: Base64URL.encode(raw))) { continue }
             // What the phone changed and could not send before it signed out goes first, with
             // the session it was made under (sync minors).
             if let raw, var left = loadLeftovers(id) {
@@ -1543,18 +1562,19 @@ extension MessagesEngine {
         } else {
             try? config.secrets.deleteDeviceItems()
             if let account {
-                try? config.secrets.delete(.pendingAccountKey(account))
                 // This device's own copy goes with it (a key a scan brought leaves a borrowed
                 // phone with nothing; a key made here stays in iCloud Keychain), §7.3. A key
                 // this device made stays while a sign-out still has to reach the server (its
                 // leftovers are sealed under it, and its removal from the list is signed with
                 // it), until that is done; a joined key goes now, whatever is still to send.
+                // A Start Fresh still unresolved (its answer lost, or come after Sign Out) keeps
+                // its pending key for the sign-out's pass, which settles it with the session's
+                // token before the last copy goes (`settleUnresolvedKeys`).
+                let waiting = !pendingSignOutIDs().isEmpty
                 let joined = (try? config.secrets.localAccountKey(account))?.provenance == .joined
-                if joined || pendingSignOutIDs().isEmpty {
-                    try? config.secrets.deleteLocalAccountKey(account)
-                } else {
-                    keepLocalKeyUntilSignedOut(account)
-                }
+                if !waiting { try? config.secrets.delete(.pendingAccountKey(account)) }
+                if joined || !waiting { try? config.secrets.deleteLocalAccountKey(account) }
+                if waiting { keepLocalKeyUntilSignedOut(account) }
             }
         }
         joins.task?.cancel()

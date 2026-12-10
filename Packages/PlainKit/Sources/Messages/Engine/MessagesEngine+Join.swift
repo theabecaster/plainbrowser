@@ -563,7 +563,9 @@ extension MessagesEngine {
     /// between still forgets it.
     func keepLocalKeyUntilSignedOut(_ account: ID16) {
         guard let url = forgetLocalKeyURL else {
+            // No folder to keep the list in (tests): nothing waits.
             try? config.secrets.deleteLocalAccountKey(account)
+            try? config.secrets.delete(.pendingAccountKey(account))
             return
         }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -572,16 +574,52 @@ extension MessagesEngine {
         try? Data(accounts.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
     }
 
-    /// Every pending sign-out reached the server: the copy kept for it goes. Signed in again to the
-    /// same account meanwhile, it stays (the session uses it again).
+    /// Every pending sign-out reached the server: the copy kept for it goes, and a pending
+    /// Start Fresh key with it (settled by then). Signed in again to the same account meanwhile,
+    /// they stay (the session uses them again).
     func forgetLocalKeyAfterSignOut() {
-        guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8)
-        else { return }
-        for hex in text.split(separator: "\n") {
-            guard let raw = Hex.decode(String(hex)), let account = ID16(raw) else { continue }
-            if session?.accountID != account.uuidString { try? config.secrets.deleteLocalAccountKey(account) }
+        guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL else { return }
+        for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
+            try? config.secrets.deleteLocalAccountKey(account)
+            try? config.secrets.delete(.pendingAccountKey(account))
         }
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// The accounts whose keys wait here for a sign-out to reach the server.
+    func accountsWaitingForSignOut() -> [ID16] {
+        guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { Hex.decode(String($0)).flatMap(ID16.init) }
+    }
+
+    /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
+    /// holds, and the server's list may be signed by it. Before a sign-out ends the session that
+    /// can ask, the list is read: a key that signs it goes to iCloud Keychain (no one else holds
+    /// it, and a key made here stays there), one that does not is dropped. False when the list
+    /// could not be read: the sign-out waits for its next try.
+    func settleUnresolvedKeys(token: String) async -> Bool {
+        for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
+            let pending = (try? config.secrets.read(.pendingAccountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
+            let local = (try? config.secrets.localAccountKey(account)).flatMap { $0 }
+            let made = local.flatMap { if case .made = $0.provenance { $0.key } else { nil } }
+            let candidates = [pending, made].compactMap { $0 }
+            guard !candidates.isEmpty else { continue }
+            let head: SignedDeviceList?
+            do {
+                let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                head = try answer.list?.parsed()
+            } catch let error as APIError where error.isUnknownOutcome || error.status == 429 {
+                return false
+            } catch {
+                // The session or the account is gone: nothing can say the key still serves.
+                head = nil
+            }
+            if let head, head.isSignedByOwnKey, let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
+                try? config.secrets.store(serving, account: account)
+            }
+            try? config.secrets.delete(.pendingAccountKey(account))
+        }
+        return true
     }
 
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).

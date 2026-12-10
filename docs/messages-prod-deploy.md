@@ -209,8 +209,8 @@ Delete Account knows nothing of them, so 0018 makes their rows go with the accou
 it that delete failed on the new foreign keys; `TestUpgradeFromProduction` covers both). Its
 streams drop the new `history` and `settings` events; a phone catches up at its next sync.
 
-**0032 and 0033 (moderation decisions) during the overlap.** No step waits for the old build to
-stop. 0032 alters no existing table; its backfill takes row locks only. 0033 alone adds a `rev`
+**0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
+stop. 0031 alters no existing table; its backfill takes row locks only. 0032 alone adds a `rev`
 column (constant default, no rewrite) and a trigger to the three report tables, in a transaction
 of its own, so their exclusive locks last only those few statements (capped at 3 seconds of
 waiting and retried, like 0018; accounts and comments are never locked). The old

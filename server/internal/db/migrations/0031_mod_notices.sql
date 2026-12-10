@@ -1,5 +1,6 @@
--- Moderation notices and appeals (docs/research/mod-notices-design.md §6, §9). 0031 is
--- another lane's (new-device-journey); this one is independent of it.
+-- Moderation notices and appeals (docs/research/mod-notices-design.md §6, §9).
+-- Independent of new-device-journey's migration: whichever lands second
+-- takes the next free numbers (the loader refuses a gap).
 -- One event per restriction of a person's comment or account, the person's
 -- appeals, the reports a decision rests on, and the notices still to send.
 -- Additive only: new tables, no foreign key to a table
@@ -10,7 +11,7 @@
 
 -- Nothing here alters an existing table, so no ACCESS EXCLUSIVE lock is
 -- taken on one; the backfill writes only report rows' hold_released_at
--- (row locks). The reports' revision is 0033, in its own short
+-- (row locks). The reports' revision is 0032, in its own short
 -- transaction. The cap is kept as in 0030: past 3 seconds of waiting this
 -- migration rolls back and db.Migrate tries again.
 SET LOCAL lock_timeout = '3s';

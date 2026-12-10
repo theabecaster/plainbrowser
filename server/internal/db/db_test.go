@@ -538,7 +538,10 @@ func TestProductionMigrationsUnchanged(t *testing.T) {
 // accounts and on comments, the migration goes through at once.
 func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
 	ctx := context.Background()
-	ms, _ := db.Migrations()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
 	if err != nil {
 		t.Fatal(err)

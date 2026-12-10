@@ -210,7 +210,10 @@ struct HiddenVoiceOverTests {
 @MainActor
 @Suite(.serialized)
 struct HiddenHeaderWordTests {
-    private func header() -> (ChatHeaderView, UIWindow) {
+    /// The fades are real Core Animation: a host with animations off would run every
+    /// completion at once, and these tests would check nothing of the order (Codex code round 6).
+    private func header() throws -> (ChatHeaderView, UIWindow) {
+        try #require(UIView.areAnimationsEnabled, "the fades run as they do in the app")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 120))
         let header = ChatHeaderView(frame: CGRect(x: 0, y: 0, width: 402, height: 60))
         window.addSubview(header)
@@ -244,7 +247,7 @@ struct HiddenHeaderWordTests {
     }
 
     @Test func aWordChangeEndsOnTheNewWordShown() async throws {
-        let (header, window) = header()
+        let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         #expect(header.trailingControl.accessibilityLabel == MessagesWording.showAll, "VoiceOver hears the new word at once")
@@ -256,7 +259,7 @@ struct HiddenHeaderWordTests {
     }
 
     @Test func goingAwayMidChangeSetsTheWordUnseen() async throws {
-        let (header, window) = header()
+        let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         header.setTrailingShown(false, animated: true)
@@ -268,17 +271,21 @@ struct HiddenHeaderWordTests {
     }
 
     @Test func goingAndComingBackMidChangeEndsShown() async throws {
-        let (header, window) = header()
+        let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         header.setTrailingShown(false, animated: true)
         header.setTrailingShown(true, animated: true)
+        // Whatever it draws from here on is the new word: it is set before the fade in starts,
+        // and it fades in rather than snapping (Codex code round 6).
+        #expect(word(header) == MessagesWording.showAll)
+        #expect(!(header.trailingControl.layer.animationKeys() ?? []).isEmpty)
         try await reach(header, MessagesWording.showAll, alpha: 1)
         #expect(header.trailingControl.isAccessibilityElement)
     }
 
     @Test func aNewerWordOvertakesTheFade() async throws {
-        let (header, window) = header()
+        let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         header.retitleTrailing(MessagesWording.hideAgain, identifier: "chat.hideAgain", animated: true) {}

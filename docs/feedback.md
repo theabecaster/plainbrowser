@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Messages list: newest on top like iMessage; every row showed the same time after a
+  reinstall; the search bar looked square once (owner, 2026-12-09):** fixed on branch
+  `messages-list-polish`, for the next TestFlight once merged. A row's time and place come from
+  its latest message (the server's time for it), never from when the phone restored it; a
+  migration dates every existing row once, so phones heal without another reinstall. Reactions,
+  receipts, typing, drafts and group changes do not move a row; pins stay put; the list holds
+  still while you scroll or swipe. The search field is a capsule by its own shape now; it had
+  read its height before layout. docs/decisions.md, "Messages: the list's order and time".
+
 - **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
   to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
   them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The

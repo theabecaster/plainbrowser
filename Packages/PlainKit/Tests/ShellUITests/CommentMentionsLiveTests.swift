@@ -126,6 +126,12 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         }
     }
 
+    /// A request's JSON body.
+    private static func json(_ request: URLRequest) throws -> [String: Any] {
+        let data = try #require(request.httpBody)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
     private static func wire(_ id: UUID, body: String, mentions: [[String: Any]]? = nil) -> [String: Any] {
         var comment: [String: Any] = [
             "id": id.uuidString.lowercased(), "author": ["account_id": "0193a1b2-0000-4000-8000-0000000000a1", "handle": "leo"],
@@ -172,7 +178,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(owner.drafts == [CommentMentionDraft(commentID: id, host: Self.host, page: Self.page, recipients: [Self.ana])])
         // The POST carries the mentions.
         let post = try #require(session.requests.first { $0.httpMethod == "POST" })
-        let body = try #require(try JSONSerialization.jsonObject(with: try #require(post.httpBody)) as? [String: Any])
+        let body = try Self.json(post)
         let mentions = try #require(body["mentions"] as? [[String: Any]])
         #expect(mentions.count == 1)
         #expect(mentions.first?["account_id"] as? String == Self.ana)
@@ -194,7 +200,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         )
         let stored = try await client.post(sent, host: Self.host, parent: nil, replyTo: nil, mentioning: mentioning)
         let post = try #require(session.requests.first { $0.httpMethod == "POST" })
-        let body = try #require(try JSONSerialization.jsonObject(with: try #require(post.httpBody)) as? [String: Any])
+        let body = try Self.json(post)
         #expect((body["mentions"] as? [[String: Any]])?.first?["account_id"] as? String == Self.ana)
         #expect(stored.mentions.map(\.accountID) == [Self.ana])
     }

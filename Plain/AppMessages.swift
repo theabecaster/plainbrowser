@@ -31,8 +31,10 @@ extension AppServices {
             open: { [weak self] conversation in self?.openFromNotification(conversation, service: service) },
             openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) },
             openNotices: { [weak self] in self?.openNoticesFromNotification(service: service) },
-            // The account update while Plain is in front: Notices read again, no banner.
+            // The account update while Plain is in front: no banner. Notices read again, and a
+            // banned account asks its standing, so a lifted ban opens Messages again at once.
             accountUpdated: { [weak self] in
+                if service.account == .banned { Task { _ = try? await service.banRule() } }
                 guard let notices = self?.notices else { return }
                 Task { await notices.refresh(force: true) }
             }

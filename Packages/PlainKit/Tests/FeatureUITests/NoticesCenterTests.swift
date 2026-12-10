@@ -113,6 +113,23 @@ import Testing
         #expect(center.notices.count == 60 && center.next == nil)
     }
 
+    /// A forced read while the list is past its first page (a push while the person is far down
+    /// it) reads the loaded range again: nothing shrinks, and an open field there stays.
+    @Test func aReadAgainKeepsTheLoadedRangeAndItsOpenField() async {
+        let (server, center) = Self.make()
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        await center.becameActive()
+        await center.loadMore()
+        let far = center.notices[55].id
+        center.startAppeal(far)
+        #expect(center.appeals[far] == .editing)
+        let before = await server.calls.filter { $0 == "list" }.count
+        await center.refresh(force: true)
+        #expect(center.notices.count == 60 && center.next == nil)
+        #expect(center.appeals[far] == .editing)
+        #expect(await server.calls.filter { $0 == "list" }.count == before + 2, "both pages read again")
+    }
+
     // MARK: The toast
 
     @Test func theToastShowsOnceTheServerAgreesAndNeverAgain() async {
@@ -218,11 +235,11 @@ import Testing
         await Self.ready(server, center)
         await center.sendAppeal("r1")
         #expect(center.appeals["r1"] == .failed(.offline))
-        #expect(center.canSend("r1"), "the arrow tries again")
+        #expect(!center.canSend("r1"), "under \"You're offline.\" the arrow is off")
         #expect(await !server.calls.contains("appeal"))
         // Editing clears the line and turns the arrow back on.
         center.edited("r1")
-        #expect(center.appeals["r1"] == .editing)
+        #expect(center.appeals["r1"] == .editing && center.canSend("r1"))
     }
 
     @Test func theRateLimitSaysWhenItLifts() async {

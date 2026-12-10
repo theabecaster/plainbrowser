@@ -251,15 +251,33 @@ public final class NoticesCenter {
         do {
             let page = try await client.list()
             guard generation == self.generation, epoch == listEpoch else { return }
+            var list = page.notices.compactMap { merged($0, at: started) }
+            var cursor = page.next
+            // The range already loaded is read again, page by page: the list never shrinks under
+            // the person (a push while they are far down it), and an open field further down
+            // stays. A page that fails stops there; scrolling to the end tries it again.
+            let loaded = notices.count
+            while list.count < loaded, let before = cursor {
+                guard let more = try? await client.list(before: before) else { break }
+                guard generation == self.generation, epoch == listEpoch else { return }
+                let known = Set(list.map(\.id))
+                list += more.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
+                cursor = more.next
+            }
             lastRead = now()
             listFresh = true
             availability = .available
-            notices = page.notices.compactMap { merged($0, at: started) }
-            next = page.next
+            notices = list
+            next = cursor
             unseenTotal = page.unseen
             line = nil
-            // Appeals open on entries that moved on lose their field (their draft stays).
-            appeals = appeals.filter { id, state in state == .sending || notice(id)?.canAppeal == true }
+            // Appeals open on entries that moved on lose their field (their draft stays). An
+            // entry past what was read says nothing: its field stays for when it loads again.
+            appeals = appeals.filter { id, state in
+                if state == .sending { return true }
+                if let entry = notice(id) { return entry.canAppeal }
+                return cursor != nil
+            }
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
             listFresh = false
@@ -753,10 +771,11 @@ public final class NoticesCenter {
     }
 
     /// The send arrow is on: the field is open, not sending, the text fits the server's bounds,
-    /// and the server's limit has lifted. After a failure the arrow is the way to try again.
+    /// and the server's limit has lifted. After a server failure the arrow is the way to try
+    /// again; under "You're offline." it is off until the text is edited (docs/state-rules.md).
     public func canSend(_ id: String) -> Bool {
         switch appeals[id] {
-        case .editing?, .failed(.couldNotSend)?, .failed(.offline)?: break
+        case .editing?, .failed(.couldNotSend)?: break
         default: return false
         }
         guard limitedUntil[id] == nil, notice(id)?.canAppeal == true else { return false }

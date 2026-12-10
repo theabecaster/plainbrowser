@@ -26,14 +26,27 @@ public final class FoundationSummaryModel: SummaryModel {
 
     public func availability() async -> AIAvailability {
         let model = model
-        return await Task.detached(priority: .utility) { Self.availability(of: model) }.value
+        return await Self.offThePool { Self.availability(of: model) }
     }
 
     /// The system model's answer, read off the main thread, for screens that come before the
     /// browser (the first-run intro). The same mapping as a summary's check.
     public nonisolated static func currentAvailability() async -> AIAvailability {
-        await Task.detached(priority: .userInitiated) { availability(of: SystemLanguageModel.default) }.value
+        await offThePool { availability(of: SystemLanguageModel.default) }
     }
+
+    /// `availability` and `supportsLocale` are synchronous calls to the system's model daemons,
+    /// which can take many seconds to answer (on a fresh boot they are busy setting up). Their
+    /// thread waits all that time, so they run on a queue of their own, never on Swift's
+    /// cooperative pool: a 3-core machine's whole pool is 3 threads, and blocking them stopped
+    /// every other task in the process (lane ci-green, 2026-12-10).
+    nonisolated static func offThePool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            modelQueue.async { continuation.resume(returning: work()) }
+        }
+    }
+
+    private nonisolated static let modelQueue = DispatchQueue(label: "Plain.SummaryModel.system", qos: .userInitiated)
 
     nonisolated static func availability(of model: SystemLanguageModel) -> AIAvailability {
         switch model.availability {
@@ -48,7 +61,7 @@ public final class FoundationSummaryModel: SummaryModel {
 
     public func supports(language: String) async -> Bool {
         let model = model
-        return await Task.detached(priority: .utility) { model.supportsLocale(Locale(identifier: language)) }.value
+        return await Self.offThePool { model.supportsLocale(Locale(identifier: language)) }
     }
 
     public var contextTokens: Int { model.contextSize }

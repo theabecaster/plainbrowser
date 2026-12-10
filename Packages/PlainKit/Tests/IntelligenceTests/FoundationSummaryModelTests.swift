@@ -2,6 +2,7 @@
 import Foundation
 import FoundationModels
 @testable import Intelligence
+import Synchronization
 import Testing
 
 /// How the on-device model's errors become Plain's failures (`FoundationSummaryModel.map`): each
@@ -30,6 +31,34 @@ import Testing
         for (error, failure) in cases {
             #expect(FoundationSummaryModel.map(error) == failure, "\(error)")
         }
+    }
+
+    /// The model's synchronous checks (`availability`, `supportsLocale`) wait on the system's
+    /// daemons, for minutes on a fresh boot. More of them waiting at once than the machine has
+    /// cores must still leave Swift's cooperative pool free: other tasks go on meanwhile. On the
+    /// pool (`Task.detached`), they took every thread of a 3-core runner and froze the process.
+    @available(iOS 27, macOS 27, *)
+    @Test func blockedModelChecksLeaveThePoolFree() async {
+        let gate = DispatchSemaphore(value: 0)
+        let rescued = Atomic<Bool>(false)
+        let waiting = ProcessInfo.processInfo.activeProcessorCount + 2
+        let checks = (0..<waiting).map { _ in
+            Task { await FoundationSummaryModel.offThePool { gate.wait(); return true } }
+        }
+        // A guard against a frozen pool, never a measurement: it frees the checks so a broken
+        // build fails here instead of hanging, and says so. Its own serial queue: GCD gives one a
+        // thread when its work is due, while `DispatchQueue.global()` waits for a free core's
+        // worth of the pool, which never comes when the pool is the thing frozen.
+        DispatchQueue(label: "FoundationSummaryModelTests.rescue").asyncAfter(deadline: .now() + 30) {
+            rescued.store(true, ordering: .sequentiallyConsistent)
+            for _ in 0..<waiting { gate.signal() }
+        }
+        let ran = await Task.detached { true }.value
+        #expect(ran && !rescued.load(ordering: .sequentiallyConsistent), "a task waited for the blocked model checks")
+        if !rescued.load(ordering: .sequentiallyConsistent) {
+            for _ in 0..<waiting { gate.signal() }
+        }
+        for check in checks { _ = await check.value }
     }
 }
 #endif

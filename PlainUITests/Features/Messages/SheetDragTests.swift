@@ -59,33 +59,52 @@ final class SheetDragTests: XCTestCase {
                 XCTAssertTrue(keyboard.waitFor(timeout: 10), "\(scene) \(name): the keyboard is up again")
                 XCTAssertTrue(keyboard.waitForStableFrame(timeout: 5), "\(scene) \(name): the keyboard settled again")
             }
-            // The trace's last run so far: a form sheet that rose for the keyboard (a wide screen)
-            // was a run of its own.
-            let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
-            print("SHEETMARK \(scene)-\(name) \(Date().timeIntervalSince1970)")
-            // Slow, and held still before the finger lifts, so the sheet springs back rather
-            // than closing.
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
-                        withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: 0.1)
-            let summary = traceRun(trace, number: Int(max(0, run)) + 1)
-            XCTAssertNotNil(summary, "\(scene) \(name): no trace of the drag")
-            guard let summary else { continue }
-            print("SHEETTRACE \(scene)-\(name) \(summary.line)")
-            let attachment = XCTAttachment(string: summary.text)
-            attachment.name = "sheet-trace-\(scene)-\(name).csv"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-            XCTAssertGreaterThanOrEqual(summary.value("frames"), 10, "\(scene) \(name): the drag was too short to tell: \(summary.line)")
-            // The content's height is the sheet's own, not the room the keyboard leaves at each
-            // frame of the drag. One change is allowed for the keyboard's own move.
-            XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(name): the page relaid out while dragged: \(summary.line)")
-            // A body or two may run as the finger lands or lifts; never one a frame.
-            XCTAssertLessThanOrEqual(summary.value("bodies"), 4, "\(scene) \(name): the page's bodies ran while dragged: \(summary.line)")
+            // On a short screen (the Duo's outer one) the page stands scrolled to keep the field
+            // above the keyboard, and the first drag down takes the page back to its top while the
+            // sheet stays (UIKit's sheet and scroll view). That drag is checked as well, and the
+            // same drag again then moves the sheet.
+            // A scroll that keeps the field in view as the keyboard rises is a run of its own: it
+            // ends (a quarter second still) before the drag's run is counted.
+            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 0.6)
+            var label = name
+            for attempt in 0..<2 {
+                // The trace's last run so far: a form sheet that rose for the keyboard (a wide
+                // screen) was a run of its own.
+                let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
+                print("SHEETMARK \(scene)-\(label) \(Date().timeIntervalSince1970)")
+                // Slow, and held still before the finger lifts, so the sheet springs back rather
+                // than closing.
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                            withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: 0.1)
+                let summary = traceRun(trace, number: Int(max(0, run)) + 1)
+                XCTAssertNotNil(summary, "\(scene) \(label): no trace of the drag")
+                guard let summary else { break }
+                check(summary, scene: scene, label: label)
+                // The sheet went down with the finger: its own drag is traced.
+                if summary.value("sheetTravel") >= 20 { break }
+                XCTAssertGreaterThan(summary.value("scrollTravel"), 0, "\(scene) \(label): neither the sheet nor the page moved: \(summary.line)")
+                XCTAssertEqual(attempt, 0, "\(scene) \(label): the sheet stayed under a second drag: \(summary.line)")
+                label = name + "-again"
+            }
         }
         XCTAssertTrue(field.exists, "\(scene): the sheet stayed")
     }
 
     private static let traceID = "plainSheetTrace"
+
+    private func check(_ summary: Summary, scene: String, label: String) {
+        print("SHEETTRACE \(scene)-\(label) \(summary.line)")
+        let attachment = XCTAttachment(string: summary.text)
+        attachment.name = "sheet-trace-\(scene)-\(label).csv"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertGreaterThanOrEqual(summary.value("frames"), 10, "\(scene) \(label): the drag was too short to tell: \(summary.line)")
+        // The content's height is the sheet's own, not the room the keyboard leaves at each frame
+        // of the drag. One change is allowed for the keyboard's own move.
+        XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(label): the page relaid out while dragged: \(summary.line)")
+        // A body or two may run as the finger lands or lifts; never one a frame.
+        XCTAssertLessThanOrEqual(summary.value("bodies"), 4, "\(scene) \(label): the page's bodies ran while dragged: \(summary.line)")
+    }
 
     struct Summary {
         let line: String

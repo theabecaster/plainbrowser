@@ -9,6 +9,11 @@ import UIKit
 /// times the screen's SwiftUI bodies ran and the sheet laid out. A dragged sheet should move as
 /// one picture: no new content height and no body while it moves.
 ///
+/// The page's scroll is recorded too. On a short screen the page stands scrolled to keep the
+/// focused field above the keyboard, and a drag down then takes the page back to its top before
+/// the sheet itself moves (UIKit's sheet and scroll view, as everywhere in iOS): that drag is a
+/// run of its own, with `sheetTravel` near 0 and `scrollTravel` above it.
+///
 /// Off in a normal launch and in Release builds: with `-PlainSheetTrace` in an isolated test run,
 /// each drag's summary and table become the value of a hidden accessibility element
 /// (`plainSheetTrace`) once the sheet is back at rest, which a UI test reads. Nothing is written
@@ -65,6 +70,7 @@ enum SheetDragTrace {
         var time: CFTimeInterval
         var frameLength: CFTimeInterval
         var sheetY: CGFloat
+        var scrollY: CGFloat
         var contentHeight: CGFloat
         var busyMs: Double
         var bodies: Int
@@ -81,6 +87,8 @@ enum SheetDragTrace {
     private static var bodies: [String: Int] = [:]
     private static var layouts = 0
     private static var restY: CGFloat?
+    private static var restScrollY: CGFloat = 0
+    private static weak var scroll: UIScrollView?
     private static var frames: [Frame] = []
     private static var stillFrames = 0
     private static var runs = 0
@@ -98,32 +106,55 @@ enum SheetDragTrace {
               let moving = sheet.presentationController?.presentedView ?? sheet.view as UIView? else { return }
         let layer = moving.layer.presentation() ?? moving.layer
         let y = layer.convert(layer.bounds, to: window.layer).minY
+        if scroll?.window == nil { scroll = pageScroll(in: content) }
+        let scrollY = scroll.map { $0.contentOffset.y + $0.adjustedContentInset.top } ?? 0
         let count = bodies.values.reduce(0, +)
         let frame = Frame(time: link.timestamp, frameLength: link.targetTimestamp - link.timestamp, sheetY: y,
-                          contentHeight: content.bounds.height, busyMs: busy * 1000, bodies: count, names: bodies, layouts: layouts)
+                          scrollY: scrollY, contentHeight: content.bounds.height, busyMs: busy * 1000, bodies: count, names: bodies, layouts: layouts)
         busy = 0
         bodies = [:]
         layouts = 0
         // At rest while no drag runs: the place it returns to.
         guard let rest = restY else {
             restY = y
+            restScrollY = scrollY
             return
         }
         if frames.isEmpty {
-            guard abs(y - rest) > 0.5 else { return }
+            guard abs(y - rest) > 0.5 || abs(scrollY - restScrollY) > 0.5 else {
+                restScrollY = scrollY
+                return
+            }
         }
-        let still = frames.last.map { abs($0.sheetY - y) <= 0.5 } ?? false
+        let still = frames.last.map { abs($0.sheetY - y) <= 0.5 && abs($0.scrollY - scrollY) <= 0.5 } ?? false
         frames.append(frame)
         stillFrames = still ? stillFrames + 1 : 0
         // Still for a quarter second: the drag (with its return) is over, and where the sheet
         // stands is its rest.
         if stillFrames >= 15 {
+            let from = (rest, restScrollY)
             restY = y
-            finish(in: sheet.view)
+            restScrollY = scrollY
+            finish(in: sheet.view, from: from)
         }
     }
 
-    private static func finish(in view: UIView) {
+    /// The page's scroll view: the largest one that shows.
+    private static func pageScroll(in view: UIView) -> UIScrollView? {
+        var queue = [view]
+        var best: UIScrollView?
+        while !queue.isEmpty {
+            let next = queue.removeFirst()
+            if let found = next as? UIScrollView, !found.isHidden, found.window != nil,
+               found.bounds.width * found.bounds.height > (best.map { $0.bounds.width * $0.bounds.height } ?? 0) {
+                best = found
+            }
+            queue += next.subviews
+        }
+        return best
+    }
+
+    private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat)) {
         let run = frames.dropLast(stillFrames)
         frames = []
         stillFrames = 0
@@ -132,24 +163,26 @@ enum SheetDragTrace {
         var heightChanges = 0
         var late = 0
         var previous: Frame?
-        var text = "t_ms,frame_ms,sheet_y,content_h,busy_ms,bodies,layouts\n"
+        var text = "t_ms,frame_ms,sheet_y,scroll_y,content_h,busy_ms,bodies,layouts\n"
         for frame in run {
             if let previous {
                 if abs(frame.contentHeight - previous.contentHeight) > 0.5 { heightChanges += 1 }
                 if frame.time - previous.time > 1.5 * max(previous.frameLength, 1.0 / 120) { late += 1 }
             }
-            text += String(format: "%.1f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", (frame.time - run.first!.time) * 1000,
-                           frame.frameLength * 1000, Double(frame.sheetY), Double(frame.contentHeight), frame.busyMs,
+            text += String(format: "%.1f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", (frame.time - run.first!.time) * 1000,
+                           frame.frameLength * 1000, Double(frame.sheetY), Double(frame.scrollY), Double(frame.contentHeight), frame.busyMs,
                            frame.bodies, frame.layouts)
             previous = frame
         }
         let busy = run.map(\.busyMs).sorted()
         let names = run.reduce(into: [String: Int]()) { total, frame in total.merge(frame.names, uniquingKeysWith: +) }
+        let sheetTravel = run.map { abs($0.sheetY - rest.sheetY) }.max() ?? 0
+        let scrollTravel = run.map { abs($0.scrollY - rest.scrollY) }.max() ?? 0
         let byName = names.keys.sorted().map { "\($0):\(names[$0] ?? 0)" }.joined(separator: ",")
         let summary = String(
-            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f which=%@",
+            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f sheetTravel=%.0f scrollTravel=%.0f which=%@",
             runs, run.count, heightChanges, run.map(\.bodies).reduce(0, +), run.map(\.layouts).reduce(0, +), late,
-            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), (byName.isEmpty ? "-" : byName) as NSString
+            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), Double(sheetTravel), Double(scrollTravel), (byName.isEmpty ? "-" : byName) as NSString
         )
         NSLog("PLAINSHEETTRACE %@", summary)
         let mark = element ?? {

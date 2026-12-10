@@ -1130,6 +1130,9 @@ extension MessagesEngine {
             throw surfacedError
         }
         startLoops()
+        // Ready by Start Fresh: this phone scans codes at once, as after any enrollment (a
+        // second phone signing in meanwhile is not told to update this one).
+        await reportJoinCapable()
     }
 
     /// Try Again (too many devices): setup runs once more.

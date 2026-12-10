@@ -391,7 +391,8 @@ struct NewDeviceJoinTests {
         try await eventually("the joined key kept, unenrolled") {
             await new.probe.joinCode == .idle && (try? new.secrets.localAccountKey(account))?.provenance == .joined
         }
-        await server.fail("/v1/devices", times: 0)
+        // Enrollment keeps failing until the next sign-in: the join's last try (its hand-off to
+        // setup) may still be on its way, and must not set the phone up meanwhile.
         await server.loseAnswer("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
@@ -402,6 +403,7 @@ struct NewDeviceJoinTests {
         await server.fail("/v1/", times: 0)
         await new.engine.retryPendingSignOut()
         #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the only copy of the account's key went")
+        await server.fail("/v1/devices", times: 0)
 
         try await new.engine.signInForDevelopment(name: "ana")
         try await eventually("ready with the kept key") { await new.probe.account.isReady }
@@ -556,8 +558,10 @@ struct NewDeviceJoinTests {
         try new.secrets.storeMade(current, replacing: AccountKey().publicKey, account: account)
         let devices = "GET /v1/accounts/\(account.uuidString)/devices"
         let (reads, enrollments) = (await server.count(devices), await server.exact("POST /v1/devices"))
-        await new.engine.setActive(true)
-        try await eventually("tries on the forged list") { await server.count(devices) >= reads + 2 }
+        // Two tries, each to its end (a refused list stops setup until the next look).
+        await new.engine.retrySetup()
+        await new.engine.retrySetup()
+        #expect(await server.count(devices) >= reads + 2)
         #expect(await server.exact("POST /v1/devices") == enrollments, "signed a successor to a list whose signature fails")
         #expect(await !new.probe.account.isReady)
     }
@@ -595,6 +599,49 @@ struct NewDeviceJoinTests {
         try await eventually("ready with the kept key") { await new.probe.account.isReady }
         // The key it replaced may stay there too, retired; the list picks the one that signs it.
         #expect(try newCloud.accountKey(account, signing: AccountKey(seed: pending).publicKey) != nil)
+    }
+
+    /// The server limits new codes when the code on screen is due for renewal, and the code is
+    /// still valid: another phone answering it still lets this one in (the limit holds back only
+    /// the next code).
+    @Test func aLimitOnNewCodesStillLetsTheCodeOnScreenBeAnswered() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        // Short pauses, but a wait for the limit is long: the code must be answered meanwhile.
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s",
+            sleep: { @Sendable seconds in
+                var left = seconds >= 30 ? 30_000 : 1
+                while left > 0, !Task.isCancelled {
+                    await Self.shortPause(seconds)
+                    left -= 1
+                }
+            },
+            now: { clock.now }, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        await server.refuse("POST /v1/account/joins", times: 1000, status: 429, code: "rate_limited")
+        // Due for renewal (30 s before the end of its 600), still valid on the server.
+        clock.advance(575)
+        try await eventually("the limit") { if case .tooManyCodes = await new.probe.joinCode { true } else { false } }
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("ready by the code on screen") { await new.probe.account.isReady }
+    }
+
+    /// Ready by Start Fresh: the phone tells the server at once that it scans codes.
+    @Test func startFreshReportsThatThePhoneScans() async throws {
+        let server = FakeServer()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
+        let reports = await server.exact("PUT /v1/devices/me/joins")
+        try await new.engine.replaceAccountKey()
+        #expect(await server.exact("PUT /v1/devices/me/joins") == reports + 1)
     }
 
     /// The list read that checks a delivered answer fails for a while (503): the answer waits on

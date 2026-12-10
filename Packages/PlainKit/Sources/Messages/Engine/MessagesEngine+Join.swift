@@ -132,6 +132,9 @@ extension MessagesEngine {
 
     private func runJoin(run: Int, epoch: Int) async {
         var failed = false
+        // A limit on new codes holds back only the next one: a code still valid is answered
+        // meanwhile.
+        var registerAfterMs: UInt64 = 0
         while joinCurrent(run, epoch) {
             guard let token, let session, let account = ID16(uuidString: session.accountID) else { return }
             if session.enrolled {
@@ -140,7 +143,11 @@ extension MessagesEngine {
             }
             let now = nowMs
             joins.active.removeAll { $0.expiresAtMs <= now }
-            if joins.active.last.map({ $0.renewAtMs <= now }) ?? true {
+            if joins.active.isEmpty, now < registerAfterMs {
+                await config.sleep(TimeInterval(registerAfterMs - now) / 1000)
+                continue
+            }
+            if joins.active.last.map({ $0.renewAtMs <= now }) ?? true, now >= registerAfterMs {
                 do {
                     try await registerJoinCode(account: account, token: token, run: run, epoch: epoch)
                     guard joinCurrent(run, epoch) else { return }
@@ -155,7 +162,7 @@ extension MessagesEngine {
                     case .transport: setJoinCode(.offline)
                     case .http(_, "rate_limited", _, let retry):
                         setJoinCode(.tooManyCodes(retryAfter: retry ?? 60))
-                        await config.sleep(min(retry ?? 60, 300))
+                        registerAfterMs = nowMs + UInt64(min(retry ?? 60, 300) * 1000)
                         continue
                     case .http(401, _, _, _):
                         // The sign-in ended (Start Fresh elsewhere, an expiry): the account says

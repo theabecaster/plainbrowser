@@ -269,7 +269,8 @@ final class NoticesTests: XCTestCase {
     /// and slide the sheet under a tap (`tapWhenSettled`). The caller asserts the outcome.
     private func send(_ arrow: XCUIElement, in scope: XCUIElement, landed: () -> Bool) {
         let failure = scope.descendants(matching: .any)["notice.failure"].firstMatch
-        arrow.tapWhenSettled(label: "Send Appeal", failure: failure, landed: landed)
+        let keyboard = XCUIApplication().keyboards.firstMatch
+        arrow.tapWhenSettled(label: "Send Appeal", failure: failure, keyboard: keyboard, landed: landed)
     }
 
     /// Appeal, then the words into its field.

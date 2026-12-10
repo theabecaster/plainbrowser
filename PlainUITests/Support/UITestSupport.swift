@@ -87,9 +87,18 @@ extension XCUIElement {
     /// failure would look the same as a miss, and by then the keyboard is up and still, so the
     /// late rise this works around is over. A send that started is never sent again here.
     /// Returns whether `landed` came true.
+    ///
+    /// With `keyboard`, it first waits (at most 4 s) for the full keyboard to be back and still:
+    /// the iPad simulator drops it while XCUITest types and brings it back a second or two later,
+    /// and a tap made during that return left XCUITest waiting 60 s for the app to idle, twice
+    /// (the app's main thread was idle in the spindump; 2026-12-10).
     @discardableResult
-    func tapWhenSettled(label: String, failure: XCUIElement, within timeout: TimeInterval = 3,
-                        landed: () -> Bool) -> Bool {
+    func tapWhenSettled(label: String, failure: XCUIElement, keyboard: XCUIElement? = nil,
+                        within timeout: TimeInterval = 3, landed: () -> Bool) -> Bool {
+        if let keyboard {
+            _ = waitUntil(timeout: 4) { keyboard.exists && keyboard.frame.height > 120 }
+            keyboard.waitForStableFrame(timeout: 3, interval: 0.3)
+        }
         waitForStableFrame(timeout: 3, interval: 0.3)
         let failedBefore = failure.exists
         tap()

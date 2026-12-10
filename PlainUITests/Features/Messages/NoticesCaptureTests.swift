@@ -53,7 +53,7 @@ final class NoticesCaptureTests: XCTestCase {
         attachEveryScreen("notices-appeal-field")
         let arrow = entry.buttons["notice.send"]
         let failed = entry.descendants(matching: .any)["notice.failure"].firstMatch
-        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed) { arrow.label == "Sending" }, "the send took: the shots show it")
+        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: app.keyboards.firstMatch) { arrow.label == "Sending" }, "the send took: the shots show it")
         pause(0.8)
         attachEveryScreen("notices-appeal-sending")
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 15), "Appeal sent")
@@ -67,7 +67,7 @@ final class NoticesCaptureTests: XCTestCase {
             let entry = noticeEntry("0193a000-0000-7000-8000-000000000001", in: app)
             typeAppeal("It was my own shop's link, not spam.", entry: entry, app: app)
             let failure = entry.descendants(matching: .any)["notice.failure"]
-            entry.buttons["notice.send"].tapWhenSettled(label: "Send Appeal", failure: failure) { failure.exists }
+            entry.buttons["notice.send"].tapWhenSettled(label: "Send Appeal", failure: failure, keyboard: app.keyboards.firstMatch) { failure.exists }
             XCTAssertTrue(failure.waitFor(timeout: 10), "the \(scenario) line")
             pause(0.8)
             attachEveryScreen(name)
@@ -92,7 +92,7 @@ final class NoticesCaptureTests: XCTestCase {
         attachEveryScreen("notices-banned-field")
         let waiting = app.descendants(matching: .any)["notice.waiting"]
         let failed = app.descendants(matching: .any)["notice.failure"].firstMatch
-        app.buttons["notice.send"].tapWhenSettled(label: "Send Appeal", failure: failed) { waiting.exists }
+        app.buttons["notice.send"].tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: app.keyboards.firstMatch) { waiting.exists }
         XCTAssertTrue(waiting.waitFor(timeout: 10), "Appeal sent")
         pause(1)
         attachEveryScreen("notices-banned-sent")
@@ -124,7 +124,7 @@ final class NoticesCaptureTests: XCTestCase {
         // once the arrow shows it is sending, so a tap a late keyboard moved is made again.
         let arrow = entry.buttons["notice.send"]
         let failed = entry.descendants(matching: .any)["notice.failure"].firstMatch
-        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed) { arrow.label == "Sending" }, "the send took")
+        XCTAssertTrue(arrow.tapWhenSettled(label: "Send Appeal", failure: failed, keyboard: appeal.keyboards.firstMatch) { arrow.label == "Sending" }, "the send took")
         strip("strip-appeal", seconds: 12)
         appeal.terminate()
 

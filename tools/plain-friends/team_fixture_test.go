@@ -48,6 +48,9 @@ type teamFake struct {
 	// refuseBundles, when set, is a 403 body every bundle gets.
 	holdBundles   func()
 	refuseBundles string
+	// holdDevices, when set, runs first in each GET of an account's devices
+	// (a send's read before it seals).
+	holdDevices func()
 	// prekeyAnswer, when set, answers each uploaded prekey (status, body).
 	prekeyAnswer func(p *proto.Prekey) (int, string)
 	uploads      []uint64 // not_before of every prekey upload, one per request
@@ -110,6 +113,12 @@ func newTeamFake(t *testing.T) *teamFake {
 	})
 	mux.HandleFunc("GET /v1/accounts/{id}/devices", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := proto.ParseID(r.PathValue("id"))
+		fs.mu.Lock()
+		hold := fs.holdDevices
+		fs.mu.Unlock()
+		if hold != nil {
+			hold()
+		}
 		fs.mu.Lock()
 		defer fs.mu.Unlock()
 		fs.devCalls++

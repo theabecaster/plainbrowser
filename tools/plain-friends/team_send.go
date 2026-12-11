@@ -95,6 +95,13 @@ func (t *Team) retryLater(r outboxRow, err error) {
 	t.log.Printf("outbox %s: %v", r.Key, err)
 }
 
+// stillPending reports whether the outbox still holds key as pending.
+func (t *Team) stillPending(key string) (bool, error) {
+	var n int
+	err := t.db.QueryRow(`SELECT count(*) FROM outbox WHERE key = ? AND state = 'pending'`, key).Scan(&n)
+	return n == 1, err
+}
+
 // errNoAudience: nobody to send to (the device or account has gone).
 var errNoAudience = errors.New("nobody to send to")
 
@@ -111,6 +118,17 @@ func (t *Team) sendRow(ctx context.Context, f *Friend, r outboxRow) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	// A delete of the chat (team_forget.go) removes its rows and stops its
+	// account's sends under way. Registered first, then the row is read
+	// again: a delete either finds this send to stop, or has already removed
+	// the row this pass loaded before it.
+	defer t.sending.add(r.Account.String(), cancel)()
+	if pending, err := t.stillPending(r.Key); err != nil || !pending {
+		if err != nil {
+			t.log.Printf("outbox %s: %v", r.Key, err)
+		}
+		return false
+	}
 	if r.Kind == "welcome" && t.wrote(r.Account) {
 		t.finish(r.Key, "skipped", 0, "they wrote first")
 		return false

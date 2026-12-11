@@ -359,11 +359,12 @@ func (s *Service) deviceThread(ctx context.Context, account string, now time.Tim
 }
 
 // rememberAsk keeps the question and the ask in the thread, and the ask
-// itself, only while the consent still stands (as remember).
+// itself, only while the consent still stands and the chat was not deleted
+// since (as remember).
 func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line string, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
-		ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch)
+		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
 			return err
 		}
@@ -534,11 +535,12 @@ func (s *Service) followUp(ctx context.Context, q Question, now time.Time) (text
 }
 
 // rememberFollowUp keeps the follow-up's answer in the thread and marks the
-// ask answered, only while the consent still stands.
+// ask answered, only while the consent still stands and the chat was not
+// deleted since.
 func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer string, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
-		ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch)
+		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
 			return err
 		}

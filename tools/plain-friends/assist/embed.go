@@ -675,7 +675,7 @@ func (s *Service) reserveEmbed(ctx context.Context, q *Question, ev *Eval, worst
 	var id int64
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		if q != nil {
-			if ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch); err != nil || !ok {
+			if ok, err := ChatCurrent(ctx, tx, *q); err != nil || !ok {
 				return err
 			}
 		}

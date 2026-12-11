@@ -122,6 +122,9 @@ type AssistQuestion struct {
 	// FollowUp is the device ask this question follows (onDevice); "" for a
 	// question the person asked.
 	FollowUp string
+	// Gen is the account's chat generation when the question was taken
+	// (team_forget.go): a delete since makes everything of it stale.
+	Gen int64
 }
 
 // AssistOutcome mirrors assist.Outcome.
@@ -201,6 +204,7 @@ type Team struct {
 	swept      bool          // this process ran the deletion check once
 	outboxAt   time.Time     // the next outbox pass (a failure backs off the whole pass)
 	recent     recentAnswers // each account's last AI answer, for the flag log (team_flags.go)
+	sending    sendsOnTheWay // outbox sends under way, by account (team_forget.go)
 }
 
 func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() time.Time) *Team {

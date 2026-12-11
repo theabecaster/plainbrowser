@@ -548,6 +548,7 @@ extension MessagesEngine {
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: isMe), sentAt: Self.date(Int64(sentAt)),
                         content: content
                     ))
+                    items[items.count - 1].sortKey = r["sort_key"]
                     sortKeys.append(r["sort_key"])
                     continue
                 }
@@ -576,6 +577,7 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                items[items.count - 1].sortKey = r["sort_key"]
                 if state != .unsent, r["mentions"] as String? != nil {
                     items[items.count - 1].mentions = try Self.mentionSpans(
                         stored: r["mentions"], text: body, author: r["author_id"], conversationRow: conversationRow, version: r["membership_version"], in: db

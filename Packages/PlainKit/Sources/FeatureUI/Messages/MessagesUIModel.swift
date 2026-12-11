@@ -76,6 +76,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Hide Media: every photo, video, file and link here is covered until shown
     /// (docs/state-rules.md, "Messages: hidden messages").
     public var hidesMedia = false
+    /// The messages marked hidden here (Hide), loaded or not: what Show All's reach was hidden
+    /// at the tap (`HiddenVisit.showAll`).
+    public var hiddenMessageIDs: Set<UUID> = []
     /// A group with an unread message that mentions the user or replies to them: the row's `@`.
     public var hasUnreadMention = false
 
@@ -359,6 +362,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide).
     public var isHidden = false
+    /// Its place in the conversation's history: the store's order (the server's), so a message
+    /// that arrives later has a larger key whatever its date. 0 when not known.
+    public var sortKey: Int64 = 0
     /// What the conversation shows is the cover, not the message: every field of its content is
     /// empty (`HiddenMessages.covered`), so no view can show what is not there.
     public var isCovered = false

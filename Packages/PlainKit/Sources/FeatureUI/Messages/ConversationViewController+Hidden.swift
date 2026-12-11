@@ -163,8 +163,12 @@ extension ConversationViewController {
     /// its place; from the header the history keeps its (`apply`).
     func showAllHidden(at anchor: UUID? = nil) {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
-        let ids = model.messages(in: conversationID).filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
-        withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor, all: true) }
+        let raw = model.messages(in: conversationID)
+        let ids = raw.filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
+        // Show All's reach as it stands at the tap, before any ask: an older page that comes in
+        // during the ask is still within it (Codex round 30).
+        let reach = hiddenVisit.reachAtTap(raw, marked: summary?.hiddenMessageIDs ?? [], hidesMedia: hidesMedia)
+        withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor, all: true, reach: reach) }
     }
 
     /// Hide: covered at once, here and on the account's other devices. No ask: covering never
@@ -214,7 +218,8 @@ extension ConversationViewController {
     /// - Parameters:
     ///   - anchor: the message the user acted on: it opens where it is (`apply`).
     ///   - all: Show All (the trace's name for the run, even with one hidden message).
-    private func reveal(_ ids: [UUID], at anchor: UUID?, all: Bool) {
+    ///   - reach: Show All's reach, taken at the tap (`HiddenVisit.reachAtTap`).
+    private func reveal(_ ids: [UUID], at anchor: UUID?, all: Bool, reach: HiddenVisit.Reach? = nil) {
         let raw = model.messages(in: conversationID)
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         guard !covered.isEmpty else {
@@ -229,7 +234,11 @@ extension ConversationViewController {
         #endif
         // Show All reaches every hidden message of the chat at the tap, older pages read later
         // included (`HiddenVisit.showAllBefore`).
-        if all { hiddenVisit.showAll(covered, in: raw, hidesMedia: hidesMedia) } else { hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia) }
+        if all {
+            hiddenVisit.showAll(covered, in: raw, hidesMedia: hidesMedia, reach: reach)
+        } else {
+            hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
+        }
         lastCovered.subtract(covered)
         for id in covered { coverMoves[id] = false }
         hiddenAnchor = anchor

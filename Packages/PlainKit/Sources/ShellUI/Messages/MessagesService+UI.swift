@@ -72,6 +72,7 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            row.hiddenMessageIDs = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -590,6 +591,7 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
+        message.sortKey = item.sortKey
         message.mentions = item.mentions.compactMap { m in
             UUID(uuidString: m.accountID).map {
                 ChatMention(

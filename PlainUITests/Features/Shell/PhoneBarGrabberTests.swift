@@ -107,6 +107,20 @@ final class PhoneBarGrabberTests: XCTestCase {
         }
     }
 
+    /// Start joins (lead, 2026-12-11): with another tab to switch to, Start's bar has the grabber
+    /// too, reachable as "tabs", and its tap opens the switcher.
+    func testTheGrabberShowsOnStartWithAnotherTab() throws {
+        let app = try launch(["-PlainUITestNoMenuDrag"])
+        try open(app, "/a", "Page A")
+        grabber(app).press(forDuration: 1.2)
+        let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch
+        XCTAssertTrue(newTab.waitFor(timeout: 3), "the tabs menu opens")
+        newTab.tap()
+        app.closeSearchSheet()
+        grabber(app).tap()
+        XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens from Start")
+    }
+
     /// A swipe up that starts on the grabber is the swipe up: the page follows from its first
     /// points, the swipe takes it over, the switcher opens.
     func testSwipeUpFromTheGrabberOpensTheSwitcher() throws {

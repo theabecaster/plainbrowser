@@ -7,6 +7,11 @@ import Testing
 private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
 /// The entry asked about, with no appeal.
 private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+/// Acknowledgment answers naming an entry not asked for, and one entry twice.
+private let strayAcknowledgments: [String] = [
+    #"{"notices":["# + otherEntry + "]}",
+    #"{"notices":["# + sameEntry + "," + sameEntry + "]}",
+]
 /// Answers about entry r1 that the contract never gives: by status, the body.
 private let mismatchedAnswers: [(Int, String)] = [
     (200, "{\"notice\":" + otherEntry + "}"),
@@ -252,10 +257,7 @@ private let mismatchedAnswers: [(Int, String)] = [
 
     /// An acknowledgment's answer that names an entry not asked for, or one twice (never the
     /// server's contract), is not used: no asked entry is taken for gone on it (review 104-2).
-    @Test(arguments: [
-        "{\"notices\":[" + otherEntry + "]}",
-        "{\"notices\":[" + sameEntry + "," + sameEntry + "]}",
-    ])
+    @Test(arguments: strayAcknowledgments)
     func anAcknowledgmentAnsweringOtherEntriesIsNotUsed(body: String) async throws {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!

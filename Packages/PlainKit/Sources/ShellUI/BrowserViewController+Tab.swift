@@ -1275,6 +1275,7 @@ extension BrowserViewController {
         case .hide:
             let hide = UIAction(title: "Hide Reader", image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.readerToggle, "hide")
+                self?.messagesNewerPageAsked()
                 self?.closeReader(animated: true)
             }
             hide.accessibilityIdentifier = "menu.reader"
@@ -1286,6 +1287,7 @@ extension BrowserViewController {
         }
         let show = UIAction(title: "Show Reader", image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.readerToggle, "show")
+            self?.messagesNewerPageAsked()
             self?.openReader()
         }
         show.accessibilityIdentifier = "menu.reader"

@@ -244,6 +244,7 @@ extension Tab {
 
     /// Show Website in Post View: the post's own page, in this tab.
     public func showWebsite() {
+        pageRequests &+= 1
         pool?.showWebsite(in: self, why: .website)
     }
 }

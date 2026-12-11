@@ -213,8 +213,8 @@ sim_boot_quiet() {
 # needed more than one try, or failed, says so (sim_warm_save), so its logs are kept.
 # The simulator's own processes are not in the try's group: after a try that did not pass, the
 # apps $PLAIN_WARM_APPS names (bundle ids; the UI warm-up's app and its test runner) are ended
-# and checked gone before the next (sim_stop_apps), and when that can't be confirmed no other try
-# starts. The package warm-up's test host is xctest, which simctl can neither name nor end: after
+# and checked gone before the next (sim_stop_apps); when that can't be confirmed the simulator
+# restarts, and when the restart fails too no other try starts. The package warm-up's test host is xctest, which simctl can neither name nor end: after
 # a try past its limit the simulator restarts. An interrupted try (130, 143) ends the warm-up
 # with its status.
 # Safari can't stand in: run 48536975700 opened a page in it and the agent never logged an answer
@@ -253,11 +253,17 @@ sim_warm_screen_time() {
       sim_warm_save "the warm-up's simulator did not restart"
       return 3
     fi
-    # A try's app still running would race the next one for the simulator: no more tries then.
+    # A try's app still running would race the next one for the simulator. On a loaded runner it
+    # may not end in 30 s (hosted run 48672294712): the simulator restarts then, which ends it;
+    # only when that fails too do the tries stop.
     if ! sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-}; then
-      print -u2 "sim: an app of try $tries may still be running; no more tries"
-      sim_warm_save "the warm-up could not end its apps"
-      return 3
+      if ! sim_restart $udid $(( start + 1500 )); then
+        print -u2 "sim: an app of try $tries may still be running and the simulator did not restart; no more tries"
+        sim_warm_save "the warm-up could not end its apps"
+        return 3
+      fi
+      print -u2 "sim: an app of try $tries did not end; the simulator restarted"
+      sim_warm_save "the warm-up restarted the simulator to end try $tries's apps"
     fi
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"

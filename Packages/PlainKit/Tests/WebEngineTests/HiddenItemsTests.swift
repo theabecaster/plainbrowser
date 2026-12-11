@@ -391,7 +391,15 @@ struct HiddenItemsTests {
             // Still there a moment later: no relayout came between.
             try await Task.sleep(for: .milliseconds(200))
             scrollY = try await webView.evaluateJavaScript("window.scrollY") as? Double ?? 0
-            return abs(first - 4000) < 2 && abs(scrollY - 4000) < 2
+            guard abs(first - 4000) < 2 && abs(scrollY - 4000) < 2 else { return false }
+            // The editor reads the place from the scroll view (`FullPagePDF.viewport`), which hears
+            // of a scroll the page made later than the page itself: on a loaded host it still said
+            // the top (hosted run 48672294712, at 0.85, "Line 0"). Wait for it to say line 100 too.
+            let height = try await webView.evaluateJavaScript("document.documentElement.scrollHeight") as? Double ?? 0
+            let scroll = webView.scrollView
+            guard height > 0, scroll.contentSize.height > 0 else { return false }
+            let points = scroll.contentSize.height / height
+            return abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - 4000 * points) < 2 * points
         }
         #expect(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom)")
         let made = try #require(await FullPagePDF.make(from: webView, viewport: FullPagePDF.viewport(of: webView)))

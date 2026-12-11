@@ -48,6 +48,13 @@ extension MessagesEngine {
         try await eventually("connected", seconds: 30) { await d.probe.connection == .connected }
     }
 
+    /// Plain closed on `d`, and nothing it started still runs (side work, an upload): what the
+    /// test puts in place next is not picked up meanwhile.
+    private func closed(_ d: TestDevice) async throws {
+        try await d.engine.closeForTest()
+        try await eventually("the phone's work to end") { await d.engine.workEnded }
+    }
+
     private func stop(_ devices: TestDevice...) async {
         for d in devices {
             await d.engine.setActive(false)
@@ -440,7 +447,7 @@ extension MessagesEngine {
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
         // Offline, with the forged accept taken and the profile in the queue. Closed, not only
         // offline: an outbox still running could post the item while it is put in place.
-        try await t.ana.engine.closeForTest()
+        try await closed(t.ana)
         let store = try #require(await t.ana.engine.store)
         let now = await t.ana.engine.nowMs
         let client = Identifiers.makeClientID(nowMs: now)
@@ -654,8 +661,9 @@ extension MessagesEngine {
             (try? await store.read { db in try String.fetchOne(db, sql: "SELECT last_error FROM outbox WHERE state = 6") }) ?? nil
         }
         try await eventually("the photo is held") { await mark() == MessagesEngine.uploadHeld }
-        await t.ana.engine.setActive(false)
-        try await eventually("offline") { await t.ana.probe.connection != .connected }
+        // Closed, not only offline: a transfer pass still running could reserve the photo the
+        // forged accept lets go.
+        try await closed(t.ana)
         let reserves = await server.count("POST /v1/attachments")
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
         let now = await t.ana.engine.nowMs

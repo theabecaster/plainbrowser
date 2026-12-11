@@ -176,8 +176,11 @@ struct ScannerPresentation: ViewModifier {
     }
 }
 
-/// Reports whether the window (not the sheet the view sits in) has a regular width, now and
-/// whenever it changes (a window resized on an iPad).
+/// Reports whether the window (not the sheet the view sits in) has a regular width, once the
+/// Passport's own presentation has ended, and then whenever it changes (a window resized on an
+/// iPad). Not before: a sheet asked for while the Passport was still sliding in (a join question
+/// opened with it) came up a whole form sheet tall on the iPad mini, even with the width known
+/// (matrix-n), so the first report also says the Passport has settled.
 private struct WindowWidthClassReader: UIViewRepresentable {
     let onChange: (Bool) -> Void
 
@@ -204,10 +207,27 @@ private struct WindowWidthClassReader: UIViewRepresentable {
             registration = nil
             registeredWindow = window
             guard let window else { return }
-            report(window)
+            if let transition = owningController?.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self, let window = self.window else { return }
+                    self.report(window)
+                }
+            } else {
+                report(window)
+            }
             registration = window.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (window: UIWindow, _) in
                 self?.report(window)
             }
+        }
+
+        /// The controller this view belongs to: its transition, while it runs, is the Passport's.
+        private var owningController: UIViewController? {
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let controller = current as? UIViewController { return controller }
+                responder = current.next
+            }
+            return nil
         }
 
         /// After the pass that moved it: never a state change in the middle of a view update.

@@ -291,6 +291,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private let touchWatch = ChatTouchWatch()
     /// The finger's touch took the history (`fingerDown`), not a drag: its lift lets it go.
     private var heldByTouch = false
+    /// A finger is on the history (`ChatTouchWatch`), dragging or not.
+    private var fingerOn = false
 
     init(conversation: UUID, model: any MessagesUIModel, host: any ConversationHost, showsBack: Bool = true) {
         conversationID = conversation
@@ -1172,6 +1174,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         updateEdges()
         checkFollow("rows")
         lastSeenDistance = distanceFromEnd
+        // A Jump to Latest the rows cut short under a still finger: the finger holds the history.
+        holdIfFingerOn()
         // At the newest message with nothing moving the history (a send shown, a Jump to Latest
         // the rows cut short): the earlier pages go.
         arrivedAtNewest()
@@ -1504,13 +1508,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// under it, as through a drag (UIKit's drag begins only some way into the move; Codex review
     /// on 32adceb57: a message coming in meanwhile moved the history under the finger). A drag
     /// that follows takes over (`scrollViewWillBeginDragging`); a lift without one decides the
-    /// place as a drag's end does. A glide on its way keeps going.
+    /// place as a drag's end does. A glide on its way keeps going; the finger takes the history
+    /// where it ends (`holdIfFingerOn`). A throw the touch stops is caught: the lift ends it.
     func fingerDown() {
+        fingerOn = true
+        if case .person = mover, collectionView.isDecelerating { heldByTouch = true }
         guard hasShownFirstRows, case .none = mover else { return }
-        var drag = Drag(followed: followsNewest, lastRow: rows.last?.id, under: 0)
-        drag.under = lastRowUnder(drag) ?? 0
-        mover = .person(drag)
-        heldByTouch = true
+        holdIfFingerOn()
         // As for a drag: a quote still looked for further back and a grid's reveal waiting on its
         // measure give way to the person's own hold (Codex review on 565049aa6: the search's jump
         // moved the history from under the finger; a reveal held back never came after the lift).
@@ -1518,9 +1522,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         pending = nil
     }
 
+    /// Nothing moves the history and a finger is on it: the finger holds it from here, as from
+    /// its touch (Codex review on 6f6f4909e: a Jump to Latest ending under a still finger left
+    /// the history free, and the next message moved it under the finger).
+    private func holdIfFingerOn() {
+        guard fingerOn, hasShownFirstRows, case .none = mover else { return }
+        var drag = Drag(followed: followsNewest, lastRow: rows.last?.id, under: 0)
+        drag.under = lastRowUnder(drag) ?? 0
+        mover = .person(drag)
+        heldByTouch = true
+    }
+
     /// The last finger lifted (or UIKit took the touch for a menu): a touch that never became a
     /// drag lets the history go.
     func fingerUp() {
+        fingerOn = false
         guard heldByTouch else { return }
         heldByTouch = false
         endUserScroll()
@@ -1593,6 +1609,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             newBelow = 0
             if abs(collectionView.contentOffset.y - followOffset()) > 0.5 { return startGlide(.newest) }
         }
+        holdIfFingerOn()
         updateJump()
         endSendIntervalIfShown()
         arrivedAtNewest()
@@ -1680,6 +1697,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // to a message follows only if it ended at the end.
         if case .message = glide { place = isNearEnd ? .newest(shown: nil) : .reading }
         if followsNewest { newBelow = 0 }
+        holdIfFingerOn()
         updateJump()
         endSendIntervalIfShown()
         arrivedAtNewest()

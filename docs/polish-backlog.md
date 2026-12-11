@@ -51,6 +51,10 @@ New items go under "Open" or "New".
   Codex review on 32adceb57):** `ChatSendScrollTests` holds 1.8 s, then checks the next send; it
   never checks that a row under the finger stayed put during the hold while messages came in.
   Record an anchored row's frame during the hold and assert it.
+- **The send-scroll UI test measures against the field, not the composer's top (2026-12-11,
+  chat-send-scroll, Codex review on 6f6f4909e):** `ChatSendScrollTests` checks the bubble's
+  bottom against `chat.composer.field`'s top; a bubble under the composer's bar but above the
+  field passes. Give the composer an identifier XCUITest sees and compare with its top.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

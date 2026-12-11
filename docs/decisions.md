@@ -15530,7 +15530,9 @@ and performant bad message scrolling shows bad quality right off the bat."
   and the lift, never recognizes or delays anything); a lift without a drag decides the place as
   a drag's end does (Codex review on 32adceb57). The hold, like a drag, puts off a quote still
   looked for and a grid's reveal, and keeps the history under the finger where the content
-  shrinks; the lift springs it back within its ends (Codex review on 565049aa6). What
+  shrinks; the lift springs it back within its ends (Codex review on 565049aa6). A finger
+  still on the history when a glide ends (or a drag's end is reported first) takes the history
+  there; a touch that stops a throw ends it on the lift (Codex review on 6f6f4909e). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

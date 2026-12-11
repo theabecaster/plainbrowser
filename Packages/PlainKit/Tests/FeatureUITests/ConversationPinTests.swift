@@ -653,6 +653,33 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
+    /// Jump to Latest, and a finger comes down on the history while the glide is on its way and
+    /// stays still after it ends: the next message leaves what is under the finger where it is
+    /// (Codex review on 6f6f4909e: the glide's end left the history free under the finger).
+    @Test func aStillFingerThroughAJumpKeepsTheHistoryUnderIt() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 900)
+        screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        screen.controller.fingerDown()
+        landGlide(screen)
+        let window = screen.model.messages(in: conversation)
+        let under = try #require(window.last?.id)
+        func onScreen() -> CGFloat? {
+            guard let index = screen.controller.indexByMessage[under], let frame = screen.controller.layout.frame(at: index) else { return nil }
+            return frame.minY - screen.list.contentOffset.y
+        }
+        let top = try #require(onScreen())
+        let theirs = incoming(31)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let moved = try #require(onScreen()) - top
+        #expect(abs(moved) < 0.5, "the history moved \(moved) pt under a still finger: \(describe(screen))")
+        screen.controller.fingerUp()
+        landGlide(screen)
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
+        #expect(shows(screen, theirs.id), "after the lift, the newest message is not in sight: \(describe(screen))")
+    }
+
     /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,
     /// none of the old rows staying, the user's own (from their other phone) last: the view comes
     /// back to it, as for any own message that comes in (Codex review on 7e097947e: a window with

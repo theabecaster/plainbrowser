@@ -290,6 +290,9 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(expiry.value as? String, "0")
         expiry.typeText("329")
         XCTAssertEqual(expiry.value as? String, "03/29")
+        // A fifth digit has no place in MM/YY.
+        expiry.typeText("5")
+        XCTAssertEqual(expiry.value as? String, "03/29")
         let name = app.textFields["autoFill.field.name"]
         name.tap()
         name.typeText("Ada Lovelace")

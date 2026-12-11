@@ -449,13 +449,17 @@ struct AutoFillCardEditor: View {
         CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
     }
 
-    /// "0329" becomes "03/29" as it is typed; deleting back over the slash takes it too.
+    /// "0329" becomes "03/29" as it is typed, and so does "329": a first digit over 1 can only be
+    /// a one-digit month. Deleting the slash takes the month's last digit with it. The text is
+    /// shaped from its digits alone, never from what the field showed before: a key can land
+    /// before the field shows the last shaping ("3" typed, "03/" not yet drawn), and it still
+    /// goes where it was typed.
     nonisolated static func shapedExpiry(_ typed: String, was old: String) -> String {
-        let digits = String(typed.filter(\.isNumber).prefix(4))
-        if typed.count < old.count, old.hasSuffix("/") { return String(digits.dropLast()) }
+        var digits = typed.filter(\.isNumber)
+        if old.hasSuffix("/"), typed == old.dropLast() { digits = String(digits.dropLast()) }
+        if let first = digits.first, first > "1" { digits = "0" + digits }
+        digits = String(digits.prefix(4))
         if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
-        // A first digit over 1 can only be a one-digit month.
-        if let first = digits.first, digits.count == 1, first > "1" { return "0\(first)/" }
         return digits
     }
 }

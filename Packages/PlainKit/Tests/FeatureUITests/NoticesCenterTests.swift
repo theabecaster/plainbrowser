@@ -788,6 +788,8 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
         #expect(center.notice("a") != nil, "the row holds it")
         center.rowDisappeared("a")
+        #expect(center.notice("a") != nil, "kept for the turn its other view could take it")
+        for _ in 0..<20 { await Task.yield() }
         #expect(center.notice("a") == nil, "unplaced, it goes with its last view")
     }
 
@@ -817,6 +819,31 @@ import Testing
         await server.holdSeenAnswers(false)
         await server.releaseSeen()
         #expect(await claim.value?.id == "a", "the toast owed was lost")
+    }
+
+    /// A drawn row the list no longer places becomes a placeholder again when its entry's own
+    /// read brings a newer revision: the row's disappearance may run before the placeholder's
+    /// appearance, and the entry stays through the handoff (review 114-1, the other way).
+    @Test func anUnplacedRowHandsItsPinToItsPlaceholder() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "a"), seen: true)
+        let lost = Endless(server: server)
+        let center = NoticesCenter(client: NoticesClient(transport: lost, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        center.rowAppeared("a")
+        // A newer revision, then a list that no longer places it: past the pages, its own read
+        // brings the newer revision.
+        await server.operatorChanges("a") { $0.rule = 3 }
+        await lost.start()
+        await center.refresh(force: true)
+        for _ in 0..<1_000 where center.notice("a")?.rev != 2 { try await Task.sleep(for: .milliseconds(5)) }
+        let entry = try #require(center.notice("a"))
+        #expect(entry.rev == 2 && !center.isDrawable(entry), "the newer revision waits for its acknowledgment")
+        // The row leaves before its placeholder comes.
+        center.rowDisappeared("a")
+        center.entryAppeared(entry)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(center.notice("a") != nil, "the handoff dropped a standing entry")
     }
 
     /// A toast's acknowledgment answered, its answer late, while a newer answer at the same

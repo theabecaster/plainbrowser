@@ -186,9 +186,11 @@ public final class NoticesCenter {
     @ObservationIgnored private var askingID = 0
     /// Placeholders on screen now, by entry id.
     @ObservationIgnored private var onScreen: Set<String> = []
-    /// Placeholders that left because their entry became drawable: their row takes the pin in
-    /// the same update, so the entry stays pinned until the next main-actor turn (review 114-1:
-    /// the placeholder's disappearance can run before the row's appearance).
+    /// Entries whose last view (row or placeholder) just left while they are still listed: the
+    /// other view of the same entry takes the pin in the same update (a placeholder becoming its
+    /// row once acknowledged, a row becoming a placeholder at a newer revision), so the entry
+    /// stays pinned until the next main-actor turn (review 114-1: one view's disappearance can
+    /// run before the other's appearance).
     @ObservationIgnored private var handing: Set<String> = []
     /// An acknowledgment stopped because Plain left the front: the next read asks again for the
     /// placeholders still on screen.
@@ -630,8 +632,20 @@ public final class NoticesCenter {
     public func rowDisappeared(_ id: String) {
         guard let n = rowsShown[id] else { return }
         rowsShown[id] = n > 1 ? n - 1 : nil
+        handOver(id)
         // An entry the list no longer places goes with its last view.
         derive()
+    }
+
+    /// The entry's last view left while it is still listed: it stays pinned until the next
+    /// main-actor turn, for its other view to take the pin; then it goes if none did.
+    private func handOver(_ id: String) {
+        guard notice(id) != nil, !isShown(id), handing.insert(id).inserted else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            handing.remove(id)
+            derive()
+        }
     }
 
     /// Someone can see this entry now: drawn in view, or its placeholder on screen.
@@ -642,13 +656,7 @@ public final class NoticesCenter {
     public func entryDisappeared(_ id: String, on screen: UUID? = nil) {
         onScreen.remove(id)
         asked.remove(id)
-        if let entry = notice(id), isDrawable(entry), handing.insert(id).inserted {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                handing.remove(id)
-                derive()
-            }
-        }
+        handOver(id)
         // A placeholder scrolled away before it was shown: its row no longer takes the keyboard
         // back (one shown already is the row replacing it, which does). Only on its own screen.
         if typingIn == screen.map({ TypingIn(screen: $0, id: id) }), let entry = notice(id), !isDrawable(entry) {

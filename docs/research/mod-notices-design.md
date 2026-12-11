@@ -888,15 +888,16 @@ Where the build differs from the text above, and why:
   end and turn a hold an old build removed into a removal; report holds count from the
   decision's own time; `appeals reverse` needs a waiting appeal and `unban` checks it before the
   `banned/` object goes; `reports close` with the same outcome changes nothing.
-- After round 2: a decision's last revision is kept in `mod_targets` when its row goes (a
-  trigger), so revisions never restart after retention or a backfill; for comments the table
-  `mod_floor` holds the highest revision any deleted comment decision reached and names no
-  comment (reviews 68, 69, 71: a client picks comment ids, and an author can post again under
-  one once everything about the old comment is gone; a new comment decision starts past the
-  floor; rows are only added, above the highest, so deletions never wait on each other, and
-  retention keeps only the highest, review 73); `status` counts a ban decision stale by the
-  backfill's rule (an earlier ban's decision too, review 74); the
-  operator's `target_rev` is the comment's own last revision, 0 once its decisions are gone; repaired reversals queue
+- After round 2: when a decision row goes (a trigger), `mod_floor` keeps the highest revision
+  any deleted decision reached, one number for all targets that names none, so revisions never
+  restart after retention or a backfill (reviews 68, 69, 71, 86: a client picks comment ids,
+  and an author can post again under one once everything about the old comment is gone; a new
+  decision starts past the floor and past its target's own; rows are only added, above the
+  highest, so deletions never wait on each other, and retention keeps only the highest, review
+  73); an unbanned account's ban change count goes once no ban decision is left, under the
+  account's lock (review 86); `status` counts a ban decision stale by the backfill's rule (an
+  earlier ban's decision too, review 74); the operator's `target_rev` is the target's own last
+  revision, 0 once its decisions are gone; repaired reversals queue
   the push and email an ordinary one would; operator moves lock the open reporters' account rows
   before any comment row (Delete Account's order); `reports close` rechecks under the report's
   lock; `status` lists bans without decisions and decisions without bans; one 10-second limit

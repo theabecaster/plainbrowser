@@ -1540,13 +1540,9 @@ struct NewDeviceJoinTests {
         await probe.stop()
     }
 
-    /// A phone let in by a scan signs out offline with history it has not sent up: its key goes at
-    /// once, and the sealed records wait with the sign-out, reaching the account once the network
-    /// is back.
-    @Test func aJoinedPhonesOfflineSignOutKeepsItsHistory() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let server = FakeServer()
+    /// A phone let in by a scan, signed out offline with history it has not sent up: its key is
+    /// gone, the sealed records wait with the sign-out in `directory`. The network is back.
+    private func joinedPhoneSignedOutOffline(_ server: FakeServer, directory: URL) async throws -> TestDevice {
         let (old, new) = try await twoPhones(server, directory: directory)
         await new.engine.startJoinCode(isPad: false)
         let text = try await shownCode(new)
@@ -1570,6 +1566,17 @@ struct NewDeviceJoinTests {
         await new.engine.leavingTask?.value
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        return new
+    }
+
+    /// A phone let in by a scan signs out offline with history it has not sent up: its key goes at
+    /// once, and the sealed records wait with the sign-out, reaching the account once the network
+    /// is back.
+    @Test func aJoinedPhonesOfflineSignOutKeepsItsHistory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
@@ -1581,31 +1588,8 @@ struct NewDeviceJoinTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
-        let (old, new) = try await twoPhones(server, directory: directory)
-        await new.engine.startJoinCode(isPad: false)
-        let text = try await shownCode(new)
-        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
-        try await eventually("ready") { await new.probe.account.isReady }
-        let account = try #require(ID16(uuidString: await new.accountID))
-        // Only the joined phone hears the message, and it cannot send it up.
-        await old.engine.setActive(false)
-        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
-        try await ben.signUp(name: "ben", handle: "ben")
-        await new.engine.setActive(true)
-        try await eventually("the stream") { await new.probe.connection == .connected }
-        await server.fail("/v1/history", times: 1000)
-        let ana = try await ben.engine.lookUp(handle: "ana")
-        let chat = try await ben.engine.openConversation(withAccount: ana.id)
-        _ = await ben.send("hi", in: chat)
-        try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
-
-        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
-        await new.engine.signOut()
-        await new.engine.leavingTask?.value
-        #expect(try new.secrets.read(.localAccountKey(account)) == nil)
-        for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
-        // The list's answer cannot be read (a 200 whose body is no list): it proves nothing, so
-        // the records and the sign-out wait for the next try.
+        let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
+        // A 200 whose body is no list.
         await server.showList(of: "ana", ["dl": 1])
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty ?? true, "history went under a list nobody read")
@@ -1614,6 +1598,29 @@ struct NewDeviceJoinTests {
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
+    }
+
+    /// The same offline sign-out, then the server wants a newer build (426, review final24): no
+    /// verdict on the records. They wait, and go from the updated app.
+    @Test func anUpdateRequiredNeverDropsAJoinedPhonesHistory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
+        await server.refuse("GET /v1/accounts/", times: 1, status: 426, code: "upgrade_required")
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty ?? true)
+        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a 426 ended the sign-out, its records dropped")
+        // Plain updated: a new process on the same folder and Keychain.
+        await new.engine.setActive(false)
+        await new.probe.stop()
+        let updated = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
+        )
+        await updated.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
+        #expect(await updated.engine.pendingSignOutIDs().isEmpty)
+        await updated.probe.stop()
     }
 
     /// A phone let in under the account's second key signs out offline with history; the server
@@ -1841,6 +1848,41 @@ struct NewDeviceJoinTests {
             }
             await new.engine.leavingTask?.value
         }
+    }
+
+    /// Sign Out of a phone a scan let in while it is locked (review adv16): the key's item cannot
+    /// be read or deleted, and the session's token goes all the same. The key is noted to go, and
+    /// goes at the next start once the phone is unlocked, with no token left to recognize the
+    /// sign-out by.
+    @Test func aLockedSignOutForgetsTheJoinedKeyAtTheNextStart() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-locked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let item = SecretItem.localAccountKey(account)
+        new.secrets.refusesRead = { $0 == item }
+        new.secrets.refusesDelete = { $0 == item }
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        new.secrets.refusesRead = nil
+        new.secrets.refusesDelete = nil
+        #expect(try new.secrets.read(.session) == nil, "the token stayed")
+        #expect(try new.secrets.read(item) != nil, "a locked phone deleted the key")
+        await new.engine.setActive(false)
+        await new.probe.stop()
+
+        // The app starts again, unlocked.
+        let again = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
+        )
+        await again.engine.boot()
+        #expect(try new.secrets.read(item) == nil, "the joined key outlived its sign-out")
+        await again.probe.stop()
     }
 
     /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement

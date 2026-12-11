@@ -337,6 +337,8 @@ actor MessagesEngine: MessagesBackend {
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
+    /// `forget-joined-key` where there is no folder to keep it in (tests).
+    var joinedToForgetInMemory: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
     /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
@@ -523,11 +525,15 @@ actor MessagesEngine: MessagesBackend {
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         endNotice = session?.ended
-        guard session != nil else { return }
         let raw = (try? config.secrets.read(.session)).flatMap { $0 }
+        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { pendingSignOutIDs().contains($0) } ?? false
+        // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
+        // phone) goes now, unless a live session here is its account's.
+        forgetNotedJoinedKeys(keeping: raw != nil && !signingOut ? session?.accountID : nil)
+        guard session != nil else { return }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
-        if let raw, let id = PendingSignOuts.id(of: raw), pendingSignOutIDs().contains(id) {
+        if signingOut {
             eraseLocalNow(deleteAccountKey: false)
             return
         }

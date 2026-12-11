@@ -212,6 +212,8 @@ extension MessagesEngine {
             await eraseLocal(deleteAccountKey: false)
         }
         pendingSwitch = nil
+        // A joined key an earlier sign-out here could not delete goes before a new session starts.
+        forgetNotedJoinedKeys(keeping: nil)
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Signed in again: the old session's check credential (review N15) has done its work.
         try? config.secrets.delete(.endedSession)
@@ -1452,9 +1454,14 @@ extension MessagesEngine {
     /// off `left`.
     func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
         guard let account = ID16(uuidString: left.account) else { return true }
-        // An answer that could not be read (`decode`) is no answer either: a list nobody read proves
-        // nothing, and a send whose reply was garbled may have gone (review final20).
-        func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 || error.code == "decode" }
+        // Only a final refusal lets anything go: a 4xx other than a timeout (408), an update this
+        // build needs (426) or a rate limit (429). No answer, a 5xx, or an answer that could not
+        // be read or sent (status 0) is no verdict, and everything waits for the next try
+        // (reviews final20, final24: one error class at a time had dropped the records).
+        func later(_ error: APIError) -> Bool {
+            guard let status = error.status, (400..<500).contains(status) else { return true }
+            return status == 408 || status == 426 || status == 429
+        }
         // The key they were made under, and no other: with the pin gone, a guess among the keys
         // iCloud Keychain holds could be a retired one.
         let key: AccountKey?
@@ -1503,7 +1510,9 @@ extension MessagesEngine {
                 }
             } catch {
                 if later(error) { return false }
-                if key == nil { return true }
+                // Without the key, only an answer that ends this token or the account lets the
+                // records go: nothing else proves they can never be sent.
+                if key == nil { return error.status == 401 || error.status == 403 || error.status == 404 }
                 left.settings = []
                 left.settingsKnown = nil
                 left.profile = nil
@@ -1828,10 +1837,17 @@ extension MessagesEngine {
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
         } else {
-            // A joined key goes first, before the session's token it is recognized by: a stop
-            // between the two never leaves it on the phone with nothing to finish the erase.
-            if let account, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
-                try? config.secrets.deleteLocalAccountKey(account)
+            // A joined key goes first, before the session's token it is recognized by: noted on
+            // disk, then deleted, so a stop or a locked phone between the two never leaves it on
+            // the phone with nothing to finish the erase (the note is tried again at the next
+            // start and sign-in, `forgetNotedJoinedKeys`). With no room for the note, the
+            // delete is tried here alone.
+            if let account {
+                do { try forgetJoinedKey(of: account) } catch {
+                    if (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                        try? config.secrets.deleteLocalAccountKey(account)
+                    }
+                }
             }
             try? config.secrets.deleteDeviceItems()
             if let account {

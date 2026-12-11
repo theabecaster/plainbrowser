@@ -625,6 +625,64 @@ extension MessagesEngine {
 
     private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
 
+    private var forgetJoinedKeyURL: URL? { config.directory?.appending(path: "forget-joined-key") }
+
+    /// The accounts whose joined key (a key a scan brought) must leave this phone: written before
+    /// the session's token goes, and kept until the key is gone. A locked phone cannot read the
+    /// key's item, so a sign-out may not get to delete it then; the token, which a restart would
+    /// recognize the sign-out by, is already gone by then (review adv16).
+    private func joinedKeysToForget() -> Set<String> {
+        guard let url = forgetJoinedKeyURL else { return joinedToForgetInMemory }
+        return Set((try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+    }
+
+    private func writeJoinedKeysToForget(_ accounts: Set<String>) throws {
+        guard let url = forgetJoinedKeyURL else {
+            joinedToForgetInMemory = accounts
+            return
+        }
+        if accounts.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(accounts.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
+        #if os(iOS)
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        #endif
+    }
+
+    /// The session of `account` is ending here: its joined key, if it has one, goes. Noted first,
+    /// then tried at once. Throws when the note could not be written: the caller keeps the token.
+    func forgetJoinedKey(of account: ID16) throws {
+        var accounts = joinedKeysToForget()
+        if !accounts.contains(account.hex) {
+            accounts.insert(account.hex)
+            try writeJoinedKeysToForget(accounts)
+        }
+        forgetNotedJoinedKeys(keeping: nil)
+    }
+
+    /// Deletes the noted joined keys it can, and drops a note only once its key is gone (or was no
+    /// joined key). `keeping`: the account of a live session here, whose key is its own.
+    func forgetNotedJoinedKeys(keeping: String?) {
+        let noted = joinedKeysToForget()
+        guard !noted.isEmpty else { return }
+        var left = noted
+        for hex in noted {
+            guard let account = Hex.decode(hex).flatMap(ID16.init) else { left.remove(hex); continue }
+            if account.uuidString == keeping { left.remove(hex); continue }
+            // Locked (or a read or delete that failed): the note stays for the next try.
+            let local: LocalAccountKey?
+            do { local = try config.secrets.localAccountKey(account) } catch { continue }
+            if local?.provenance == .joined {
+                do { try config.secrets.deleteLocalAccountKey(account) } catch { continue }
+            }
+            left.remove(hex)
+        }
+        if left != noted { try? writeJoinedKeysToForget(left) }
+    }
+
     /// Before this device's own copy (`localAccountKey`) takes another key: a key made here that
     /// iCloud Keychain lacks is kept apart by its public key first. Whether it was ever sent is not
     /// asked: a note of the send lived in the app's folder, which a reinstall empties while the
@@ -665,10 +723,15 @@ extension MessagesEngine {
     /// session uses it again).
     func forgetLocalKeyAfterSignOut() {
         guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL else { return }
-        for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
-            dropSettledCopies(account)
+        // An account whose copy could not be dropped (a locked phone) stays listed for the next try.
+        let left = accountsWaitingForSignOut().filter { account in
+            session?.accountID != account.uuidString && (try? config.secrets.dropSettledLocalCopy(account)) == nil
         }
-        try? FileManager.default.removeItem(at: url)
+        if left.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            try? Data(left.map(\.hex).sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
+        }
     }
 
     /// Drops this device's copy of the account's key where nothing needs it (`SecretStore.dropSettledLocalCopy`).

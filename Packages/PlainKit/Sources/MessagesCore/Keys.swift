@@ -426,19 +426,31 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         if item.group == .appOnly, process == .appExtension { throw SecretStoreError.appOnly }
     }
 
+    /// Tests: a read this answers true for fails as the Keychain's can.
+    public var refusesRead: (@Sendable (SecretItem) -> Bool)?
+
     public func read(_ item: SecretItem) throws -> Data? {
         try check(item)
+        if (backing ?? self).refusesRead?(item) == true { throw SecretStoreError.keychain(-25308) }
         return withItems { $0[item] }
     }
+
+    /// Tests: a write this answers true for fails as the Keychain's does on a locked phone.
+    public var refusesWrite: (@Sendable (SecretItem) -> Bool)?
 
     public func write(_ item: SecretItem, _ value: Data) throws {
         try check(item)
         guard value.count == 32 else { throw SecretStoreError.badLength }
+        if (backing ?? self).refusesWrite?(item) == true { throw SecretStoreError.keychain(-25308) }
         withItems { $0[item] = Data(value) }
     }
 
+    /// Tests: a delete this answers true for fails as the Keychain's can.
+    public var refusesDelete: (@Sendable (SecretItem) -> Bool)?
+
     public func delete(_ item: SecretItem) throws {
         try check(item)
+        if (backing ?? self).refusesDelete?(item) == true { throw SecretStoreError.keychain(-25308) }
         withItems { $0[item] = nil }
     }
 

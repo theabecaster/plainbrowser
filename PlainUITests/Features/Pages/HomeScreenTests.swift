@@ -81,7 +81,12 @@ final class HomeScreenTests: XCTestCase {
         // What the icon opens is the system's (a web app of its own, with the default on): shown,
         // not asserted. A new icon lands on the last Home Screen page.
         let icon = icons.firstMatch
-        for _ in 0..<3 where !icon.isHittable { springboard.swipeLeft() }
+        var onScreen = iconSettledOnScreen(icon)
+        for _ in 0..<3 where !onScreen {
+            springboard.swipeLeft()
+            onScreen = iconSettledOnScreen(icon)
+        }
+        XCTAssertTrue(onScreen, "the icon comes to rest on a Home Screen page")
         if icon.isHittable {
             attachMainScreen("icon")
             icon.tap()
@@ -89,6 +94,22 @@ final class HomeScreenTests: XCTestCase {
             pause(6)
             attachMainScreen("after-icon")
         }
+    }
+
+    /// Waits until SpringBoard has placed `icon`: a frame that is not empty and has not moved for
+    /// half a second (the zoom home, the scroll to the icon's page and its bounce in have ended),
+    /// then says whether it lies wholly on the screen. While those run SpringBoard reports the new
+    /// icon with a zero frame, or growing half off the edge, and `isHittable` then records a
+    /// failure ("Activation point invalid") instead of answering (2026-12-10: both failures).
+    private func iconSettledOnScreen(_ icon: XCUIElement) -> Bool {
+        var still: (frame: CGRect, since: Date)?
+        let settled = waitUntil(timeout: 15) {
+            let frame = icon.exists ? icon.frame : .null
+            guard !frame.isEmpty else { still = nil; return false }
+            if still?.frame != frame { still = (frame, Date()) }
+            return Date().timeIntervalSince(still!.since) >= 0.5
+        }
+        return settled && springboard.frame.contains(still!.frame)
     }
 
     func testAPrivateTabDoesNotOfferIt() throws {

@@ -1694,6 +1694,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard Self.reportsHoldDrift else { return }
         collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) rows=\(stillRowsDrift)"
             + " moving=\(stillMovingFrames) skipped=\(stillSkipped) caught=\(motionsCaught) frames=\(stillFrames)"
+            + " cellLag=\(stillWorst.cell) offsetLag=\(stillWorst.offset) modelMove=\(stillWorst.model) eyeIndexFromEnd=\(stillWorst.fromEnd)"
     }
 
     /// Under a still finger, where the rows on screen at the touch show, frame by frame, as the
@@ -1714,7 +1715,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var stillWatch: CADisplayLink?
     private var stillTops: [UUID: CGFloat] = [:]
     private var stillEye: UUID?
+    private var stillEyeModelTop: CGFloat = 0
     private var stillVersion = 0
+    /// At the frame the row at the eye was farthest off: how far its cell's drawing lagged its
+    /// place, the offset's drawing lagged the offset, and its place itself moved (all on screen).
+    private var stillWorst: (cell: CGFloat, offset: CGFloat, model: CGFloat, fromEnd: Int) = (0, 0, 0, 0)
 
     private func seenTop(of message: UUID) -> CGFloat? {
         guard let index = indexByMessage[message], let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) else { return nil }
@@ -1737,6 +1742,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         if moving { motionsCaught += 1 }
         stillEye = rowAtTheEye()?.0
+        if let eye = stillEye, let index = indexByMessage[eye], let frame = layout.frame(at: index) {
+            stillEyeModelTop = frame.minY - collectionView.contentOffset.y
+        }
         stillVersion = rowsVersion
         guard !stillTops.isEmpty else { return }
         let watch = CADisplayLink(target: self, selector: #selector(lookStill))
@@ -1757,7 +1765,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let top = seenTop(of: id) else { continue }
             let moved = abs(top - start)
             farthest = max(farthest, moved)
-            if id == stillEye { stillDrift = max(stillDrift, moved) }
+            if id == stillEye, moved > stillDrift {
+                stillDrift = moved
+                if let index = indexByMessage[id], let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) {
+                    stillWorst = (
+                        (cell.layer.presentation()?.frame.minY ?? cell.frame.minY) - cell.frame.minY,
+                        (collectionView.layer.presentation()?.bounds.minY ?? collectionView.contentOffset.y) - collectionView.contentOffset.y,
+                        (layout.frame(at: index)?.minY ?? 0) - collectionView.contentOffset.y - stillEyeModelTop,
+                        rows.count - 1 - index
+                    )
+                }
+            }
         }
         stillRowsDrift = max(stillRowsDrift, farthest)
         if farthest > 0.5 { stillMovingFrames += 1 }

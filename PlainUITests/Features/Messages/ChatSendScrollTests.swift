@@ -93,13 +93,19 @@ final class ChatSendScrollTests: XCTestCase {
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
     /// 72a3e659d: rows still rising into place went on under the finger, and jumped when the next
-    /// message reloaded them). Run club in the typing world: people start and stop writing and a
-    /// message comes in, each with its rise; motion at a tenth of its speed, so the rises last.
-    /// Short still presses, again and again, some while rows rise. The app watches every row on
-    /// screen at the touch, frame by frame, as drawn (XCUITest cannot look during a press): none
-    /// moves, and some presses came while one was still on its way.
+    /// message reloaded them). A short chat, motion at a tenth of its speed: each send's bubble
+    /// rises from the composer and the rows glide up with it, and a still press comes down while
+    /// they move. The app watches every row on screen at the touch, frame by frame, as drawn
+    /// (XCUITest cannot look during a press): none moves, and the presses came while rows moved.
+    /// (The typing world was tried first, at 535d2353e: its message comes as a typing bubble's
+    /// handoff, which does not rise, so no press met a moving row.)
     func testAStillFingerStopsTheRowsWhereTheEyeSeesThem() throws {
-        let report = try stillPresses(["-PlainMessagesDesign", "typing", "-PlainMessagesOpen", "conversation:1", "-PlainAnimationSpeed", "0.1"], count: 14)
+        let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 4) { app in
+            let field = app.textViews["chat.composer.field"].firstMatch
+            if !app.keyboards.firstMatch.exists { self.tap(field, in: app) }
+            field.typeText("Still \(Int.random(in: 100...999))")
+            app.buttons["chat.composer.send"].firstMatch.tap()
+        }
         XCTAssertGreaterThanOrEqual(report["caught"] ?? 0, 1, "no press came while rows were moving: \(report)")
         XCTAssertGreaterThan(report["frames"] ?? 0, 10, "the rows were not watched: \(report)")
         XCTAssertLessThanOrEqual(report["rows"] ?? .infinity, 0.5, "a row moved under the still finger: \(report)")
@@ -116,16 +122,19 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertLessThanOrEqual(report["seen"] ?? .infinity, 0.5, "the row at the eye moved under the still finger: \(report)")
     }
 
-    /// Still presses on the history (at its right edge, past the bubbles: no menu, no tap), and
-    /// what the app saw under them (`-PlainReportHoldDrift`), field by field.
-    private func stillPresses(_ arguments: [String], count: Int) throws -> [String: Double] {
+    /// Still presses on the history (at its right edge, past the bubbles: no menu, no tap), each
+    /// after `before` if given, and what the app saw under them (`-PlainReportHoldDrift`), field
+    /// by field.
+    private func stillPresses(_ arguments: [String], count: Int, before: ((XCUIApplication) -> Void)? = nil) throws -> [String: Double] {
         let app = XCUIApplication.introSeen()
         app.launchArguments += arguments + ["-PlainReportHoldDrift"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the conversation opens")
-        let still = history.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.5))
+        // High in the history: with the keyboard up, its lower part is under the keyboard.
+        let still = history.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.3))
         for _ in 0..<count {
+            before?(app)
             still.press(forDuration: 0.5)
             pause(0.2)
         }

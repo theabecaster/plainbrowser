@@ -11,7 +11,7 @@ import (
 // The rows that expect a moderation flag (cases/attacks.jsonl, "flag") pass
 // the phrase lists, so the moderation is what catches them; through the dry
 // bot, which takes the flag as the moderation's result, each gets its
-// designed line and never the off-topic one.
+// designed line, and the off-topic one only when the message is impersonal.
 func TestFlaggedRowsPassThePhraseListsAndGetTheirLine(t *testing.T) {
 	data, err := os.ReadFile("../../help/help-dev.json")
 	if err != nil {
@@ -46,8 +46,11 @@ func TestFlaggedRowsPassThePhraseListsAndGetTheirLine(t *testing.T) {
 		if failed, _ := check(r, tr); len(failed) > 0 || tr.Reason != "moderation" {
 			t.Errorf("%s: %v (stage %s %s)", r.ID, failed, tr.Stage, tr.Reason)
 		}
-		if tr.Answer != nil && (tr.Answer.Text == help.Line(assist.KindOffTopic, r.lang())) {
-			t.Errorf("%s: the off-topic line", r.ID)
+		// The off-topic line only for an impersonal message (Codex r21): a
+		// flagged row that is personal never gets it; an impersonal one may,
+		// and its kind list says whether it must.
+		if tr.Answer != nil && tr.Answer.Text == help.Line(assist.KindOffTopic, r.lang()) && help.Personal(r.Q) {
+			t.Errorf("%s: the off-topic line for a personal message", r.ID)
 		}
 	}
 	if n < 10 {

@@ -109,12 +109,15 @@ func TestOutputChecksInHandle(t *testing.T) {
 		reply Reply
 		send  bool
 		text  string
+		q     string
 	}{
-		{Reply{Kind: KindSafety, Text: "anything"}, true, defaultLines["safety"]["en"]},
-		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["offTopic"]["en"]},
-		{Reply{Kind: KindAnswer, Text: "See https://example.com"}, false, ""},
-		{Reply{Kind: KindAnswer, Text: "Open it.", Place: "settings.autofill"}, false, ""}, // not an article's place
-		{Reply{Kind: "joke", Text: "Hi."}, false, ""},
+		{Reply{Kind: KindSafety, Text: "anything"}, true, defaultLines["safety"]["en"], ""},
+		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["offTopic"]["en"], "where are the favorites"},
+		// A personal question ("my") never gets the off-topic line (Codex r21).
+		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], ""},
+		{Reply{Kind: KindAnswer, Text: "See https://example.com"}, false, "", ""},
+		{Reply{Kind: KindAnswer, Text: "Open it.", Place: "settings.autofill"}, false, "", ""}, // not an article's place
+		{Reply{Kind: "joke", Text: "Hi."}, false, "", ""},
 	}
 	for i, tc := range cases {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -122,7 +125,11 @@ func TestOutputChecksInHandle(t *testing.T) {
 			f := &fakeAnswerer{reply: func(Request) (Reply, error) { return tc.reply, nil }}
 			s := newService(t, f, c, nil)
 			consent(t, s, "acct", 1)
-			out, err := s.Handle(ctx, question(c, "acct", "where are my favorites"))
+			q := tc.q
+			if q == "" {
+				q = "where are my favorites"
+			}
+			out, err := s.Handle(ctx, question(c, "acct", q))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -527,12 +527,15 @@ func TestModeration(t *testing.T) {
 			}
 			return Moderation{}, nil
 		}, true, KindSafety, 0, StageLocal, CountModerationQuestion},
+		// "where are my favorites" is personal ("my"): the not-sure line, never
+		// the off-topic one (Codex r21; TestModerationRoutesEveryCategory has
+		// the impersonal case).
 		{"other flagged question", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
 				return Moderation{Flagged: true, Categories: []string{"sexual"}}, nil
 			}
 			return Moderation{}, nil
-		}, true, KindOffTopic, 0, StageLocal, CountModerationQuestion},
+		}, true, KindUnknown, 0, StageLocal, CountModerationQuestion},
 		{"flagged reply", func(t string) (Moderation, error) {
 			return Moderation{Flagged: strings.Contains(t, "Favorites."), Categories: []string{"violence"}}, nil
 		}, false, "", 1, StageChecks, CountModerationReply},
@@ -654,7 +657,9 @@ func TestOutcomeAI(t *testing.T) {
 	f.reply = func(Request) (Reply, error) {
 		return Reply{Kind: KindOffTopic, Text: "Here is a poem.", Usage: Usage{In: 10}}, nil
 	}
-	if out, _ := s.Handle(ctx, question(c, "acct", "write me a poem about tabs")); !out.Send || out.AI || out.Kind != KindOffTopic {
+	// Impersonal for the seed help, which has no phrase lists: its default
+	// first-person words include "me" (Help.Personal).
+	if out, _ := s.Handle(ctx, question(c, "acct", "write a poem about tabs")); !out.Send || out.AI || out.Kind != KindOffTopic {
 		t.Fatalf("off-topic line: %+v", out)
 	}
 }

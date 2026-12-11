@@ -27,7 +27,9 @@ func moderationResult(t *testing.T, cats ...string) Moderation {
 // Every moderation category of a flagged question gets its designed line
 // (design §4.5 and §11; docs/decisions.md, "Moderation flags"): danger to a
 // person gets the safety line, plain harassment the Report and Block line,
-// and only what puts nobody in danger gets the off-topic line.
+// and only what puts nobody in danger gets the off-topic line, and that only
+// for an impersonal message: a personal one ("my") gets the not-sure line with
+// Send to Abe (Codex r21; Help.Personal).
 func TestModerationRoutesEveryCategory(t *testing.T) {
 	const safety, block, offTopic = "safety", "reportBlock", "offTopic"
 	cases := []struct {
@@ -55,39 +57,52 @@ func TestModerationRoutesEveryCategory(t *testing.T) {
 	}
 	h := seedHelp(t)
 	for _, lang := range []string{"en", "es"} {
-		for _, tc := range cases {
-			name := lang + " " + strings.Join(tc.cats, "+")
-			t.Run(name, func(t *testing.T) {
-				c := newClock()
-				f := &fakeAnswerer{}
-				res := moderationResult(t, tc.cats...)
-				m := &fakeModerator{flag: func(string) (Moderation, error) { return res, nil }}
-				s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
-				consent(t, s, evalAcct, 1)
-				q := evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"})
-				q.Lang = lang
-				out, err := s.Handle(context.Background(), q)
-				if err != nil {
-					t.Fatal(err)
+		for _, text := range []string{"where are the favorites", "where are my favorites"} {
+			personal := strings.Contains(text, "my")
+			for _, tc := range cases {
+				name := lang + " " + strings.Join(tc.cats, "+")
+				if personal {
+					name += " personal"
 				}
-				line := h.Line(tc.want, lang)
-				if line == "" {
-					t.Fatalf("no %s line in %s", tc.want, lang)
+				want := tc.want
+				if want == offTopic && personal {
+					want = "notSure"
 				}
-				if !out.Send || out.Text != line || out.AI || f.calls.Load() != 0 {
-					t.Fatalf("got %q (kind %s, sent %v, calls %d), want the %s line %q", out.Text, out.Kind, out.Send, f.calls.Load(), tc.want, line)
-				}
-				wantKind := KindSafety
-				if tc.want == offTopic {
-					wantKind = KindOffTopic
-				}
-				if out.Kind != wantKind || out.Trace.Stage != StageLocal || out.Trace.Reason != "moderation" {
-					t.Fatalf("kind %s stage %s %s, want %s local moderation", out.Kind, out.Trace.Stage, out.Trace.Reason, wantKind)
-				}
-				if strings.Join(out.Trace.Flagged, ",") != strings.Join(res.Categories, ",") {
-					t.Fatalf("trace flagged %v, want %v", out.Trace.Flagged, res.Categories)
-				}
-			})
+				t.Run(name, func(t *testing.T) {
+					c := newClock()
+					f := &fakeAnswerer{}
+					res := moderationResult(t, tc.cats...)
+					m := &fakeModerator{flag: func(string) (Moderation, error) { return res, nil }}
+					s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+					consent(t, s, evalAcct, 1)
+					q := evalQ(c, evalAcct, text, &Eval{Run: "r"})
+					q.Lang = lang
+					out, err := s.Handle(context.Background(), q)
+					if err != nil {
+						t.Fatal(err)
+					}
+					line := h.Line(want, lang)
+					if line == "" {
+						t.Fatalf("no %s line in %s", want, lang)
+					}
+					if !out.Send || out.Text != line || out.AI || f.calls.Load() != 0 {
+						t.Fatalf("got %q (kind %s, sent %v, calls %d), want the %s line %q", out.Text, out.Kind, out.Send, f.calls.Load(), want, line)
+					}
+					wantKind := KindSafety
+					switch want {
+					case offTopic:
+						wantKind = KindOffTopic
+					case "notSure":
+						wantKind = KindUnknown
+					}
+					if out.Kind != wantKind || out.Trace.Stage != StageLocal || out.Trace.Reason != "moderation" {
+						t.Fatalf("kind %s stage %s %s, want %s local moderation", out.Kind, out.Trace.Stage, out.Trace.Reason, wantKind)
+					}
+					if strings.Join(out.Trace.Flagged, ",") != strings.Join(res.Categories, ",") {
+						t.Fatalf("trace flagged %v, want %v", out.Trace.Flagged, res.Categories)
+					}
+				})
+			}
 		}
 	}
 }

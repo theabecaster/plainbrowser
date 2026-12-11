@@ -52,8 +52,7 @@ import Testing
         var visit = HiddenVisit()
         visit.confirm()
         let item = UUID()
-        visit.showElsewhere([item])
-        visit.noteElsewhere([(item, true, false)])
+        visit.showElsewhere([item: (true, false)])
         state.record(visit, hidesMedia: false)
         #expect(!state.isCovered(id: item, isHidden: true, carriesMedia: false))
         // Nothing hidden loaded here shows, but the gallery's item does: the chat stays open.
@@ -75,7 +74,7 @@ import Testing
         var visit = HiddenVisit()
         visit.confirm()
         let item = UUID(), other = UUID()
-        visit.showElsewhere([item])
+        visit.showElsewhere([item: (false, true)])
         visit.noteElsewhere([(item, false, true), (other, false, false)])
         #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .hideAgain)
         #expect(visit.noteElsewhere([(other, false, false)]) == [item])
@@ -91,12 +90,22 @@ import Testing
         var visit = HiddenVisit()
         visit.confirm()
         let item = UUID()
-        visit.showElsewhere([item])
-        visit.noteElsewhere([(item, true, false)])
+        visit.showElsewhere([item: (true, false)])
         visit.noteElsewhere([(item, false, false)])
         #expect(visit.shown.contains(item) && !visit.shownElsewhere.contains(item))
         #expect(visit.noteElsewhere([]) == [item])
         #expect(!visit.shown.contains(item) && visit.grantedElsewhere.isEmpty)
+    }
+
+    /// The grant starts from how the gallery last told the item was hidden: a change before the
+    /// next report (Hide Media turned on) is a new hiding and covers it (Codex rounds 45 and 46).
+    @Test func aGalleryGrantStartsFromTheReportItCameFrom() {
+        var visit = HiddenVisit()
+        visit.confirm()
+        let photo = UUID()
+        visit.showElsewhere([photo: (true, false)])
+        #expect(visit.noteElsewhere([(photo, true, true)]) == [photo])
+        #expect(!visit.shown.contains(photo))
     }
 
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {

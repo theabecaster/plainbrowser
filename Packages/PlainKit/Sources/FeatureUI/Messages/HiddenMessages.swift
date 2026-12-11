@@ -141,12 +141,16 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
-    /// Show All found these hidden messages loaded outside this history (the chat's gallery):
-    /// they show. Their hiding as it stands is told by `noteElsewhere`.
-    mutating func showElsewhere(_ ids: Set<UUID>) {
-        shown.formUnion(ids)
-        grantedElsewhere.formUnion(ids)
-        shownElsewhere.formUnion(ids)
+    /// Show All found these hidden messages loaded outside this history (the chat's gallery),
+    /// hidden as the gallery last told (`marked`, `byChat`): they show, and that is what a later
+    /// report is judged against (`noteElsewhere`; Codex rounds 45 and 46).
+    mutating func showElsewhere(_ items: [UUID: (marked: Bool, byChat: Bool)]) {
+        for (id, hiding) in items {
+            shown.insert(id)
+            grantedElsewhere.insert(id)
+            shownElsewhere.insert(id)
+            shownWasHidden[id] = Seen(marked: marks[id] ?? hiding.marked, byChat: hiding.byChat)
+        }
     }
 
     /// What reads messages outside this history (the gallery) tells how every item it has

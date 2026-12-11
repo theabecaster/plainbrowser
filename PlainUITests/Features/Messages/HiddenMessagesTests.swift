@@ -152,7 +152,7 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the menu goes", file: file, line: line)
         pause(1.5)
         XCTAssertEqual(visibleCovers(app).count, 0, "no cover once the message has landed", file: file, line: line)
-        let bubbles = app.cells.matching(NSPredicate(format: "identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs'"))
+        let bubbles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs'"))
         XCTAssertTrue(bubbles.allElementsBoundByIndex.contains { abs($0.frame.minY - y) < 2 }, "the lifted message shows where its cover was", file: file, line: line)
     }
 

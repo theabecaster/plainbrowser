@@ -25,7 +25,7 @@ final class PrivateTabsKeeper {
     private var pendingSave: Task<Void, Never>?
     /// The last write handed to the store: each write waits for the one before, so an older
     /// snapshot never lands after a newer one.
-    private var lastWrite: Task<Void, Never>?
+    private(set) var lastWrite: Task<Void, Never>?
     /// Saved state of restored tabs that have no engine tab yet: taken when one is made.
     private var restorations: [TabID: TabRestorationState] = [:]
     private var unlockObserver: (any NSObjectProtocol)?

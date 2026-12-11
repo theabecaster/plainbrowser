@@ -244,7 +244,8 @@ public final class AppTabs {
             taken.insert(window.id)
         }
         for window in current.windows {
-            let hasTabs = !current.tabs(in: window.id).isEmpty
+            // Regular tabs of any profile (a profile switched to meanwhile keeps its own).
+            let hasTabs = !window.tabIDs.isEmpty
             var target = session.windows.firstIndex { $0.id == window.id }
             if target == nil, unbound.contains(window.id) {
                 // A new scene takes the first saved window no other scene has.
@@ -260,6 +261,7 @@ public final class AppTabs {
                     session.windows[target].panes = window.panes
                     session.windows[target].focusedPane = window.focusedPane
                     session.windows[target].splits += window.splits
+                    session.windows[target].profileID = window.profileID
                     openedBeforeLoad.insert(id)
                 }
             } else {
@@ -271,16 +273,26 @@ public final class AppTabs {
             }
         }
         session.tabs += current.session.tabs
-        // Tabs closed before the read (after a failed one, a whole stretch of use) stay reopenable,
-        // and a profile made meanwhile keeps its tabs.
+        // Tabs closed before the read (after a failed one, a whole stretch of use) stay reopenable
+        // in the window they closed in, and a profile made meanwhile keeps its tabs.
         let before = current.session
-        session.recentlyClosed += before.recentlyClosed
-        session.profiles += before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
+        session.recentlyClosed += before.recentlyClosed.map { batch in
+            var batch = batch
+            for index in batch.tabs.indices {
+                batch.tabs[index].windowID = remapped[batch.tabs[index].windowID] ?? batch.tabs[index].windowID
+            }
+            return batch
+        }
+        let madeProfiles = before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
+        session.profiles += madeProfiles
         self.remapped = remapped
         claimed = Set(claimed.map { remapped[$0] ?? $0 })
         let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
         store = loaded
         wireStore()
+        // A profile made meanwhile with a saved one's name gets a numbered name, as a synced one
+        // does (writes when it renames).
+        if !madeProfiles.isEmpty { loaded.applyRemoteProfiles([]) }
         // Empty tabs come back like any tab (state rules, principle 7).
         // Private tabs opened before the session loaded stay (the store never saves them), with
         // their splits.
@@ -290,14 +302,15 @@ public final class AppTabs {
         isLoaded = true
         unbound = []
         if !discardedBeforeLoad.isEmpty {
-            let discarded = discardedBeforeLoad
+            // By the ids they have now: a window that took a saved one at load closes that one.
+            let discarded = Set(discardedBeforeLoad.map { remapped[$0] ?? $0 })
             discardedBeforeLoad = []
             closeDiscarded(discarded)
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
-        // Tabs opened before the load are in the store now; written at once, since no change may
-        // follow (the app left, or ended, right after them).
-        if !openedBeforeLoad.isEmpty { store.save() }
+        // Tabs opened (or closed, or a profile made) before the load are in the store now; written
+        // at once, since no change may follow (the app left, or ended, right after them).
+        if !openedBeforeLoad.isEmpty || !before.recentlyClosed.isEmpty || !madeProfiles.isEmpty { store.save() }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
     }

@@ -234,6 +234,91 @@ import WebKit
         #expect(engine.store.tabs[kept] != nil)
     }
 
+    @Test func aWindowsTabsInAnotherProfileJoinTheSavedWindow() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        // The window's only tabs are in a profile made meanwhile.
+        let work = try #require(app.store.addProfile(named: "Work"))
+        let tab = app.store.open(URL(string: "https://example.com/work"), in: window, profile: work)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        let savedWindow = try #require(saved.windows.first { $0.tabIDs.contains(kept) })
+        #expect(savedWindow.tabIDs == [kept, tab], "in the saved window, in order, not moved to the first window")
+        #expect(saved.tabs.first { $0.id == tab }?.profileID == work)
+        #expect(saved.windows.count == 1)
+    }
+
+    @Test func tabsClosedWhileUnreadAreWrittenWithNoTabOpen() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        let savedWindow = try #require(try await database.loadTabSession().windows.first?.id)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        let closed = app.store.open(URL(string: "https://example.com/closed"), in: window)
+        app.store.close(closed)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(saved.tabs.map(\.id) == [kept])
+        let batch = try #require(saved.recentlyClosed.last)
+        #expect(batch.tabs.map(\.entry.id) == [closed], "written though no tab was open")
+        #expect(batch.tabs.map(\.windowID) == [savedWindow], "it reopens in the window it closed in")
+    }
+
+    @Test func aProfileMadeWhileUnreadWithASavedNameIsNumbered() async throws {
+        let database = try AppDatabase.inMemory()
+        let earlier = AppTabs(database: { database })
+        _ = earlier.claim(saved: nil)
+        await earlier.load()
+        let savedWork = try #require(earlier.store.addProfile(named: "Work"))
+        await earlier.flush()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        let work = try #require(app.store.addProfile(named: "Work"))
+        let tab = app.store.open(URL(string: "https://example.com/work"), in: window, profile: work)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        let names = Dictionary(uniqueKeysWithValues: saved.profiles.map { ($0.id, $0.name) })
+        #expect(Set([names[savedWork], names[work]]) == ["Work", "Work 2"], "two profiles, two names")
+        #expect(saved.tabs.first { $0.id == tab }?.profileID == work)
+    }
+
+    @Test func aWindowDiscardedWhileUnreadClosesTheSavedWindowItTook() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        // X takes the saved window at load; Y is a new window.
+        let x = app.claim(saved: nil)
+        let y = app.claim(saved: nil, isNew: true)
+        app.sessionWindowIDs = { [y] }
+        await app.load()
+        #expect(!app.isLoaded)
+        // X's scene goes for good while the session is unread.
+        app.release(x)
+        app.discard([x])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(!saved.windows.flatMap(\.tabIDs).contains(kept), "the saved window X took closed, its tab not moved to Y")
+        #expect(saved.recentlyClosed.flatMap { $0.tabs.map(\.entry.id) }.contains(kept))
+    }
+
     @Test func aSaveWhoseTimeRanOutStopsWaitingForASlowWrite() async throws {
         let database = try AppDatabase.inMemory()
         let app = AppTabs(database: { database })
@@ -256,17 +341,50 @@ import WebKit
             await app.flush()
             ended.isSet = true
         }
-        for _ in 0..<1_000 { await Task.yield() }
-        #expect(!ended.isSet, "the save waits for the write while there is time")
-        // The system's background time ran out (`BrowserSession.saveTabs` cancels its save).
+        // The system's background time runs out (`BrowserSession.saveTabs` cancels its save),
+        // whether the save has reached its wait yet or not: it ends while the write is held.
         save.cancel()
         for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
         #expect(ended.isSet, "the save stops waiting")
         release.signal()
-        // The write still goes.
-        await app.store.flush()
-        let saved = try await database.loadTabSession()
-        #expect(saved.tabs.map(\.id) == [tab])
+        // The write still goes, with nothing else asking for it.
+        let written = try await eventuallyRead(database) { $0.tabs.map(\.id) == [tab] }
+        #expect(written, "the write still lands")
+    }
+
+    @Test func aPrivateSaveWhoseTimeRanOutStopsWaitingForASlowWrite() async throws {
+        let database = try AppDatabase.inMemory()
+        // The first ask for the database (the read) goes at once; the next (the write) is held.
+        let gate = Gate()
+        let asks = Counter()
+        let keeper = PrivateTabsKeeper(database: {
+            if await asks.next() > 1 { await gate.hold() }
+            return database
+        })
+        let opened = SavedPrivateTab(
+            id: UUID(), url: URL(string: "https://example.com/private")!, title: "Private",
+            createdAt: Date(timeIntervalSince1970: 1), lastActiveAt: Date(timeIntervalSince1970: 2), interactionState: nil
+        )
+        keeper.snapshot = { _ in [SavedPrivateWindow(id: UUID(), tabs: [opened])] }
+        keeper.load()
+        await keeper.reading?.value
+        let ended = Flag()
+        let save = Task {
+            await keeper.saveNow()
+            ended.isSet = true
+        }
+        await gate.waitForArrival()
+        // The write is under way and held: the time runs out.
+        save.cancel()
+        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        #expect(ended.isSet, "the save stops waiting for the write")
+        await gate.open()
+        await keeper.lastWrite?.value
+        guard case .windows(let saved) = await database.privateTabs.read() else {
+            Issue.record("the private tabs file was not read back")
+            return
+        }
+        #expect(saved.flatMap(\.tabs).map(\.id) == [opened.id], "the write still went")
     }
 
     @Test func leavingWhileThePrivateReadIsGoingWritesOnceItIsIn() async throws {
@@ -333,6 +451,15 @@ import WebKit
         await #expect(throws: (any Error).self) { try await database.loadTabSession() }
     }
 
+    /// Reads the saved session until `isWritten` holds, for at most 10 s (a hang guard).
+    private func eventuallyRead(_ database: AppDatabase, _ isWritten: (TabSession) -> Bool) async throws -> Bool {
+        for _ in 0..<200 {
+            if let session = try? await database.loadTabSession(), isWritten(session) { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
     /// The read works again (the row it could not decode is gone).
     private func makeSessionReadable(_ database: AppDatabase) async throws {
         try await database.writer.write { db in
@@ -356,6 +483,14 @@ import WebKit
 
 @MainActor private final class Flag {
     var isSet = false
+}
+
+private actor Counter {
+    private var count = 0
+    func next() -> Int {
+        count += 1
+        return count
+    }
 }
 
 /// Holds `hold()` until `open()`; `waitForArrival()` returns once something is held.

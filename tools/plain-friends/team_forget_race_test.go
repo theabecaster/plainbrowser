@@ -98,7 +98,7 @@ func forgetAsk(t *testing.T, fx *teamFixture, p *testPerson, text string) {
 }
 
 func deviceQuestion(id, text string, fx *teamFixture) string {
-	return fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
+	return fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
 		id, text, fx.clock.now().Add(5*time.Second).Unix())
 }
 

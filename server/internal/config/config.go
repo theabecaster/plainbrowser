@@ -172,12 +172,6 @@ type Team struct {
 	// consent card says it ("Processed by <name>.", App Review 5.1.2(i)).
 	// A provider with no name never gets cloud answers.
 	Processors map[string]string
-	// OffStorefronts is PLAIN_TEAM_AI_OFF_STOREFRONTS: the App Store
-	// storefronts (ISO 3166-1 alpha-3) whose people get no cloud answers.
-	// Unset: the EU and EEA (OffStorefrontsDefault); "none": no storefront.
-	// A request that names no storefront always gets none.
-	OffStorefronts        map[string]bool
-	OffStorefrontsDefault bool
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is

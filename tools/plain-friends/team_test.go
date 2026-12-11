@@ -327,7 +327,7 @@ func TestTeamIgnoresEverythingElse(t *testing.T) {
 // ---- Questions and consent ----
 
 func question(id string, expires int64) string {
-	return fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":"how do I make sites dark","build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d}`, id, expires)
+	return fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":"how do I make sites dark","build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d}`, id, expires)
 }
 
 func TestTeamAnswerToTheAskingDeviceOnly(t *testing.T) {

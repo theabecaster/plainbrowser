@@ -839,6 +839,26 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
+    /// A jump to a quoted message on its way, then a pile of photos opens in view: the grid is the
+    /// newer wish, the jump is over, and a later change does not start it again (Codex review,
+    /// round 10).
+    @Test func aGridOpenedDuringAQuoteJumpEndsTheJump() async throws {
+        var messages = history(60)
+        var pile = ChatMessage(id: MessagesFixtureModel.id(71_600), sender: sam, isOwn: false, text: "", date: Date())
+        pile.media = (0..<4).map { ChatMedia(id: "pile/\($0)", index: $0, kind: .photo, aspect: 1.5) }
+        messages.append(pile)
+        let screen = try await open(messages)
+        screen.controller.jumpForTests(to: messages[5].id)
+        #expect(screen.controller.scrollAnimates, "the jump is under way")
+        let target = screen.controller.lastScrollTarget
+        screen.controller.openStackForTests(pile.id)
+        #expect(!screen.controller.scrollAnimates, "the jump is over")
+        let theirs = incoming(31)
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        #expect(!screen.controller.scrollAnimates && screen.controller.lastScrollTarget == target, "the old jump started again: \(describe(screen))")
+    }
+
     /// The perf test's worst case holds what it claims: all 3,000 messages read (Codex review,
     /// round 9: the gate never showed it reached the expensive window).
     @Test func theDeepScrollScenarioHoldsTheWholeHistory() {

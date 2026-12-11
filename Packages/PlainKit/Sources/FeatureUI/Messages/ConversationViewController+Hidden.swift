@@ -21,25 +21,28 @@ extension ConversationViewController {
     /// went), Hide Again follows, and the history to show comes back.
     func hiddenModelChanged() -> [ChatMessage] {
         let raw = model.messages(in: conversationID)
+        // Under a message's menu the rows stay as they were, and may still show messages the
+        // loaded window let go of (it slid): the visit judges them with the window's, so a Hide or
+        // Hide Media covers them too, Hide Again stays while one shows, and the visit does not end.
+        let retained = menuHoldsRows ? retainedOutside(raw) : []
+        let all = retained.isEmpty ? raw : raw + retained
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
-        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(raw, hidesMedia: hidesMedia) {
+        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(all, hidesMedia: hidesMedia) {
             updateHideAgain(raw)
             return raw
         }
-        hiddenVisit.settle(raw)
-        hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
-        // A hidden message the loaded window let go of (it slid under a message's menu) may still
-        // show in rows on screen or waiting: the visit is not over while it does.
-        hiddenVisit.endIfNothingHidden(raw + retainedOutside(raw), hidesMedia: hidesMedia)
-        updateHideAgain(raw)
-        let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
+        hiddenVisit.settle(all)
+        hiddenVisit.coverRehidden(all, hidesMedia: hidesMedia)
+        hiddenVisit.endIfNothingHidden(all, hidesMedia: hidesMedia)
+        updateHideAgain(all)
+        let shownAll = hiddenVisit.apply(all, hidesMedia: hidesMedia)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
         // nothing of them stays on screen or open.
-        let covered = Set(shown.lazy.filter(\.isCovered).map(\.id))
+        let covered = Set(shownAll.lazy.filter(\.isCovered).map(\.id))
         let newly = covered.subtracting(lastCovered)
         lastCovered = covered
         if !newly.isEmpty { revoke(newly, animated: true) }
-        return shown
+        return retained.isEmpty ? shownAll : Array(shownAll.prefix(raw.count))
     }
 
     /// Messages in the rows on screen or waiting under a menu that `window` no longer holds (only

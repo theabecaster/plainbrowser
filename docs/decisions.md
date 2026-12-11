@@ -15377,7 +15377,8 @@ and performant bad message scrolling shows bad quality right off the bat."
 - **A move that waits for its rows** (a quote's original read from further back, a grid's top
   once its rows are measured) is one pending move, and any newer wish of the person's replaces
   it: a drag, a send, Jump to Latest, another jump or grid. A quote search whose tap is older than
-  one of those does not jump.
+  one of those stops reading pages, and neither jumps nor says it found nothing. A grid opened
+  during a jump ends the jump.
 - **This screen's own moves.** Jump to Latest that a change or a resize meets is over: the change
   places the view at the newest message. A jump to a message (a quote) that a change meets goes
   on to where that message is then. A send or the user's own message ends either.
@@ -15395,8 +15396,8 @@ and performant bad message scrolling shows bad quality right off the bat."
   of findings. The hold is gone: it never covered the common case anyway (an earlier page comes
   in under an upward fling and was always shown at once), and Hide now covers under a scroll as
   it does at rest. A hidden message shown in rows the loaded window let go of (under a message's
-  menu) keeps the visit to hidden messages going, so Hide Again, leaving and the app switcher
-  cover it.
+  menu) is judged with the loaded window: a Hide or Hide Media covers it, Hide Again stays while
+  it shows, and the visit does not end, so leaving and the app switcher cover it.
 - **The cost, measured.** Debug build, iPhone 17 simulator on the job queue's local slot, medians
   of five, in ms; a long group's history of text short and long, photos, cards, quotes, reactions
   and mentions (`ConversationCostTests`, `WindowReadCostTests`, `MessagesAdapterCostTests`; the

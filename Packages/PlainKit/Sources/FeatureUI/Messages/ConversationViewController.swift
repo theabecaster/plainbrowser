@@ -183,7 +183,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A message's menu is up, or closing: rows that come or go wait (`rowsAfterMenu`). A message
     /// that arrives then reloads the list, which would hand the lifted message's row to another
     /// message under the menu and drop the message onto the wrong place.
-    private var menuHoldsRows: Bool { menuPhase != .none }
+    var menuHoldsRows: Bool { menuPhase != .none }
     /// Where a hold stands: the press that lifts the message, its menu up, its menu closing.
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
@@ -1533,16 +1533,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Task { [weak self] in
             guard let self else { return }
             var found: UUID?
+            // The person scrolled, sent or jumped since the tap: that is where they are now. The
+            // search stops reading pages then, and neither jumps nor says it found nothing.
+            var superseded: Bool { self.intents != intentsAtTap }
             for _ in 0..<pages {
-                guard self.model.hasEarlier(in: self.conversationID) else { break }
+                guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
                 found = self.shownMessages().last(where: matches)?.id
                 if found != nil { break }
             }
             self.loadingEarlier = false
+            guard !superseded else { return }
             guard let found else { return notFound() }
-            // The person scrolled, sent or jumped since the tap: that is where they are now.
-            guard self.intents == intentsAtTap else { return }
             // The rows are measured off the main thread: the jump lands once they are in.
             if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pending = .quote(found, flash: flash) }
         }
@@ -2328,6 +2330,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func openStack(_ id: UUID) {
         Signposts.signposter.emitEvent(Signposts.messagesStack, "expand")
         takeOver()
+        // A jump still on its way is over: the grid is the newer wish.
+        pauseGlide()
+        mover = .none
         expandedStacks.insert(id)
         animateNextLayout = true
         // Revealed when its grid's rows show: here and now in a short chat, a moment later in a

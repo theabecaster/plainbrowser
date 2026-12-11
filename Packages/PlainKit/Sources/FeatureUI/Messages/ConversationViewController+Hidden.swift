@@ -143,9 +143,9 @@ extension ConversationViewController {
             }
             // VoiceOver on the word (the user just double-tapped it): it reads the new word,
             // which says what happened (Show All became Hide Again, or back).
-            if hiddenHeader != .none, action != .none, Self.voiceOver.isRunning(),
-               let focused = Self.voiceOver.focused() as? UIView, focused === header.trailingControl {
-                Self.voiceOver.post(.layoutChanged, focused)
+            if hiddenHeader != .none, action != .none, voiceOver.isRunning(),
+               let focused = voiceOver.focused() as? UIView, focused === header.trailingControl {
+                voiceOver.post(.layoutChanged, focused)
             }
             hiddenHeader = action
         }

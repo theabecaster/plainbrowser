@@ -207,7 +207,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         var focused: () -> Any? = { UIAccessibility.focusedElement(using: .notificationVoiceOver) }
         var post: (UIAccessibility.Notification, Any?) -> Void = { UIAccessibility.post(notification: $0, argument: $1) }
     }
-    static var voiceOver = VoiceOver()
+    /// This screen's own, so a test's stand-in never hears another screen (Codex round 58).
+    var voiceOver = VoiceOver()
     /// The header's word for hidden messages now (`updateHiddenHeader`).
     var hiddenHeader: HiddenVisit.HeaderAction = .none
     /// Counts the covers' moves, so each move's end touches only its own rows.
@@ -906,10 +907,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The message the user showed or hid: VoiceOver reads it as it is now (what it holds, or
         // "Hidden message"), in a crossfade or with a message arriving in the same change too, so
         // the answer to the double tap is heard.
-        if !moves.isEmpty, Self.voiceOver.isRunning(), let id = pinned?.id.message,
+        if !moves.isEmpty, voiceOver.isRunning(), let id = pinned?.id.message,
            let cell = collectionView.visibleCells.lazy.compactMap({ $0 as? ChatMessageCell })
             .first(where: { $0.message?.id == id && ($0.layout?.cover == nil) != (moves[id] ?? false) }) {
-            Self.voiceOver.post(.layoutChanged, cell)
+            voiceOver.post(.layoutChanged, cell)
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         placeTyping()

@@ -259,8 +259,11 @@ extension XCTestCase {
         // Wholly on the screen, not just its middle at the bottom edge, where a tap asked nothing.
         let window = app.windows.firstMatch
         func inView() -> Bool { element.exists && element.isHittable && window.frame.contains(element.frame) }
+        // Swiped on the window, not the app: on a phone with two screens (the Duo held open) the
+        // app's frame spans both, so its middle is off the list and a swipe there moved nothing
+        // (matrix-t, duo-inner).
         while !inView(), let swipe = tries.popFirst() {
-            swipe(app)
+            swipe(window)
         }
         // Settled: a tap on a list still coasting only stops it.
         var last = CGRect.null

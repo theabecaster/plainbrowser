@@ -15172,6 +15172,22 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   devices, which are signed out. Friends see a new key."
 - **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
   `MessagesWording`.
+- **Start Fresh retires the old key on the server's yes** (lead, 2026-12-10, Codex adv23): once
+  the server answers yes and a list read right after is signed by the new key, the replaced key
+  leaves iCloud Keychain (its own item goes; the older builds' item moves to the new key), even
+  though only the server says the old key was retired: the new key's signature proves the phone
+  proposed it, not that the server took it. Accepted, not fixed. A server that lies gains nothing
+  it lacks: it never holds the old key's private half, so the worst it can do is leave the account
+  stuck or denied, which a dishonest server can always do (threat model,
+  `docs/research/new-device-keys.md` §4.1: the server can already publish a list under its own
+  key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
+  real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
+  break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
+  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
+  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  no list), the phone is signed out with that reason, then signing in asks for the key again (Use
+  Another Device or Start Fresh), and Start Fresh works once:
+  `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
 - Server: migration `0031_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
   `devices.supports_joins`), additive and safe for the build serving during the deploy.
 

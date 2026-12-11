@@ -2089,4 +2089,48 @@ struct NewDeviceJoinTests {
         await fresh.engine.repairSyncedAccountKey()
         #expect(try cloud.read(.accountKey(account)) == made.key.signing.seed, "older builds left on the replaced key")
     }
+
+    /// A server that lies yes to Start Fresh (review adv23; accepted in docs/decisions.md): the
+    /// phone takes its new key B and retires A, which the account still has. When the server
+    /// tells the truth again (A is current, this phone in no list), the phone is signed out with
+    /// that reason; signed in again it asks for the key (Use Another Device or Start Fresh), and
+    /// Start Fresh works, once. Never a loop, never a phone that looks set up and hears nothing.
+    @Test func aStartFreshTheServerLiedAboutEndsInAWayBack() async throws {
+        let server = FakeServer()
+        let oldCloud = InMemorySecretStore()
+        let newCloud = InMemorySecretStore()
+        let (old, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let a = try #require(try oldCloud.accountKey(account))
+        // A reaches this phone's iCloud Keychain while Start Fresh is on its way; the server lies.
+        await server.lieOnReplace(of: "ana") {
+            try? newCloud.write(.accountKey(account), a.signing.seed)
+            try? newCloud.write(.syncedAccountKey(account, a.publicKey), a.signing.seed)
+        }
+        try await new.engine.replaceAccountKey()
+        try await eventually("set up on the lie") { await new.probe.account.isReady }
+        let b = try #require(try new.secrets.localAccountKey(account)).key
+        #expect(b != a)
+        #expect(await server.headAccountKey(account) == a.publicKey, "the lie changed the account")
+        // The accepted cost: A left this phone's iCloud Keychain. The other phone is untouched.
+        #expect(try newCloud.accountKey(account, signing: a.publicKey) == nil)
+        #expect(await old.probe.account.isReady)
+
+        // The truth: A is the account's key, and this phone is in no list.
+        await server.tellTheTruth(of: "ana")
+        let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        try await eventually("sign in again") { await new.probe.account == .signInAgain }
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask again") { await new.probe.setupStep == .keyMissing }
+        let replace = "POST /v1/account/identity/replace"
+        let sent = await server.exact(replace)
+        try await new.engine.replaceAccountKey()
+        try await eventually("set up by Start Fresh") { await new.probe.account.isReady }
+        #expect(await server.exact(replace) == sent + 1, "Start Fresh was sent more than once")
+        let c = try #require(await server.headAccountKey(account))
+        #expect(c != a.publicKey && c != b.publicKey)
+        #expect(try new.secrets.localAccountKey(account)?.key.publicKey == c)
+    }
 }

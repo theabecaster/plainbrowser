@@ -215,6 +215,40 @@ struct HiddenRevealCaptionTests {
         #expect(cell(photo.id, controller)?.message?.isCovered == false, "the photo shows")
     }
 
+    /// Hide Again while a reveal still opens: the cover closes from the outline as drawn, never
+    /// snapping out to the whole message first (Codex round 50).
+    @Test func hideAgainDuringARevealClosesFromWhereTheOutlineIs() async throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
+        let (controller, model, window) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let photo = try #require(model.messages(in: conversation).first { !$0.text.isEmpty && !$0.media.isEmpty })
+        controller.hiddenVisit.confirm()
+        window.layer.speed = 0.1
+        controller.showHidden(photo.id)
+        let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
+        try await until("the outline is a third open") {
+            guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
+            return drawn.height > open.height / 3 && drawn.height < open.height * 2 / 3
+        }
+        let opening = try #require(cell(photo.id, controller)?.debugRevealOutline().outline, "the outline is opening")
+        controller.endHiddenVisit("hideAgain")
+
+        var largest: CGFloat = 0, started = false
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while clock.now < end {
+            if let cover = cell(photo.id, controller)?.debugRevealOutline().cover { largest = max(largest, cover.height) }
+            started = started || controller.coverMovesRunning > 0
+            if started, controller.coverMovesRunning == 0 { break }
+            try await tick()
+        }
+        #expect(started, "the close was seen running")
+        #expect(controller.coverMovesRunning == 0, "the close never ended")
+        // Two points of room: frames between the last sample and Hide Again.
+        #expect(largest <= opening.height + 2, "the cover snapped out to \(largest) from an outline \(opening.height) high")
+        #expect(cell(photo.id, controller)?.message?.isCovered == true, "the photo is covered")
+    }
+
     /// Ivy's conversation with its covers on screen, at the iPhone 17's size.
     private func open() async throws -> (ConversationViewController, MessagesFixtureModel, UIWindow) {
         let model = MessagesFixtureModel(.hidden)

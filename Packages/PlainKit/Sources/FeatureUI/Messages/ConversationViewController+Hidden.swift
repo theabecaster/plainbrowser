@@ -187,12 +187,12 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         // Those loaded here are the history's own to judge (`coverRehidden`).
         let loaded = Set(raw.lazy.map(\.id))
-        let gone = hiddenVisit.noteElsewhere(
+        let covering = hiddenVisit.noteElsewhere(
             items.filter { !loaded.contains($0.id) }.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) }, loadedHere: loaded
         )
-        if !gone.isEmpty {
-            // Quotes of them here read "Hidden message" again, and anything open of them closes.
-            revoke(gone, quoting: gone, animated: isShowing && view.window != nil)
+        if !covering.isEmpty {
+            // Quotes of them here read "Hidden message" now, and anything open of them closes.
+            revoke(covering, quoting: covering, animated: isShowing && view.window != nil)
             measure(shownMessages(), width: columnWidth)
         }
         if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }

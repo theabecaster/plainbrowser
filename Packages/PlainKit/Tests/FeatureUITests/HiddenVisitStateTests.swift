@@ -122,6 +122,26 @@ import Testing
         #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
     }
 
+    /// What the gallery once told is hidden stays known when the visit ends or the gallery
+    /// closes, so a quote of it here stays covered (Codex rounds 49 and 50); a newly hidden item is
+    /// returned so its quotes cover at once.
+    @Test func theGallerysHidingOutlivesTheVisitAndItsReport() {
+        let target = UUID()
+        var reply = Self.text("re", hidden: false)
+        reply.quote = ChatQuote(messageID: target, author: "Ana", text: "the words", isHidden: false)
+        var visit = HiddenVisit()
+        #expect(visit.noteElsewhere([(target, true, false)]) == [target])
+        visit.confirm()
+        visit.showElsewhere([target: (true, false)])
+        visit.end()
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        visit.noteElsewhere([])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        // Told unhidden: the quote reads again.
+        visit.noteElsewhere([(target, false, false)])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+    }
+
     /// The chat closing the visit itself (nothing hidden left in it) says `.closed`, not that the
     /// user left (Codex round 48).
     @Test func theChatEndingItsOwnVisitSaysClosed() {

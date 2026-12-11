@@ -72,9 +72,9 @@ nonisolated struct HiddenVisit: Equatable {
     /// Of those, the ones still hidden as last told: they keep the chat open like a shown
     /// message here.
     private(set) var shownElsewhere: Set<UUID> = []
-    /// Every item the gallery last told is hidden, shown or not: a quote of one here reads
-    /// "Hidden message" unless this visit shows it, whatever the history's copy of the quote says
-    /// yet (Codex round 48).
+    /// Every item the gallery told is hidden, shown or not, until it tells otherwise (not when
+    /// it closes, nor when the visit ends): a quote of one here reads "Hidden message" unless this
+    /// visit shows it, whatever the history's copy of the quote says yet (Codex rounds 48-50).
     private(set) var hiddenElsewhere: Set<UUID> = []
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
@@ -163,12 +163,15 @@ nonisolated struct HiddenVisit: Equatable {
     /// since it was first told (a Hide on another device after an Unhide, Hide Media turned on)
     /// covers again, as `coverRehidden` does here; one no longer hidden stops keeping the chat
     /// open; one shown from there and no longer among them (unsent, deleted, the gallery closed)
-    /// is shown no more. Returns those no longer shown (Codex rounds 39, 41, 42).
+    /// is shown no more. Returns those whose quotes here must cover now: no longer shown, or newly
+    /// known hidden (Codex rounds 39, 41, 42, 49, 50).
     @discardableResult
     mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)], loadedHere: Set<UUID> = []) -> Set<UUID> {
         let told = Set(items.map(\.id))
         let ownMarks = marks
-        hiddenElsewhere = Set(items.filter { (ownMarks[$0.id] ?? $0.marked) || $0.byChat }.map(\.id))
+        let hiddenNow = Set(items.filter { (ownMarks[$0.id] ?? $0.marked) || $0.byChat }.map(\.id))
+        let newlyHidden = hiddenNow.subtracting(hiddenElsewhere)
+        hiddenElsewhere = hiddenElsewhere.subtracting(told).union(hiddenNow)
         // Every grant from there no longer among them goes, hidden or not as last told (Codex
         // rounds 43 and 44): a Hide of it while it is nowhere to be judged must not find it shown.
         var again = grantedElsewhere.subtracting(told).subtracting(loadedHere)
@@ -188,7 +191,7 @@ nonisolated struct HiddenVisit: Equatable {
         grantedElsewhere.subtract(loadedHere)
         shownElsewhere.subtract(loadedHere)
         for id in again { shownWasHidden[id] = nil }
-        return again
+        return again.union(newlyHidden.subtracting(shown))
     }
 
     /// The user's own messages sent in this visit stay shown here: they just chose them.
@@ -219,7 +222,6 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func end() {
         shown = []
         grantedElsewhere = []
-        hiddenElsewhere = []
         shownElsewhere = []
         shownWasHidden = [:]
         mayShow = false

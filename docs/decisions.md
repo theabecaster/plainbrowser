@@ -15660,3 +15660,10 @@ the screen.
 - **Memory only:** the last AI answer to each account, for 10 minutes; a restart forgets it, and the account's deletion drops it at once.
 - **Why not a separate store with the words (option B):** new retention keyed by account, and a new privacy sentence.
 - **Drafts cannot slip in:** `eval add-from` writes a case with a `draft` member, which `check_cases.py` refuses until the owner edits it; the question is normalized and masked (`assist.Masked`).
+
+## The question is always moderated, however short its deadline (team-friend-design, 2026-12-10)
+
+**The decision.** With a moderator, the question is moderated whenever `ModerationBudget` (0.8 s) is left (`assist/service.go`). The model is called only when `AnswerMinimum` plus the reply's moderation slot (3.3 s) is still left after it. Otherwise nothing is sent, as at the deadline, and the app shows its own answer (articles, or "not sure"). Before, a question with less than 4.1 s left skipped moderation and went straight to the model. A threat could then get a model answer instead of the safety line.
+
+- **Why it mattered:** the app sends `expires` in whole seconds (`Int(now + 5)`), and the bot's deadline is the earliest of that, the server row's time plus 5 s and its own start plus 4.5 s. On arrival a question has about min(4.5 s, 5 s − f − L): f is the send time's fraction of a second (0 to 1 s) and L is the time from the tap to the bot (the upload, the server, the stream, the queue), plus any clock gap between phone and bot. With L of 0.2 to 0.5 s that is about 3.5 to 4.5 s, so roughly half of real questions fell under 4.1 s. L is not measured.
+- **Proof:** `TestQuestionModerationOnAShortDeadline` and `TestNoModerationTimeNeverReachesTheModel`; `TestFlagModeration` at +0.95 s into a second, which failed on every run before.

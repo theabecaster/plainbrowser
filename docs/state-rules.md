@@ -811,8 +811,8 @@ Rules: docs/research/chat-gallery-design.md. Code: `ChatInfoViewController`, `Ch
 | The tabs (Media, Links, Files) | Always; under the sheet's bar once the list scrolls past them | A count or a badge |
 | A tab's items | Everything of its kind the chat would show: pinned first ("Pinned"), then by month, newest first; a page at a time | Unsent, deleted or cleared messages; notices |
 | Empty tab | Its symbol and one line: "No photos or videos", "No links", "No files" | In a Hide Media chat before Show All |
-| The cover (`eye.slash`, Show All) | A Hide Media chat while the chat's visit does not show hidden messages: on every tab | A tile, a count, a name, an empty line; any read, decode or prefetch behind it |
-| A marked message's items | While the chat's visit shows hidden messages | A covered tile |
+| An item the chat's visit covers (marked, or Hide Media and it carries media; not shown in this visit) | Absent | A blurred or covered tile, a count, a name; a decode or prefetch |
+| Show All row (`eye.slash`, Show All) | At the top of a tab while something loaded in it is covered, or Hide Media is on and the visit's Show All has not run; it fills the tab when nothing shows. Show All shows every hidden message of the chat existing at the tap, asking once per visit | A count, a picture, an empty line |
 | An item's menu (a hold) | Pin or Unpin, Show in Chat, then Save (media here), Copy Link (links), Share (here), Undo Send (own, in its 2 minutes) | Delete (the chat's menu has none for a delivered message) |
 | The pin's mark | On a pinned tile (top-trailing, on a scrim) and row (trailing) | |
 | A tap | Media: the viewer, paging the gallery's order; not here: the download. Link: Info closes and the chat opens it as its bubble does (a card: Post View; else a tab). File: Quick Look; not here: the download | |

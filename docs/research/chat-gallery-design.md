@@ -32,8 +32,8 @@ The chat's Info sheet (a tap on the header's photo or name, DM or group, as toda
 tabs under what it already shows: **Media** (every photo and video), **Links** (every web address,
 cards and links in text), **Files** (every document). Each tab lists the newest first, grouped by
 month, with the items the user pinned first. A hold on an item is its menu: Pin or Unpin, Show in
-Chat, then what the chat offers for it (Save, Copy Link, Share, Undo Send or Delete where the chat
-allows). Pins are the user's own, kept in the account's settings record (end-to-end sealed, no
+Chat, then what the chat offers for it (Save, Copy Link, Share, Undo Send while the chat
+allows it; no Delete, §6.4). Pins are the user's own, kept in the account's settings record (end-to-end sealed, no
 server change), so they follow the account to every device and a reinstall.
 
 ## 2. What iMessage does, what Plain keeps, what Plain changes
@@ -203,8 +203,7 @@ above page 1; pinned items are not repeated in their month.
 |---|---|---|
 | Unsent | `state != 4` | SQL |
 | Deleted for me, a deleted chat, a cleared range | The row is gone (cascade to `attachment`, `gallery_link`) | Store |
-| Hidden by a mark | Left out unless the visit shows hidden messages (§6.2); the page is topped up to its size | Engine, after the fetch |
-| Hide Media chat | No query until the visit shows (§6.2) | UI |
+| Hidden by a mark, or by Hide Media | Read with the page (the engine marks it), then left out unless the visit shows that message (§6.2) | UI, per item |
 | Blocked sender | As in the chat: what came before the block stays, nothing new arrives (the server drops it) | — |
 | Countdown or disappearing messages (lane `chat-timer`, not on dev) | Whatever removes a message from the chat removes its row, so its items go from the gallery with it; a later lane that only blanks a row must also set `state` or delete it (contract written in this doc for that lane) | Store |
 | Not downloaded, failed, expired | Shown, with their state (§6.1) | — |
@@ -280,9 +279,11 @@ first accessibility size.
 | The tabs | Always in Info, DM and group, every chat state (a request, read-only, left) | A count or a badge on a tab |
 | A tab's items | Anything of its kind in the chat that the chat would show | Unsent, deleted, notices |
 | Empty tab | `photo.on.rectangle` / `link` / `doc` at the empty-state size and one line: "No photos or videos", "No links", "No files" | A hint, a button |
-| Hide Media chat, visit not showing | Every tab shows the cover: `eye.slash` and **Show All** (asks Face ID / Touch ID / passcode; the existing ask and visit) | A tile, a count, a name, or the empty state (an empty tab would tell) |
-| A marked message's items | Only while the visit shows hidden messages; then in their place, no mark | A covered tile (a cover in the Media tab would say "this is a photo") |
-| The visit ends (background, lock, the chat leaves, Hide Again) | Hidden items leave every tab in that frame; a viewer, Quick Look or share sheet on one closes | A snapshot of one in the app switcher (the existing window cover) |
+| An item the visit covers (its message marked, or Hide Media on and it carries media; not shown in this visit) | Absent | A blurred or covered tile, a count, a name; a decode or a prefetch |
+| An item the visit does not cover | Listed as any other, in its place | |
+| Show All row (`eye.slash` and **Show All**, one row above the items) | Anything loaded in the tab is covered, or Hide Media is on and the visit's Show All has not run | A count, a picture |
+| Show All filling the tab | The same, with nothing in the tab that shows (in a Hide Media chat, an empty tab too: it would tell) | The empty line |
+| The visit's change (a show in the chat, Hide Again, the last shown one hidden again, the background, the chat leaving) | Covered items leave every tab in that frame; a viewer, Quick Look or share sheet on one closes | A snapshot of one in the app switcher (the existing window cover) |
 | Pinned group, "Pinned" label | One or more items of the tab pinned and showable | |
 | Pin | The item's hold menu, when not pinned | On an item that is gone |
 | Unpin | The item's hold menu, when pinned | |
@@ -308,10 +309,32 @@ first accessibility size.
 - **Show in Chat:** Info closes and the chat scrolls to the message and flashes it
   (`scroll(to:flash:)`, `findEarlier` when it is not loaded yet, as a quote's tap).
 
-### 6.2 Hidden messages, the rule in one line
+### 6.2 Hidden messages (lead, 2026-12-10, from the hidden-rework lane; replaces the first design)
 
-The gallery is part of the chat's visit: Info sits over the chat screen, so the visit has not
-ended. What the chat may show, the gallery may show; nothing else.
+The gallery is part of the chat's visit (Info opens over the chat; opening it does not end the
+visit, opening a link in a tab does), and the visit answers per message, never with one switch:
+
+1. The unlock is per message. A tap on a cover in the chat shows that message only; a hidden
+   message that arrives later is covered. The gallery asks the visit about each item
+   (`ChatGalleryHost.galleryIsCovered`: its message, whether it is marked, whether it carries
+   media, its date). Pages bring every item, marked ones too; the visit's answer decides.
+2. What a tab shows: the items not covered, listed normally. While anything of the tab is
+   covered, or Hide Media is on and the visit's Show All has not run, one Show All row sits at
+   the top, above what shows (`eye.slash` and **Show All**, no count, no picture). With nothing
+   that shows, it fills the tab. A covered item is absent, never a blurred tile: never drawn,
+   decoded or prefetched. A page that brings only covered items is followed at once by the next,
+   up to `FixedChoices.messagesGalleryCoveredReads` in a row.
+3. Show All in the gallery is the visit's Show All with the scope "every hidden message of this
+   chat that exists at the tap", so pages read later show too; the owner is asked once per visit,
+   as in the chat.
+4. The gallery follows the visit's one change signal (shown messages changed, Hide Again, the last
+   shown message hidden again, the background, the chat leaving): covered items leave at once and
+   an open viewer, Quick Look or share sheet on one closes.
+
+The visit's own per-item answer, Show All scope and change signal come from lane hidden-rework.
+Until it lands, `ConversationViewController+Hidden` answers from today's `HiddenVisit` (its
+`shown` set and marks) and keeps the Show All time itself; `ChatGalleryBridge` is the one file to
+change when the visit's API arrives.
 
 ### 6.3 Pins and gone items
 
@@ -399,7 +422,7 @@ drawn), `messages.gallery.tab` (event), `messages.gallery.page` (interval: query
 New catalog keys (English; Spanish comes with the spanish lane): "Media", "Links", "Files",
 "Pinned", "Show in Chat", "No photos or videos", "No links", "No files", and the VoiceOver labels
 "Photo from %@, %@", "Video from %@, %@, %@" (sender, date, length), "Pinned" (a value). Reused:
-Pin, Unpin, Save, Share, Copy Link, Open, Show All, Undo Send, Delete, "No longer available",
+Pin, Unpin, Save, Share, Copy Link, Open, Show All, Undo Send, "No longer available",
 "Info". Month names come from the system's formatter.
 
 ## 11. Tests (failing first)
@@ -410,10 +433,10 @@ Pin, Unpin, Save, Share, Copy Link, Open, Show All, Undo Send, Delete, "No longe
   same address twice, an edit, an unsend, a sort-key repair, a delete) and its triggers on every
   writer; pins: the op, merge with a conflicting device, the 200 cap and `local_only`, restore from
   the record, a pin before its message, unpin on unsend and delete; the record size bound.
-- FeatureUI unit: the column rule; month grouping; pinned first and no repeats; the cover rule
-  (Hide Media, visit) as a pure function; the menu's actions per item and state; while covered,
-  the gallery asks the model for no page and its picture loader decodes and prefetches nothing
-  (a counting loader in the test).
+- FeatureUI unit: the column rule; month grouping; pinned first and no repeats; what shows per
+  item and when the Show All row sits above (a pure function); the menu's actions per item and
+  state; a covered item is never listed, and the picture loader decodes and prefetches nothing
+  for it (a counting loader in the test); one message shown lists only its items.
 - UI tests (fixtures): header tap opens Info for a DM and a group; tabs switch; hold → Pin → the
   item shows first with the glyph, and still after relaunch; Show in Chat; a link opens a tab; a
   file opens Quick Look; the Hide Media cover and Show All; existing Info tests unchanged.

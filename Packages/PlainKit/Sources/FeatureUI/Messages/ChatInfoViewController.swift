@@ -7,14 +7,21 @@ import QuickLook
 import SwiftUI
 import UIKit
 
-/// The chat behind Info: its visit to hidden messages, and the gallery's ways back into it.
+/// The chat behind Info: its visit to hidden messages, and the gallery's ways back into it
+/// (design §6.2). The visit answers per item, never with one switch for the chat: a tap in the
+/// chat shows only that message, and one that arrives later is covered.
 @MainActor
 protocol ChatGalleryHost: AnyObject {
-    /// The chat's visit may show hidden messages now (the owner was confirmed in it).
-    var galleryVisitShows: Bool { get }
-    /// The chat's own ask; `granted` runs once the owner is confirmed.
-    func galleryShowAll(granted: @escaping @MainActor () -> Void)
-    /// Runs `changed` whenever the visit changes (an ask granted, the visit's end).
+    /// The visit covers this item now: hidden (its message's mark, or the chat's Hide Media for
+    /// what carries media) and not shown in this visit.
+    func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool
+    /// The visit's Show All has run here: everything hidden at its tap shows, loaded or not.
+    var galleryShowsAll: Bool { get }
+    /// The visit's Show All, for every hidden message of this chat that exists at the tap
+    /// (pages read later show too); the owner is asked once per visit, as in the chat.
+    func galleryShowAll()
+    /// Runs `changed` at the visit's one change signal: shown messages changed, Hide Again, the
+    /// last shown one hidden again, the background, the chat leaving.
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
     /// Info closes and the chat goes to the message.
     func galleryShowInChat(_ message: UUID)
@@ -33,11 +40,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     nonisolated enum Section: Hashable, Sendable {
         /// The gallery's sections carry their tab: the same month in Media and in Links lays
         /// out apart (a grid, a list).
-        case header, group, settings, tabs, pinned(ChatGalleryTab), month(ChatGalleryTab, ChatGalleryRules.Month), status
+        /// `coverRow`: Show All above the items that show; `status`: the cover, the empty line
+        /// or the spinner filling the tab.
+        case header, group, settings, tabs, coverRow, pinned(ChatGalleryTab), month(ChatGalleryTab, ChatGalleryRules.Month), status
     }
 
     nonisolated enum Item: Hashable, Sendable {
-        case header, name, members, mute, hideMedia, tabs, gallery(String), cover, empty(ChatGalleryTab), loading
+        case header, name, members, mute, hideMedia, tabs, gallery(String), cover(fills: Bool), empty(ChatGalleryTab), loading
     }
 
     /// One tab's loaded items.
@@ -53,6 +62,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var generation = 0
         /// Where the tab's scroll stood, under the pinned tabs.
         var offset: CGFloat?
+        /// Pages read in a row that brought nothing that shows (all covered): bounded, so a
+        /// covered chat is not read to its end for nothing.
+        var emptyReads = 0
     }
 
     let state: ChatInfoState
@@ -68,7 +80,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var selectedTab: ChatGalleryTab = .media
     private var tabs: [ChatGalleryTab: TabData] = [:]
     private var byID: [String: ChatGalleryItem] = [:]
-    private var cover = ChatGalleryRules.Cover.open(includeHidden: false)
     private var revision = -1
     /// Tiles decode at their own size, a few at a time while scrolling (design §9).
     let pictures = ChatMediaPictures(
@@ -81,12 +92,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var scrollInterval: OSSignpostIntervalState?
     private var hiddenTile: String?
     private var quickLookFile: URL?
-    /// What is open over Info from a hidden item or a Hide Media chat: it closes when the visit
-    /// no longer shows hidden messages.
-    private var openedHidden = false
     /// What is open over Info (Quick Look, Share) and the tab it came from: it closes when its
-    /// item leaves the tab (an Undo Send, a delete, a Hide from another phone). The viewer is
-    /// asked for the photo it shows.
+    /// item no longer shows in the tab (covered by the visit, an Undo Send, a delete, a Hide from
+    /// another phone). The viewer is asked for the photo it shows.
     private var openedMessage: UUID?
     private var openedTab: ChatGalleryTab?
     /// The page being read for each tab; the viewer waits for it.
@@ -144,34 +152,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     // MARK: Reading the model
 
-    /// Reads what the list shows and applies it: the structure, the cover, and a fresh read of the
-    /// loaded pages when the chat changed.
+    /// Reads what the list shows and applies it: the structure, what the visit covers, and a
+    /// fresh read of the loaded pages when the chat changed.
     private func update() {
         let summary = model.summary(conversation)
-        let next = Structure(exists: summary != nil, isGroup: summary?.isGroup ?? false, canEdit: state.canEdit)
+        structure = Structure(exists: summary != nil, isGroup: summary?.isGroup ?? false, canEdit: state.canEdit)
         // Read here so a change of members re-runs this (the Members row's faces are SwiftUI's own).
         _ = model.members(of: conversation).count
-        let newCover = ChatGalleryRules.cover(hidesMedia: summary?.hidesMedia ?? false, visitShows: host?.galleryVisitShows ?? false)
         let newRevision = model.galleryRevision(of: conversation)
-        let coverChanged = newCover != cover
-        if coverChanged {
-            cover = newCover
-            // What may show changed: every tab reads again (or nothing, covered). What is open of
-            // a hidden item closes when the visit no longer shows.
-            for key in Array(tabs.keys) { tabs[key] = TabData(generation: (tabs[key]?.generation ?? 0) + 1) }
-            // Covered: no decode that has not begun starts.
-            if newCover == .covered { pictures.cancelQueued() }
-            if openedHidden, newCover != .open(includeHidden: true) { closeOpened() }
-        }
         let revisionChanged = newRevision != revision
         revision = newRevision
         // The other tabs read again when they show (review round 1: they kept what had left).
         if revisionChanged { for key in Array(tabs.keys) where key != selectedTab { tabs[key]?.stale = true } }
-        if next != structure || coverChanged {
-            structure = next
-            apply(animated: false)
-        }
-        guard case .open = cover else { return }
+        // The visit may have changed: what shows is worked out again (it reads nothing).
+        apply(animated: false)
         if tabs[selectedTab]?.loaded != true {
             load(selectedTab)
         } else if revisionChanged || tabs[selectedTab]?.stale == true {
@@ -179,31 +173,41 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    private var includeHidden: Bool {
-        if case .open(let include) = cover { return include }
-        return false
+    /// What `tab` shows now: the loaded items the visit does not cover, and whether Show All
+    /// goes above them (design §6).
+    private func shown(_ tab: ChatGalleryTab) -> ChatGalleryRules.Shown {
+        let data = tabs[tab] ?? TabData()
+        let host = host
+        let hidesMedia = model.summary(conversation)?.hidesMedia ?? false
+        // Asked here, on the main actor; no chat under Info (it closed): nothing hidden shows.
+        let covered = Set((data.pinned + data.items).lazy.filter { item in
+            host?.galleryIsCovered(ChatGalleryRules.query(item)) ?? (item.isHidden || (hidesMedia && ChatGalleryRules.carriesMedia(item)))
+        }.map(\.id))
+        return ChatGalleryRules.shown(pinned: data.pinned, items: data.items, hidesMedia: hidesMedia, showsAll: host?.galleryShowsAll ?? false) {
+            covered.contains($0.id)
+        }
     }
 
-    /// The tab's pinned items and its first page.
+    /// The tab's pinned items and its first page. Every item comes, marked ones too: the visit
+    /// decides per item what shows, and a covered one is never drawn, decoded or prefetched.
     private func load(_ tab: ChatGalleryTab) {
-        guard case .open = cover, tabs[tab]?.loading != true else { return }
+        guard tabs[tab]?.loading != true else { return }
         var data = tabs[tab] ?? TabData()
         data.loading = true
         tabs[tab] = data
         let generation = data.generation
-        let include = includeHidden
         if openInterval == nil { openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen) }
         Task { [weak self] in
             guard let self else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
             defer { Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval) }
-            let p = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: include)
-            // Covered (or the visit changed) meanwhile: the page is not read.
+            let p = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: true)
             guard self.tabs[tab]?.generation == generation else { return }
-            let first = await self.model.galleryPage(tab, in: self.conversation, after: nil, includeHidden: include)
+            let first = await self.model.galleryPage(tab, in: self.conversation, after: nil, includeHidden: true)
             guard self.tabs[tab]?.generation == generation else { return }
             self.tabs[tab] = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
             if tab == self.selectedTab { self.apply(animated: false) }
+            self.readOnIfNothingShows(tab, before: 0)
         }
     }
 
@@ -213,15 +217,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     @discardableResult
     private func loadMore(_ tab: ChatGalleryTab) -> Task<Bool, Never>? {
         if let running = pageTasks[tab] { return running }
-        guard case .open = cover, var data = tabs[tab], data.loaded, !data.loading, let cursor = data.next else { return nil }
+        guard var data = tabs[tab], data.loaded, !data.loading, let cursor = data.next else { return nil }
         data.loading = true
         tabs[tab] = data
-        let generation = data.generation, include = includeHidden
+        let generation = data.generation
+        let before = shown(tab).count
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
-            defer { self.pageTasks[tab] = nil }
+            defer {
+                self.pageTasks[tab] = nil
+                self.readOnIfNothingShows(tab, before: before)
+            }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
-            let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: include)
+            let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: true)
             Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
             guard var data = self.tabs[tab], data.generation == generation else { return false }
             data.items += page.items
@@ -235,35 +243,49 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return task
     }
 
+    /// A page that brought nothing that shows (every item covered) leaves nothing on screen to
+    /// ask for the next: the next is read at once, up to
+    /// `FixedChoices.messagesGalleryCoveredReads` in a row. Past that the cover waits for a scroll.
+    private func readOnIfNothingShows(_ tab: ChatGalleryTab, before: Int) {
+        guard tab == selectedTab, var data = tabs[tab], data.loaded, data.next != nil else { return }
+        if shown(tab).count > before {
+            data.emptyReads = 0
+            tabs[tab] = data
+            return
+        }
+        guard data.emptyReads < FixedChoices.messagesGalleryCoveredReads else { return }
+        data.emptyReads += 1
+        tabs[tab] = data
+        loadMore(tab)
+    }
+
     /// The chat changed (a message, a download, a pin, a Hide): what is loaded is read again, by
     /// the same pages, and the difference applied.
     private func refresh(_ tab: ChatGalleryTab) {
-        guard case .open = cover, let data = tabs[tab], data.loaded else { return }
+        guard let data = tabs[tab], data.loaded else { return }
         let wanted = data.items.count
         let generation = data.generation + 1
         tabs[tab]?.generation = generation
         tabs[tab]?.stale = false
         tabs[tab]?.loading = false
-        let include = includeHidden
         Task { [weak self] in
             guard let self else { return }
-            let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: include)
+            let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: true)
             var items = [ChatGalleryItem]()
             var cursor: ChatGalleryCursor?
             var next: ChatGalleryCursor?
             repeat {
-                // Covered, or a newer read, meanwhile: stop reading.
+                // A newer read meanwhile: stop reading.
                 guard self.tabs[tab]?.generation == generation else { return }
-                let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: include)
+                let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: true)
                 items += page.items
                 next = page.next
                 cursor = page.next
             } while cursor != nil && items.count < wanted
             guard self.tabs[tab]?.generation == generation else { return }
-            let fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
-            self.tabs[tab] = fresh
+            self.tabs[tab] = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
             if tab == self.selectedTab { self.apply(animated: !Motion.prefersCrossfade) }
-            self.closeIfGone(from: tab, fresh)
+            self.closeIfGone()
         }
     }
 
@@ -284,31 +306,37 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         snapshot.appendSections([.settings, .tabs])
         snapshot.appendItems([.mute, .hideMedia], toSection: .settings)
         snapshot.appendItems([.tabs], toSection: .tabs)
+        let before = byID
         byID = [:]
-        switch cover {
-        case .covered:
+        let tab = selectedTab
+        let data = tabs[tab] ?? TabData()
+        let shown = shown(tab)
+        if !data.loaded {
             snapshot.appendSections([.status])
-            snapshot.appendItems([.cover], toSection: .status)
-        case .open:
-            let tab = selectedTab
-            let data = tabs[tab] ?? TabData()
-            if !data.loaded {
-                snapshot.appendSections([.status])
-                snapshot.appendItems([.loading], toSection: .status)
-            } else if data.pinned.isEmpty, data.items.isEmpty {
-                snapshot.appendSections([.status])
-                snapshot.appendItems([.empty(tab)], toSection: .status)
-            } else {
-                for (group, items) in ChatGalleryRules.groups(pinned: data.pinned, items: data.items) {
-                    let section: Section = switch group {
-                    case .pinned: .pinned(tab)
-                    case .month(let month): .month(tab, month)
-                    }
-                    snapshot.appendSections([section])
-                    snapshot.appendItems(items.map { .gallery($0.id) }, toSection: section)
-                    for item in items { byID[item.id] = item }
-                }
+            snapshot.appendItems([.loading], toSection: .status)
+        } else if shown.isEmpty {
+            // Nothing shows: the cover fills the tab when something is covered (or the chat hides
+            // its media: an empty tab would tell), else the empty line.
+            snapshot.appendSections([.status])
+            snapshot.appendItems([shown.coverRow ? .cover(fills: true) : .empty(tab)], toSection: .status)
+        } else {
+            if shown.coverRow {
+                snapshot.appendSections([.coverRow])
+                snapshot.appendItems([.cover(fills: false)], toSection: .coverRow)
             }
+            for (group, items) in ChatGalleryRules.groups(pinned: shown.pinned, items: shown.items) {
+                let section: Section = switch group {
+                case .pinned: .pinned(tab)
+                case .month(let month): .month(tab, month)
+                }
+                snapshot.appendSections([section])
+                snapshot.appendItems(items.map { .gallery($0.id) }, toSection: section)
+                for item in items { byID[item.id] = item }
+            }
+        }
+        // An item that left (covered, gone): a decode queued for it does not start.
+        for (id, item) in before where byID[id] == nil {
+            if let media = item.media { pictures.cancel(media) }
         }
         // Items whose content changed (a download, a pin's mark) draw again in place.
         let current = Set(dataSource.snapshot().itemIdentifiers)
@@ -324,12 +352,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.reportFold()
             self.endOpenInterval()
         }
+        closeIfGone()
     }
 
     private var shownItems: [String: ChatGalleryItem] = [:]
 
     private func endOpenInterval() {
-        guard let openInterval, tabs[selectedTab]?.loaded == true || cover == .covered else { return }
+        guard let openInterval, tabs[selectedTab]?.loaded == true else { return }
         Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(selectedTab.rawValue)")
         self.openInterval = nil
     }
@@ -345,7 +374,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.collectionView.layoutIfNeeded()
             self.restoreOffset()
         }
-        guard case .open = cover else { return }
         if tabs[tab]?.loaded != true {
             load(tab)
         } else if tabs[tab]?.stale == true {
@@ -426,13 +454,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return s
         case .group, .settings:
             return list(header: false)
-        case .tabs, .status:
+        case .tabs, .status, .coverRow:
             let size = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1), heightDimension: section == .tabs ? .absolute(ChatGalleryTabsBar.height) : .estimated(200)
             )
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
             let s = NSCollectionLayoutSection(group: group)
             if section == .status { s.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xl * 2, leading: Spacing.l, bottom: Spacing.xl * 2, trailing: Spacing.l) }
+            if section == .coverRow { s.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l) }
             return s
         case .pinned(let tab), .month(let tab, _):
             guard tab == .media else { return list(header: true) }
@@ -485,8 +514,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let self else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 switch item {
-                case .cover:
-                    ChatGalleryCoverView { [weak self] in self?.showAll() }
+                case .cover(let fills):
+                    ChatGalleryCoverView(fills: fills) { [weak self] in self?.showAll() }
                 case .empty(let tab):
                     PaperEmptyState(message: MessagesWording.galleryEmpty(tab), systemImage: Self.emptySymbol(tab))
                         .accessibilityIdentifier("chat.gallery.empty")
@@ -702,7 +731,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     // MARK: Prefetching
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        guard case .open = cover else { return }
+        // Only what shows is in the list: a covered item is never prefetched.
         for indexPath in indexPaths {
             guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let media = byID[id]?.media, media.file != nil else { continue }
             pictures.load(media) { _ in }
@@ -771,7 +800,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         noteOpened(item)
         // The viewer names its own photo: any of the tab's may show there.
         openedMessage = nil
-        openedHidden = openedHidden || items.contains { $0.isHidden }
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: ChatMediaPictures())
         viewer.loadMore = { [weak self] in
             // Pages are read until one brings a photo or video the viewer can show (a page of
@@ -793,9 +821,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// The Media tab's photos and videos the viewer can show, in the gallery's order.
     private func viewerOrder() -> [MediaViewerItem] {
-        let data = tabs[.media] ?? TabData()
+        let shown = shown(.media)
         let hidesMedia = model.summary(conversation)?.hidesMedia ?? false
-        return ChatGalleryRules.groups(pinned: data.pinned, items: data.items).flatMap(\.1).compactMap { Self.viewerItem($0, hidesMedia: hidesMedia) }
+        return ChatGalleryRules.groups(pinned: shown.pinned, items: shown.items).flatMap(\.1).compactMap { Self.viewerItem($0, hidesMedia: hidesMedia) }
     }
 
     /// A hidden item's, and every one in a Hide Media chat: never to picture in picture, which
@@ -812,27 +840,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func noteOpened(_ item: ChatGalleryItem) {
         openedMessage = item.message
         openedTab = selectedTab
-        openedHidden = item.isHidden || (model.summary(conversation)?.hidesMedia ?? false)
     }
 
     private func closeOpened() {
-        openedHidden = false
         openedMessage = nil
         openedTab = nil
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
         if let viewer = presented as? MediaViewerController { viewer.closeNow() } else { presented.dismiss(animated: false) }
     }
 
-    /// What is open over Info closes when its item left `tab` as just read again.
-    private func closeIfGone(from tab: ChatGalleryTab, _ data: TabData) {
-        guard openedTab == tab, let presented = presentedViewController, !presented.isBeingDismissed,
+    /// What is open over Info closes once its item no longer shows in its tab: covered by the
+    /// visit (in the same frame as the tiles leave), unsent, deleted, hidden from another phone.
+    private func closeIfGone() {
+        guard let tab = openedTab, let presented = presentedViewController, !presented.isBeingDismissed,
               let message = (presented as? MediaViewerController)?.currentMessage ?? openedMessage else { return }
-        if !(data.pinned + data.items).contains(where: { $0.message == message }) { closeOpened() }
+        let shown = shown(tab)
+        if !(shown.pinned + shown.items).contains(where: { $0.message == message }) { closeOpened() }
     }
 
     private func showAll() {
         Signposts.signposter.emitEvent(Signposts.messagesGalleryShowAll)
-        host?.galleryShowAll { [weak self] in self?.update() }
+        host?.galleryShowAll()
     }
 
     // MARK: The menu
@@ -958,6 +986,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     #if DEBUG
     /// For a test: the gallery reads, decodes and prefetches nothing while it is covered.
     var decodesStarted: Int { pictures.decodesStarted }
+    /// Show All is in the list now.
+    var coverListed: Bool { dataSource.snapshot().itemIdentifiers.contains { if case .cover = $0 { true } else { false } } }
+    /// Photos and videos in the list now.
+    var listedMedia: Int { byID.values.filter { $0.media != nil }.count }
     #endif
 }
 
@@ -1086,25 +1118,44 @@ final class ChatGalleryTileCell: UICollectionViewCell {
 
 // MARK: - The cover
 
-/// Hide Media's cover for a whole tab: the eye and Show All, nothing of what is behind it (no
-/// count, no empty line).
+/// Show All for what the visit covers in a tab: the eye and the button, nothing of what is
+/// behind it (no count, no picture). It fills a tab where nothing shows; above the items that
+/// show, it is one row.
 struct ChatGalleryCoverView: View {
+    var fills: Bool
     var showAll: () -> Void
 
     var body: some View {
-        VStack(spacing: Spacing.m) {
-            Image(systemName: "eye.slash")
-                .font(.title)
-                .foregroundStyle(Style.inkSecondary)
-                .accessibilityHidden(true)
-            // The cover's one action: Messages' main button (`passportMainButton`).
-            Button(action: showAll) { Text(MessagesWording.showAll).font(.headline).padding(.horizontal, Spacing.m) }
-                .passportMainButton()
-                .accessibilityIdentifier("chat.gallery.showAll")
+        Group {
+            if fills {
+                VStack(spacing: Spacing.m) {
+                    eye.font(.title)
+                    button
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: Spacing.m) {
+                    eye.font(.body)
+                    Spacer(minLength: Spacing.s)
+                    button
+                }
+            }
         }
-        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.gallery.cover")
+    }
+
+    private var eye: some View {
+        Image(systemName: "eye.slash")
+            .foregroundStyle(Style.inkSecondary)
+            .accessibilityHidden(true)
+    }
+
+    /// The cover's one action: Messages' main button (`passportMainButton`).
+    private var button: some View {
+        Button(action: showAll) { Text(MessagesWording.showAll).font(.headline).padding(.horizontal, Spacing.m) }
+            .passportMainButton()
+            .accessibilityIdentifier("chat.gallery.showAll")
     }
 }
 

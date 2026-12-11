@@ -71,11 +71,31 @@ import UIKit
 
     // MARK: What may show
 
-    @Test func theCoverFollowsTheChatsVisit() {
-        #expect(ChatGalleryRules.cover(hidesMedia: true, visitShows: false) == .covered)
-        #expect(ChatGalleryRules.cover(hidesMedia: true, visitShows: true) == .open(includeHidden: true))
-        #expect(ChatGalleryRules.cover(hidesMedia: false, visitShows: false) == .open(includeHidden: false))
-        #expect(ChatGalleryRules.cover(hidesMedia: false, visitShows: true) == .open(includeHidden: true))
+    /// Per item (lead, 2026-12-10): what the visit covers is absent, the rest is listed; Show All
+    /// sits above them while anything is covered, or while a Hide Media chat's Show All has not run.
+    @Test func coveredItemsAreAbsentAndShowAllSitsAbove() throws {
+        let url = try #require(URL(string: "https://example.com/a"))
+        let shownPhoto = Self.item("shown", Self.photo())
+        let coveredPhoto = Self.item("covered", Self.photo())
+        let pinnedCovered = Self.item("pin", Self.photo(), pinned: true)
+        let words = Self.item("words", .link(ChatGalleryLink(url: url)))
+        let card = Self.item("card", .link(ChatGalleryLink(url: url, isCard: true)))
+        let covered: Set<String> = ["covered", "pin"]
+        let mixed = ChatGalleryRules.shown(pinned: [pinnedCovered], items: [shownPhoto, coveredPhoto], hidesMedia: false, showsAll: false) {
+            covered.contains($0.id)
+        }
+        #expect(mixed.pinned.isEmpty && mixed.items.map(\.id) == ["shown"] && mixed.coverRow)
+        let open = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: false, showsAll: false) { _ in false }
+        #expect(open.items.count == 1 && !open.coverRow)
+        // Hide Media: Show All stays until it ran, even over an empty tab (an empty one would tell).
+        let none = ChatGalleryRules.shown(pinned: [], items: [], hidesMedia: true, showsAll: false) { _ in false }
+        #expect(none.isEmpty && none.coverRow)
+        let ran = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: true, showsAll: true) { _ in false }
+        #expect(!ran.coverRow)
+        // What Hide Media covers: photos, videos, files and cards; an address in words is not.
+        #expect(ChatGalleryRules.carriesMedia(shownPhoto) && ChatGalleryRules.carriesMedia(card))
+        #expect(!ChatGalleryRules.carriesMedia(words))
+        #expect(ChatGalleryRules.query(card).message == card.message)
     }
 
     // MARK: The menu
@@ -112,9 +132,9 @@ import UIKit
     }
 
     #if os(iOS)
-    /// A Hide Media chat's gallery reads nothing, decodes nothing and prefetches nothing until the
-    /// visit shows (lead's review, point 7).
-    @MainActor @Test func aCoveredGalleryReadsAndDecodesNothing() async throws {
+    /// A Hide Media chat's covered items are never listed, decoded or prefetched (lead's review,
+    /// point 7); Show All lists them.
+    @MainActor @Test func aCoveredItemIsNeitherListedNorDecoded() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
         #expect(model.summary(chat)?.hidesMedia == true)
@@ -131,24 +151,40 @@ import UIKit
         controller.collectionView.contentOffset.y = 600
         controller.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(300))
-        #expect(model.galleryReads == 0)
+        #expect(controller.listedMedia == 0)
         #expect(controller.decodesStarted == 0)
-        // The visit shows: the gallery reads (waited for, bounded).
-        host.shows = true
+        #expect(controller.coverListed, "Show All fills the tab")
+        // One message shown in the chat (a tap on its cover): only its items are listed, Show All
+        // above them.
+        let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
+        let one = try #require(page.items.first?.message)
+        let itsItems = page.items.filter { $0.message == one }.count
+        host.shown = [one]
         host.changed?()
+        #expect(controller.listedMedia == itsItems)
+        #expect(controller.coverListed, "Show All stays above for the rest")
+        // Show All: the photos and videos are listed (waited for, bounded).
+        host.galleryShowAll()
         let deadline = Date().addingTimeInterval(30)
-        while model.galleryReads == 0, Date() < deadline { await Task.yield() }
-        #expect(model.galleryReads > 0)
+        while controller.listedMedia == 0, Date() < deadline { await Task.yield() }
+        #expect(controller.listedMedia > itsItems)
+        #expect(!controller.coverListed, "nothing left to show")
         window.isHidden = true
     }
 
+    /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
-        var shows = false
+        var showsAll = false
+        var hidesMedia = true
+        var shown: Set<UUID> = []
         var changed: (@MainActor () -> Void)?
-        var galleryVisitShows: Bool { shows }
-        func galleryShowAll(granted: @escaping @MainActor () -> Void) {
-            shows = true
-            granted()
+        var galleryShowsAll: Bool { showsAll }
+        func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
+            !showsAll && !shown.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
+        }
+        func galleryShowAll() {
+            showsAll = true
+            changed?()
         }
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
         func galleryShowInChat(_ message: UUID) {}

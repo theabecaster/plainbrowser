@@ -450,11 +450,14 @@ final class ChatGalleryBridge: ChatGalleryHost {
         self.conversation = conversation
     }
 
-    var galleryVisitShows: Bool { conversation?.galleryVisitShows ?? false }
-
-    func galleryShowAll(granted: @escaping @MainActor () -> Void) {
-        conversation?.galleryShowAll(granted: granted)
+    /// No chat screen under Info: nothing hidden shows.
+    func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
+        conversation?.galleryIsCovered(item) ?? (item.isMarked || item.carriesMedia)
     }
+
+    var galleryShowsAll: Bool { conversation?.galleryShowsAll ?? false }
+
+    func galleryShowAll() { conversation?.galleryShowAll() }
 
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) {
         conversation?.onHiddenVisitChange = changed

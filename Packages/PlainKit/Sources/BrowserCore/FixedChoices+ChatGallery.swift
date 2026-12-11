@@ -22,4 +22,8 @@ extension FixedChoices {
     /// bring only ones not here yet; after that it ends where it is, and the next swipe near the
     /// end tries again. Bounds the reads one swipe can cause.
     public static let messagesGalleryViewerPageTries = 5
+    /// Pages read in a row at once when each brings only items the visit covers (nothing on
+    /// screen asks for the next): 10 pages are 400 messages; past that the tab's cover waits for
+    /// a scroll to it. Keeps a covered chat from being read to its end for nothing.
+    public static let messagesGalleryCoveredReads = 10
 }

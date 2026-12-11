@@ -88,6 +88,22 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// What the chat's visit is asked about one item of the gallery (design §6.2): whose message,
+/// whether it is marked hidden, whether Hide Media covers it, and when it was sent.
+nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
+    public var message: UUID
+    public var isMarked: Bool
+    public var carriesMedia: Bool
+    public var date: Date
+
+    public init(message: UUID, isMarked: Bool, carriesMedia: Bool, date: Date) {
+        self.message = message
+        self.isMarked = isMarked
+        self.carriesMedia = carriesMedia
+        self.date = date
+    }
+}
+
 /// Where the next page starts (the store's own, carried as it is).
 nonisolated public struct ChatGalleryCursor: Hashable, Sendable {
     public var sortKey: Int64
@@ -186,19 +202,40 @@ nonisolated enum ChatGalleryRules {
         return out
     }
 
-    /// What a tab may show now (design §6, "Hidden messages"; docs/state-rules.md).
-    enum Cover: Equatable, Sendable {
-        /// Hide Media on and the visit not showing: one cover for the whole tab, and nothing
-        /// read, decoded or prefetched behind it.
-        case covered
-        /// Items, marked ones included only while the visit shows hidden messages.
-        case open(includeHidden: Bool)
+    /// Carries a photo, a video, a file or a post card: what Hide Media hides
+    /// (`HiddenMessages.carriesMedia`). An address in words does not.
+    static func carriesMedia(_ item: ChatGalleryItem) -> Bool {
+        switch item.content {
+        case .media, .file: true
+        case .link(let link): link.isCard
+        }
     }
 
-    /// The gallery is part of the chat's visit: what the chat may show, it may show.
-    static func cover(hidesMedia: Bool, visitShows: Bool) -> Cover {
-        if hidesMedia, !visitShows { return .covered }
-        return .open(includeHidden: visitShows)
+    /// What the visit is asked about an item.
+    static func query(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
+        ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item), date: item.date)
+    }
+
+    /// What a tab shows (design §6; lead, 2026-12-10, from the hidden-rework lane): the items the
+    /// visit does not cover, listed as any other; a covered one is absent, never a blurred tile.
+    struct Shown: Equatable {
+        var pinned: [ChatGalleryItem]
+        var items: [ChatGalleryItem]
+        /// Show All goes above what shows (or fills the tab when nothing does): something loaded is
+        /// covered, or the chat hides its media and its Show All has not run.
+        var coverRow: Bool
+
+        var count: Int { pinned.count + items.count }
+        var isEmpty: Bool { pinned.isEmpty && items.isEmpty }
+    }
+
+    static func shown(
+        pinned: [ChatGalleryItem], items: [ChatGalleryItem], hidesMedia: Bool, showsAll: Bool, isCovered: (ChatGalleryItem) -> Bool
+    ) -> Shown {
+        let p = pinned.filter { !isCovered($0) }
+        let i = items.filter { !isCovered($0) }
+        let coveredAny = p.count != pinned.count || i.count != items.count
+        return Shown(pinned: p, items: i, coverRow: coveredAny || (hidesMedia && !showsAll))
     }
 
     /// An item's menu, in order (design §6; the lead's review, point 5): Pin or Unpin, Show in

@@ -288,9 +288,10 @@ extension World {
             // Design (b): a tap that waited for a start is taken as soon as the start has landed.
             if runs(p), !ph.waiting.isEmpty { return true }
             if let at = ph.nseRemovalAt, at < server.now { return true }
-            // A button's queue read is bounded by `replyWait` (15 s, under a tick): it reaches the
-            // head or times out before time moves (§13.7).
-            if waitsForRead(p) { return true }
+            // A button's queue read is bounded by `replyWait` (15 s, under a tick): it may run
+            // across one tick boundary (round 8: across zero too), never across two (§13.7).
+            if waitsForRead(p), let lc = ph.journal.first?.lc,
+               let t = ph.tapLog.first(where: { $0.lc == lc }), t.at < server.now { return true }
             // R5 design (b): `Activity.request` is synchronous (the card exists when it returns),
             // so a start in flight lands, or fails, before time moves.
             if cfg.cantWaitsForStarts, ph.aCalls.contains(where: { if case .start = $0 { true } else { false } }) { return true }
@@ -508,7 +509,7 @@ extension World {
             server.accepted = true
             server.log[0].at = server.now
             if cfg.tierB {
-                server.contents = [Content(e: server.now + cfg.duration, z: false, w: server.now, end: false)]
+                server.contents = [Content(e: server.now + cfg.duration + cfg.serverEndDelta, z: false, w: server.now, end: false)]
                 server.startInFlight = [true, true]
                 server.contentInFlight = [1, 1]
             }
@@ -547,6 +548,7 @@ extension World {
             // against what this phone holds (§13.7). It never qualifies an unmatched card.
             phones[p].readSinceTap = true
             cov.hit("13.7.readTimeout")
+            if let n = now(p), fold(p, cfg).held, n >= fold(p, cfg).end { cov.hit("13.7.readCrossesZero") }
         case .deliverStart(let p):
             server.startInFlight[p] = false
             deliverStart(p, cfg, &cov)
@@ -701,6 +703,16 @@ extension World {
         case .signOut(let p):
             firstRemoval(p, cfg, &cov)
             phones[p].signOutOpen = true; open(p)
+            // Round 8: every tap still in the journal answers nothing (§13.3 Sign-out), even if
+            // the queue drains it after a new sign-in; the outbox keeps actions already made.
+            for i in phones[p].journal.indices where !phones[p].journal[i].lost {
+                guard case .tap = phones[p].journal[i].kind else { continue }
+                phones[p].journal[i].lost = true
+                if let j = phones[p].tapLog.firstIndex(where: { $0.lc == phones[p].journal[i].lc }) {
+                    phones[p].tapLog[j].lostAtSignOut = true
+                }
+                cov.hit("signOut.journalTapLost")
+            }
         case .signIn(let p, let a):
             phones[p].account = a; open(p)
         case .block(let p):
@@ -709,6 +721,7 @@ extension World {
             open(p)
             phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
             phones[p].cutLcs.append(phones[p].nextLc)
+            phones[p].cutLc = phones[p].nextLc
             phones[p].nextLc += 1
         case .unblock(let p):
             phones[p].blocked = false; open(p)
@@ -821,6 +834,7 @@ extension World {
 
     mutating func senderSends(_ k: SEvent.Kind, _ cfg: Config) {
         server.log.append(SEvent(kind: k, at: server.now))
+        if cfg.modified == .encryptedOnlyChanges { server.encryptedOnly |= 1 << UInt64(server.log.count - 1) }
         server.publish(cfg)
     }
 
@@ -884,6 +898,7 @@ extension World {
             phones[p].leavesCut += 1
             phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
             phones[p].cutLcs.append(phones[p].nextLc)
+            phones[p].cutLc = phones[p].nextLc
             phones[p].nextLc += 1
             cov.hit("G11.leaveCutAtStore")
         }
@@ -1393,6 +1408,7 @@ extension World {
             phones[p].leavesCut += 1
             phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
             phones[p].cutLcs.append(phones[p].nextLc)
+            phones[p].cutLc = phones[p].nextLc
             phones[p].nextLc += 1
             cov.hit("G11.leaveCut")
         case .writeRecord:
@@ -1424,7 +1440,9 @@ extension World {
         let e = phones[p].journal.removeFirst()
         switch e.kind {
         case .cut:
-            phones[p].cutLc = e.lc
+            // Round 8: a cut acts from when it is learned (its `lc` set then); draining it only
+            // keeps its place in the one local order.
+            phones[p].cutLc = max(phones[p].cutLc ?? e.lc, e.lc)
             cov.hit("G11.cut")
         case .tap(let v, let moment, _, let unread):
             let f = fold(p, cfg)
@@ -1436,7 +1454,7 @@ extension World {
             // the tap's own moment: the fold at the tap may have missed a +5.
             let postEnd = v == .none && f.held && f.state == .running && (moment.map { $0 >= f.end } ?? false)
             var a = Action(lc: e.lc, value: v, moment: moment)
-            if !signedInR(p) {
+            if !signedInR(p) || e.lost {
                 a.sent = .ignored
             } else {
                 if unread && !f.held {
@@ -1814,8 +1832,7 @@ extension Server {
     /// strictly above the last; an end, once published, is final.
     mutating func publish(_ cfg: Config) {
         guard cfg.tierB, accepted, let last = contents.last, !last.end else { return }
-        let all: UInt64 = (1 << UInt64(log.count)) - 1
-        let f = foldEvents(log, stored: all, cfg)
+        let f = row(cfg)
         if f.state == .running, now >= f.end { zeroFor = f.end }
         let settled = now >= f.end + cfg.settleAfter
         // Only countdown-wide facts end the shared channel; R leaving or deleting the conversation

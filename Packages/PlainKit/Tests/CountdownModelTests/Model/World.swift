@@ -72,6 +72,22 @@ struct Config: Hashable, Sendable {
     /// with the card), and its first step ends every card of the countdown, like its first removal.
     /// False is the round-4 design, kept to show the property failing on it.
     var cantWaitsForStarts = true
+    /// L7, L8 (round 8, lead 2026-12-11): a modified sender's client whose server part disagrees
+    /// with the encrypted part. Nil: they agree (every other scenario). Explored in its own small
+    /// configuration beside the main ones, never multiplied into them. (A countdown with no server
+    /// part at all is tier A for everyone: the tier A scenarios.)
+    var modified: Modified? = nil
+
+    /// The server part's end minus the encrypted end (L8).
+    var serverEndDelta: Int { if case .serverEnd(let d)? = modified { d } else { 0 } }
+}
+
+enum Modified: Hashable, Sendable {
+    /// The sender's changes (an extension, a cancel, a replacement) carry no server part (L7): the
+    /// server's row and channel never see them.
+    case encryptedOnlyChanges
+    /// The countdown's server part names another end than the encrypted one (L8).
+    case serverEnd(Int)
 }
 
 enum MemberEvent: Int, CaseIterable, Hashable, Sendable { case leave, rejoin, deleteConversation, historyGap }
@@ -364,6 +380,14 @@ struct Server: Hashable, Sendable {
     var strayInFlight: [Bool] = [false, false]
     /// Answer requests on the wire, in the order sent: immutable once sent (round 6).
     var wire: [WireReq] = []
+    /// L7 (round 8): log entries that carry no server part (bit i = entry i): the row skips them.
+    var encryptedOnly: UInt64 = 0
+
+    /// The server's own row (§13.5): its server parts only, at the server part's end (L7, L8). The
+    /// channel publishes this; phones fold the encrypted parts (`foldEvents` over every entry).
+    func row(_ cfg: Config) -> Fold {
+        foldEvents(log, stored: ((1 << UInt64(log.count)) - 1) & ~encryptedOnly, cfg, endDelta: cfg.serverEndDelta)
+    }
 }
 
 /// One answer request on its way to the server: what the outbox sent, never rewritten.
@@ -397,12 +421,12 @@ struct Fold: Hashable, Sendable {
     var senderLeft = false
 }
 
-func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config) -> Fold {
+func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config, endDelta: Int = 0) -> Fold {
     var f = Fold()
     guard stored & 1 != 0 else { return f }
     f.held = true
     f.void = cfg.voidCountdown
-    f.end = log[0].at + cfg.duration
+    f.end = log[0].at + cfg.duration + endDelta
     for i in 1..<log.count where stored & (1 << UInt64(i)) != 0 {
         let e = log[i]
         switch e.kind {
@@ -468,6 +492,9 @@ struct Entry: Hashable, Sendable {
     }
     var lc: Int
     var kind: Kind
+    /// Round 8: a tap still in the journal when sign-out opened answers nothing (§13.3 Sign-out),
+    /// whoever is signed in when the queue drains it.
+    var lost = false
 }
 
 /// The reminder's local record (§13.3, G13).
@@ -796,6 +823,8 @@ struct TapRecord: Hashable, Sendable {
     /// What the outbox read when it dispatched the action: this phone's server now and stored events.
     var dispatchNow: Int?
     var dispatchStored: UInt64 = 0
+    /// Round 8 ghost, set by the sign-out event: the tap was not yet drained when sign-out opened.
+    var lostAtSignOut = false
 }
 
 /// S's sending phone (`Config.senderPhone`): skew 0, always sampled, no Hide or sign-out (those

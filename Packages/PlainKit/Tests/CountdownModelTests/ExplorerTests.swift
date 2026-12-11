@@ -175,6 +175,48 @@ struct ExplorerTests {
         }
     }
 
+    /// L7 and L8 (round 8, lead 2026-12-11): a modified sender's client whose server part
+    /// disagrees with the encrypted part: changes with no server part (an extension the server
+    /// never sees, a cancel or a replacement while its channel keeps running), or another end
+    /// (later, earlier). The smallest population that shows the class, beside the main scenarios.
+    /// Pushed cards show only the server's contents (`pushedTimeFromServer`, `phonesConverge`
+    /// against the row); the bubble, reminder and local card follow the encrypted fold; Plain ends
+    /// the pushed card when the fold stops it (`cardOnlyWhileKept`), the channel running or not.
+    static func modifiedScenarios() -> [(String, Config)] {
+        [("changes without a server part", Modified.encryptedOnlyChanges),
+         ("server end later", .serverEnd(1)), ("server end earlier", .serverEnd(-1))].map { name, m in
+            var cfg = Config()
+            cfg.modified = m
+            cfg.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .fire, .crash, .launch]
+            cfg.senderEvents = m == .encryptedOnlyChanges ? [.extend, .cancel, .replace] : [.extend, .cancel]
+            cfg.tapValues = [.inn, .cant]
+            cfg.individualDelivery = false
+            cfg.phoneOneFull = false
+            cfg.budget = Budget(taps: 1, senderChanges: 1, crashes: 1)
+            return ("modified client: \(name)", cfg)
+        }
+    }
+
+    @Test("L7, L8: a modified sender's client, every property holds", arguments: 0..<3)
+    func modifiedClient(_ index: Int) {
+        let (name, cfg) = Self.modifiedScenarios()[index]
+        for (seedName, seed, prefix) in Explorer.seeds(cfg) {
+            let r = Explorer.deepen("\(name) from \(seedName)", cfg, from: seed, prefix: prefix, maxDepth: Self.maxDepth,
+                                    maxStates: Self.maxStates)
+            print(r)
+            #expect(r.failures.isEmpty, "\(r)")
+            #expect(r.completeDepth >= Self.minDepth, "\(r)")
+            var walkCfg = cfg
+            walkCfg.budget = Self.walkBudget
+            walkCfg.families = Set(Family.allCases).subtracting([.send, .sphone])
+            walkCfg.senderEvents = cfg.senderEvents
+            let w = Explorer.walks("\(name) walks from \(seedName)", walkCfg, from: seed, prefix: prefix,
+                                   walks: SlowTests.enabled ? 5_000 : 1_000, length: 60, seed: 0x1781 &+ UInt64(seedName.count))
+            print(w)
+            #expect(w.failures.isEmpty, "\(w)")
+        }
+    }
+
     @Test("every modeled row of §13.3 and §13.4 is reached")
     func coverage() {
         var hits = Set<String>()
@@ -199,7 +241,9 @@ struct ExplorerTests {
                 hits.formUnion(r.coverage.hits)
             }
         }
-        let missing = Rules.branches.filter { !hits.contains($0) }
+        // Round 8: the orderings Codex round 7 found unreachable are reached.
+        let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero"])
+            .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
     }
 

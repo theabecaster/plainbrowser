@@ -13,7 +13,7 @@ extension World {
         }
         w.sender = SenderPhone(app: .dead, card: nil)
         if cfg.tierB {
-            w.server.contents = [Content(e: cfg.duration, z: false, w: 0, end: false)]
+            w.server.contents = [Content(e: cfg.duration + cfg.serverEndDelta, z: false, w: 0, end: false)]
             w.server.startInFlight = [true, true]
             w.server.contentInFlight = [1, 1]
         }

@@ -1029,7 +1029,8 @@ removal (consumed stays, G12), ends every card of the account and deletes its Ap
 then closes the intent. An open sign-out intent is finished first at the next launch, before any
 pass; the next sign-in starts from that. A tap still in the intake journal when the intent opens is
 drained as a tap of an account not signed in, so it is ignored: an answer tapped a moment before
-signing out can be lost (model round 3). An action already in the outbox stays with the account
+signing out can be lost (model round 3). It stays lost if the person signs in again before the
+queue drains it: the journal marks it at sign-out (model round 8). An action already in the outbox stays with the account
 (G12) and is sent at its next sign-in.
 
 | # | From | Event | To |
@@ -1603,7 +1604,8 @@ disagree, the model says what Plain does, and the prose is fixed.
   from a phone has the value of the tap it came from, as the tap arrived), `tapsTakenInOrder`, `unmatchedCardSendsNothing` (a card of a
   countdown not held draws no buttons), `unmatchedKeptUntilRead` (Plain ends an unmatched pushed
   card only after a qualifying read, or by row 8a, a stop or sign-out), `noCardAfterCant` (§13.9,
-  with the R5 bound in time, round 7),
+  with the R5 bound in time, round 7), `pushedTimeFromServer` (a pushed card shows only contents
+  the server's channel published, L8; round 8),
   `answerCorrect` in every state (below), `ignoredAnswerNeverSent` (an action that turned out to
   answer nothing never reached the server), `staleHidesButtons` (a card drawn at or after its
   stale date shows no buttons). Whenever a
@@ -1640,12 +1642,19 @@ disagree, the model says what Plain does, and the prose is fixed.
   subsystem (notifications; Live Activities), across process launches, and the NSE's removals in
   their own order; a removal reaches iOS within one tick (Apple removes on a secondary thread; the
   plan's "milliseconds"), and every notification call within one tick; `Activity.request` is
-  synchronous (the card exists when it returns), so a start lands within a tick, and every ActivityKit
-  call (start, update, end) lands within one tick of being made, in order (round 7; C14 times them); `Activity.end`
+  synchronous (the card exists when it returns), so a start lands within a tick; `Activity.end`
   and `update` do not throw; an add's interval counts from when iOS takes it; a restart keeps pending
   requests and applies the notification calls already made, ends live cards at a reboot and at Live
   Activities off, and rings nothing with notifications off. Not assumed: a redraw at the
   `staleDate` (§9.1 P2c refuted it; C15).
+- **Assumption: every ActivityKit call lands within one tick** (round 7, lead 2026-12-11). A
+  start, an update and an end each take effect within a tick of being made, in the order made, as
+  notification calls do. Evidence: C14's harness logs each call's duration (`took=<ms>` for every
+  `update` and `end`); the device pass writes the numbers here. If a call takes longer, the person
+  sees the card's previous state until the call lands. A card being ended after a Can't, a sign-out
+  or a cancel stays on the Lock Screen that long; a redraw shows the old time, answer or words
+  (a +5, a Hide) that long. Reminders and the bubble are not affected, because they never wait
+  for ActivityKit. The R5 time bound (§13.9) rests on this assumption.
 - **Residuals R1 to R5 (stated, not property failures):** exact windows and what the person sees
   in §13.9. A wrong ring is counted apart only with the witness of its ordering: a removal
   submitted within the last tick and not yet applied (R1 (1), `lateRemovalRings`), a request
@@ -1725,7 +1734,13 @@ disagree, the model says what Plain does, and the prose is fixed.
   every answer the server stores must carry the value tapped. Round 7 (Codex round 6): a leave's cut
   takes its local number when the phone stores the leave (G11 as written), never later in the
   queue; a ring at exactly `end` + grace fails; a process killed owing a removal is R1 (3); every
-  ActivityKit call lands within a tick, and `noCardAfterCant` bounds the R5 flash in time.
+  ActivityKit call lands within a tick, and `noCardAfterCant` bounds the R5 flash in time. Round 8
+  (Codex round 7): a learned cut acts at once (it suppresses from when it is stored, and the
+  reminder's removal goes without the effect lock), not when the queue drains it; a tap still in
+  the journal at sign-out stays lost after a new sign-in; a button's queue read may run across one
+  tick boundary, zero included; L7 and L8 have their own configuration, a modified sender's client
+  (`modifiedClient`: changes without a server part, a server end one tick later or earlier), where
+  the server's row and channel follow the server parts only.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -1944,8 +1959,10 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   lost, so the person still shows In to everyone, and the Can't button stays on the card until
   Plain's next pass redraws it. The reminder follows the In that is shown: a request that was
   armed is recorded consumed when found missing (G8, never twice), so no ring, except R1 (1) when
-  the first removal had not reached iOS at the fire moment; one whose add was still unfinished is
-  added again at the next pass, so it rings at zero, as for any In.
+  the first removal had not reached iOS at the fire moment. If Plain runs again before that removal
+  reaches iOS, its pass still finds the request and keeps or re-adds it for the In that is shown,
+  so it rings at zero, as for any In (model round 8). One whose add was still unfinished is added
+  again at the next pass, so it rings at zero too.
 - **No card after a Can't (owner, 2026-12-11: R5 is not acceptable).** The property
   `noCardAfterCant` (always): no card of the countdown appears on the phone while a Can't's stop
   holds, and every card live when the Can't was taken is already being ended. Design (b), in the
@@ -2141,7 +2158,8 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
   at that moment and the latest `at` of that sender's countdowns this phone holds (a sender cut). A
   countdown is **suppressed** when its `at` ≤ the later of its chat's cut and its sender's cut,
   whether held then or arriving later. Each cut takes a local number `lc` when this phone learns it
-  (§13.2's one local order); raising a provisional cut's time at the first sample changes its time,
+  (§13.2's one local order) and suppresses from that moment, before the queue reaches it: the
+  reminder's removal goes at once, without the effect lock (model round 8); raising a provisional cut's time at the first sample changes its time,
   never its `lc`, and is not a new cut; a new cut is one learned later, with a new `lc`. A **lift** is
   an In or Late action made on this phone on that countdown whose `lc` is above the `lc` of every
   cut that suppresses it. It holds while that action is what the effective answer comes from (§13.2:
@@ -2241,8 +2259,8 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | L4 | Extend spam | 3 at most (G7 a) | `CT.atMostThreeExtensions` |
 | L5 | Nudge spam | Nudge is offered on the sender's devices from zero until settle, only for a countdown that ended by time (never one cancelled, replaced, unsent or void), only while the sender is still a member, and while at least one current member other than the sender (not left, removed, blocked or deleted) answered Late or nothing; it only fills the composer, and the same predicate is read again when it is tapped (a stale menu fills nothing); the server's mention caps bound what is sent. No "once" promise | `CE.nudgeTargets`, `CE.nudgeOnlyAfterTimeEnd`, `CE.nudgeExcludesSender`, `UI.nudgeFillsComposer` |
 | L6 | Answer flip-flopping | The latest by `seq` wins; the sender's quiet row is replaced in place; the server's message rate limit bounds it | `CT.latestAnswerWins` |
-| L7 | Modified client: a countdown without the server part | Tier A for everyone. Against a server that advertises tier B, every countdown message from this build carries the server part, whatever the flag (§5.1), so only a modified client omits it. When such a countdown replaces the sender's earlier tier B countdown, the server never sees the replacement and its older card keeps running on phones until Plain runs there (the fold says replaced, so `CardKept` fails and Plain ends it) or the row's settle; stated, and as L8, only the sender's own countdown is affected | `CE.countdownFlowsThroughTheEngine` |
-| L8 | Modified client: server end ≠ encrypted end (C) | The card shows the server's time, the bubble and the reminder the message's (G1); the fold still ends the card when it stops (cancel, replace, unsend, Can't) and at its own settle. Only the sender's own countdown can be affected: the server binds the key to the bundle's sender | `CR.pushedTimeNeverRewritten` (C) |
+| L7 | Modified client: a countdown without the server part | Tier A for everyone. Against a server that advertises tier B, every countdown message from this build carries the server part, whatever the flag (§5.1), so only a modified client omits it. When such a countdown replaces the sender's earlier tier B countdown, the server never sees the replacement and its older card keeps running on phones until Plain runs there (the fold says replaced, so `CardKept` fails and Plain ends it) or the row's settle; stated, and as L8, only the sender's own countdown is affected | `CE.countdownFlowsThroughTheEngine`, model `modifiedClient` (§13.8) |
+| L8 | Modified client: server end ≠ encrypted end (C) | The card shows the server's time, the bubble and the reminder the message's (G1); the fold still ends the card when it stops (cancel, replace, unsend, Can't) and at its own settle. Only the sender's own countdown can be affected: the server binds the key to the bundle's sender | `CR.pushedTimeNeverRewritten` (C), model `modifiedClient` (§13.8) |
 | L9 | A pushed card whose key this phone cannot match (C) | Kept as "Countdown" until a queue read that started after Plain first saw it has reached the queue's head (the server commits the message before it sends the start, so that read holds it; a read that fails, times out or stops early does not count); then ended if nothing matches | `CR.unresolvedKeyKeptUntilCaughtUp`, `CR.unresolvedKeyKeptOnFailedRead`, `CR.unmatchedOnlyByRow8` (C) |
 | L10 | Old builds' reactions | Never `answer`: a 👍 from an old build is a plain reaction (clears nothing once frozen) | `CT.plainThumbIsNotAnAnswer` |
 | L11 | Forged `line` (compatibility line) | Stripped only if the last `line` units start with "\n⏱" (T25); at worst a sender hides their own last line | `CB.lineStrippedOnlyWhenMarked` |

@@ -123,6 +123,12 @@ extension World {
             if mine.filter(\.pushed).count > 1 {
                 out.append(Failure(property: "atMostOneCardPerCountdown", phone: p, detail: "\(mine.count) cards live"))
             }
+            // L8 (round 8): a pushed card shows only what the server's channel published; Plain
+            // never writes the encrypted fold's time into it (it may only end it).
+            for c in mine where c.pushed && !server.contents.contains(c.content) {
+                out.append(Failure(property: "pushedTimeFromServer", phone: p,
+                                   detail: "pushed card \(c.id) shows \(c.content.e), never published by the server"))
+            }
             // The tap's answer reaches every card live at the tap once the lock is free and the
             // fast path ran (after a crash: once the next process's first pass ran).
             if runs(p), !ph.fastRedraw, ph.fastOp == nil, ph.lock == nil, ph.record != nil {
@@ -481,7 +487,7 @@ extension World {
     /// held, not promoted yet (an action that counts at once for the selection).
     func fate(_ m: TapRecord, _ cfg: Config) -> Fate {
         guard let j = m.drained else { return .waiting }
-        guard j.signedIn else { return .notMade }
+        guard j.signedIn, !m.lostAtSignOut else { return .notMade }
         if m.unreadAtDrain {
             guard let pj = m.promoted else { return .unread }
             return answerableFrom(pj, cfg) ? .made(postEnd: false) : .notMade
@@ -562,11 +568,11 @@ extension World {
             }
         }
         // G11: a cut (a block, a leave) suppresses the answer while the countdown runs, until an
-        // In or Late made here after the cut. Only a cut the queue has drained counts.
+        // In or Late made here after the cut. Round 8: every cut counts from when it is learned
+        // (`cutLcs` is written by the event that stores it), drained or not.
         var lifted = true
         var sel = eff.v
-        let journaled = Set(ph.journal.map(\.lc))
-        if let cut = ph.cutLcs.filter({ !journaled.contains($0) }).max() {
+        if let cut = ph.cutLcs.max() {
             lifted = eff.v.isInOrLate && (eff.ownLc.map { $0 > cut } ?? false)
             let notEnded = rep.held && rep.running && (now(p).map { $0 < rep.end } ?? true)
             if !lifted && notEnded { sel = Ans.none }
@@ -584,14 +590,14 @@ extension World {
         for m in phones[p].tapLog.filter({ $0.acct == .r }).sorted(by: { $0.lc < $1.lc }) {
             if m.value == .cant {
                 stop = m.lc
-                if let j = m.drained, j.signedIn {
+                if let j = m.drained, j.signedIn, !m.lostAtSignOut {
                     if m.unreadAtDrain {
                         if let pj = m.promoted, !answerableFrom(pj, cfg) { stop = nil }
                     } else if !answerableFrom(j, cfg) {
                         stop = nil
                     }
                 }
-            } else if m.value.isInOrLate, let s = stop, m.lc > s, let j = m.drained, j.signedIn {
+            } else if m.value.isInOrLate, let s = stop, m.lc > s, let j = m.drained, j.signedIn, !m.lostAtSignOut {
                 if m.unreadAtDrain || fate(m, cfg) != .notMade { stop = nil }
             }
         }
@@ -647,6 +653,9 @@ extension World {
         out += w.senderQuiescentFailures(cfg)
         let rPhones = w.phones.indices.filter { w.phones[$0].account == .r && !w.phones[$0].signOutOpen }
         let serverFold = foldEvents(w.server.log, stored: (1 << UInt64(w.server.log.count)) - 1, cfg)
+        // The server's own row (L7, L8): what the channel publishes; equal to the fold unless the
+        // sender's client is modified.
+        let row = w.server.row(cfg)
         for p in rPhones where w.server.accepted {
             let f = w.fold(p, cfg)
             if f.end != serverFold.end || f.state != serverFold.state {
@@ -654,8 +663,8 @@ extension World {
             }
             // Stated (C14 f failing): a late start that missed newer content keeps its start content.
             for c in w.cardsOfR(p) where c.pushed && f.held && !c.missedContent {
-                if c.content.e != serverFold.end {
-                    out.append(Failure(property: "phonesConverge", phone: p, detail: "pushed card shows \(c.content.e), the end is \(serverFold.end)"))
+                if c.content.e != row.end {
+                    out.append(Failure(property: "phonesConverge", phone: p, detail: "pushed card shows \(c.content.e), the server's end is \(row.end)"))
                 }
             }
             // The answer each phone shows is the one its history gives (not merely the same on

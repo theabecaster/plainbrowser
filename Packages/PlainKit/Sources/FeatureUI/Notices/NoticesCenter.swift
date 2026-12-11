@@ -307,9 +307,12 @@ public final class NoticesCenter {
     /// takes the screen back to the Passport (`NoticesView`).
     public func openFromNotification() -> NotificationOpen {
         noToastThisOpen()
-        Task { await refresh(force: true) }
+        tapRead = Task { await refresh(force: true) }
         return availability == .unavailable ? .passport : .notices
     }
+
+    /// The read the account push's tap started (the tests wait on it).
+    @ObservationIgnored private(set) var tapRead: Task<Void, Never>?
 
     /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
     /// `force` reads anyway (an activation, Try Again, a push).
@@ -1248,7 +1251,7 @@ public final class NoticesCenter {
     // MARK: Pieces
 
     /// One server call, counted while under way (`callsUnderWay`).
-    private func call<T: Sendable>(_ body: () async throws(NoticesError) -> T) async throws(NoticesError) -> T {
+    private func call<T>(_ body: () async throws(NoticesError) -> T) async throws(NoticesError) -> T {
         callsUnderWay += 1
         defer { callsUnderWay -= 1 }
         return try await body()

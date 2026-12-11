@@ -2142,7 +2142,7 @@ import Testing
         await server.add(Self.removed(), seen: true)
         #expect(center.openFromNotification() == .notices)
         #expect(center.notices.isEmpty, "the tap waited for the read")
-        await center.refresh()
+        await center.tapRead?.value
         #expect(center.notice("r1") != nil, "the entry arrived into the screen")
         #expect(await center.claimToast() == nil, "a toast over Notices")
         await server.setRoutesOff(true)
@@ -2164,7 +2164,8 @@ import Testing
         box.center = center
         box.hooked = true
         #expect(center.openFromNotification() == .notices)
-        await center.refresh()
+        await center.tapRead?.value
+        #expect(!box.hooked, "the tap's read never reached the server")
         #expect(center.notices.isEmpty, "the signed-out account's entry arrived")
     }
 

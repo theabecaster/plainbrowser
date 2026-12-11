@@ -80,6 +80,7 @@ ROWS=(
   "17-dark-ax3|iPhone-17|portrait|accessibility-extra-large|dark|normal|"
   "17-dark-contrast-ax3|iPhone-17|portrait|accessibility-extra-large|dark|contrast|"
   "17-transparency-ax3|iPhone-17|portrait|accessibility-extra-large|light|transparency|"
+  "duo-inner-ax3|iPhone-Duo|Open|accessibility-extra-large|light|normal|"
   "duo-inner-ax5|iPhone-Duo|Open|accessibility-extra-extra-extra-large|light|normal|"
   # iPad: full screen in both orientations, then system windows held at a size
   # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).

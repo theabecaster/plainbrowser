@@ -15611,3 +15611,18 @@ the screen.
 - Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
 - The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
 - The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.
+
+## "Processed by <company>." on the consent card, and AI answers off in the EU (owner and lead, 2026-12-10, tfd-card-eu)
+
+**Processed by.** The owner, for App Review 5.1.2(i): one small grey line under the card's Privacy Policy link, "Processed by <company>." (Spanish template "Procesado por <company>."; the card is in English, as the app is). It is the only place the app names who processes the questions.
+- **The company comes from the server**, `team_ai_processor` in `GET /v1/account/status`, from `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>` on plain-server, so a new processor needs no release. The app holds only the templates. The provider-name lint allows exactly those two literals, once each, in `TeamChat.swift`, and fails on any other "Processed by" or "Procesado por" in what the app shows.
+- **Why one variable per provider, not one name:** `team assist on --provider` switches the provider without a deploy. A single name would show the old company until someone changed it; per provider, the switch and the name move together.
+- **Fail closed:** the switch on for a provider with no name answers `articles`: no card, no AI Answers row, no cloud answers. `team assist on` refuses such a provider, `team status` flags it, and `check-config` prints a warning line when Plain Team has no name at all. The app also drops a name that is empty, over 64 characters or not one line.
+
+**The EU gate** (lead's ruling: build it as designed; `research/team-friend-design.md` §10.7). AI answers are off for EU and EEA users until the lawyer answers.
+- **Signal:** the App Store storefront (`Storefront.current.countryCode`, ISO 3166-1 alpha-3). It follows the App Store account, needs no permission and is read off the main thread, at most 2 s (`FixedChoices.teamStorefrontReadTimeout`). Locale is too easy to change; the server's IP lookup is wrong on a trip or a VPN.
+- **The list** is `PLAIN_TEAM_AI_OFF_STOREFRONTS` on plain-server and plain-team: unset is the EU's 27 and Iceland, Liechtenstein and Norway (a test holds the two copies equal); `none` lists nothing. The UK waits for the lawyer.
+- **Server:** the app sends `?storefront=` with the switch's read; a listed, missing or malformed one gets `articles`, so the app never shows the card or the AI Answers row there.
+- **Bot:** the app sends `storefront` with each `team_q` and `team_consent`. A question from a listed, missing (an older build) or malformed storefront never reaches the model; the app answers from its help. A yes from a listed storefront is not kept; a withdrawal always is.
+- **Cost of failing closed:** builds from before the gate send no storefront, so they lose cloud answers when the bot ships. So does a phone with no App Store account (StoreKit has no storefront). Both still get every answer from the help.
+- **Later, not built:** if the lawyer says the problem is only under 16, Apple's Declared Age Range could open AI answers to EU users 16 and over.

@@ -1310,6 +1310,10 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 	return missing, stale, err
 }
 
+// compactFloor keeps only the floor's highest row (it names no target);
+// rows under it say nothing more. Expire and ForgetBanCounts run it last.
+const compactFloor = `DELETE FROM mod_floor WHERE rev < (SELECT max(rev) FROM mod_floor)`
+
 // ForgetBanCounts deletes the ban change count of each account that is not
 // banned and has no ban decision left (review 86): nothing compares with
 // it, and it would tell that the account was banned once, past the
@@ -1350,7 +1354,13 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			return err
 		}
 	}
-	return nil
+	// Each forgotten count added a floor row: the floor keeps its highest
+	// (review 93-2).
+	if len(accounts) == 0 {
+		return nil
+	}
+	_, err = pool.Exec(ctx, compactFloor)
+	return err
 }
 
 // FindTargets reads the targets, without locks. The removed comments are
@@ -1802,13 +1812,15 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		// A target's count goes once nothing can compare with it: its comment
 		// is gone and no decision names it, or its account is gone (with its
 		// decisions). A comment's count stays while its row does.
-		`DELETE FROM target_changes t WHERE (t.target LIKE 'c:%'
+		`DELETE FROM target_changes t WHERE t.target LIKE 'c:%'
 				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
-				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid))
-			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid))`,
-		// The floor keeps only its highest row (it names no target); rows
-		// under it say nothing more.
-		`DELETE FROM mod_floor WHERE rev < (SELECT max(rev) FROM mod_floor)`,
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid)`,
+		// A gone account's ban count raises the floor as it goes, as
+		// ForgetBanCounts does: its generation never repeats (review 93-1).
+		`WITH gone AS (DELETE FROM target_changes t WHERE t.target LIKE 'b:%'
+				AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid) RETURNING 1)
+			INSERT INTO mod_floor (rev) SELECT coalesce((SELECT max(rev) FROM mod_floor), 0) + 1 WHERE EXISTS (SELECT 1 FROM gone)`,
+		compactFloor,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
 		if _, err := q.Exec(ctx, s, args(s, now)...); err != nil {

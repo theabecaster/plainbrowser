@@ -150,16 +150,21 @@ BEGIN
         -- Only a decision whose phase and rule the backfill inferred from
         -- the log (inferred, 0032) can rest on a row that was not there yet
         -- (reviews 84, 85). A decision an operator of this build made or
-        -- changed last, or one the row agrees with, stands: the row describes
-        -- a change it already replaced or matched. The comment's state
-        -- writes are counted on their own.
+        -- changed last, or one the row agrees with and that is dated at or
+        -- after it, stands: the row describes a change it already replaced
+        -- or matched. One inferred from an older row is decided again from
+        -- this one, with its time and its evidence (review 94-1: a hold long
+        -- ago, restored, held again by that build with the backfill between
+        -- its state and this row). The comment's state writes are counted on
+        -- their own.
         -- (Its own statement, prepared only once mod_notices made the table.)
         IF to_regclass('mod_events') IS NOT NULL THEN
             IF EXISTS (SELECT 1 FROM mod_events e
                 WHERE e.kind = 'comment' AND e.comment_id = NEW.note::uuid AND e.state = 'active'
                   AND (NOT e.inferred
-                       OR (NEW.command = 'comments remove' AND e.phase = 'removed' AND e.rule IS NOT DISTINCT FROM NEW.rule)
-                       OR (NEW.command = 'comments hold' AND e.phase = 'hidden'))) THEN
+                       OR (e.at >= NEW.at
+                           AND ((NEW.command = 'comments remove' AND e.phase = 'removed' AND e.rule IS NOT DISTINCT FROM NEW.rule)
+                                OR (NEW.command = 'comments hold' AND e.phase = 'hidden'))))) THEN
                 RETURN NULL;
             END IF;
         END IF;
@@ -171,6 +176,19 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ops_log_moved AFTER INSERT ON ops_log FOR EACH ROW EXECUTE FUNCTION ops_log_moved();
 CREATE TRIGGER accounts_ban_changed AFTER UPDATE OF banned_at, ban_rule ON accounts FOR EACH ROW
     WHEN (OLD.banned_at IS DISTINCT FROM NEW.banned_at OR OLD.ban_rule IS DISTINCT FROM NEW.ban_rule) EXECUTE FUNCTION target_changed();
+-- A ban or unban of an account whose row is gone (deleted: its tombstones
+-- and the bucket's object are its ban) is a change of its ban too, by
+-- either build (review 93-1), so the account's generation moves with it;
+-- a live account's row counts its own (accounts_ban_changed).
+CREATE FUNCTION sanction_counted() RETURNS trigger AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = NEW.account_id) THEN
+        INSERT INTO target_changes (target, n, last) VALUES ('b:' || NEW.account_id, 1, 'update')
+        ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = 'update';
+    END IF;
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER sanctions_counted AFTER INSERT ON sanctions FOR EACH ROW EXECUTE FUNCTION sanction_counted();
 
 CREATE FUNCTION mod_id_unused() RETURNS trigger AS $$
 DECLARE

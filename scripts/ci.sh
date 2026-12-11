@@ -339,12 +339,14 @@ keep_failed() {
   print -u2 "ci: the run did not pass; kept: https://github.com/$repo/actions/runs/$run"
   print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
 }
-# The cleanup is not cut short: a signal during it (an interrupt, the terminal closing) is ignored
+# The cleanup is not cut short: a signal during it (an interrupt, the terminal or a pipe closing) is ignored
 # until it ends, and it runs without errexit (a warning that can't be written to a closed
 # terminal must not end it; every step checks its own result). Before it, INT, TERM and HUP end the script and so start it.
-trap 'trap "" INT TERM HUP; set +e; cleanup_remote; rm -rf $tmp' EXIT
+trap 'trap "" INT TERM HUP PIPE; set +e; cleanup_remote; rm -rf $tmp' EXIT
 trap 'exit 130' INT TERM
 trap 'exit 129' HUP
+# A reader of this script's output that goes away (a closed pipe) ends it through the cleanup too.
+trap 'exit 141' PIPE
 
 # Set at the very end, once the run passed and its results are here: until then cleanup keeps it.
 passed=0

@@ -46,11 +46,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A lane's newer ci/** push replaces its older one. Every other run (each push to dev, the
-  # nightly, a dispatch) has a group of its own: GitHub keeps only one pending run per group, so a
-  # shared group would drop a waiting dev push when the next one came.
-  group: ${{ startsWith(github.ref, 'refs/heads/ci/') && format('ci-{0}-{1}', github.event_name, github.ref) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
+  # A lane's newer ci/** push replaces its older one: only first attempts of push runs on ci/**
+  # share the lane's group. Every other run (each push to dev, the nightly, a dispatch, a rerun
+  # from a run's page) has a group of its own, so nothing cancels it, and GitHub, which keeps
+  # only one pending run per group, never drops it.
+  group: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/') && github.run_attempt == 1) && format('lane-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/') && github.run_attempt == 1 }}
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   # A throwaway runner keeps no simulator template; each new simulator is quieted instead (the

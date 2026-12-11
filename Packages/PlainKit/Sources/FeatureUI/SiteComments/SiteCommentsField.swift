@@ -28,11 +28,12 @@ import UIKit
     /// block, an unfriend): a name that becomes plain words shows the handle they have now, not
     /// the one they had when picked.
     private var latestHandles: [UUID: String] = [:]
-    /// Each named person's token as picked: the words it shows and the name a post sends with
+    /// Each named person's tokens as picked, by the words each shows: the name a post sends with
     /// them (nil when it shows `@handle` or the name fails the sendable rules). A profile change
-    /// while composing never changes what the token sends (design §1.6); the handle is the
-    /// current one.
-    private var picked: [UUID: (shown: String, name: String?, sent: String?)] = [:]
+    /// while composing never changes what a token sends (design §1.6); the handle is the current
+    /// one. Every pick is kept, so an Undo back to an earlier token of the same person (picked
+    /// before a name change) still sends the name it shows.
+    private var picked: [UUID: [String: (name: String?, sent: String?)]] = [:]
     /// The sheet's height: the strip takes a share of it (`FixedChoices.messagesMentionListShare`).
     var room: CGFloat = 600 {
         didSet { if room != oldValue { mentions.roomChanged() } }
@@ -114,7 +115,7 @@ import UIKit
         controller.insertion = { [weak self] person in
             let friend = self?.friends[person.id]
             let shown = friend?.insertion ?? "@" + person.handle
-            self?.picked[person.id] = (shown, friend?.name, friend?.name == nil ? nil : friend?.sentName)
+            self?.picked[person.id, default: [:]][shown] = (friend?.name, friend?.name == nil ? nil : friend?.sentName)
             return shown
         }
         controller.plainWords = { [weak self] person in
@@ -199,7 +200,7 @@ import UIKit
         let ns = text as NSString
         for token in tokens where NSMaxRange(token.range) <= ns.length {
             guard let id = UUID(uuidString: token.friend.accountID) else { continue }
-            picked[id] = (ns.substring(with: token.range), token.friend.name, token.friend.sentName)
+            picked[id, default: [:]][ns.substring(with: token.range)] = (token.friend.name, token.friend.sentName)
         }
         if !tokens.isEmpty {
             mentions.adopt(tokens.compactMap { token in
@@ -222,7 +223,7 @@ import UIKit
             let range = named.range
             guard var friend = friends[named.person.id], NSMaxRange(range) <= ns.length else { return nil }
             let shown = ns.substring(with: range)
-            if let pick = picked[named.person.id], pick.shown == shown {
+            if let pick = picked[named.person.id]?[shown] {
                 friend.name = pick.name
                 friend.sentName = pick.sent
             } else if shown != friend.insertion {

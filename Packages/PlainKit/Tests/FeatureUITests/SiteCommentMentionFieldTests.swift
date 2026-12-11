@@ -669,6 +669,46 @@ import UIKit
         #expect(second.posts.first?.mentioning?.mentions.map(\.name) == [nil])
     }
 
+    /// Codex round 19 (minor): the pick's name was kept per person, so an Undo back to a token
+    /// picked before a name change found the later pick's words and sent no name. Each pick is
+    /// kept by the words it shows.
+    @Test func c19_1_anUndoBackToAnEarlierPickSendsTheNameItShows() async throws {
+        let client = Client()
+        var friends = Self.friends
+        let (model, field, window) = await sheet(client, friends: friends)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        await nextTurn()
+        field.mentions.pick(robin, how: "test")
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        #expect(field.tokens.isEmpty)
+        friends[0].name = "Robin Other"
+        let renamed = friends
+        model.mentionFriends = { renamed }
+        model.friendsChanged()
+        await until { field.friends[UUID(uuidString: Self.robinID)!]?.name == "Robin Other" }
+        type("@ro", in: field)
+        await nextTurn()
+        let person = try #require(field.mentions.people.first { $0.id.uuidString.lowercased() == Self.robinID })
+        field.mentions.pick(person, how: "test")
+        await nextTurn()
+        #expect(field.text.contains("Robin Other"))
+        let undo = try #require(field.textView.undoManager)
+        for _ in 0..<10 where !field.text.contains("Robin García") {
+            undo.undo()
+            await nextTurn()
+        }
+        #expect(field.text.contains("Robin García") && !field.text.contains("Robin Other"))
+        #expect(field.tokens.count == 1)
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts.first?.mentioning?.mentions.map(\.name) == ["Robin García"], "the name the restored token shows")
+    }
+
     @Test func row7a_postRefusesPastTheLimitOfTheSerializedText() async {
         let long = [Friend(id: Self.robinID, handle: String(repeating: "r", count: 30), name: "R", conversationID: "dm")]
         let (model, field, window) = await sheet(friends: long)

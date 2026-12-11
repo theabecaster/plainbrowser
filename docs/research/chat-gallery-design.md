@@ -55,7 +55,7 @@ we rely on them, not copied.
 | A category with nothing is left out | — | All three tabs always show, so nothing moves between chats; an empty tab says so in one line |
 | Square thumbnails, tight gaps, video length on the tile\* | Yes: square, aspect-fill, 2 pt gaps, the length bottom-trailing in the chat's own badge | Columns follow the width (§5.3): 3 on the SE, 4 on most phones, more on the Duo's inner screen and iPad |
 | Newest first\* | Yes | Month labels between groups ("December 2026"), the Photos app's way of finding things by time |
-| Pin from the bubble's hold; photos can't be pinned; pins show in details, search and Shared with You | Pin from a hold | Pin from the item's hold in its tab, and in the chat's menu; photos and videos can be pinned too (owner: "pinning in each gallery"); pins show first in their tab only. Personal pins (owner: "Only me") |
+| Pin from the bubble's hold; photos can't be pinned; pins show in details, search and Shared with You | Pin from a hold | Pin from the item's hold in its tab (owner: "pinning in each gallery"; a bubble can hold several items, so the chat's menu does not pin); photos and videos can be pinned too; pins show first in their tab only. Personal pins (owner: "Only me") |
 | Hold menu: Save, Copy, Share, Delete\* | Save, Share, Copy Link | Plus Pin and Show in Chat; Undo Send in its window. No Delete: Plain's chat menu has none for a delivered message (§6.4) |
 | Select several\* | — | Left out of this lane: a select mode needs a toolbar, batch confirmations and rules with hidden items. Owed if the owner asks |
 | Apple's glyphs, type and Liquid Glass chrome | — | Plain's paper sheet, New York title, `Glyph`, `Motion` tokens and haptics (docs/ui-motion.md) |

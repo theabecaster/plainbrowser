@@ -24,7 +24,14 @@ final class ChatMediaPictures {
     /// Decodes started, for a test: the gallery decodes nothing while it is covered.
     private(set) var decodesStarted = 0
 
-    init(maxPixels: Int = FixedChoices.messagesMediaBubblePixels, limit: Int? = nil, cacheBytes: Int = FixedChoices.messagesMediaCacheBytes) {
+    /// The decode's signpost: the chat's, or the gallery's (`messages.gallery.decode`).
+    private let decodeSignpost: StaticString
+
+    init(
+        maxPixels: Int = FixedChoices.messagesMediaBubblePixels, limit: Int? = nil, cacheBytes: Int = FixedChoices.messagesMediaCacheBytes,
+        decodeSignpost: StaticString = Signposts.messagesMediaDecode
+    ) {
+        self.decodeSignpost = decodeSignpost
         self.maxPixels = maxPixels
         self.limit = limit
         cache.totalCostLimit = cacheBytes
@@ -61,14 +68,15 @@ final class ChatMediaPictures {
         waiting[key] = [done]
         let video = item.kind == .video
         let pixels = maxPixels
+        let signpost = decodeSignpost
         let start = { [weak self] in
             guard let self else { return }
             running += 1
             decodesStarted += 1
             Task { [weak self] in
                 let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    let interval = Signposts.signposter.beginInterval(Signposts.messagesMediaDecode)
-                    defer { Signposts.signposter.endInterval(Signposts.messagesMediaDecode, interval) }
+                    let interval = Signposts.signposter.beginInterval(signpost)
+                    defer { Signposts.signposter.endInterval(signpost, interval) }
                     return video ? await Self.firstFrame(file, maxPixels: pixels) : ChatPictures.decode(.file(file), maxPixels: pixels)
                 }.value
                 guard let self else { return }

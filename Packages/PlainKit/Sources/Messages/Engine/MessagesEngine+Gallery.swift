@@ -317,7 +317,8 @@ extension MessagesEngine {
             let after = cursor ?? GalleryCursor(sortKey: .max, messageRow: .max, position: .max)
             let rows = try Row.fetchAll(
                 db, sql: gallerySQL(.links, onlyMessage: onlyMessage),
-                arguments: [conversationRow, after.sortKey, after.messageRow, after.position, galleryPageLinks]
+                // One message's own (a pin's): every address it holds, past a page's 60 too.
+                arguments: [conversationRow, after.sortKey, after.messageRow, after.position, onlyMessage == nil ? galleryPageLinks : Int.max]
             )
             var units = [[GalleryItem]]()
             for r in rows {

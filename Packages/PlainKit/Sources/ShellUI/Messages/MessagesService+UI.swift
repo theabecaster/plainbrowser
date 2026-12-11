@@ -415,7 +415,12 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func unsend(_ message: UUID, in conversation: UUID) {
-        guard let item = item(message, in: conversation) else { return }
+        guard let item = item(message, in: conversation) else {
+            // Not in the loaded thread (the gallery's older items): by its ids.
+            let id = Self.string(message), chat = Self.string(conversation)
+            run { try await self.service.unsend(messageID: id, conversationID: chat) }
+            return
+        }
         run { try await self.service.unsend(item) }
     }
 

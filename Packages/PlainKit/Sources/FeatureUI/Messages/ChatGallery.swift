@@ -253,7 +253,7 @@ nonisolated enum ChatGalleryRules {
         case pin, unpin, showInChat, save, copyLink, share, undoSend
     }
 
-    static func actions(for item: ChatGalleryItem) -> [Action] {
+    static func actions(for item: ChatGalleryItem, now: Date = Date()) -> [Action] {
         // A gone item (no longer available) can be unpinned, never pinned (design §6).
         let gone = item.media?.state == .unavailable || item.file?.state == .unavailable
         var actions: [Action] = item.isPinned ? [.unpin] : gone ? [] : [.pin]
@@ -266,7 +266,8 @@ nonisolated enum ChatGalleryRules {
         case .file:
             if item.isHere { actions.append(.share) }
         }
-        if item.isOwn, item.canUnsend { actions.append(.undoSend) }
+        // The window as it is now: a menu opened long after the page was read offers no more.
+        if item.isOwn, item.canUnsend, now.timeIntervalSince(item.date) < FixedChoices.messagesUnsendWindow { actions.append(.undoSend) }
         return actions
     }
 }

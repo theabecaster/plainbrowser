@@ -112,6 +112,12 @@ import UIKit
         let file = ChatFile(name: "a.pdf", mimeType: "application/pdf", byteSize: 1, file: URL(fileURLWithPath: "/tmp/a.pdf"))
         #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: true, unsend: true)) == [.pin, .showInChat, .share, .undoSend])
         #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: false, unsend: true)) == [.pin, .showInChat, .share])
+        // Undo Send as the window is when the menu opens, not when the page was read.
+        let sent = Date()
+        let own = Self.item("o", .file(file), date: sent, own: true, unsend: true)
+        #expect(ChatGalleryRules.actions(for: own, now: sent.addingTimeInterval(FixedChoices.messagesUnsendWindow + 1)) == [.pin, .showInChat, .share])
+        // A gone item can be unpinned, never pinned.
+        #expect(ChatGalleryRules.actions(for: Self.item("g", Self.photo(.unavailable))) == [.showInChat])
     }
 
     // MARK: The made-up world's gallery
@@ -135,6 +141,19 @@ import UIKit
     }
 
     #if os(iOS)
+    /// The viewer only grows at its end, in the gallery's order: a photo that became ready
+    /// earlier in the order stays out (independent review 1).
+    @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {
+        func viewer(_ id: String) -> MediaViewerItem {
+            MediaViewerItem(media: ChatMedia(id: id, index: 0, kind: .photo, aspect: 1, file: URL(fileURLWithPath: "/tmp/\(id).jpg"), state: .ready),
+                            message: UUID(), sender: "Ana", date: Date())
+        }
+        let order = ["a", "b", "late", "c", "d"].map(viewer)
+        let given = ViewerDelivered(["a", "b", "c"])
+        #expect(ChatInfoViewController.after(given, in: order).map(\.media.id) == ["d"])
+        #expect(ChatInfoViewController.after(ViewerDelivered([]), in: order).count == 5)
+    }
+
     /// A Hide Media chat's covered items are never listed, decoded or prefetched (lead's review,
     /// point 7); Show All lists them.
     @MainActor @Test func aCoveredItemIsNeitherListedNorDecoded() async throws {

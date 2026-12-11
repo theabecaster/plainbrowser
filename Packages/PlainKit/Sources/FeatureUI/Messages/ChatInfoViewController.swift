@@ -84,7 +84,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Tiles decode at their own size, a few at a time while scrolling (design §9).
     let pictures = ChatMediaPictures(
         maxPixels: Int(FixedChoices.messagesGalleryTileMaxWidth * 3), limit: FixedChoices.messagesGalleryDecodes,
-        cacheBytes: FixedChoices.messagesMediaCacheBytes
+        cacheBytes: FixedChoices.messagesMediaCacheBytes, decodeSignpost: Signposts.messagesGalleryDecode
     )
     private let linkPictures = NSCache<NSString, UIImage>()
     private var structure: Structure?
@@ -901,7 +901,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             for _ in 0..<FixedChoices.messagesGalleryViewerPageTries {
                 guard let self else { return nil }
                 // What is listed and not given yet first (a download that landed since).
-                let listed = self.viewerOrder().filter { !delivered.ids.contains($0.media.id) }
+                let listed = Self.after(delivered, in: self.viewerOrder())
                 if !listed.isEmpty {
                     delivered.ids.formUnion(listed.map(\.media.id))
                     return listed
@@ -913,7 +913,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true && !coming ? nil : []
                 }
                 guard await task.value else { continue }
-                let fresh = self.viewerOrder().filter { !delivered.ids.contains($0.media.id) }
+                let fresh = Self.after(delivered, in: self.viewerOrder())
                 if !fresh.isEmpty {
                     delivered.ids.formUnion(fresh.map(\.media.id))
                     return fresh
@@ -922,6 +922,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return []
         }
         present(viewer, animated: false)
+    }
+
+    /// What joins the viewer's end: the items after the last one it was given, in the gallery's
+    /// order. One that became ready earlier in the order (a download that landed) stays out:
+    /// the viewer only grows at its end, and the gallery's tile opens it (review, independent 1).
+    static func after(_ delivered: ViewerDelivered, in order: [MediaViewerItem]) -> [MediaViewerItem] {
+        guard let last = order.lastIndex(where: { delivered.ids.contains($0.media.id) }) else {
+            return order.filter { !delivered.ids.contains($0.media.id) }
+        }
+        return order[(last + 1)...].filter { !delivered.ids.contains($0.media.id) }
     }
 
     /// The Media tab's photos and videos the viewer can show, in the gallery's order.
@@ -1028,6 +1038,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             case .copyLink:
                 middle.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink), handler: live { controller, item in
                     guard let link = item.link else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "copyLink")
                     UIPasteboard.plain.url = LinkTracking.cleaned(link.url, for: .sharing)
                     Haptic.success.play(in: controller.view)
                 }))
@@ -1056,8 +1067,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private func save(_ item: ChatGalleryItem) {
         guard let media = item.media, let file = media.file else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "save")
+        let id = item.id
         Task { [weak self] in
-            let saved = await MediaSaving.save(file, video: media.kind == .video)
+            // Photos' permission can take a while: covered or gone meanwhile, nothing is saved.
+            let saved = await MediaSaving.save(file, video: media.kind == .video) { [weak self] in self?.byID[id] != nil }
             self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
             if saved { Haptic.success.play(in: self?.view) }
         }
@@ -1070,6 +1084,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .link(let l): LinkTracking.cleaned(l.url, for: .sharing)
         }
         guard let shared else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "share")
         noteOpened(item)
         let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
         if let cell = collectionView.cellForItem(at: indexPath) {
@@ -1171,6 +1186,14 @@ final class ChatGalleryTabsBar: UIView {
         let inset = max(Spacing.l, safeAreaInsets.left + Spacing.xs)
         control.frame = CGRect(x: inset, y: (bounds.height - 36) / 2, width: bounds.width - inset * 2, height: 36)
         hairline.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
+    }
+
+    /// The whole bar is the control's (52 pt, over the 44 pt a target needs; the control draws
+    /// 36): a touch above or below it lands on the segment under it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled, bounds.contains(point) else { return nil }
+        let inside = CGPoint(x: point.x, y: min(max(point.y, control.frame.minY + 1), control.frame.maxY - 1))
+        return control.hitTest(convert(inside, to: control), with: event) ?? super.hitTest(point, with: event)
     }
 
     func select(_ tab: ChatGalleryTab) {

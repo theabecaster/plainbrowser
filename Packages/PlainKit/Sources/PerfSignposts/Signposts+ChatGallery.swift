@@ -19,6 +19,8 @@ extension Signposts {
     public static let messagesGalleryUnpin: StaticString = "messages.gallery.unpin"
     /// An item opened: the viewer, Post View, a tab, Quick Look (event; which).
     public static let messagesGalleryOpenItem: StaticString = "messages.gallery.openItem"
+    /// Save, Share or Copy Link from an item's menu (event; which).
+    public static let messagesGalleryAction: StaticString = "messages.gallery.action"
     /// Show in Chat (event).
     public static let messagesGalleryShowInChat: StaticString = "messages.gallery.showInChat"
     /// The cover's Show All (event).

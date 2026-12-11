@@ -425,6 +425,11 @@ public final class MessagesService {
         try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
     }
 
+    /// Undo Send by ids, for a message no thread has loaded (the gallery's).
+    public func unsend(messageID: String, conversationID: String) async throws {
+        try await backend.unsend(messageID: messageID, conversationID: conversationID)
+    }
+
     /// Sets this account's reaction on a message; nil removes it. One reaction per person.
     public func react(_ emoji: String?, to message: MessageItem) async throws {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)

@@ -411,9 +411,43 @@ public final class TeamChat {
             provider = offer?.provider
             processor = offer?.processor
         }
-        answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
+        reconcileCards()
+        answersWithAI = aiAnswersOn
         refreshes += 1
         if entries.contains(where: { $0.reportState == .sending }) { Task { await followReports() } }
+    }
+
+    /// Open consent cards follow the server's offer (§10.5, App Review 5.1.2(i)). With an offer, each
+    /// names its provider and processor as they are now (a card an older build saved has no
+    /// processor). With none (the switch off, no processor name), no card can be answered: each
+    /// leaves the chat, and the questions it held get the phone's answers.
+    private func reconcileCards() {
+        let open = entries.indices.filter { entries[$0].consent != nil && entries[$0].consent?.answer == nil }
+        guard !open.isEmpty else { return }
+        if let provider, let processor {
+            var changed = false
+            for i in open where entries[i].consent?.provider != provider || entries[i].consent?.processor != processor {
+                entries[i].consent?.provider = provider
+                entries[i].consent?.processor = processor
+                changed = true
+            }
+            if changed { save() }
+            return
+        }
+        let held = open.flatMap { entries[$0].consent?.held ?? [] }
+        let ids = Set(open.map { entries[$0].id })
+        entries.removeAll { ids.contains($0.id) }
+        save()
+        guard !held.isEmpty else { return }
+        Task {
+            for question in held {
+                guard !isClosed else { return }
+                let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
+                let decision = await decide(question.text)
+                answerLocally(question.text, decision: decision, lang: HelpText.language(of: question.text), asker: question.asker)
+                Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+            }
+        }
     }
 
     /// The device facts as the chat's window has them now (the device class follows the window).
@@ -566,7 +600,8 @@ public final class TeamChat {
     ) async {
         let fallback = localEntry(for: text, decision: decision, lang: lang)
         // Withdrawn or closed meanwhile: nothing goes.
-        guard !isClosed, consent?.yes == true, consent?.epoch == epoch, consent?.provider == provider else {
+        guard !isClosed, consent?.yes == true, consent?.epoch == epoch, consent?.provider == provider,
+              consent?.cardVersion == FixedChoices.teamConsentCardVersion else {
             settle(asker)
             append(fallback)
             logShown(fallback, for: asker, asked: nil)
@@ -662,7 +697,7 @@ public final class TeamChat {
         let interval = Signposts.signposter.beginInterval(Signposts.teamDevice)
         // Cloud answers stopped since the ask (withdrawn, the key changed, switched off): nothing
         // goes, so the card says Not shared and the phone answers.
-        guard isTrusted, let provider, let consent, consent.yes, consent.provider == provider else {
+        guard aiAnswersOn, let consent else {
             card.choice = .declined
             entries[index].device = card
             save()
@@ -718,6 +753,9 @@ public final class TeamChat {
     /// Continue or No Thanks on the consent card.
     public func answerConsent(_ yes: Bool, entry id: UUID) {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), let card = entries[index].consent, card.answer == nil else { return }
+        // Sure only on a card that names the processor the server names now, for its provider: never
+        // a yes to a card that did not say who processes the questions (App Review 5.1.2(i)).
+        if yes, card.processor == nil || card.processor != processor || card.provider != provider { return }
         // This answer is the person's word for every card still open (an older one from before a
         // card held its later questions): none is left offering the other choice.
         var questions: [HeldQuestion] = []

@@ -157,6 +157,10 @@ import UIKit
                     #expect(line.text == "Processed by \(Self.longProcessor).")
                     #expect(line.font == fonts.cardMeta && line.textColor == Palette.inkSecondary, "the link's type, grey: \(where_)")
                     #expect(card.controls.firstIndex { $0 === line } == 2, "right after the link: \(where_)")
+                    if answer == nil {
+                        let sure = try #require(card.controls.first { $0.accessibilityIdentifier == "team.consent.yes" } as? UIControl)
+                        #expect(sure.isEnabled, "Sure with the line: \(where_)")
+                    }
                     let linkFrame = link.convert(link.bounds, to: card)
                     let lineFrame = line.convert(line.bounds, to: card)
                     #expect(lineFrame.minY >= linkFrame.maxY - 1 && lineFrame.minY <= linkFrame.maxY + TeamCardMetrics.gap, "under the link: \(where_)")
@@ -173,6 +177,10 @@ import UIKit
                 card.configure(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
                                width: width, fonts: fonts, places: nil)
                 #expect(!card.controls.contains { $0.accessibilityIdentifier == "team.consent.processor" }, "\(where_)")
+                // A card that names no processor (an older build's) takes no Sure; No Thanks stays.
+                let sure = try #require(card.controls.first { $0.accessibilityIdentifier == "team.consent.yes" } as? UIControl)
+                let noThanks = try #require(card.controls.first { $0.accessibilityIdentifier == "team.consent.no" } as? UIControl)
+                #expect(!sure.isEnabled && noThanks.isEnabled, "\(where_)")
             }
         }
     }

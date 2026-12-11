@@ -496,8 +496,11 @@ import Testing
             consent: nil, reports: []
         )
         try JSONEncoder().encode(log).write(to: url)
+        // Cloud answers still offered: the open card stays open (with none, it would leave the chat).
+        let recorder = Recorder()
+        recorder.provider = "openai"
         let chat = TeamChat(
-            conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
             logURL: url, helpData: { Self.data() }
         )
         await until("the owed question answered") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
@@ -974,5 +977,93 @@ import Testing
         #expect(!chat.entries.contains { $0.consent != nil })
         #expect(recorder.sent.isEmpty)
         #expect(chat.label == TeamWording.automaticAnswers)
+    }
+
+    // MARK: Cards from before the "Processed by" line (Codex r21)
+
+    /// A chat whose log holds `entries` and whose earlier answer was `consent`, against `recorder`.
+    func restored(_ recorder: Recorder, entries: [TeamEntry], consent: TeamConsent?) async -> TeamChat {
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, entries: entries, consent: consent, helpData: { Self.data() }
+        )
+        await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
+        return chat
+    }
+
+    /// A yes given on the card before it named the processor (version 1) no longer counts: nothing
+    /// goes to the cloud, the label stays Automatic, and the next question shows the new card once,
+    /// with the line.
+    @Test func aYesOnTheOldCardAsksAgainOnce() async {
+        #expect(FixedChoices.teamConsentCardVersion == 2)
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let old = TeamConsent(provider: "openai", yes: true, cardVersion: 1, epoch: 5)
+        let chat = await restored(recorder, entries: [], consent: old)
+        #expect(!chat.answersWithAI && !chat.aiAnswersOn && chat.label == TeamWording.automaticAnswers)
+        chat.ask("can I save my credit card")
+        await until("the new card") { chat.entries.last?.consent != nil }
+        #expect(chat.entries.last?.consent?.processor == "Example Co.")
+        #expect(recorder.sent.isEmpty)
+        chat.answerConsent(true, entry: chat.entries.last!.id)
+        await until("the word and the question sent") { recorder.kinds() == ["team_consent", "team_q"] }
+        #expect(recorder.sent[0]["card_v"] as? Int == 2)
+        #expect(chat.consent?.cardVersion == 2 && chat.aiAnswersOn)
+    }
+
+    /// An open card an older build saved has no processor: at the first read it names the
+    /// processor the server names now, and takes Sure only then.
+    @Test func anOpenCardFromAnOlderBuildGetsTheProcessor() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        var asked = TeamEntry(date: Date(timeIntervalSince1970: 5), role: .me, text: "can I save my credit card")
+        asked.owed = true
+        var card = TeamConsentCard(provider: "openai", question: asked.text)
+        card.askers = [asked.id]
+        let entry = TeamEntry(date: Date(timeIntervalSince1970: 6), role: .assistant, text: TeamWording.consentTitle, consent: card)
+        let chat = await restored(recorder, entries: [asked, entry], consent: nil)
+        await until("the card names the processor") { chat.entries.first { $0.id == entry.id }?.consent?.processor == "Example Co." }
+        chat.answerConsent(true, entry: entry.id)
+        await until("the word and the question sent") { recorder.kinds() == ["team_consent", "team_q"] }
+        #expect(recorder.sent[1]["text"] as? String == "can I save my credit card")
+    }
+
+    /// Sure is refused on a card that does not name the processor the server names now (none, or
+    /// another company): nothing is sent and the card stays open. No Thanks still works.
+    @Test func sureNeedsTheCurrentProcessor() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        let id = chat.entries.last!.id
+        for name in [nil, "Other Co."] as [String?] {
+            chat.entries[chat.entries.firstIndex { $0.id == id }!].consent?.processor = name
+            chat.answerConsent(true, entry: id)
+            #expect(recorder.sent.isEmpty && chat.entries.first { $0.id == id }?.consent?.answer == nil && chat.consent == nil)
+        }
+        chat.answerConsent(false, entry: id)
+        await until("the No Thanks word sent") { recorder.kinds() == ["team_consent"] }
+        #expect(recorder.sent[0]["state"] as? String == "no")
+    }
+
+    /// The offer goes (the switch off, or no processor name) while a card waits: the card leaves
+    /// the chat and its questions get the phone's answers. Nothing is sent.
+    @Test func anOpenCardLeavesWhenTheOfferGoes() async {
+        for processor in ["Example Co.", nil] as [String?] {
+            let recorder = Recorder()
+            recorder.provider = processor == nil ? "openai" : nil
+            recorder.processor = processor
+            var asked = TeamEntry(date: Date(timeIntervalSince1970: 5), role: .me, text: "can I save my credit card")
+            asked.owed = true
+            var card = TeamConsentCard(provider: "openai", question: asked.text, processor: "Example Co.")
+            card.askers = [asked.id]
+            let entry = TeamEntry(date: Date(timeIntervalSince1970: 6), role: .assistant, text: TeamWording.consentTitle, consent: card)
+            let chat = await restored(recorder, entries: [asked, entry], consent: nil)
+            await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+            #expect(!chat.entries.contains { $0.consent != nil })
+            #expect(chat.entries.first { $0.id == asked.id }?.owed == nil)
+            #expect(recorder.sent.isEmpty)
+        }
     }
 }

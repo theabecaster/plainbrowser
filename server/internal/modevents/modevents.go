@@ -2101,9 +2101,11 @@ func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 // transaction; neither releaseKeeps nor PurgeReports lets it go before the
 // backfill holds it (reviews 88-1, 96-2). A ban: the last sanction of a
 // banned account names the report, a ban made after since, and no ban
-// decision of that account made at or after the ban exists (the report
-// matched as the backfill does: it names the banned account and came
-// before the ban). A hold or removal: commentWaits.
+// decision of that account made at or after the ban exists, nor one that
+// is its target's now (every sanction moves the count, so a decision that
+// is current was made after it: the backfill's of a ban the previous build
+// repeated keeps the first ban's date, review 115-1) (the report matched as
+// the backfill does: it names the banned account and came before the ban). A hold or removal: commentWaits.
 func restrictionWaits(t ReportTable, since string) string {
 	match := `s.account_id = ANY (x.reported) AND x.received_at <= s.at`
 	if t.Kind == ReportComment {
@@ -2117,7 +2119,8 @@ func restrictionWaits(t ReportTable, since string) string {
 		WHERE s.report_id = x.` + t.ID + ` AND s.kind = 'ban' AND (s.report_kind IS NULL OR s.report_kind = '` + t.Kind + `')
 		AND ` + match + ` AND s.at > ` + since + `
 		AND NOT EXISTS (SELECT 1 FROM sanctions l WHERE l.account_id = s.account_id AND (l.at > s.at OR (l.at = s.at AND l.id > s.id)))
-		AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = s.account_id AND e.at >= s.at)))`
+		AND NOT EXISTS (SELECT 1` + fromTarget + `WHERE e.kind = 'ban' AND e.account_id = s.account_id
+			AND (e.at >= s.at OR ` + currentSQL + `))))`
 }
 
 // commentWaits is true of a comment report (row x) whose comment is held or

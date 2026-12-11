@@ -594,6 +594,17 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 	// The comment's row is gone (its thread expired): the decision stands
 	// alone.
 	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The account's row first (FOR SHARE, as a report takes it): an
+		// account deleted meanwhile, or by the previous build, gets no guard
+		// back; its decision goes with retention (review 114-1).
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, seen.Account).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAccountGone
+		}
+		if err != nil {
+			return err
+		}
 		if err := guard(ctx, tx, seen.Account); err != nil {
 			return err
 		}
@@ -607,6 +618,10 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 		return locked(tx, nil, nil)
 	})
 }
+
+// ErrAccountGone: the decision's account was deleted; nothing is done on
+// its behalf (its decisions go with retention).
+var ErrAccountGone = errors.New("refused: the account was deleted. Nothing changed")
 
 // UpholdAppeal is A2 on a comment's decision. For a hidden comment it is
 // the removal (E3, rule needed, no code or note): the comment is removed

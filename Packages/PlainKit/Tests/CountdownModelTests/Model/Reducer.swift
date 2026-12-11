@@ -156,9 +156,13 @@ extension World {
                 return .drain
             }
         }
-        // A ring that came after the sign-out finished (R1 ordering (1)) leaves R's row: Plain
-        // removes rows of accounts not signed in.
+        // A ring that came after the sign-out finished (R1 ordering (1)) leaves R's row, and an add
+        // iOS applied after the sign-out (its process died first) leaves R's request: Plain
+        // removes both for accounts not signed in.
         if ph.account != .r, ph.deliveredRow != nil { return .begin(.rowRemove, "signOut.rowRemoved") }
+        if ph.account != .r, pending(p) {
+            return .begin(.remRemove(decidedConsumed: false, stop: false, nse: false, delivered: false, andThen: nil), "signOut.lateAddRemoved")
+        }
         if f.held, ph.actions.contains(where: \.unread) { return .promote }
         if let w = reminderWork(p, cfg) { return w }
         if let w = cardWork(p, cfg) { return w }
@@ -184,6 +188,8 @@ extension World {
         let remove = { (decided: Bool, nse: Bool, delivered: Bool, rule: String) -> Work in
             .begin(.remRemove(decidedConsumed: decided, stop: false, nse: nse, delivered: delivered, andThen: nil), rule)
         }
+        // The delivered row goes by its own rule first, whatever is pending (§13.3 "Delivered rows").
+        if rowUnwanted(p, cfg) { return .begin(.rowRemove, "13.3.rowRemoved") }
         if let req = ph.request, pending(p) {
             if ph.nseMark { return remove(false, true, false, "13.3.nseMarkRemoves") }
             if ph.stopMark { return remove(false, false, true, "13.3.stopMarkRemoves") }
@@ -209,7 +215,6 @@ extension World {
             }
             return nil
         }
-        if rowUnwanted(p, cfg) { return .begin(.rowRemove, "13.3.rowRemoved") }
         if ph.rem == .none, armable(p, cfg), let n, !ph.nseMark {
             return .begin(.remAdd(fire: server.now + (f.end - n), redacted: ph.hidden), "13.3.add")
         }
@@ -686,12 +691,13 @@ extension World {
                 cov.hit("13.3.consumedPendingRemoved")
             }
         }
-        // Ghosts: a running Plain has now seen every request and card the system applied (any
-        // owed removal or end is instant work, done before time moves), except one whose own
-        // callback is about to check it.
+        // Ghosts: a running Plain has now seen every request the system applied (an owed removal
+        // is made in this same step, without the lock), except one whose own callback is about to
+        // check it. A card is acted on by the pass (an end is a call), so it counts as seen once a
+        // running Plain's pass has nothing left to do.
         for p in phones.indices where runs(p) {
             if phones[p].request?.checked == false, !callbackPending(p, add: true) { phones[p].request?.checked = true }
-            if !callbackPending(p, add: false) {
+            if phones[p].op == nil, phones[p].fastOp == nil, !instantWork(p, cfg) {
                 for i in phones[p].cards.indices where !phones[p].cards[i].checked { phones[p].cards[i].checked = true }
             }
         }
@@ -727,7 +733,11 @@ extension World {
         let fired = firedEvidence(p)
         submitRemoval(p)
         phones[p].deliveredRow = nil
-        if phones[p].rem == .armed { phones[p].rem = fired ? .consumed : .none }
+        if phones[p].rem == .armed {
+            phones[p].rem = fired ? .consumed : .none
+            // §13.3 row 3 (armed, Wants fails: Plain's removal), made at once without the lock.
+            if !fired { cov.hit("13.3#3") }
+        }
         cov.hit("13.9.firstRemoval")
     }
 
@@ -859,7 +869,7 @@ extension World {
         phones[p].nextCardId += 1
         // The server's stale date is the end itself (absolute time).
         phones[p].cards.append(Card(id: id, pushed: true, a: .r, content: content, stamp: content.w, drawn: render(p),
-                                    staleWall: content.e, wallAtWrite: 0, missedContent: missed))
+                                    staleWall: content.e, wallAtWrite: 0, missedContent: missed, checked: false))
         // A push-to-start wakes Plain in the background for a moment (§9.1 prototype).
         wake(p)
         cov.hit("13.4#1")

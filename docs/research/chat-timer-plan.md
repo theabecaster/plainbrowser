@@ -1807,13 +1807,16 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   armed is recorded consumed when found missing (G8, never twice), so no ring, except R1 (1) when
   the first removal had not reached iOS at the fire moment; one whose add was still unfinished is
   added again at the next pass, so it rings at zero, as for any In.
-- **Residual R5 (model round 4).** A local card that Plain requested (an In in the foreground)
-  and that ActivityKit starts only after Plain died or was suspended, with a Can't (or a sign-out)
-  in between: the stop found no card to end, so the card shows, with Can't selected, until Plain
-  next runs (any launch, a push-to-start wake, the next tap), which ends it at once (row 8a). A
-  start in flight in a living process is ended by its own check after the call (§13.3). The model
-  holds it as events with a witness (`Card.checked`); any other card under a closed stop fails
-  (`stopActsAtOnce`).
+- **Residual R5 (model round 4).** A card appears after a Can't, and no Plain pass finishes
+  before Plain is killed or suspended, or the phone is still locked since a restart: either a local
+  card Plain requested earlier (an In in the foreground) that ActivityKit starts only after Plain
+  died, or the server's push-to-start, whose short wake is killed before the pass ends the card. The
+  stop found no card to end, so the card shows (with Can't selected, or, before the first unlock,
+  only the time, §13.9 below) until a Plain pass runs (any launch, the next push-to-start wake, the
+  next tap, the first unlock), which ends it at once (row 8a). A start in flight in a living process
+  is ended by its own check after the call (§13.3). The model holds it as events with a witness
+  (`Card.checked`: no finished pass since the card appeared); any other card under a closed stop
+  fails (`stopActsAtOnce`).
 - **A change the phone never got** (no network and no push, or a lost push) rings at the old end
   too. That is not R1: no process on this phone knew it (model `unknownChangeRings`).
 - **Option B (not chosen; the owner accepted R1, 2026-12-10): the server rings.** The server would send the reminder as an alert
@@ -1860,7 +1863,8 @@ phone. So before the first unlock after a restart, and only then:
   since it restarted. The first unlock lets Plain run and remove it.
 - Cards: a restart ends every card (iOS). A push-to-start that arrives before the first unlock
   draws from its content only: the time, the ring and "Now" at zero, without words, answer or
-  buttons, because the view cannot read the record (S23).
+  buttons, because the view cannot read the record (S23). It stays until the first unlock lets
+  Plain run, even for a countdown this phone stopped with Can't (R5).
 
 ## 14. Edge cases
 

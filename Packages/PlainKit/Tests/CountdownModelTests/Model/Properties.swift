@@ -92,13 +92,15 @@ extension World {
                 }
             }
             // The same for cards: once the stop's ends are closed no card of the countdown is live,
-            // except one whose start ActivityKit applied after Plain died or was suspended
-            // (residual R5: `checked` false), or one whose start is still in flight in this process
-            // (its own check after the call ends it).
+            // except one that appeared (a local start that landed late, a push-to-start) with no
+            // pass of a running Plain finished since (residual R5: `checked` false: killed,
+            // suspended, or before the first unlock), one whose start is still in flight in this
+            // process (its own check after the call ends it), or one whose end call is made.
             if ph.stopLc != nil, ph.stopEndOpen.isEmpty, !runs(p) {
                 var startInFlight = false
                 if case .cardStart = ph.op?.kind { startInFlight = true }
-                for c in mine where c.checked && !startInFlight {
+                let ending = Set(ph.ending + ph.aCalls.compactMap { if case .end(let id, _) = $0 { id } else { nil } })
+                for c in mine where c.checked && !startInFlight && !ending.contains(c.id) {
                     out.append(Failure(property: "stopActsAtOnce", phone: p, detail: "card \(c.id) is live under a closed stop"))
                 }
             }

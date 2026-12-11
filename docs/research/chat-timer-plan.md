@@ -853,7 +853,16 @@ self copy the fold does not count (accepted after the end) is dropped late, deci
 below exactly like the outbox's drop. Outcomes are derived from the log and the fold at every read,
 never stored apart from them. The outbox sets
 refused or dropped late in the transaction that settles or drops the send, and never deletes an
-action. The order of `lc`
+action. **A send is in flight until its reply** (model round 6): the outbox sends one action at a
+time, in `lc` order, and checks the end on this phone's clock when it sends (at or after it, the
+action is dropped late). The request then leaves unchanged, with the action's value and
+`client_id`. The server takes it whenever it arrives, even after the sending process died, the
+account signed out or zero passed, and judges it against its own fold then: an answer it takes at or
+after the end is not counted, and its self copy settles the action as dropped late (above). The
+reply settles the action only while the process that sent it still waits for it. A process killed
+with a send out, or a reply that never comes back, leaves the action pending, and the outbox sends
+it again; the server answers a retry of an action it already took (the same device and `client_id`)
+with the copy it stored, never with a second event. The order of `lc`
 is the order the person acted on this phone; no server-time estimate, sample or later clock
 correction changes it.
 
@@ -945,10 +954,13 @@ authoritative. Plain and the NSE share one file lock in the App Group for a coun
   the same two points and also before and after every card start; an add or start under a stop
   mark is undone the same way, but recorded **none**, not consumed (the read-back still records
   consumed if it fired), since a newer In or Late here clears the stop.
-- **The NSE** removes first, outside the lock, then writes its mark, then waits for the lock until
+- **The NSE** writes its mark first, then removes outside the lock, then waits for the lock until
   its own deadline and, holding it, removes again (catching an add that was in flight); still
-  locked at its deadline, it removes without it. An NSE killed after its first removal has done the
-  removal; before the first unlock it can read no record and removes nothing (§13.9, R2).
+  locked at its deadline, it removes without it. An NSE killed after its mark has left the mark,
+  which every add's second check and every pass reads; killed after its first removal, it has done
+  the removal too. (Model round 6: with the removal first, an NSE killed between its removal and its
+  mark left no mark, so an add of Plain's that landed after the removal rang at the old end.) Before
+  the first unlock it can read no record and removes nothing (§13.9, R2).
 - **Every pass** checks the marks first: a key with an NSE mark and a request still pending is
   removed and consumed; a key with a stop mark is removed and recorded none (consumed only when the
   read-back shows it fired).
@@ -994,7 +1006,12 @@ this order:
    moved by more than 2 s (an extension, a new server-time sample), at every `significantTimeChange`
    pass (even if unchanged), or when its words changed (an edit, a Hide or unhide: a hidden message's reminder says only
    "Countdown"; the sender's "Ana, Leo in"). The new interval is `end` − server now, never less than 2 s, and only while
-   the countdown runs. **The late grace** (`messagesCountdownLateReminderGrace`, 60 s: a reminder
+   the countdown runs. **A stored extension does not wait for this step** (model round 6): the old
+request would ring before the new end, so a running Plain removes it at once, without the effect
+lock, like every removal it owes (§13.9), and records none; step 3 adds it for the new end. So a
+call that stalls while holding the lock never lets the old request ring early. An add whose call
+was out when the extension was stored is checked against the stored end after its call, like the
+marks, and removed when it would ring early. **The late grace** (`messagesCountdownLateReminderGrace`, 60 s: a reminder
    late only by a clock correction still helps; later it is noise) is checked **before** anything
    else in this step, due requests included: with a sample, once server now ≥ `end` + 60 s every
    pending request of the countdown is removed and recorded **consumed** whatever the read-back
@@ -1404,7 +1421,10 @@ below that keeps an effect fail.
 card or a bubble, whenever it is tapped (running, after zero, offline, without a sample), first
 **removes the request** `countdown.<accountTag>.<key>` (pending and delivered) with no lock, no
 journal and no clock: a process killed after this call has already removed the reminder, and one
-killed before it never took the tap (§13.9). Then it makes **one intake-journal append** (§13.2), under its file lock, holding the stop with its `lc`, a
+killed before it never took the tap (§13.9). This removal changes no record: the reminder's record
+changes with the journal append below (an armed reminder becomes none, or consumed when it fired),
+so a process killed between the two leaves it `armed`, which the next pass finds missing and records
+consumed (R1b, model round 6). Then it makes **one intake-journal append** (§13.2), under its file lock, holding the stop with its `lc`, a
 **stop mark** for that account and countdown key (beside the NSE's marks, §13.3), and the stop's
 intents (G13): `removing` for the request and `ending` for every card of that account and key, each
 marked as a stop. Then, outside the serial queue, it removes the request
@@ -1465,6 +1485,14 @@ so the latest write is what shows, whichever tap or job wrote it. So the bubble 
 once and a card at once, or right after a call already in progress on that countdown (property
 `tapDrawnAtOnce`); a tap that lands while Plain is killed is drawn by the first pass after the
 relaunch, which redraws every live card (§13.4 row 4).
+**One exception to immediate intake: a Can't during a card start** (design (b), §13.9). A Can't
+that arrives while one of Plain's own card starts is in flight makes its first removal at once, then
+waits in memory, with every tap after it, in order, until that start has landed; the serial queue
+takes no new work until they are taken (intake first). While they wait, the selection shows the last
+tap taken, not the waiting ones; the wait is the start call's own length. A process killed while
+they wait loses them, like any tap killed before its intake (R1b): no Can't was shown, so no stop
+holds, and the reminder its first removal took is recorded consumed (above). Taps are taken in the
+order they arrived (model `tapsTakenInOrder`, `everyTapTaken`).
 **The selection a record shows is always computed, never patched,** by one function used for every
 surface (record, card, bubble, notification): the newest journaled tap of that account and key
 that is not yet settled (by `lc`); else, on a suppressed countdown (G11) without a lift **that is
@@ -1544,8 +1572,9 @@ disagree, the model says what Plain does, and the prose is fixed.
   phone in any order, and a queue read to the
   head; the push-to-start and each channel content, in any order, late or never; In, Can't and a
   Late and a plain reaction on either phone, read or unread, with or without a sample; a Can't
-  killed right after its first removal; the outbox's dispatch
-  (accepted, refused, or dropped at the end); one queue step, fast-path step or NSE step at a time
+  killed right after its first removal; the outbox's send (dropped at the end, else on the wire)
+  and the server taking it later, accepted or refused, its reply delivered or lost, whether or not
+  the process that sent it still lives (round 6); one queue step, fast-path step or NSE step at a time
   (so every interleaving of calls and their results); the stop's and the NSE's lock deadlines; the
   reminder firing; a swipe or system end of a card; iOS dropping the request; any add, card start,
   card end or redraw call failing; notifications or Live Activities turned off or on; a redraw
@@ -1555,21 +1584,22 @@ disagree, the model says what Plain does, and the prose is fixed.
   for its subsystem, whether or not the process that made it still lives (a killed process loses
   its continuation, never a call it made); the NSE killed between receiving the push, its first
   removal, its mark and its second removal; a queue read that times out at `replyWait`; a tap that
-  arrives while a card start is in flight and waits for it; the outbox's send taken by the server
-  with its reply lost (retried; the server keys an action by phone and `lc`); S leaving
+  arrives while a card start is in flight and waits for it; a retry the server answers with the copy
+  it stored (it keys an action by phone and `lc`); S leaving
   the chat, rejoining and blocking R; another countdown's push-to-start (an unmatched card); a reboot (cards gone,
   sample gone, the App Group unreadable until the first unlock); a new sample with a different
   error (server now moving back is held by the mark); the wall clock set by hand; Hide; sign-out
   and sign-in as R or another account; block and unblock; mute.
 - **Properties.** Always: `ringsAtMostOnce` (G8), `noRingAfterStopOrCancel` (a stop or NSE mark
-  rings nothing, nor a consumed reminder, except a ring with the witness of a residual R1 ordering
-  below), `tapShowsAtOnce`, `tapDrawnAtOnce` (every card
+  rings nothing, nor a consumed reminder, nor a request before an end this phone had stored, except
+  a ring with the witness of a residual R1 ordering below), `tapShowsAtOnce`, `tapDrawnAtOnce` (every card
   live at the tap draws it once the effect lock is free; after a crash, the next process's first
   pass redraws it), `stopActsAtOnce` (no request and no card under a closed stop, except R1 (2) and
   R5), `atMostOneCardPerCountdown` (one pushed card always; one card once the pass converged),
   `serverNowNeverBack`, `nothingReadsTheWallClock` (the queue's
   next work is the same with the wall clock moved, except a local card's stamp), `answerSentOnce`
-  (an action enters the server's log at most once), `unmatchedCardSendsNothing` (a card of a
+  (an action enters the server's log at most once), `answerIsTheTap` (every answer the server stores
+  from a phone has the value of the tap it came from, as the tap arrived), `tapsTakenInOrder`, `unmatchedCardSendsNothing` (a card of a
   countdown not held draws no buttons), `unmatchedKeptUntilRead` (Plain ends an unmatched pushed
   card only after a qualifying read, or by row 8a, a stop or sign-out), `noCardAfterCant` (§13.9),
   `answerCorrect` in every state (below), `ignoredAnswerNeverSent` (an action that turned out to
@@ -1588,7 +1618,8 @@ disagree, the model says what Plain does, and the prose is fixed.
   `senderCardOnlyWhileKept`, `senderCardFollowsFold`, `senderLeavesNoEffects` (P16, R40: a rejoin
   does not bring them back). Always: once every published content reached a phone, no pushed card
   shows buttons past its end (`endedShowsEnded`, §13.9). After every pending push, read, dispatch
-  and step has run: `progress` (no livelock), `phonesConverge` (both phones and every pushed card
+  and step has run: `progress` (no livelock, no request left on the wire, no tap left waiting),
+  `everyTapTaken` (every tap is taken, unless its process was killed while it waited), `phonesConverge` (both phones and every pushed card
   show the server's end and state), `answerCorrect` (the selection each phone shows, and S's view
   once it read everything, equals an independent replay: the server's log replayed on its own, and
   each tap judged by the facts its drain or promotion read (stored events, account, block, history
@@ -1614,11 +1645,12 @@ disagree, the model says what Plain does, and the prose is fixed.
   `staleDate` (§9.1 P2c refuted it; C15).
 - **Residuals R1 to R5 (stated, not property failures):** exact windows and what the person sees
   in §13.9. A wrong ring is counted apart only with the witness of its ordering: a removal
-  submitted less than a tick before and not yet applied (R1 (1), `lateRemovalRings`), a request
+  submitted within the last tick and not yet applied (R1 (1), `lateRemovalRings`), a request
   whose add iOS applied after Plain died or was suspended with no Plain run since (R1 (2),
   `Request.checked`), a process that read the change and died before its removal (R1 (3),
-  `orphaned`); rings for changes the phone never got, an NSE killed before its first removal
-  included (R1 (4)), are counted apart too (`unknownChangeRings`). Any other wrong ring fails.
+  `orphaned`), an NSE killed after its mark and before its removal with no Plain run since (R1 (4),
+  `nseOrphaned`); rings for changes the phone never got, an NSE killed before its mark included
+  (R1 (4)), are counted apart too (`unknownChangeRings`). Any other wrong ring fails.
   A card after a Can't fails `noCardAfterCant`, except a pushed card until the first finished pass
   of Plain after it appears (R5, owner-accepted, §13.9). Tests: `CR.stopRemovalAfterCrashOnRelaunch`, `CN.markRemovalAfterExtensionDeath`.
 - **Outside the model**, each covered elsewhere: S's phone's system calls (the same code as R's
@@ -1644,8 +1676,8 @@ disagree, the model says what Plain does, and the prose is fixed.
   the search reached every branch (`tablesMatchPlan`, `coverage`). Tier 1 (every `check.sh` run)
   caps each depth at 1 million states and runs 4,000 walks per seed; the slow tier
   (`PLAIN_SLOW_TESTS=1`) is the full run each model round reports: 4 million states per depth, to
-  depth 12, 20,000 walks per seed. Every test run goes through `scripts/check.sh`, or GitHub
-  Actions for the full run.
+  depth 12, 20,000 walks per seed. Every test run goes through the shared job queue on the test
+  Macs (`scripts/check.sh`; the slow tier as one build job); never GitHub Actions.
 - **What the model changed** (counterexamples and decisions, each now in the prose above): an
   answer the server accepted at or after the end is dropped late, decided like the outbox's drop
   (§13.2); an unread notification tap is L at once for the selection (§13.2); a tap's redraw waits
@@ -1681,6 +1713,12 @@ disagree, the model says what Plain does, and the prose is fixed.
   retries a send whose reply was lost (the server keeps one copy); every notification call lands
   within a tick and Hide removes an add with words still in flight; a card drawn after its stale
   date has no buttons; the answer oracle checks every state against what the phone has stored.
+  Round 6 (Codex round 5): a send is in flight until its reply, and the server takes it whenever it
+  arrives (§13.2); this phone's own leave or Delete Conversation is stored on it at once; a stored
+  +5 removes the old request at once, without the lock, and every ring is checked against the end
+  the phone stored; a Can't's first removal changes no record (R1b); the NSE writes its mark before
+  its removal; taps that wait for a start are taken before the queue's next work, in order, and
+  every answer the server stores must carry the value tapped.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -1808,8 +1846,9 @@ This section says what closes each without the process, and what is left, with i
 else, like a stop: it removes a pending request with words without the effect lock (the pass adds
 it again redacted), removes a delivered row with words, rewrites the App Group record redacted,
 and then redraws the cards one call each. **Residual R4:** Plain killed or suspended between Hide
-and the card redraws leaves a card showing the message's words on the Lock Screen until a redraw
-takes effect (a channel update, from the redacted record, or Plain's own once it runs) or the card
+and the card redraws, or a redraw that stalls while Plain runs (the redraw's own call, or an earlier
+call holding the effect lock), leaves a card showing the message's words on the Lock Screen until a
+redraw takes effect (a channel update, from the redacted record, or Plain's own once it runs) or the card
 ends. When an add with words is still on its way to iOS (no request yet), Hide submits a
 removal behind it, which takes it as it lands (calls land in order), whatever happens to Plain. A
 ring with words after Hide only happens inside R1 ordering (1) (the removal reached iOS after the
@@ -1819,12 +1858,15 @@ fire moment; model round 5).
 pending local request at its moment. It has no expiry, no condition and no hook at delivery (the
 NSE runs only for remote pushes). So Plain makes the window as small as it can be:
 - **Every removal Plain owes is made first and recorded after.** A Can't removes the request and
-  its delivered row before its journal append (§13.7); the NSE removes before it writes its mark
-  (§13.3); a sign-out, a block, a leave and a Delete Conversation on this phone remove the
-  countdown's request and row before anything else, without the effect lock, so a stalled call
-  never holds them back. **No removal waits for the effect lock:** whenever a running Plain sees
-  `Wants` end for a pending request (a queue read of a cancel, a history gap, a person's action, a
-  mark), it removes at once, even while a stalled call holds the lock; removals are idempotent and
+  its delivered row before its journal append (§13.7); the NSE writes its mark, which every add's
+  second check reads, and then removes (§13.3); a sign-out, a block, a leave and a Delete
+  Conversation on this phone remove the countdown's request and row before anything else, without
+  the effect lock, so a stalled call never holds them back. This phone's own leave, rejoin or
+  Delete Conversation is also stored on the phone at once, as its own log entry, so no pass arms
+  again what it removed (model round 6). **No removal waits for the effect lock:** whenever a
+  running Plain sees `Wants` end for a pending request (a queue read of a cancel, a history gap, a
+  person's action, a mark), or a stored +5 make it ring before the new end (§13.3 step 4), it
+  removes at once, even while a stalled call holds the lock; removals are idempotent and
   need no time (G2). A second removal under the effect lock then catches an add that was in
   flight, and every add checks `Wants` again after its call, as it checks the marks, and records
   a request it finds gone as consumed only with evidence that it fired. A process
@@ -1837,23 +1879,26 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   whether or not Plain still runs. The delay is Apple's (a secondary thread, milliseconds); the
   model assumes every notification call (add or removal) reaches iOS within one tick of being
   made, so a removal is never held longer behind an earlier add, and the ring counts as (1) only
-  while a removal made less than a tick before is outstanding.
+  while a removal made within the last tick is outstanding (the model's bound is one whole tick).
   (2) Plain's own add was submitted, then a stop or an NSE mark removed first (or the reminder
   rang, or its fire moment passed, while the add was out), and the add completed in iOS while
   Plain was dying or after it died or was suspended, so its second check never ran, with no Plain
   process running between that completion and the fire moment (a running one removes it at once,
   G8 included). An add that iOS takes late also fires late, so this ordering can ring past the late
   grace.
-  (3) The process that learned the change was killed before its first removal call, with no Plain
-  process running again before the fire moment.
+  (3) The process that learned the change (one that ends `Wants`, or a +5 that makes the request
+  ring early) was killed before its first removal call, with no Plain process running again before
+  the fire moment.
   (4) The NSE was killed by the system between receiving the push and its first removal, and no
-  Plain process read the change before the fire moment.
+  Plain process ran (when it had written its mark) or read the change (when it had not) before the
+  fire moment.
   A running process removes at once, with no lock (model `blocksTick` and the lock-free removal).
   What the person sees: one "Now" notification for a countdown that was changed; opening it shows
   the countdown cancelled or ended, and no answer is sent. The model holds each ordering as events
   with a witness (R1 (1): the removal still outstanding; (2): `Request.checked` false; (3):
-  `orphaned`; (4): an NSE killed before its removal, counted with changes the phone never got); a
-  wrong ring without its witness fails.
+  `orphaned`; (4): an NSE killed after its mark and before its removal, `nseOrphaned`, or before its
+  mark, counted with changes the phone never got); a wrong ring without its witness fails, a ring
+  before an end this phone had stored included.
 - **R1b.** A Can't killed right after its first removal, before its journal append: the tap is
   lost, so the person still shows In to everyone, and the Can't button stays on the card until
   Plain's next pass redraws it. The reminder follows the In that is shown: a request that was

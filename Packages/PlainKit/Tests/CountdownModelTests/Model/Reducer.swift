@@ -130,6 +130,9 @@ extension World {
     func queueWork(_ p: Int, _ cfg: Config) -> Work? {
         let ph = phones[p]
         guard runs(p), ph.op == nil, ph.lock == nil else { return nil }
+        // Intake first (round 6): taps that wait for a card start are taken before the queue's
+        // next work, so nothing the queue records (a reconcile of the reminder) overtakes them.
+        guard ph.waiting.isEmpty else { return nil }
         if reconciled(p, cfg) != ph { return .reconcile }
         if ph.signOutOpen {
             if pending(p) || ph.deliveredRow != nil {
@@ -375,8 +378,18 @@ extension World {
             }
             // The outbox sends in order and holds an unread action until its countdown is read and
             // the action validated (§13.2): an answer to a countdown that turns out void never leaves.
-            if running, ph.sampled, ph.account == .r, let a = ph.actions.first(where: { $0.sent == .queued }), !a.unread {
-                add(.dispatch(p, true)); add(.dispatch(p, false)); add(.dispatchLost(p))
+            // One request at a time, in order (round 6: it stays in flight until its reply).
+            if running, ph.sampled, ph.account == .r, !ph.actions.contains(where: { $0.sent == .inFlight }),
+               let a = ph.actions.first(where: { $0.sent == .queued }), !a.unread {
+                add(.dispatch(p))
+            }
+            // The server takes a request on the wire whatever the phone does meanwhile (killed,
+            // signed out, past zero).
+            if server.wire.contains(where: { $0.phone == p }) {
+                add(.serverTake(p, accepted: true, replyLost: false))
+                add(.serverTake(p, accepted: false, replyLost: false))
+                add(.serverTake(p, accepted: true, replyLost: true))
+                add(.serverTake(p, accepted: false, replyLost: true))
             }
             if running, ph.account == .r, server.accepted {
                 let all: UInt64 = (1 << UInt64(server.log.count)) - 1
@@ -419,8 +432,8 @@ extension World {
             // Extensions: the NSE runs one step at a time and can be killed between any two.
             if let s = ph.nse {
                 switch s {
-                case .received, .removed: add(.nseStep(p))
-                case .marked: if ph.lock == nil { add(.nseStep(p)) } else { add(.nseDeadline(p)) }
+                case .received, .marked: add(.nseStep(p))
+                case .removed: if ph.lock == nil { add(.nseStep(p)) } else { add(.nseDeadline(p)) }
                 }
                 add(.nseKill(p))
             } else {
@@ -445,7 +458,7 @@ extension World {
             if ph.app == .foreground { add(.background(p)) }
             // Suspended when the assertion runs out: only while the pass waits for a call or is
             // done, never between two of its own instant steps.
-            if ph.app == .running, !instantWork(p, cfg) { add(.suspend(p)) }
+            if ph.app == .running, !instantWork(p, cfg), ph.waiting.isEmpty { add(.suspend(p)) }
             if ph.deliveredRow != nil, !ph.chatOpened, ph.unlocked { add(.chatOpen(p)) }
             if running, ph.account == .r, pending(p), server.accepted,
                ph.stored != (1 << UInt64(server.log.count)) - 1 { add(.readThenCrash(p)) }
@@ -510,6 +523,12 @@ extension World {
             case .deleteConversation: server.log.append(SEvent(kind: .deleteThrough, at: server.now)); open(p)
             case .historyGap: phones[p].historyIncomplete = true
             }
+            // Round 6: this phone's own leave, rejoin or Delete Conversation is stored here at once
+            // (its own log entry, like S's own leave), so its pass never re-arms what it removed.
+            if m != .historyGap, signedInR(p) {
+                phones[p].stored |= 1 << UInt64(server.log.count - 1)
+                cov.hit("member.ownChangeStored")
+            }
             server.publish(cfg)
         case .deliver(let p, let i):
             phones[p].stored |= 1 << UInt64(i)
@@ -543,7 +562,7 @@ extension World {
             tap(p, v, cfg, &cov)
         case .crashAfterFirstRemoval(let p):
             // The first removal of a Can't (§13.7) was made; the process died before its record.
-            cantFirstRemoval(p, &cov)
+            _ = cantFirstRemoval(p, &cov)
             crash(p, cfg, &cov)
             cov.hit("13.7.firstRemovalThenCrash")
         case .appStep(let p):
@@ -563,6 +582,9 @@ extension World {
             cov.hit("nse.deadline")
         case .nseKill(let p):
             if phones[p].nse == .received, phones[p].request != nil { phones[p].nseDiedEarly = true; cov.hit("R1.4.nseKilledBeforeRemoval") }
+            // Killed after its mark, before its first removal: a running Plain removes at once (the
+            // mark); with none running the request stays until Plain runs (R1 (4), round 6).
+            if phones[p].nse == .marked, phones[p].request != nil, !runs(p) { phones[p].nseOrphaned = true; cov.hit("R1.4.nseKilledAfterMark") }
             phones[p].nse = nil
             cov.hit("nse.killed")
         case .nApply(let p):
@@ -573,13 +595,13 @@ extension World {
             phones[p].request = nil
             phones[p].nseRemovalAt = nil
             cov.hit("ios.nseRemovalApplied")
-        case .dispatch(let p, let accepted):
-            dispatch(p, accepted, cfg, &cov)
-        case .dispatchLost(let p):
-            dispatch(p, true, replyLost: true, cfg, &cov)
+        case .dispatch(let p):
+            send(p, cfg, &cov)
+        case .serverTake(let p, let accepted, let lost):
+            serverTake(p, accepted: accepted, replyLost: lost, cfg, &cov)
         case .takeTap(let p):
             let w = phones[p].waiting.removeFirst()
-            takeTap(p, w.lc, w.value, moment: w.moment, at: w.at, cfg, &cov)
+            takeTap(p, w.lc, w.value, moment: w.moment, at: w.at, fired: w.fired, cfg, &cov)
             cov.hit("R5.waitingTapTaken")
         case .fire(let p):
             fire(p, cfg, &cov)
@@ -606,7 +628,10 @@ extension World {
             // R1 ordering (3): the read stored a change that ends Wants; the process died before
             // its lock-free removal.
             phones[p].stored = (1 << UInt64(server.log.count)) - 1
-            if fold(p, cfg).held, !wants(p, cfg) { phones[p].orphaned = true }
+            // A change that ends Wants, or a +5 that makes the pending request ring early.
+            if fold(p, cfg).held, !wants(p, cfg) || (phones[p].request.map { earlyFor(p, $0, cfg) } ?? false) {
+                phones[p].orphaned = true
+            }
             crash(p, cfg, &cov)
             cov.hit("R1.readThenCrash")
         case .callFails(let p, let card):
@@ -651,7 +676,7 @@ extension World {
             // the lock (the pass adds it again redacted), a delivered row with words goes, the
             // record is rewritten redacted before anything else, and the cards are redrawn.
             phones[p].hidden = true
-            let addWithWords = phones[p].nCalls.contains { if case .add(_, false, _, _) = $0 { true } else { false } }
+            let addWithWords = phones[p].nCalls.contains { if case .add(_, false, _, _, _) = $0 { true } else { false } }
             if let r = phones[p].request, !r.redacted, pending(p) {
                 let fired = firedEvidence(p)
                 submitRemoval(p)
@@ -717,6 +742,13 @@ extension World {
                 // G8, never twice. Removed at once; consumed stays.
                 submitRemoval(p)
                 cov.hit("13.3.consumedPendingRemoved")
+            } else if phones[p].rem == .armed, let r = phones[p].request, earlyFor(p, r, cfg), !due(p) {
+                // Round 6: a stored +5 makes the pending request ring before the end. It is removed
+                // at once, without the lock (a stalled call may hold it), like every removal Plain
+                // owes; the pass adds it for the new end (step 3).
+                submitRemoval(p)
+                phones[p].rem = .none
+                cov.hit(phones[p].lock == nil ? "13.3.obsoleteRemoved" : "13.3.obsoleteRemovedNoLock")
             }
         }
         // Ghosts: a running Plain has now seen every request the system applied (an owed removal
@@ -738,6 +770,9 @@ extension World {
         for p in phones.indices where phones[p].orphaned {
             if phones[p].request == nil || runs(p) { phones[p].orphaned = false }
         }
+        for p in phones.indices where phones[p].nseOrphaned {
+            if phones[p].request == nil || runs(p) { phones[p].nseOrphaned = false }
+        }
         // The used high-water mark (G2): every value used raises it, so server now never goes back.
         for p in phones.indices where phones[p].sampled {
             let n = max(server.now + phones[p].skew, phones[p].mark)
@@ -746,6 +781,13 @@ extension World {
             phones[p].lastNow = n
             phones[p].lastNowBoot = phones[p].boot
         }
+    }
+
+    /// The request was added for an end before the one this phone has stored (a +5 it read), and
+    /// the countdown still runs on the stored end: it would ring early (round 6).
+    func earlyFor(_ p: Int, _ r: Request, _ cfg: Config) -> Bool {
+        let f = fold(p, cfg)
+        return f.held && r.end < f.end && (now(p).map { $0 < f.end } ?? true)
     }
 
     mutating func senderSends(_ k: SEvent.Kind, _ cfg: Config) {
@@ -803,7 +845,11 @@ extension World {
         if phones[p].hidden, cardsOfR(p).contains(where: { $0.drawn.words == .full }) { phones[p].hideResidual = true }
         phones[p].app = .dead
         if !phones[p].waiting.isEmpty { cov.hit("R5.waitingTapLost") }
+        phones[p].lostTaps += phones[p].waiting.map(\.lc)
         phones[p].waiting = []
+        // The connection dies with the process: an action in flight is sent again (the server
+        // answers a retry of one it took with the copy it has).
+        for i in phones[p].actions.indices where phones[p].actions[i].sent == .inFlight { phones[p].actions[i].sent = .queued }
         phones[p].op = nil
         phones[p].fastOp = nil
         phones[p].fastRedraw = false
@@ -831,12 +877,12 @@ extension World {
         case .remove:
             phones[p].request = nil
             cov.hit("ios.removalApplied")
-        case .add(let interval, let redacted, let by, _):
+        case .add(let interval, let redacted, let by, _, let end):
             let ok = phones[p].notifAuth
             if ok {
                 // A time-interval trigger counts from when iOS takes the add: one applied late
                 // fires late (the pass replaces it, §13.3 step 4).
-                phones[p].request = Request(fire: server.now + interval, redacted: redacted, checked: false)
+                phones[p].request = Request(fire: server.now + interval, redacted: redacted, end: end, checked: false)
                 if by == nil { cov.hit("R1.2.addAfterDeath") }
             }
             callback(p, by, failed: !ok)
@@ -937,12 +983,13 @@ extension World {
     mutating func tap(_ p: Int, _ v: Ans, _ cfg: Config, _ cov: inout Coverage) {
         let lc = phones[p].nextLc
         phones[p].nextLc += 1
+        phones[p].arrivals.append(WaitingTap(lc: lc, value: v, moment: nil, at: server.now))
         wake(p)
         // R5 design (b): a Can't that arrives while a local card start is in flight waits for it
         // (it removes the reminder at once), and every tap after it waits behind it, in order.
         if cfg.cantWaitsForStarts, signedInR(p), !phones[p].waiting.isEmpty || (v == .cant && startInFlight(p)) {
-            if v == .cant { cantFirstRemoval(p, &cov) }
-            phones[p].waiting.append(WaitingTap(lc: lc, value: v, moment: now(p), at: server.now))
+            let fired = v == .cant ? cantFirstRemoval(p, &cov) : false
+            phones[p].waiting.append(WaitingTap(lc: lc, value: v, moment: now(p), at: server.now, fired: fired))
             cov.hit("R5.tapWaitsForStart")
             return
         }
@@ -950,17 +997,23 @@ extension World {
     }
 
     /// A Can't's first removal (§13.7): before anything else, without the lock or the journal.
-    mutating func cantFirstRemoval(_ p: Int, _ cov: inout Coverage) {
-        guard pending(p) || phones[p].deliveredRow != nil || phones[p].nCalls.contains(where: \.isAdd) else { return }
+    /// Round 6: it records nothing (the durable reminder record changes only with the Can't's
+    /// journal append, in `takeTap`), so a process killed right after it leaves `armed`, which the
+    /// next pass finds missing and records consumed (R1b, G8). Returns the evidence that it fired.
+    @discardableResult
+    mutating func cantFirstRemoval(_ p: Int, _ cov: inout Coverage) -> Bool {
+        guard pending(p) || phones[p].deliveredRow != nil || phones[p].nCalls.contains(where: \.isAdd) else { return false }
         let fired = firedEvidence(p)
         submitRemoval(p)
         phones[p].deliveredRow = nil
-        if phones[p].rem == .armed { phones[p].rem = fired ? .consumed : .none }
         cov.hit("13.7.firstRemoval")
+        return fired
     }
 
     /// Plain takes a tap: its intake (§13.7), at the moment it arrived.
-    mutating func takeTap(_ p: Int, _ lc: Int, _ v: Ans, moment n: Int?, at: Int, _ cfg: Config, _ cov: inout Coverage) {
+    mutating func takeTap(_ p: Int, _ lc: Int, _ v: Ans, moment n: Int?, at: Int, fired: Bool = false, _ cfg: Config,
+                          _ cov: inout Coverage) {
+        phones[p].taken.append(lc)
         guard signedInR(p) else {
             phones[p].actions.append(Action(lc: lc, value: v, moment: nil, sent: .ignored))
             cov.hit("tap.staleAccountIgnored")
@@ -971,11 +1024,12 @@ extension World {
         phones[p].readSinceTap = false
         phones[p].tapLog.append(TapRecord(lc: lc, value: v, moment: n, at: at, acct: phones[p].account,
                                           blocked: phones[p].blocked, gap: phones[p].historyIncomplete))
+        var firedNow = false
         if v == .cant {
             // The stop's first removal comes before anything else, without the lock (§13.7): a
             // process killed after it has removed the reminder; one killed before it never took
             // the tap. The second removal, under the lock, catches an add that was in flight.
-            cantFirstRemoval(p, &cov)
+            firedNow = cantFirstRemoval(p, &cov)
             phones[p].stopLc = lc
             phones[p].stopMark = true
             phones[p].stopRemoveOpen = true
@@ -991,6 +1045,11 @@ extension World {
             cov.hit("13.7.stop")
         }
         phones[p].journal.append(Entry(lc: lc, kind: .tap(v, moment: n, postEnd: postEnd, unread: !f.held)))
+        // The Can't's journal append and its reminder record are one write (round 6): an armed
+        // reminder it removed is none (a newer In arms it again), or consumed when it had fired.
+        if v == .cant, phones[p].rem == .armed {
+            phones[p].rem = fired || firedNow ? .consumed : .none
+        }
         if phones[p].record != nil || !cardsOfR(p).isEmpty {
             writeRecord(p, cfg)
             phones[p].tapRev = phones[p].record?.rev ?? 0
@@ -1074,19 +1133,19 @@ extension World {
         cov.hit("nse.received")
     }
 
-    /// The NSE's next step: the first removal (no lock), then the mark, then the second removal
-    /// under the lock (catching an add that was in flight).
+    /// The NSE's next step: the mark, then the first removal (no lock), then the second removal
+    /// under the lock (catching an add that was in flight). Round 6: mark first.
     mutating func nseAdvance(_ p: Int, _ cov: inout Coverage) {
         switch phones[p].nse {
         case .received:
-            submitNSERemoval(p)
-            phones[p].nse = .removed
-            cov.hit("nse.firstRemoval")
-        case .removed:
             phones[p].nseMark = true
             phones[p].nse = .marked
             cov.hit("nse.mark")
         case .marked:
+            submitNSERemoval(p)
+            phones[p].nse = .removed
+            cov.hit("nse.firstRemoval")
+        case .removed:
             submitNSERemoval(p)
             phones[p].nse = nil
             cov.hit("nse.lock")
@@ -1097,7 +1156,10 @@ extension World {
 
     // MARK: Outbox
 
-    mutating func dispatch(_ p: Int, _ accepted: Bool, replyLost: Bool = false, _ cfg: Config, _ cov: inout Coverage) {
+    /// The outbox sends its oldest queued action (§13.2). The deadline is checked here, at the
+    /// send, on this phone's clock; the request then leaves on the wire, immutable (round 6), and
+    /// the server judges it when it takes it (`serverTake`), against its own fold.
+    mutating func send(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
         guard let i = phones[p].actions.firstIndex(where: { $0.sent == .queued }) else { return }
         let a = phones[p].actions[i]
         let f = fold(p, cfg)
@@ -1111,29 +1173,46 @@ extension World {
             cov.hit("outbox.droppedLate")
             return
         }
-        // The server keys an action by its phone and `lc`: a retry of one it already took is
-        // answered with the copy it has, never stored twice (§5.2's outbox, idempotent).
-        if let k = serverIndex(p, a.lc) {
-            phones[p].actions[i].sent = .sent(k)
+        phones[p].actions[i].sent = .inFlight
+        server.wire.append(WireReq(phone: p, lc: a.lc, value: a.value))
+        cov.hit("outbox.sent")
+    }
+
+    /// The server takes phone p's oldest request on the wire, whether or not the process that sent
+    /// it still runs. It keys an action by its phone and `lc`: a retry of one it already took is
+    /// answered with the copy it has, never stored twice (§5.2's outbox, idempotent). The reply
+    /// reaches the outbox only while the action is still in flight there (the process that sent it
+    /// did not die); a lost reply makes the outbox send it again.
+    mutating func serverTake(_ p: Int, accepted: Bool, replyLost: Bool, _ cfg: Config, _ cov: inout Coverage) {
+        guard let i = server.wire.firstIndex(where: { $0.phone == p }) else { return }
+        let req = server.wire.remove(at: i)
+        let result: Action.Sent
+        if let k = serverIndex(p, req.lc) {
+            result = .sent(k)
             cov.hit("outbox.retryDeduplicated")
+        } else if accepted {
+            server.log.append(SEvent(kind: .answer(req.value, phone: p, lc: req.lc), at: server.now))
+            phones[p].sentLcs.append(req.lc)
+            server.publish(cfg)
+            result = .sent(server.log.count - 1)
+            cov.hit("server.answerTaken")
+        } else {
+            result = .refused
+        }
+        guard let j = phones[p].actions.firstIndex(where: { $0.lc == req.lc && $0.sent == .inFlight }) else {
+            cov.hit("server.replyToNoOne")
             return
         }
-        guard accepted else {
-            phones[p].actions[i].sent = .refused
-            phones[p].refused.append(a.lc)
-            cov.hit("outbox.refused")
-            return
-        }
-        server.log.append(SEvent(kind: .answer(a.value, phone: p, lc: a.lc), at: server.now))
-        phones[p].sentLcs.append(a.lc)
-        server.publish(cfg)
         if replyLost {
-            // The server took it; the reply never came back: the action stays queued and is sent
-            // again later. Its self copy settles it if a read brings it first.
+            phones[p].actions[j].sent = .queued
             cov.hit("outbox.replyLost")
             return
         }
-        phones[p].actions[i].sent = .sent(server.log.count - 1)
+        phones[p].actions[j].sent = result
+        if result == .refused {
+            phones[p].refused.append(req.lc)
+            cov.hit("outbox.refused")
+        }
     }
 
     // MARK: iOS fires
@@ -1153,6 +1232,9 @@ extension World {
             bad = "rang with the words of a hidden message"
         } else if known {
             bad = "rang after a stop, an NSE mark, or a change this phone had processed"
+        } else if earlyFor(p, r, cfg) {
+            // Round 6: checked against the end this phone stored, not only at quiescence.
+            bad = "rang before the end this phone had stored (a +5 it had read)"
         } else if ph.rings >= 1 {
             bad = "rang twice"
         } else if let n = now(p), n > fold(p, cfg).end + cfg.grace {
@@ -1175,6 +1257,9 @@ extension World {
             } else if ph.orphaned {
                 phones[p].orphanRings += 1
                 cov.hit("R1.3")
+            } else if ph.nseOrphaned {
+                phones[p].orphanRings += 1
+                cov.hit("R1.4")
             } else {
                 phones[p].badRing = b
             }
@@ -1385,7 +1470,8 @@ extension World {
                 if let interval {
                     // The words are read right before the call too: a Hide during a stalled pass
                     // is never undone by an add that captured the words earlier.
-                    phones[p].nCalls.append(.add(interval: interval, redacted: redacted || phones[p].hidden, by: holder, at: server.now))
+                    phones[p].nCalls.append(.add(interval: interval, redacted: redacted || phones[p].hidden, by: holder,
+                                                 at: server.now, end: f.end))
                     phones[p].remFire = server.now + interval
                     o.phase = 1
                 } else {
@@ -1448,6 +1534,13 @@ extension World {
                     submitRemoval(p)
                     phones[p].rem = .consumed
                     cov.hit("13.3.rangDuringAdd")
+                }
+                // A +5 stored while the call was out (round 6): the request rings early; removed,
+                // and the pass adds it for the new end.
+                if pending(p), let r = phones[p].request, earlyFor(p, r, cfg) {
+                    submitRemoval(p)
+                    phones[p].rem = o.sawFire ? .consumed : .none
+                    cov.hit("13.3.endMovedAfterAdd")
                 }
                 // Whatever ended Wants while the call was out (a sign-out, a block, a leave) is
                 // checked after it too, like the marks.

@@ -73,12 +73,24 @@ extension World {
             if ph.unmatchedEndedEarly {
                 out.append(Failure(property: "unmatchedKeptUntilRead", phone: p, detail: "an unmatched pushed card was ended before a qualifying read (row 8)"))
             }
-            // Each answer action reaches the server at most once.
+            // Each answer action reaches the server at most once, with the value tapped (round 6:
+            // checked against the tap as it arrived, never against what the phone later recorded).
             var sent = Set<Int>()
             for e in server.log {
-                if case .answer(_, let q, let lc) = e.kind, q == p, !sent.insert(lc).inserted {
-                    out.append(Failure(property: "answerSentOnce", phone: p, detail: "action \(lc) is in the server's log twice"))
+                if case .answer(let v, let q, let lc) = e.kind, q == p {
+                    if !sent.insert(lc).inserted {
+                        out.append(Failure(property: "answerSentOnce", phone: p, detail: "action \(lc) is in the server's log twice"))
+                    }
+                    if let a = ph.arrivals.first(where: { $0.lc == lc }), a.value != v {
+                        out.append(Failure(property: "answerIsTheTap", phone: p, detail: "action \(lc) reached the server as \(v), the tap was \(a.value)"))
+                    } else if !ph.arrivals.contains(where: { $0.lc == lc }) {
+                        out.append(Failure(property: "answerIsTheTap", phone: p, detail: "action \(lc) reached the server with no tap"))
+                    }
                 }
+            }
+            // Taps are taken in the order they arrived (round 6), each at most once.
+            if zip(ph.taken, ph.taken.dropFirst()).contains(where: { $0 >= $1 }) {
+                out.append(Failure(property: "tapsTakenInOrder", phone: p, detail: "taken \(ph.taken)"))
             }
             if let r = ph.badRing {
                 out.append(Failure(property: "noRingAfterStopOrCancel", phone: p, detail: r))
@@ -166,7 +178,7 @@ extension World {
 
     func quiescent(_ p: Int, _ cfg: Config) -> Bool {
         let ph = phones[p]
-        return runs(p) && ph.sampled && !ph.signOutOpen && !ph.removalInFlight
+        return runs(p) && ph.sampled && !ph.signOutOpen && !ph.removalInFlight && ph.waiting.isEmpty
             && ph.op == nil && ph.fastOp == nil && !ph.fastRedraw && ph.lock == nil && ph.nse == nil
             && ph.nCalls.isEmpty && ph.aCalls.isEmpty
             && !stopWork(p) && ph.journal.isEmpty && queueWork(p, cfg) == nil
@@ -365,19 +377,19 @@ extension World {
         var tail: [Ev] = []
         for _ in 0..<600 {
             let evs = w.enabled(all)
-            // The completion's order: fires, removals iOS applies, extensions, the fast path, the
-            // queue, pushes, reads, an accepted dispatch.
+            // The completion's order: fires, removals iOS applies, extensions, the fast path and the
+            // taps that waited, the queue, pushes, reads, a send and the server taking it.
             func rank(_ e: Ev) -> Int? {
                 switch e {
                 case .fire, .sFire: 0
                 case .nApply, .aApply, .nseApply: 1
                 case .nseStep, .nseDeadline: 2
-                case .fastStep, .fastDeadline: 3
+                case .fastStep, .fastDeadline, .takeTap: 3
                 case .appStep, .sStep: 4
                 case .deliverStart: pushes ? 5 : nil
                 case .deliverContent: pushes ? 6 : nil
                 case .queueRead, .sRead: 7
-                case .dispatch(_, true): 8
+                case .dispatch, .serverTake(_, true, false): 8
                 default: nil
                 }
             }
@@ -516,9 +528,10 @@ extension World {
                 }
             }
             // No copy stored here: pending, unless the outbox dropped it after the end as it read
-            // the end at its dispatch.
+            // the end at its send. Round 6: from the facts the outbox read, whether or not the
+            // server took an earlier send of it (a copy this phone has not stored).
             var dropped = false
-            if !postEnd, serverIndex(p, m.lc) == nil, let n = m.dispatchNow {
+            if !postEnd, let n = m.dispatchNow {
                 let r = replay(m.dispatchStored, cfg)
                 dropped = r.held && n >= r.end
             }
@@ -604,6 +617,14 @@ extension World {
                             detail: "the phones never settle (a livelock); last events: " + tail.map(\.description).joined(separator: " | "))]
         }
         out += w.alwaysFailures(cfg)
+        // Every tap is taken, unless its process was killed while it waited (round 6).
+        for p in w.phones.indices {
+            let ph = w.phones[p]
+            for a in ph.arrivals where !ph.taken.contains(a.lc) && !ph.lostTaps.contains(a.lc) {
+                out.append(Failure(property: "everyTapTaken", phone: p, detail: "tap \(a.lc) (\(a.value)) was never taken"))
+            }
+            if !w.server.wire.isEmpty { out.append(Failure(property: "progress", phone: p, detail: "a request is still on the wire")) }
+        }
         for p in w.phones.indices where !w.phones[p].signOutOpen {
             if !w.quiescent(p, cfg) { out.append(Failure(property: "progress", phone: p, detail: "not quiescent after completion")) }
             out += w.quiescentFailures(p, cfg)

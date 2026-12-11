@@ -62,7 +62,7 @@ extension World {
             return a.postEnd ? .ignored : .late
         }
         switch a.sent {
-        case .queued: return .pending
+        case .queued, .inFlight: return .pending
         case .refused: return .refused
         case .dropped: return .late
         case .ignored: return .ignored

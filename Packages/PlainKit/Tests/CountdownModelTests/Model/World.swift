@@ -155,8 +155,11 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
     case deliverStray(Int)          // a push-to-start for a countdown this phone never holds arrives
     case senderLeave, senderRejoin  // S leaves (or is removed from) the chat, S rejoins
     case sBlock                     // S blocks R
-    case dispatch(Int, Bool)        // the outbox dispatches its oldest queued action; accepted?
-    case dispatchLost(Int)          // the server takes the action, its reply is lost: the outbox retries it
+    case dispatch(Int)              // the outbox sends its oldest queued action (it leaves on the wire)
+    /// The server takes the oldest request of phone p on the wire, whether or not the process that
+    /// sent it still runs: accepted (stored, or answered with the copy it has) or refused; its
+    /// reply reaches the outbox, or is lost (then the outbox sends the action again).
+    case serverTake(Int, accepted: Bool, replyLost: Bool)
     case takeTap(Int)               // Plain takes the oldest tap that waited for a local start (design b)
     case fire(Int)                  // iOS fires the pending reminder
     case swipe(Int, Int)            // the person (or iOS) removes a card: phone, card id
@@ -205,11 +208,11 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .nseKill: .crash
         case .nApply, .aApply, .nseApply: .tick
         case .readTimeout: .deliver
-        case .dispatchLost: .fail
         case .takeTap: .appStep
         case .deliverStray: .start
         case .senderLeave, .senderRejoin, .sBlock: .sender
-        case .dispatch(_, let accepted): accepted ? .dispatch : .refuse
+        case .dispatch: .dispatch
+        case .serverTake(_, let accepted, let lost): lost ? .fail : accepted ? .dispatch : .refuse
         case .fire: .fire
         case .swipe: .swipe
         case .dropRequest: .drop
@@ -270,13 +273,13 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .aApply(let p): "p\(p) ActivityKit applies the oldest card call"
         case .nseApply(let p): "p\(p) iOS applies the NSE's removal"
         case .readTimeout(let p): "p\(p) queue read times out (offline)"
-        case .dispatchLost(let p): "p\(p) outbox dispatch, the server took it, the reply was lost"
         case .takeTap(let p): "p\(p) takes a tap that waited for a card start"
         case .deliverStray(let p): "p\(p) push-to-start for an unknown countdown arrives"
         case .senderLeave: "S leaves the chat"
         case .senderRejoin: "S rejoins the chat"
         case .sBlock: "S blocks R"
-        case .dispatch(let p, let ok): ok ? "p\(p) outbox dispatch (accepted)" : "p\(p) outbox dispatch (refused)"
+        case .dispatch(let p): "p\(p) outbox sends its oldest action"
+        case .serverTake(let p, let ok, let lost): "server takes p\(p)'s request (\(ok ? "accepted" : "refused")\(lost ? ", reply lost" : ""))"
         case .fire(let p): "p\(p) reminder fires"
         case .swipe(let p, let c): "p\(p) card \(c) removed (swipe/system)"
         case .dropRequest(let p): "p\(p) iOS drops the request"
@@ -359,6 +362,15 @@ struct Server: Hashable, Sendable {
     var failed = false
     /// Per phone: a push-to-start for a countdown this phone never holds is in flight (`strayStart`).
     var strayInFlight: [Bool] = [false, false]
+    /// Answer requests on the wire, in the order sent: immutable once sent (round 6).
+    var wire: [WireReq] = []
+}
+
+/// One answer request on its way to the server: what the outbox sent, never rewritten.
+struct WireReq: Hashable, Sendable {
+    var phone: Int
+    var lc: Int
+    var value: Ans
 }
 
 /// The fold (§13.1, §13.2): one pure function of the stored events, in `seq` order.
@@ -433,7 +445,8 @@ enum AppState: UInt8, Hashable, Sendable { case dead, suspended, running, foregr
 
 /// One answer action in the action log (§13.2). Its outcome is derived (`outcome(_:)`).
 struct Action: Hashable, Sendable {
-    enum Sent: Hashable, Sendable { case queued, sent(Int), refused, dropped, ignored }
+    /// `inFlight`: sent, the reply not back yet (a crash, or a lost reply, makes it queued again).
+    enum Sent: Hashable, Sendable { case queued, inFlight, sent(Int), refused, dropped, ignored }
     var lc: Int
     var value: Ans
     /// Server-time moment of the tap, when a sample existed.
@@ -470,6 +483,8 @@ enum Rem: Hashable, Sendable {
 struct Request: Hashable, Sendable {
     var fire: Int
     var redacted: Bool
+    /// The countdown's end Plain computed the add for (a later stored +5 makes it obsolete).
+    var end: Int
     /// Ghost: a running Plain has seen this request since iOS applied the add that made it (the
     /// add's own second check, or any later pass). False is the witness of R1 ordering (2): the
     /// add completed in iOS after Plain died or was suspended, before its second check (§13.9).
@@ -522,7 +537,7 @@ enum NCall: Hashable, Sendable {
     /// An add: the interval Plain computed from its clock at the call; iOS counts it from when it
     /// applies the add, so an add applied late fires late (the pass then replaces it, §13.3).
     /// `by`: the continuation waiting for its callback (nil once its process died).
-    case add(interval: Int, redacted: Bool, by: Holder?, at: Int)
+    case add(interval: Int, redacted: Bool, by: Holder?, at: Int, end: Int)
     /// A removal of the request (pending), submitted at server time `at`.
     case remove(at: Int)
 }
@@ -553,8 +568,10 @@ enum ACall: Hashable, Sendable {
 }
 
 /// The NSE's run (§13.3, the extension's removals), one step at a time; it can be killed between
-/// any two: received (record read), first removal made, mark written (waiting for the lock).
-enum NSEStage: Hashable, Sendable { case received, removed, marked }
+/// any two: received (record read), mark written, first removal made (then it waits for the lock
+/// for its second removal). Round 6: the mark comes first, so an NSE killed after its removal has
+/// left the mark that stops a later add of Plain's (its second check reads it).
+enum NSEStage: Hashable, Sendable { case received, marked, removed }
 
 /// A tap that arrived while a local card start was in flight (design (b)): its order and the
 /// moment Plain's clock gave it at arrival.
@@ -563,6 +580,8 @@ struct WaitingTap: Hashable, Sendable {
     var value: Ans
     var moment: Int?
     var at: Int
+    /// A Can't's first removal at arrival saw evidence that the reminder fired.
+    var fired = false
 }
 
 /// What the drain (or the promotion of an unread action) read when it judged a tap: the durable
@@ -718,6 +737,14 @@ struct Phone: Hashable, Sendable {
     var waiting: [WaitingTap] = []
     /// Ghost: every action lc that reached the server's log from this phone (never rewritten).
     var sentLcs: [Int] = []
+    /// Ghosts (round 6): every tap as it arrived (its lc and value, never rewritten), the lcs Plain
+    /// took in the order taken, and the waiting taps a killed process lost before taking them.
+    var arrivals: [WaitingTap] = []
+    var taken: [Int] = []
+    var lostTaps: [Int] = []
+    /// Ghost: the NSE wrote its mark and was killed before its first removal, with no Plain process
+    /// running since (R1 (4) with the mark written).
+    var nseOrphaned = false
     /// The person opened the chat since the delivered row appeared (§13.3 "Delivered rows").
     var chatOpened = false
     /// Ghosts for the stated residuals: rings with a witness of R1 ordering (1), a removal that
@@ -816,15 +843,15 @@ extension Op.Kind {
 
 extension NCall {
     var isAdd: Bool { if case .add = self { true } else { false } }
-    var by: Holder? { if case .add(_, _, let b, _) = self { b } else { nil } }
+    var by: Holder? { if case .add(_, _, let b, _, _) = self { b } else { nil } }
     /// The server time the call was made: every notification call reaches iOS within one tick.
     var at: Int {
         switch self {
-        case .add(_, _, _, let a), .remove(let a): a
+        case .add(_, _, _, let a, _), .remove(let a): a
         }
     }
     func orphaned() -> NCall {
-        if case .add(let i, let r, _, let at) = self { return .add(interval: i, redacted: r, by: nil, at: at) }
+        if case .add(let i, let r, _, let at, let e) = self { return .add(interval: i, redacted: r, by: nil, at: at, end: e) }
         return self
     }
 }

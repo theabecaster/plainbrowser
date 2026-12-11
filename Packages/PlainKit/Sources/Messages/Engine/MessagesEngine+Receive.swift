@@ -70,7 +70,7 @@ extension MessagesEngine {
             if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
             // Behind the queue, what the account's other devices accepted and this one missed
             // (the history log, docs/messages-account-data.md §4.4).
-            Task { await self.readHistory() }
+            startAcceptWork { await $0.readHistory() }
             let cursor = await committedQueue()
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -84,7 +84,8 @@ extension MessagesEngine {
                     wakeOutbox()
                     connects += 1
                     let reconnect = connects > 1
-                    Task { await self.didConnect(reconnect: reconnect) }
+                    connectPasses += 1
+                    startAcceptWork { await $0.didConnect(reconnect: reconnect) }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()
@@ -729,7 +730,7 @@ extension MessagesEngine {
         }
         // A DM someone made with this account, shown with no request: this device signs for it
         // only on its own group record (`autoAccept`, protocol §10A). Off this row.
-        if commit.commit.kind == .dm, !ownMade { Task { await self.autoAccept(conversation) } }
+        if commit.commit.kind == .dm, !ownMade { startAcceptWork { await $0.autoAccept(conversation) } }
         // A group someone else put this account in, as a member (not a request): the others
         // hear its name and photo now, not only at its first message, as it hears theirs. A group
         // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or
@@ -1342,9 +1343,21 @@ extension MessagesEngine {
         // sent while the server keeps it. Off this row's processing: the queue does not wait
         // for an upload.
         // Never to someone this account blocked since it asked (`sendProfileIfNeeded`).
-        Task { await self.resendProfile(to: conversation) }
+        startAcceptWork { await $0.resendProfile(to: conversation) }
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()
         for c in acceptContinuations.values { c.yield(accepted) }
     }
+
+    /// Runs `work` off the caller's path, counted in `acceptWorkRunning` from this call until it
+    /// ends (counted here, in the caller's step, so whoever sees that step done sees it counted).
+    func startAcceptWork(_ work: @escaping @Sendable (MessagesEngine) async -> Void) {
+        acceptWorkRunning += 1
+        Task {
+            await work(self)
+            await self.endAcceptWork()
+        }
+    }
+
+    private func endAcceptWork() { acceptWorkRunning -= 1 }
 }

@@ -88,10 +88,64 @@ extension MessagesEngine {
         return (ana, ben, conversation, await ana.accountID, await ben.accountID, cloud)
     }
 
+    private func deviceID(_ d: TestDevice) async throws -> ID16 { try #require(await d.engine.own?.device) }
+
+    /// `d` did all it would with what it holds now, so a check that something did not happen
+    /// means it (never a wait on the clock): it handled every row the server queued for it (a
+    /// mark queued after them came through), each of its connects' `didConnect` started, and
+    /// the work those and the rows started off their path ended (`acceptWorkRunning`: a request
+    /// recheck, owed statements, a DM's own accept, the name after an accept, a history read).
+    private func settled(_ d: TestDevice) async throws {
+        let device = try await deviceID(d), mark = await server.mark(device), engine = d.engine
+        try await eventually("the phone settled") {
+            guard await engine.committedQueue() >= mark else { return false }
+            guard await engine.connectPasses >= server.streamOpens(device) else { return false }
+            guard await engine.acceptWorkRunning == 0 else { return false }
+            return await engine.loopsWorkEnded
+        }
+    }
+
+    /// The server drops every stream: each of `devices` opens a new one and settles.
+    private func reconnect(_ devices: TestDevice...) async throws {
+        var opened: [Int] = []
+        for d in devices {
+            let id = try await deviceID(d)
+            opened.append(await server.streamOpens(id))
+        }
+        await server.dropStreams()
+        for (d, before) in zip(devices, opened) {
+            let id = try await deviceID(d)
+            try await eventually("connected again") { await server.streamOpens(id) > before }
+            try await settled(d)
+        }
+    }
+
+    /// Nothing of `d`'s waits to be posted in `conversation` (no item ready or sealed): what it
+    /// would post has gone, or the gate held it back.
+    private func nothingDue(_ d: TestDevice, _ conversation: String) async throws {
+        let store = try #require(await d.engine.store)
+        try await eventually("nothing left to post") {
+            ((try? await store.read { db in
+                try db.int(
+                    "SELECT count(*) FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE c.server_id = ? AND o.state IN (1, 2)",
+                    [conversation]
+                )
+            }) ?? nil) == 0
+        }
+    }
+
+    /// Ana's phone is done with what it holds and has nothing left to post there; then Ben's
+    /// phone handled whatever she posted.
+    private func settledBoth(_ t: Asked) async throws {
+        try await settled(t.ana)
+        try await nothingDue(t.ana, t.conversation)
+        try await settled(t.ben)
+    }
+
     /// Nothing of an accept happened on Ana's phone: she waits, Ben has no name of hers.
     /// `name`: false where Ana wrote Ben something meanwhile, which carries her name by design.
     private func expectStillAsked(_ t: Asked, name checksName: Bool = true) async throws {
-        try await Task.sleep(for: .milliseconds(400))
+        try await settledBoth(t)
         #expect(await flags(t.ana, t.conversation) == "waits=1 proven=0 owed=0")
         #expect(await waits(t.ana, t.conversation) == true)
         if checksName { #expect(await name(t.ben, of: t.anaID) == nil) }
@@ -120,7 +174,7 @@ extension MessagesEngine {
         let t = try await asked()
         await server.loseRequestAccepted(true)
         try await t.ben.acceptRequest(t.conversation)
-        try await Task.sleep(for: .milliseconds(300))
+        try await settled(t.ana)
         #expect(await waits(t.ana, t.conversation) == true)
         await server.dropStreams()
         try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
@@ -152,8 +206,7 @@ extension MessagesEngine {
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID)), anaID = try #require(ID16(uuidString: t.anaID))
         await server.pretendAccepted(id, member: benID)
         await server.forgeAccepted(t.conversation, by: t.benID, to: "ana")
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await reconnect(t.ana)
         try await expectStillAsked(t, name: false)
         #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
         #expect(await held())
@@ -208,8 +261,7 @@ extension MessagesEngine {
         }
         let reserves = await server.count("POST /v1/attachments")
         await server.pretendAccepted(id, member: benID, proof: proof)
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await reconnect(t.ana)
         try await expectStillAsked(t, name: false)
         #expect(await server.count("POST /v1/attachments") == reserves)
         #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
@@ -220,6 +272,7 @@ extension MessagesEngine {
         try await eventually("the new phone is ready", seconds: 30) { await new.probe.account.isReady }
         try await connect(new)
         try await eventually("the DM is there", seconds: 30) { await waits(new, t.conversation) != nil }
+        try await settled(new)
         #expect(await flags(new, t.conversation) == "waits=1 proven=0 owed=0")
         await stop(new)
         if let cat { await stop(cat) }
@@ -246,8 +299,7 @@ extension MessagesEngine {
         await server.setStripsProofs(true)
         try await t.ben.acceptRequest(t.conversation)
         try await expectStillAsked(t)
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await reconnect(t.ana)
         try await expectStillAsked(t)
         _ = await t.ben.send("hello", in: t.conversation)
         try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
@@ -271,9 +323,7 @@ extension MessagesEngine {
         try await eventually("waits again") { await waits(t.ana, t.conversation) == true }
         await t.ana.engine.setAcceptProofFrom(.max)
         #expect(await t.ana.engine.acceptNeedsProof())
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ana.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(300))
+        try await reconnect(t.ana)
         #expect(await waits(t.ana, t.conversation) == true)
         // Ben accepts for real.
         await server.pretendRequest(id, member: benID, from: anaID)
@@ -311,7 +361,9 @@ extension MessagesEngine {
         try await eventually("the new phone is ready", seconds: 30) { await new.probe.account.isReady }
         try await connect(new)
         try await eventually("the DM is there", seconds: 30) { await waits(new, t.conversation) != nil }
-        try await Task.sleep(for: .milliseconds(300))
+        try await settled(new)
+        try await nothingDue(new, t.conversation)
+        try await settled(t.ben)
         #expect(await flags(new, t.conversation) == "waits=1 proven=0 owed=0")
         #expect(await name(t.ben, of: t.anaID) == nil)
         await stop(t.ana, t.ben, new)
@@ -332,7 +384,7 @@ extension MessagesEngine {
         await first.engine.signOut()
         await first.engine.leavingTask?.value
         await first.engine.setActive(false)
-        await first.probe.stop()
+        await first.shutDown()
         // Plain starts again with its clock set back, and someone signs up.
         let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
         await again.engine.setAcceptProofFrom(.max)
@@ -344,6 +396,8 @@ extension MessagesEngine {
         await other.engine.setAcceptProofFrom(.max)
         #expect(await other.engine.acceptNeedsProof() == false)
         await stop(again, other)
+        // Shut before the folder goes (`defer`): never removed under an open store.
+        await again.shutDown()
     }
 
     /// A statement still owed is not sent once Ben blocked Ana: the Accept is taken back.
@@ -356,9 +410,7 @@ extension MessagesEngine {
         #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
         await server.setKeepsProofs(true)
         let posts = await server.count("/accept")
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ben.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(t.ben)
         #expect(await server.count("/accept") == posts)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
         #expect(await server.proof(of: benID, in: id) == nil)
@@ -398,7 +450,12 @@ extension MessagesEngine {
         for _ in 0..<2 {
             try await connect(t.ana)
             if state < 0 { await t.ana.engine.resendProfile(to: id) }
-            try await Task.sleep(for: .milliseconds(400))
+            // The connect let the item go again (`requeueUnanswered`, part of `didConnect`), and
+            // the outbox took it to the gate, which held it back (state 0): it was not posted.
+            try await settled(t.ana)
+            if state >= 0 { try await eventually("the name is held at the gate") { await queued() == 0 } }
+            try await nothingDue(t.ana, t.conversation)
+            try await settled(t.ben)
             #expect(await name(t.ben, of: t.anaID) == nil)
             #expect(await queued() == (state < 0 ? nil : 0))
             #expect(await flags(t.ana, t.conversation) == "waits=1 proven=0 owed=0")
@@ -434,8 +491,7 @@ extension MessagesEngine {
         await t.ana.engine.holdPinForReview(benID)
         await server.forgeAccepted(t.conversation, by: t.benID, proof: proof, to: "ana")
         try await expectStillAsked(t)
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await reconnect(t.ana)
         try await expectStillAsked(t)
         await stop(t.ana, t.ben)
     }
@@ -485,9 +541,7 @@ extension MessagesEngine {
         await #expect(throws: (any Error).self) { try await t.ben.engine.accept(requestID: t.conversation) }
         #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
         let posts = await server.count("/accept")
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ben.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(t.ben)
         #expect(await server.count("/accept") == posts)
         #expect(await t.ben.probe.requests.contains { $0.id == t.conversation })
         try await t.ben.engine.accept(requestID: t.conversation)
@@ -508,9 +562,7 @@ extension MessagesEngine {
             "generation": 1, "muted_until": NSNull(),
         ], to: "ben")
         try await eventually("Ben's phone took the state", seconds: 30) { await !t.ben.probe.requests.contains { $0.id == t.conversation } }
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ben.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(t.ben)
         #expect(await server.count("/accept") == 0)
         try await expectStillAsked(t)
         await stop(t.ana, t.ben)
@@ -535,9 +587,7 @@ extension MessagesEngine {
         #expect(state == StoredConversationState.deleted.rawValue)
         #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
         #expect(await !t.ben.probe.conversations.contains { $0.id == t.conversation })
-        await server.dropStreams()
-        try await eventually("connected again") { await t.ben.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(300))
+        try await reconnect(t.ben)
         #expect(await server.count("/accept") == 1)
         await stop(t.ana, t.ben)
     }
@@ -603,7 +653,11 @@ extension MessagesEngine {
         await t.ana.engine.setAcceptProofFrom(0)
         try await connect(t.ana)
         try await eventually("the photo is held again") { await mark() == MessagesEngine.uploadHeld }
-        try await Task.sleep(for: .milliseconds(400))
+        // The connect's work ended, and no upload runs: every pick of an upload since holds the
+        // unproven first (`startDueTransfers`).
+        try await settled(t.ana)
+        try await eventually("no upload runs") { await t.ana.engine.uploadTasks.isEmpty }
+        #expect(await mark() == MessagesEngine.uploadHeld)
         #expect(await server.count("POST /v1/attachments") == reserves)
         // Ben accepts for real: it goes.
         try await t.ben.acceptRequest(t.conversation)
@@ -640,8 +694,12 @@ extension MessagesEngine {
         await t.ana.engine.setAcceptProofFrom(0)
         await server.holdBundles(of: "ana", false)
         try await connect(t.ana)
+        // The connect lets held items go again (`requeueUnanswered`), so the hold is read after
+        // it: the outbox took the message to the gate since, and the gate held it.
+        try await settled(t.ana)
         try await eventually("the message is held for the accept") { await item() == "0 request_pending" }
-        try await Task.sleep(for: .milliseconds(400))
+        try await nothingDue(t.ana, t.conversation)
+        try await settled(t.ben)
         #expect(await item() == "0 request_pending")
         #expect(await t.ben.texts(in: t.conversation).isEmpty)
         // Ben writes: his message is the proof, and the photo's message goes.
@@ -679,7 +737,7 @@ extension MessagesEngine {
         let t = try await asked()
         let group = try await t.ana.engine.createGroup(name: "Trip", memberAccountIDs: [t.benID])
         try await t.ben.acceptRequest(group)
-        try await Task.sleep(for: .milliseconds(400))
+        try await settled(t.ben)
         #expect(await server.count("/conversations/\(t.conversation)/accept") == 0)
         #expect(await t.ben.probe.requests.contains { $0.id == t.conversation })
         try await t.ben.acceptRequest(t.conversation)
@@ -699,9 +757,8 @@ extension MessagesEngine {
         let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(ben, conversation) != "none" }
         await ben.engine.autoAccept(try #require(ID16(uuidString: conversation)))
-        await server.dropStreams()
-        try await eventually("connected again") { await ben.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(ben)
+        try await settled(ana)
         #expect(await server.count("/accept") == 0)
         #expect(await server.proof(of: benID, in: try #require(ID16(uuidString: conversation))) == nil)
         #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
@@ -723,7 +780,7 @@ extension MessagesEngine {
             "kind": "conversation_state", "at": UInt64(Date().timeIntervalSince1970 * 1000), "conversation_id": t.conversation, "state": "accepted",
             "generation": 1, "muted_until": NSNull(),
         ], to: "ben")
-        try await Task.sleep(for: .milliseconds(300))
+        try await settled(t.ben)
         await t.ben.engine.autoAccept(id)
         #expect(await server.count("/conversations/\(t.conversation)/accept") == 0)
         // Cat's DM is fine by the group rule, but Ben blocked her.
@@ -734,7 +791,8 @@ extension MessagesEngine {
         try await t.ben.acceptRequest(other)
         try await t.ben.engine.setBlocked(true, accountID: catID)
         let dm = try await cat.engine.add(try await cat.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
-        try await Task.sleep(for: .milliseconds(500))
+        // Ben's phone handled the DM's rows, and the accept they start by themselves ended.
+        try await settled(t.ben)
         if let dmID = ID16(uuidString: dm) { await t.ben.engine.autoAccept(dmID) }
         #expect(await server.count("/conversations/\(dm)/accept") == 0)
         await stop(t.ana, t.ben, cat)
@@ -763,7 +821,8 @@ extension MessagesEngine {
         #expect(await groupRecord(ben, group).hasSuffix("refused=1"))
         let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(ben, conversation) != "none" }
-        try await Task.sleep(for: .milliseconds(400))
+        try await settled(ben)
+        try await settled(ana)
         #expect(await server.count("/conversations/\(conversation)/accept") == 0)
         #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
         await stop(ana, ben)
@@ -798,8 +857,9 @@ extension MessagesEngine {
         await server.fail("/conversations/\(group)/commits", times: 100, of: "ben")
         await #expect(throws: (any Error).self) { try await ben.engine.changeGroup(conversationID: group, change: .leave) }
         #expect(await groupRecord(ben, group) == "here=0 refused=1")
-        // Plain is killed and starts again.
+        // Plain is killed and starts again: its store is shut before the next run opens it.
         await stop(ben)
+        await ben.shutDown()
         let back = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory)
         await back.engine.setAcceptProofFrom(0)
         try await eventually("Ben is back", seconds: 30) { await back.probe.account.isReady }
@@ -808,12 +868,13 @@ extension MessagesEngine {
         let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(back, conversation) != "none" }
         await back.engine.autoAccept(try #require(ID16(uuidString: conversation)))
-        await server.dropStreams()
-        try await eventually("connected again") { await back.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(back)
+        try await settled(ana)
         #expect(await server.count("/conversations/\(conversation)/accept") == 0)
         #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
         await stop(ana, back)
+        // Shut before the folder goes (`defer`): never removed under an open store.
+        await back.shutDown()
     }
 
     /// Review round 7, second finding. No set of groups is read ahead for several DMs: each
@@ -840,9 +901,7 @@ extension MessagesEngine {
         try await ben.engine.changeGroup(conversationID: two, change: .leave)
         let second = try await cat.engine.add(try await cat.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await eventually("Cat's DM is on Ben's phone", seconds: 30) { await flags(ben, second) != "none" }
-        await server.dropStreams()
-        try await eventually("connected again") { await ben.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(ben)
         #expect(await server.count("/conversations/\(second)/accept") == 0)
         #expect(await server.count("/conversations/\(first)/accept") == 1)
         await stop(ana, ben, cat)
@@ -860,7 +919,8 @@ extension MessagesEngine {
         _ = await ben.send("hello all", in: group)
         let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
         try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(ben, conversation) != "none" }
-        try await Task.sleep(for: .milliseconds(400))
+        try await settled(ben)
+        try await settled(ana)
         #expect(await server.count("/conversations/\(conversation)/accept") == 0)
         #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
         await stop(ana, ben)
@@ -913,8 +973,16 @@ extension MessagesEngine {
         try await eventually("Ana no longer waits") { await waits(ana, conversation) == false }
         _ = await ben.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
-        // Give the history log its upload.
-        try await Task.sleep(for: .milliseconds(400))
+        // The history log has its upload: Ana's phone sent every record it held (Ben's message's
+        // was written with the message) and the server holds them.
+        let anaStore = try #require(await ana.engine.store)
+        try await eventually("the history log has Ben's message", seconds: 30) {
+            let left = (try? await anaStore.read { db in
+                try db.int("SELECT (SELECT count(*) FROM history_out) + (SELECT count(*) FROM history_seed)")
+            }) ?? nil
+            return left == 0
+        }
+        #expect(await server.historyCount("ana") > 0)
         let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
         await new.engine.setAcceptProofFrom(0)
         try await new.engine.signInForDevelopment(name: "ana")
@@ -947,9 +1015,7 @@ extension MessagesEngine {
             "generation": 1, "muted_until": NSNull(),
         ], to: "ben")
         try await eventually("the second phone took the state", seconds: 30) { await !second.probe.requests.contains { $0.id == conversation } }
-        await server.dropStreams()
-        try await eventually("connected again") { await second.probe.connection == .connected }
-        try await Task.sleep(for: .milliseconds(400))
+        try await reconnect(second, ben)
         #expect(await server.count("/accept") == 0)
         let id = try #require(ID16(uuidString: conversation)), benID = try #require(ID16(uuidString: await ben.accountID))
         #expect(await server.proof(of: benID, in: id) == nil)
@@ -964,7 +1030,9 @@ extension MessagesEngine {
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
         try await eventually("the server holds the statement") { await server.proof(of: benID, in: id) != nil }
         try await eventually("Ana's phone took it") { await flags(t.ana, t.conversation).contains("proven=1") }
-        try await Task.sleep(for: .milliseconds(400))
+        // What the accept starts (her name goes back, `didAccept`) ended, and Ben's phone
+        // handled whatever she posted.
+        try await settledBoth(t)
         let store = try #require(await t.ana.engine.store)
         let sent = try await store.read { db in try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [t.conversation]) }
         #expect(sent == 0)

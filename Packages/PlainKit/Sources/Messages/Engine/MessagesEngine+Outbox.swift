@@ -736,9 +736,9 @@ extension MessagesEngine {
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
         // Then the statements this device owes for accepts made on it (protocol §10A).
-        Task {
-            await self.recheckRequests()
-            await self.sendOwedAccepts()
+        startAcceptWork {
+            await $0.recheckRequests()
+            await $0.sendOwedAccepts()
         }
         guard moved > 0 else { return }
         await publishAll()

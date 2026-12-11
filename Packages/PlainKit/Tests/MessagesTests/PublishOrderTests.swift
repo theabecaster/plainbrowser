@@ -73,7 +73,8 @@ import Testing
         try await eventually("the group is listed", seconds: 30) { await ana.probe.conversations.first { $0.id == group }?.title == "S0" }
         // Nothing else publishes from here on: Ben is gone and Ana is offline.
         await ben.engine.setActive(false)
-        await ben.probe.stop()
+        // Ben's store is in `root`, which `end` removes: shut now.
+        await ben.shutDown()
         await ana.engine.setActive(false)
         try await quiet(ana)
         let gate = Gate()
@@ -115,7 +116,8 @@ import Testing
 
     private func end(_ d: TestDevice) async {
         await d.engine.setPublishHook(nil)
-        await d.probe.stop()
+        // Its store is in `root`: shut before it goes.
+        await d.shutDown()
         try? FileManager.default.removeItem(at: root)
     }
 

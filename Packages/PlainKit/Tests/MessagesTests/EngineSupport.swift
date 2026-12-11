@@ -153,6 +153,20 @@ struct TestDevice: Sendable {
         return TestDevice(engine: engine, probe: probe, secrets: secrets)
     }
 
+    /// Plain closed and its store shut, before a test removes the folder the store lives in (or
+    /// opens another engine on it). A folder removed under an open store unlinks files SQLite
+    /// still uses: the engine's work that is still running then fails with SQLITE_IOERR_VNODE
+    /// (6922), logged as "vnode unlinked while in use" and "disk I/O error in PRAGMA
+    /// schema_version" in whatever test runs at that moment.
+    func shutDown() async {
+        await probe.stop()
+        try? await engine.closeForTest()
+        let engine = engine
+        try? await eventually("the accept work to end") { await engine.acceptWorkRunning == 0 }
+        let store = await engine.store
+        store?.close()
+    }
+
     /// Signs in, takes a handle and waits until the device is enrolled.
     func signUp(name: String, handle: String) async throws {
         try await engine.signInForDevelopment(name: name)

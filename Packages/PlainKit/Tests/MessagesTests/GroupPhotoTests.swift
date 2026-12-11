@@ -113,6 +113,8 @@ import Testing
             await d.engine.setActive(false)
             await d.probe.stop()
         }
+        // Every phone the test made keeps its store in `root`: each is shut before it goes.
+        for d in made.all { await d.shutDown() }
         try? FileManager.default.removeItem(at: root)
     }
 

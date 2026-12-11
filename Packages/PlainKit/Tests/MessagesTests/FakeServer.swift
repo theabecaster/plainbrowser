@@ -158,6 +158,10 @@ actor FakeServer: MessagesTransport {
     private(set) var requests: [String] = []
     private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
+    /// Streams opened for each device (`stream(for:)`): a test knows a device connected again,
+    /// and that its `didConnect` started, from the engine's `connectPasses` reaching it.
+    private var deviceStreams: [ID16: Int] = [:]
+    func streamOpens(_ device: ID16) -> Int { deviceStreams[device] ?? 0 }
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
     /// The `notify` values of each accepted bundle's `message` envelopes, in order (bundles
@@ -271,6 +275,14 @@ actor FakeServer: MessagesTransport {
     /// every device of an account, as the server would.
     func inject(_ row: [String: Any], to account: String) {
         for device in accounts[account]?.devices.keys.sorted() ?? [] { enqueue(row, to: device) }
+    }
+
+    /// Queues a row of a kind the engine does not know to `device` and returns its queue number.
+    /// The engine commits such a row and nothing else, in queue order: once its cursor reaches
+    /// the number, every row queued before it was handled.
+    func mark(_ device: ID16) -> UInt64 {
+        enqueue(["kind": "test_mark", "at": nowMs()], to: device)
+        return heads[device] ?? 0
     }
 
     /// Queues a commit row for an existing conversation at its next `seq`.
@@ -565,6 +577,7 @@ actor FakeServer: MessagesTransport {
             return (response, AsyncThrowingStream { $0.yield(data); $0.finish() })
         }
         streamConnects += 1
+        deviceStreams[device, default: 0] += 1
         let after = UInt64(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value ?? "0") ?? 0
         let (stream, continuation) = AsyncThrowingStream<Data, any Error>.makeStream()
         let key = UUID()

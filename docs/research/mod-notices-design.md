@@ -354,7 +354,7 @@ not_found` while the flag is off):
 | `GET /v1/account/notices[?before=<cursor>]` | `{"notices": [Notice], "unseen": n, "next": cursor \| null}`. Never silent or retracted ones. Order: the standing ban; then entries with a waiting appeal; then unseen ones; then the rest; inside each group by `changed_at`, newest first. 50 a page; the cursor walks the whole order without repeats. Reading changes nothing |
 | `GET /v1/account/notices/{id}` | `{"notice": Notice}`; `404` for another's, a silent or a retracted one |
 | `POST /v1/account/notices/seen` `{"seen": [{"id", "rev"}]}` (at most 50) | `200 {"notices": [Notice]}`: each named entry as it now stands. Only a revision equal to the event's current one counts: it sets `seen_rev`, and, when `shown_at` is null, `shown_at` and `appeal_until` for the current decision. An older revision changes nothing (the answer carries the newer entry, which the app shows and acknowledges in turn); a higher one is refused. A retracted or missing id is left out |
-| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "removed", "rev": 3}` | `200 {"notice": Notice}`. `404 not_found`; `409 changed` (with the notice) when the phase or revision is not the current one: the app shows the new decision and keeps the draft; `409 appeal_exists` (with the notice); `409 appeal_closed` (not active, not yet acknowledged as shown, past the window); `400 bad_request`; `429 rate_limited`; `503 moved` (the decision's target changed since it, by the previous build during a deploy: modevents.Lock's rule; nothing is stored, the call counts as a read, the app keeps the draft and offers Try Again until the backfill decides again) |
+| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "removed", "rev": 3}` | `200 {"notice": Notice}`. `404 not_found`; `409 changed` (with the notice) when the phase or revision is not the current one: the app shows the new decision and keeps the draft; `409 appeal_exists` (with the notice); `409 appeal_closed` (not active, not yet acknowledged as shown, past the window); `400 bad_request`; `429 rate_limited`; `409 moved` with the notice (the decision's target changed since it, by the previous build during a deploy: modevents.Lock's rule; nothing is stored, the call counts as a read, the app keeps the draft and offers Try Again until the backfill decides again; a 409, not a 5xx, so expected refusals never count toward the readiness failure rate) |
 
 The app acknowledges an entry before it draws it (the toast, or the entry on Notices): the
 window starts when the person could first read it, never at a background fetch, and a toast is
@@ -373,7 +373,9 @@ Notice = {"id", "rev": 3, "kind": "comment" | "ban", "phase": "hidden" | "remove
           "appeal_until": <ms> | null,     // null until the decision has been shown
           "seen": true, "toast": false,    // toast: this revision deserves a toast and had none
           "claimed": false}                // seen by this session's acknowledgment (seen_by): its toast alone
-                                           // both false while the decision is not its target's (review 63)
+                                           // both false while the decision is not its target's (review 63);
+                                           // an acknowledgment then records no seen_by, and if the backfill
+                                           // adopts the decision its toast is owed again (review 65)
 ```
 
 An app that meets a `kind`, `phase` or `answer` it does not know shows the entry's date and
@@ -897,8 +899,8 @@ Where the build differs from the text above, and why:
   the column that build already honours (`hold_released_at`, moved to 7 days before the 180-day
   cap and put back after; `report_keeps`), never through the safety-or-legal `hold` flag, which
   stays the operator's. A release by either build (`reports hold <id> off`) cannot shorten it:
-  0031's `report_kept` trigger keeps `kept_until` and remembers the written time as the one to
-  put back (review 64). Reports carry a revision (`rev`, migration `0031`, moved by a trigger on any build's
+  0031's `report_kept` trigger remembers any written release as the one to put back and keeps
+  the later of it and `kept_until` (reviews 64, 65). Reports carry a revision (`rev`, migration `0031`, moved by a trigger on any build's
   change of state or outcome); `reports close --rev` refuses a stale close. `appeals reverse`
   needs the bucket only for a ban.
 - Rounds 39 to 60 kept finding one class: the previous build changes comments and bans without

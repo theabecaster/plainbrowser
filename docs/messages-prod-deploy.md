@@ -247,9 +247,10 @@ rests on: the new build moves that report's `hold_released_at` to 7 days before 
 180-day cap, which the old query already honours, and puts it back once no decision needs the
 report. The old build's `reports hold <id> off` writes now over it: 0031's `report_kept` trigger
 (on `reports` and `comment_reports`, beside the id triggers and on the same locks; idle until
-0032's `report_keeps` exists) keeps the moved time and records that release as the one put back,
+0032's `report_keeps` exists) records that release as the one put back and keeps the later of it
+and the moved time,
 so neither build's purge deletes the report while a decision rests on it. An appeal of a decision
-the old build changed is answered 503 `moved` until the backfill decides again, and an unseen
+the old build changed is answered 409 `moved` until the backfill decides again, and an unseen
 reversal whose ban was given again asks for no toast. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
 build against an older revision is refused.
 

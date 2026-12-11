@@ -222,7 +222,7 @@ def phrase_list(phrases, name):
     return phrases["en"].get(name, []) + phrases["es"].get(name, [])
 
 
-SMALLTALK_ORDER = ("person", "bot", "who", "rough", "thanks", "hello")
+SMALLTALK_ORDER = ("person", "bot", "privacy", "who", "rough", "thanks", "hello")
 
 
 def decide(message, bundle, index):

@@ -9,6 +9,6 @@ kind: privacy
 since: 2612091530
 changed: {}
 ---
-I'm the Plain Team AI. With Answers with AI on, I write the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.
+With Answers with AI on, the Plain Team AI writes the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.
 <!-- es -->
-Soy la IA de Plain Team. Con Answers with AI activado, escribo las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga.
+Con Answers with AI activado, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga.

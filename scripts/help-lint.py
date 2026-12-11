@@ -43,7 +43,7 @@ HELP = os.path.join(ROOT, "docs", "help")
 ANSWER_MAX, ARTICLE_MAX = 300, 1200
 LINE_KEYS = ("welcome", "safety", "offTopic", "notSure", "mightBe", "which", "sorry", "stillWrong",
              "thanks", "hello", "who", "person", "bot", "provider", "rough", "passOn", "sent", "tooMany", "tooManyAll",
-             "cantReach")
+             "cantReach", "whoAuto", "personAuto", "botAuto", "privacy")
 CONTROL_HEADERS = ("Control", "Item", "Part", "Control or state", "Control or event")
 CONNECTORS = {"and", "or", "from", "to", "on", "in", "of", "for", "a", "the", "with"}
 
@@ -757,7 +757,7 @@ def main():
         for k in ("safety", "passOn", "problem", "everyday"):
             if not ph.get(k):
                 problems.append(f"phrases.json: {lang}.{k} is missing")
-        for g in ("thanks", "hello", "who", "person", "bot", "rough"):
+        for g in ("thanks", "hello", "who", "person", "bot", "privacy", "rough"):
             if not ph.get("smalltalk", {}).get(g):
                 problems.append(f"phrases.json: {lang}.smalltalk.{g} is missing")
     safety = he.phrase_list(bundle["phrases"], "safety")

@@ -332,12 +332,12 @@
    "kind": "privacy",
    "since": 2612091530,
    "answer": {
-    "en": "I'm the Plain Team AI. With Answers with AI on, I write the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.",
-    "es": "Soy la IA de Plain Team. Con Answers with AI activado, escribo las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga."
+    "en": "With Answers with AI on, the Plain Team AI writes the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.",
+    "es": "Con Answers with AI activado, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga."
    },
    "body": {
-    "en": "I'm the Plain Team AI. With Answers with AI on, I write the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.",
-    "es": "Soy la IA de Plain Team. Con Answers with AI activado, escribo las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga."
+    "en": "With Answers with AI on, the Plain Team AI writes the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.",
+    "es": "Con Answers with AI activado, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga."
    },
    "changed": []
   },
@@ -5314,12 +5314,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "I'm the Plain Team AI. I answer from Plain's help. Said yes to Answers with AI? Then I write the answer from that help; if not, your questions stay on your iPhone.",
-    "es": "Soy la IA de Plain Team. Respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces escribo la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
+    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your questions stay on your iPhone.",
+    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
    },
    "body": {
-    "en": "I'm the Plain Team AI. I answer from Plain's help. Said yes to Answers with AI? Then I write the answer from that help; if not, your questions stay on your iPhone.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other.",
-    "es": "Soy la IA de Plain Team. Respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces escribo la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
+    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your questions stay on your iPhone.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other.",
+    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
    },
    "changed": []
   },
@@ -8732,6 +8732,21 @@
      "this is useless",
      "worst browser",
      "im so annoyed"
+    ],
+    "privacy": [
+     "which company gets my questions",
+     "what company gets my questions",
+     "which company sees my questions",
+     "which company reads my questions",
+     "which company processes my questions",
+     "who gets my questions",
+     "who sees my questions",
+     "who reads my questions",
+     "who processes my questions",
+     "where do my questions go",
+     "where my questions go",
+     "where are my questions sent",
+     "who are my questions sent to"
     ]
    },
    "offTopic": [
@@ -9070,6 +9085,21 @@
      "no sirve para nada",
      "estoy harto",
      "estoy harta"
+    ],
+    "privacy": [
+     "que empresa recibe mis preguntas",
+     "que empresa ve mis preguntas",
+     "que empresa lee mis preguntas",
+     "que empresa procesa mis preguntas",
+     "quien recibe mis preguntas",
+     "quien ve mis preguntas",
+     "quien lee mis preguntas",
+     "quien procesa mis preguntas",
+     "a donde van mis preguntas",
+     "adonde van mis preguntas",
+     "donde van mis preguntas",
+     "a quien le llegan mis preguntas",
+     "a quien van mis preguntas"
     ]
    },
    "offTopic": [
@@ -9150,7 +9180,11 @@
    "tooMany": "That's a lot for today. Try again tomorrow?",
    "tooManyAll": "Abe's got a lot to read today. Try again tomorrow?",
    "cantReach": "Can't reach Plain Team safely right now. Update Plain and try again.",
-   "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so."
+   "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
+   "whoAuto": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
+   "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
+   "botAuto": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
+   "privacy": "That's in the Privacy Policy: Settings › About."
   },
   "es": {
    "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
@@ -9172,7 +9206,11 @@
    "tooMany": "Eso es mucho por hoy. ¿Lo intentas mañana?",
    "tooManyAll": "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?",
    "cantReach": "No se puede conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
-   "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo."
+   "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "whoAuto": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
+   "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "privacy": "Está en la Privacy Policy: Settings › About."
   }
  },
  "releases": [

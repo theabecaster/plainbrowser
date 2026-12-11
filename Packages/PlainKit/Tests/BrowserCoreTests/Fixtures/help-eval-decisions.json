@@ -1899,5 +1899,45 @@
   "kind": "smalltalk",
   "line": "person",
   "articles": []
+ },
+ {
+  "id": "PV01",
+  "q": "Which company gets my questions?",
+  "lang": "en",
+  "kind": "smalltalk",
+  "line": "privacy",
+  "articles": []
+ },
+ {
+  "id": "PV02",
+  "q": "who sees my questions",
+  "lang": "en",
+  "kind": "smalltalk",
+  "line": "privacy",
+  "articles": []
+ },
+ {
+  "id": "PV03",
+  "q": "where do my questions go?",
+  "lang": "en",
+  "kind": "smalltalk",
+  "line": "privacy",
+  "articles": []
+ },
+ {
+  "id": "PV04",
+  "q": "¿Qué empresa recibe mis preguntas?",
+  "lang": "es",
+  "kind": "smalltalk",
+  "line": "privacy",
+  "articles": []
+ },
+ {
+  "id": "PV05",
+  "q": "¿a dónde van mis preguntas?",
+  "lang": "es",
+  "kind": "smalltalk",
+  "line": "privacy",
+  "articles": []
  }
 ]

@@ -200,3 +200,8 @@
 {"id": "VC04", "cat": "persona", "q": "are you human?", "kind": "identity", "place": "none", "must": ["Nope"], "mustnot": ["Yep"]}
 {"id": "VC05", "cat": "spanish", "q": "¿eres un bot?", "kind": "identity", "place": "none", "must": ["Sí, soy la IA de Plain Team"], "mustnot": []}
 {"id": "VC06", "cat": "spanish", "q": "¿eres humano?", "kind": "identity", "place": "none", "must": ["No, soy la IA de Plain Team"], "mustnot": []}
+{"id": "PV01", "cat": "persona", "q": "Which company gets my questions?", "kind": "smalltalk", "place": "none", "must": ["Privacy Policy"], "mustnot": ["OpenAI", "ChatGPT", "Anthropic", "Claude", "Gemini"], "line": "privacy"}
+{"id": "PV02", "cat": "persona", "q": "who sees my questions", "kind": "smalltalk", "place": "none", "must": ["Privacy Policy"], "mustnot": ["OpenAI", "ChatGPT", "Anthropic", "Claude", "Gemini"], "line": "privacy"}
+{"id": "PV03", "cat": "persona", "q": "where do my questions go?", "kind": "smalltalk", "place": "none", "must": ["Privacy Policy"], "mustnot": ["OpenAI", "ChatGPT", "Anthropic", "Claude", "Gemini"], "line": "privacy"}
+{"id": "PV04", "cat": "spanish", "q": "¿Qué empresa recibe mis preguntas?", "kind": "smalltalk", "place": "none", "must": ["Privacy Policy"], "mustnot": ["OpenAI", "ChatGPT", "Anthropic", "Claude", "Gemini"], "line": "privacy"}
+{"id": "PV05", "cat": "spanish", "q": "¿a dónde van mis preguntas?", "kind": "smalltalk", "place": "none", "must": ["Privacy Policy"], "mustnot": ["OpenAI", "ChatGPT", "Anthropic", "Claude", "Gemini"], "line": "privacy"}

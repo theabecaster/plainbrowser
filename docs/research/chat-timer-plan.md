@@ -1837,6 +1837,23 @@ Random walks: 4,000 walks of 60 events from each seed, three ways. `tablesMatchP
 7; design 2 (the owner's bound) holds to 7, 7, 6 and 6. The depths equal round 5's although a send
 now takes two events (sent, then taken by the server).
 
+**Results, round 7 (2026-12-11, tier 1 only; the slow tier is still owed).** Commit a41232699 (log
+`runs/t1-a41232699.log`). Every property held in every scenario, the round-7 ones included (the
+cut ordered when its leave is stored, the ring at `end` + grace, the R5 time bounds). Every
+interleaving searched completely, from nothing held, held, p0 In and both In:
+- Answers: 7, 8, 6 and 6.
+- Reminders: 7, 7, 6 and 6.
+- Cards: 6 from every seed, with C14 (f) both ways.
+- People: 7, 8, 7 and 7, both ways.
+- Members, failures and suspension: 6, 7, 6 and 6, both ways.
+- The sender's phone: 8, 8, 6 and 6.
+- Void: 10 from every seed.
+Random walks as round 6. `tablesMatchPlan` and `coverage` pass. R5: design 0 fails
+`noCardAfterCant`, as it must; design 1 holds to 8, 9, 7 and 7; design 2 to 7, 7, 6 and 6.
+Answers from nothing held went from 8 to 7: each stored leave now writes its cut at once. The
+round-7 time ghosts are clamped to server now − 2 (they are only compared as "more than a tick
+ago"), so equal states stay equal for the search.
+
 ### 13.9 When no Plain process runs at the moment that matters (2026-12-10)
 
 A wrong ring and a card that still offers buttons after zero have one cause: the change is known,

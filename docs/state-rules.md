@@ -795,7 +795,6 @@ Code: `MentionSuggestions`, `ChatComposerView+Mentions`, `ComposerMentionList`, 
 | A row | A current member, not the user, not someone blocked; their picture, name, @username | Someone who left |
 | A picked name in the field (semibold, accent) | Its words are exactly the name it was picked as | Once edited: plain text |
 | A mention in a bubble (semibold; accent on others' bubbles) | An accepted range naming a current member | In a DM; a person who left (plain words); quotes, earlier versions, the list's line |
-| The wash behind a name | A mention of the user in someone else's bubble | The user's own bubbles |
 | The current name in place of the sent words | The words named that person when the message came | Words that did not (they stay as sent) |
 | `@` in a list row | A group with an unread mention of the user or reply to them | A DM; once read |
 

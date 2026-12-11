@@ -304,6 +304,7 @@ func (e *env) rows() string {
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM target_changes t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_events t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_targets t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_floor t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_appeals t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_outbox t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM report_holds t),

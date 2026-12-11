@@ -140,11 +140,18 @@ func (m *overlap) active(key string) *active {
 // previous runs one step of the previous build and counts it when it
 // changed the target.
 func (m *overlap) previous(key, what string, read func() string, do func()) {
+	m.previousWrote(key, what, read, func() bool { do(); return false })
+}
+
+// previousWrote is previous for a step that may write a moderation state
+// the comment already had (do says it wrote): 0031 counts any write of held
+// or removed as a change (review 72), so the model does too.
+func (m *overlap) previousWrote(key, what string, read func() string, do func() bool) {
 	before := read()
-	do()
+	wrote := do()
 	after := read()
 	mark := " (no change)"
-	if after != before {
+	if after != before || wrote {
 		m.moved[key]++
 		m.gone[key] = after == "gone"
 		mark = ""
@@ -212,12 +219,14 @@ func (m *overlap) step() {
 		})
 	case 2, 3:
 		c := m.pick()
-		m.previous(ckey(c), "remove "+m.name[c], func() string { return m.comment(c) }, func() {
+		m.previousWrote(ckey(c), "remove "+m.name[c], func() string { return m.comment(c) }, func() bool {
 			if e.count(`SELECT count(*) FROM comments WHERE id = $1`, c) == 1 {
 				e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
 				e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'removed', closed_at = $2 WHERE comment_id = $1 AND state = 'open'`, c, now)
 				e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, now, c.String())
+				return true
 			}
+			return false
 		})
 	case 4, 5:
 		c := m.pick()
@@ -230,13 +239,15 @@ func (m *overlap) step() {
 		})
 	case 6:
 		c := m.pick() // its author deletes it (deleteOwn: a top-level comment without replies)
-		m.previous(ckey(c), "author deletes "+m.name[c], func() string { return m.comment(c) }, func() {
+		m.previousWrote(ckey(c), "author deletes "+m.name[c], func() string { return m.comment(c) }, func() bool {
 			switch e.str(`SELECT (SELECT state FROM comments WHERE id = $1)`, c) {
 			case "held", "removed":
 				e.exec(`UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c)
+				return true
 			case "visible":
 				e.exec(`DELETE FROM comments WHERE id = $1`, c)
 			}
+			return false
 		})
 	case 7:
 		c := m.pick() // its thread expires

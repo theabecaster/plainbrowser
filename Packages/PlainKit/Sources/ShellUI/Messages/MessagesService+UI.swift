@@ -224,16 +224,14 @@ final class MessagesServiceModel: MessagesUIModel {
         } else if let derived = thread.derived, sameStorage(derived.items, items), let made = derived.output as? Converted {
             messages = made.messages
             anyHidden = made.anyHidden
-            converted = converted.filter { threads[$0.key] != nil }
-            converted[conversation] = (items, made.messages, made.each, made.anyHidden)
+            keepConverted((items, made.messages, made.each, made.anyHidden), for: conversation)
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
             // back to one page): made here, from the last.
             let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
             messages = each.compactMap(\.self)
             anyHidden = nil
-            converted = converted.filter { threads[$0.key] != nil }
-            converted[conversation] = (items, messages, each, nil)
+            keepConverted((items, messages, each, nil), for: conversation)
         }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
@@ -255,6 +253,18 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+
+    /// The conversion kept for the next read. The one it replaces, and those of threads no longer
+    /// kept, are as long as their histories: they are let go off the main actor, so a message
+    /// coming in never frees a history's worth of messages on it (Codex review on 3ed2fb811).
+    private func keepConverted(_ entry: (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?), for conversation: UUID) {
+        var gone = [(items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?)]()
+        for key in Array(converted.keys) where threads[key] == nil {
+            if let old = converted.removeValue(forKey: key) { gone.append(old) }
+        }
+        if let old = converted.updateValue(entry, forKey: conversation) { gone.append(old) }
+        if !gone.isEmpty { releaseOffMain(gone) }
+    }
 
     /// A window's bubbles' messages, and each item's (nil: not a bubble), made off the main actor
     /// with the thread's read (`MessagesThread.derive`).

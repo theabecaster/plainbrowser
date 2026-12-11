@@ -768,6 +768,110 @@ import UIKit
         controller.onRowsShownForTests = nil
     }
 
+    /// A long history (measured off the main thread) with a quote whose message is not loaded,
+    /// and a message comes in; while its measure is under way, the quoted message is hidden on
+    /// another device: only the quote changes (the store says its message is hidden). The measure
+    /// made with the quote's words never shows; the quote reads "Hidden message" at every set of
+    /// rows from the moment the screen has the change (Codex review on 3ed2fb811).
+    @Test func aQuoteHiddenElsewhereDuringAMeasureNeverShowsItsWords() async throws {
+        var messages = history(260)
+        let quoting = messages[255].id
+        // Never loaded: its message is further back than the window.
+        let original = MessagesFixtureModel.id(49_999)
+        messages[255].quote = ChatQuote(messageID: original, author: "Sam Okafor", text: "Meet at the bridge at six")
+        let screen = try await open(messages)
+        let controller = screen.controller
+        func quoteCovered() -> Bool {
+            guard let index = controller.indexByMessage[quoting], case .bubble(_, let bubble) = controller.rows[index].row,
+                  let quote = bubble.message.quote else { return false }
+            return HiddenMessages.isCoveredQuote(quote)
+        }
+        #expect(!quoteCovered(), "the quote shows its words before")
+        // The screen has the change once a measure is asked for with the quote covered.
+        func screenHasIt() -> Bool {
+            controller.measuredMessages.last { $0.id == quoting }?.quote.map(HiddenMessages.isCoveredQuote) == true
+        }
+        var exposed = false
+        controller.onRowsShownForTests = { _ in if screenHasIt(), !quoteCovered() { exposed = true } }
+        let theirs = incoming(42)
+        var window = Array(messages.dropFirst()) + [theirs]
+        screen.model.replaceHistory(window, in: conversation)
+        // The arrival's measure is under way (its history is the one measured), then the Hide.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while controller.measuredMessages.last?.id != theirs.id, ContinuousClock.now < deadline { await Task.yield() }
+        let index = try #require(window.firstIndex { $0.id == quoting })
+        window[index].quote?.isHidden = true
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen) { _ in screenHasIt() && quoteCovered() && controller.rows.last?.id.message == theirs.id }
+        #expect(!exposed, "the quote showed its words after its message was hidden")
+        controller.onRowsShownForTests = nil
+    }
+
+    // MARK: What the screen watches
+
+    /// The footers of `id`'s rows.
+    private func footers(_ screen: Screen, _ id: UUID) -> [String] {
+        screen.controller.rows.filter { $0.id.message == id }.compactMap(\.footerText)
+    }
+
+    private func delivery(_ screen: Screen, _ id: UUID) -> ChatDelivery? {
+        guard let index = screen.controller.indexByMessage[id], case .bubble(_, let bubble) = screen.controller.rows[index].row else { return nil }
+        return bubble.message.delivery
+    }
+
+    /// A send taken back out of the history (cancelled, deleted after it failed): the screen stops
+    /// watching it, in a short history (measured here) and in a long one (off the main thread), so
+    /// no message that comes in later looks for it through the history (Codex review on
+    /// 3ed2fb811: it was looked for at every arrival, all the way up).
+    @Test(arguments: [60, 260])
+    func aSendThatLeavesTheHistoryIsNoLongerWatched(count: Int) async throws {
+        let screen = try await open(history(count))
+        let id = try #require(send(screen, "Leaving in five"))
+        try await settle(screen) { $0.controller.indexByMessage[id] != nil }
+        #expect(screen.controller.sendsInFlight.contains(id), "a send under way is watched")
+        screen.model.discard(id, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[id] == nil }
+        #expect(!screen.controller.sendsInFlight.contains(id), "a send no longer in the history is still watched")
+        screen.model.replaceHistory(screen.model.messages(in: conversation) + [incoming(43)], in: conversation)
+        try await settle(screen, until: lastRowIs(MessagesFixtureModel.id(70_043)))
+        #expect(screen.controller.sendsInFlight.isEmpty)
+    }
+
+    /// Retry on a failed message far up a long history (measured off the main thread), while
+    /// messages come in: "Sending…" at once, "Couldn't send · Try Again" when it failed again,
+    /// and its delivery once it went. The screen finds the message with each measure (Codex review
+    /// on 3ed2fb811: it walked the history for it at every arrival while it stayed failed).
+    @Test func aRetryFarUpALongHistorySettlesAsMessagesComeIn() async throws {
+        var messages = history(260)
+        // Message 101 is the user's own.
+        messages[101].delivery = .failed
+        let failed = messages[101]
+        let screen = try await open(messages)
+        screen.controller.retry(failed)
+        // "Sending…" with the next rows (a long history's are measured off the main thread).
+        try await settle(screen) { self.footers($0, failed.id).contains { $0.hasPrefix(MessagesWording.sending) } }
+        // The engine took it up.
+        try await settle(screen) { self.delivery($0, failed.id) == .sending }
+        var window = screen.model.messages(in: conversation)
+        func answer(_ delivery: ChatDelivery, then number: Int) throws {
+            let index = try #require(window.firstIndex { $0.id == failed.id })
+            window[index].delivery = delivery
+            window = Array(window.dropFirst()) + [incoming(number)]
+            screen.model.replaceHistory(window, in: conversation)
+        }
+        // It failed again, with a message coming in.
+        try answer(.failed, then: 44)
+        try await settle(screen) { self.footers($0, failed.id).contains { $0.contains(MessagesWording.couldNotSend) } }
+        // More come in: it stays failed again.
+        try answer(.failed, then: 45)
+        try await settle(screen, until: lastRowIs(MessagesFixtureModel.id(70_045)))
+        #expect(footers(screen, failed.id).contains { $0.contains(MessagesWording.couldNotSend) }, "\(footers(screen, failed.id))")
+        // Sent another way (the outbox): "Couldn't send" goes.
+        try answer(.sent, then: 46)
+        try await settle(screen) { $0.controller.rows.last?.id.message == MessagesFixtureModel.id(70_046) && self.delivery($0, failed.id) == .sent }
+        try await settle(screen) { !self.footers($0, failed.id).contains { $0.contains(MessagesWording.couldNotSend) } }
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).

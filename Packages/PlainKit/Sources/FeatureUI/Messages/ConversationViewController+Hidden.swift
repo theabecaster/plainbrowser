@@ -25,7 +25,8 @@ extension ConversationViewController {
         // The model may know from its read that the history holds nothing hidden: then only the
         // chat's own state (Hide Media, marks) is looked at, not each message.
         let lookedAt = model.holdsHidden(in: conversationID) == false ? [] : raw
-        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(lookedAt, hidesMedia: hidesMedia) {
+        if lastCovered.isEmpty, lastCoveredQuotes.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny,
+           !hiddenVisit.touches(lookedAt, hidesMedia: hidesMedia) {
             updateHideAgain(raw)
             return raw
         }
@@ -35,11 +36,18 @@ extension ConversationViewController {
         updateHideAgain(raw)
         let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
-        // nothing of them stays on screen or open.
-        let covered = Set(shown.lazy.filter(\.isCovered).map(\.id))
-        let newly = covered.subtracting(lastCovered)
+        // nothing of them stays on screen or open. A quote too, whose message was hidden where
+        // the screen cannot see it (outside what is loaded): only the quote changes, and a measure
+        // under way made with its words must never show (Codex review on 3ed2fb811).
+        var covered = Set<UUID>(), quoted = Set<UUID>()
+        for message in shown {
+            if message.isCovered { covered.insert(message.id) }
+            if let quote = message.quote, HiddenMessages.isCoveredQuote(quote) { quoted.insert(quote.messageID) }
+        }
+        let newly = covered.subtracting(lastCovered), newlyQuoted = quoted.subtracting(lastCoveredQuotes)
         lastCovered = covered
-        if !newly.isEmpty { revoke(newly, animated: true) }
+        lastCoveredQuotes = quoted
+        if !newly.isEmpty || !newlyQuoted.isEmpty { revoke(newly, quoting: newlyQuoted, animated: true) }
         return shown
     }
 
@@ -132,6 +140,7 @@ extension ConversationViewController {
         let id = message.id
         hiddenVisit.hide(id)
         lastCovered.insert(id)
+        lastCoveredQuotes.insert(id)
         revoke([id], animated: true)
         coverMoves[id] = true
         animateNextLayout = true
@@ -150,6 +159,7 @@ extension ConversationViewController {
             let covered = self.hiddenVisit.isCovered(message, hidesMedia: self.hidesMedia)
             self.hiddenVisit.unhide(id)
             self.lastCovered.remove(id)
+            self.lastCoveredQuotes.remove(id)
             if covered {
                 self.coverMoves[id] = false
                 self.animateNextLayout = true
@@ -166,6 +176,7 @@ extension ConversationViewController {
         guard !covered.isEmpty else { return }
         hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
         lastCovered.subtract(covered)
+        lastCoveredQuotes.subtract(covered)
         for id in covered { coverMoves[id] = false }
         animateNextLayout = true
         measure(shownMessages(), width: columnWidth)
@@ -218,6 +229,8 @@ extension ConversationViewController {
         // screen (Hide Again) the covers then close over their messages; off it, at once.
         let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
         lastCovered.formUnion(hidden)
+        // Their quotes, and those of what was shown, cover with them here (`revoke`'s `quoting`).
+        lastCoveredQuotes.formUnion(hidden.union(shown))
         let animated = isShowing && view.window != nil
         // What was shown, loaded or not: a reply quoting it covers its quote too.
         revoke(hidden, quoting: shown, animated: animated)

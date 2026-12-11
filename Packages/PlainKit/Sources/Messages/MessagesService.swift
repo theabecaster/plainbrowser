@@ -750,6 +750,10 @@ public final class MessagesThread {
                     derived = Derived(items: previous, output: output)
                 }
             }
+            // The window and the screen's messages just replaced are as long as the history: their
+            // last references go off the main actor, so a message coming in never frees a
+            // history's worth on it (Codex review on 3ed2fb811).
+            releaseOffMain((previous, last))
         } else {
             // An optimistic bubble stays until the store has it.
             if !optimistic.isEmpty {

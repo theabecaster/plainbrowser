@@ -305,6 +305,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var openedHidden: Set<UUID> = []
     /// The messages covered at the last look: one covered since is revoked (`revoke`).
     var lastCovered: Set<UUID> = []
+    /// The messages whose quotes said only "Hidden message" at the last look, by the quoted
+    /// message: a quote covered since (its message hidden outside what is loaded) is revoked too.
+    var lastCoveredQuotes: Set<UUID> = []
     /// The message whose menu is open: it closes if the message covers.
     var menuMessage: UUID?
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
@@ -639,34 +642,79 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         typingChanged(summary.isReadOnly ? [] : summary.typing)
         let messages = hiddenModelChanged()
         updateMentionPeople(messages)
-        let retriesMoved = settleRetries(messages)
-        if !sendsInFlight.isEmpty {
-            // From the newest back, until each send under way is found (they are near the end):
-            // a long history is not walked for them.
-            var left: [UUID] = [], found = 0
-            for message in messages.reversed() where sendsInFlight.contains(message.id) {
-                if [.sent, .delivered, .read].contains(message.delivery) { left.append(message.id) }
-                found += 1
-                if found == sendsInFlight.count { break }
+        // Sends under way and Retries settle when the rows of this change show (`settleWatched`):
+        // the measure finds them, so no arrival walks the history for them here.
+        // By storage: the model hands the same array while nothing changed, and a compare of a long
+        // history that changed near its end would walk all of it.
+        guard isViewLoaded, collectionView.bounds.width > 0, !sameStorage(messages, measuredMessages) else { return }
+        measure(messages, width: columnWidth)
+    }
+
+    /// A message this screen watches, as a history has it.
+    nonisolated enum Watched: Equatable, Sendable {
+        /// The history does not hold it (deleted, cancelled, cut away with the earlier pages).
+        case missing
+        case here(ChatDelivery?)
+
+        var delivery: ChatDelivery? {
+            switch self {
+            case .here(let delivery): delivery
+            case .missing: nil
             }
+        }
+    }
+
+    /// The messages this screen watches (sends under way, Retries, those that failed again), as a
+    /// history has them: found from its newest back, with the measure (off the main thread for a
+    /// long history; on it, a short one of at most `FixedChoices.messagesMeasureWindow`).
+    nonisolated static func watched(_ ids: Set<UUID>, in messages: [ChatMessage]) -> [UUID: Watched] {
+        guard !ids.isEmpty else { return [:] }
+        var found: [UUID: Watched] = [:]
+        for id in ids { found[id] = .missing }
+        var left = ids.count
+        for message in messages.reversed() where found[message.id] == .missing {
+            found[message.id] = .here(message.delivery)
+            left -= 1
+            if left == 0 { break }
+        }
+        return found
+    }
+
+    /// The watched messages as the rows just shown have them (`watched`). A send under way that
+    /// left (sent, delivered, read) tells the host; one the loaded history no longer holds (deleted,
+    /// cancelled, cut away with the earlier pages) is no longer watched. True when a Retry
+    /// settled: its footer changes, so the rows are measured again (Codex review on 3ed2fb811: a
+    /// send deleted after it failed, or a message that failed again, made every arrival walk the
+    /// history).
+    private func settleWatched(_ found: [UUID: Watched]) -> Bool {
+        guard !found.isEmpty else { return false }
+        if !sendsInFlight.isEmpty {
+            var left: [UUID] = [], gone: [UUID] = []
+            for id in sendsInFlight {
+                switch found[id] {
+                case .missing?: gone.append(id)
+                case .here(let delivery?)? where [.sent, .delivered, .read].contains(delivery): left.append(id)
+                default: break
+                }
+            }
+            sendsInFlight.subtract(gone)
             if !left.isEmpty {
                 sendsInFlight.subtract(left)
                 if isVisible { host?.conversationDidDeliverSend(self) }
             }
         }
-        // By storage: the model hands the same array while nothing changed, and a compare of a long
-        // history that changed near its end would walk all of it.
-        guard isViewLoaded, collectionView.bounds.width > 0, !sameStorage(messages, measuredMessages) || retriesMoved else { return }
-        measure(messages, width: columnWidth)
+        return settleRetries(found)
     }
 
     /// Where each Retry stands now: sent (done), on its way (seen), or failed again after it was
-    /// on its way. True when a footer changes.
-    private func settleRetries(_ messages: [ChatMessage]) -> Bool {
+    /// on its way. True when a footer changes. Only those `found` looked for are judged (a Retry
+    /// tapped since its measure began waits for the next).
+    private func settleRetries(_ found: [UUID: Watched]) -> Bool {
         guard !retrying.isEmpty || !failedAgain.isEmpty else { return false }
         var moved = false
         for id in Array(retrying.keys) {
-            switch messages.first(where: { $0.id == id })?.delivery {
+            guard let entry = found[id] else { continue }
+            switch entry.delivery {
             case .sending?, .waitingForAccept?:
                 retrySawSending.insert(id)
             case .failed?:
@@ -682,7 +730,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         // A message that left "Not sent" by any way loses its "Couldn't send".
-        for id in failedAgain where messages.first(where: { $0.id == id })?.delivery != .failed {
+        for id in failedAgain where found[id].map({ $0.delivery != .failed }) == true {
             failedAgain.remove(id)
             moved = true
         }
@@ -727,6 +775,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let fonts = fonts
         let now = Date()
         let retrying = Set(retrying.keys), failedAgain = failedAgain
+        let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         // Who a held message waits for: a DM's other person, by first name (the header has the
         // whole one), as the notifications line names them.
         let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
@@ -745,6 +794,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The first rows of a long one are its newest window only: the whole one follows.
             guard messages.count > window else {
                 shownGeneration = generation
+                if settleWatched(Self.watched(watchedIDs, in: messages)) { measure(measuredMessages, width: measuredWidth) }
                 return
             }
         }
@@ -760,7 +810,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the main thread with the measure (`ChatRowsPlan`).
         let shown = rows, basis = rowsVersion
         Task { [weak self] in
-            let (plan, cache) = await Task.detached(priority: .userInitiated) {
+            let (plan, cache, found) = await Task.detached(priority: .userInitiated) {
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
@@ -770,7 +820,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 )
                 var plan = ChatRowsPlan.make(old: shown, new: rows, basis: basis)
                 plan.expanded = expanded
-                return (plan, cache)
+                return (plan, cache, ConversationViewController.watched(watchedIDs, in: messages))
             }.value
             guard let self else { return Self.retire((plan.rows, cache)) }
             self.measureInFlight = false
@@ -784,6 +834,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.measureCache = cache
                 self.shownGeneration = generation
                 self.apply(plan)
+                // A Retry that settled changes its footer: measured again below.
+                if self.settleWatched(found) { self.measureQueued = true }
             } else {
                 Self.retire((plan.rows, cache))
             }
@@ -798,12 +850,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A long history let go of: its last reference goes on a background thread, so freeing
     /// thousands of rows or messages never costs the main thread a frame. It is held a moment, so
     /// the caller's own reference (still in use) goes first.
-    nonisolated static func retire<T: Sendable>(_ value: T) {
-        Task.detached(priority: .background) {
-            try? await Task.sleep(for: FixedChoices.messagesRetireDelay)
-            withExtendedLifetime(value) {}
-        }
-    }
+    nonisolated static func retire<T: Sendable>(_ value: T) { releaseOffMain(value) }
 
     /// Shows rows measured here and now (a short history, the first rows, rows a menu held): the
     /// plan is worked out on the main thread.

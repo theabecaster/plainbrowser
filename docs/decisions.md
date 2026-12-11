@@ -15475,14 +15475,19 @@ and performant bad message scrolling shows bad quality right off the bat."
   changed since, a cover put in place, is worked out again); `apply` swaps the results in and
   touches the rows on screen only: the anchor rows and the faces by binary search over the rows'
   tops, the rows found again by the index. Replaced histories are freed on a background thread.
-  The model's change walks no history either: sends under way are found from the newest back,
-  the @ suggestions' recent writers are looked for in the newest 120 messages
+  The model's change walks no history either: sends under way, Retries and messages that failed
+  again are found with each measure (off the main thread for a long history) and settle when its
+  rows show; a send the history no longer holds (cancelled, deleted after it failed) is no longer
+  watched (Codex review on 3ed2fb811: it was looked for all the way up at every arrival); the @
+  suggestions' recent writers are looked for in the newest 120 messages
   (`FixedChoices.messagesMentionRecentMessages`). The store's read makes the screen's messages
   off the main actor (`MessagesThread.derive`, the adapter's conversion, reusing the last read's
   for every item the same in the same place) and compares the window with the last there too;
   the adapter then finds them in a step (the same array). On the main actor only what changes
   the window there makes them again: a send's bubble before the store has it, the cut back to one
-  page. The store hashes the page's ids only while a send waits to be stored.
+  page. The store hashes the page's ids only while a send waits to be stored. The window and the
+  conversion each read replaces, as long as the history, are let go off the main actor too
+  (`releaseOffMain`, BrowserCore).
   `ConversationCostTests` asserts the shape: a message coming in at 3,000 messages costs the main
   thread within twice what it costs at 60 (or 2 ms over it); `ThreadDropEarlierTests` that each
   read is made off the main actor from the last. The read also says whether the window holds a
@@ -15497,7 +15502,8 @@ and performant bad message scrolling shows bad quality right off the bat."
   whose messages came faster than a measure (a slow phone, a loaded Mac in a package run) showed
   nothing new until they stopped. A measure under way never shows when, since it began, the
   width, the text size or what may show of a hidden message changed (Hide, Hide Again, the
-  visit's end): it was made with the message uncovered. A grid's reveal waits for rows measured
+  visit's end, a quote whose message was hidden where the screen cannot see it): it was made with
+  the message uncovered. A grid's reveal waits for rows measured
   with the grid open. The store's read also does off the main actor which waiting bubbles it
   holds now (a send not stored yet no longer hashes the window there on every message). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered

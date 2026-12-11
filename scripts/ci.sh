@@ -32,6 +32,8 @@
 # limit is shared by every lane.
 # Exit status: 0 when every job passed.
 set -euo pipefail
+# zselect: pauses an interrupt ends at once (an external sleep holds the trap); EPOCHSECONDS.
+zmodload zsh/datetime zsh/zselect
 source "${0:A:h}/lib/common.zsh"
 
 tier2=0 tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false out=build/ci-matrix keep=0
@@ -92,14 +94,15 @@ commit=$(GIT_AUTHOR_NAME="Plain CI" GIT_AUTHOR_EMAIL=ci@plain.invalid GIT_COMMIT
   GIT_COMMITTER_EMAIL=ci@plain.invalid git commit-tree $tree -m "ci: $lane")
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-# This run's id: the run for this commit (it can appear a few seconds after the push).
+# This run's id, into `run`: the run for this commit (it can appear a few seconds after the
+# push). It runs in this shell, not a $(...) subshell, so an interrupt also ends its lookups.
 find_run() {
   local i id
   for i in {1..${1:-60}}; do
     id=$(gh run list -R $repo --branch $branch --json databaseId,headSha \
-      -q "[.[] | select(.headSha == \"$commit\")][0].databaseId // empty" 2>/dev/null)
-    [[ -n $id ]] && { print -r -- $id; return 0; }
-    sleep 5
+      -q "[.[] | select(.headSha == \"$commit\")][0].databaseId // empty" 2>/dev/null) || id=""
+    [[ -n $id ]] && { run=$id; return 0; }
+    zselect -t 500 || true
   done
   return 1
 }
@@ -249,7 +252,7 @@ cleanup_remote() {
     print -u2 "ci: could not delete $branch; delete it with: git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
   fi
   # Interrupted before the run was found: look for it once more.
-  [[ -n ${run:-} ]] || run=$(find_run 6 || true)
+  [[ -n ${run:-} ]] || find_run 6 || true
   if [[ -z $run ]]; then
     print -u2 "ci: no run found for ${commit:0:10} to clean up; check: gh run list -R $repo --branch $branch"
     return 0
@@ -291,7 +294,7 @@ git push -q -f origin "${commit}:refs/heads/${branch}"
 print "ci: pushed $branch (${commit:0:10}); waiting for the run"
 # No run found may mean the lookups failed, not that none started: the branch stays, so a run that
 # did start is not left without its branch, and a later ci.sh for the lane replaces it.
-run=$(find_run 60) || { keep=1; print -u2 "ci: no run found for $branch (${commit:0:10}); branch kept: gh run list -R $repo --branch $branch"; exit 1; }
+find_run 60 || { keep=1; print -u2 "ci: no run found for $branch (${commit:0:10}); branch kept: gh run list -R $repo --branch $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
 # Polled until GitHub says it is completed, one status call every PLAIN_CI_POLL seconds (default
 # 600). Every lane shares the account's 5,000 API calls an hour, and `gh run watch --interval 30`
@@ -302,7 +305,6 @@ print "ci: run https://github.com/$repo/actions/runs/$run"
 # (by the clock, each pause cut to what is left): a run still not completed then may only be
 # queued, not stuck, so it and its branch are kept, never cancelled, and the script fails.
 # (`run_status`: zsh's own `status` is read-only.)
-zmodload zsh/datetime zsh/zselect
 run_status="" deadline=$(( EPOCHSECONDS + 25200 ))
 while true; do
   left=$(( deadline - EPOCHSECONDS ))

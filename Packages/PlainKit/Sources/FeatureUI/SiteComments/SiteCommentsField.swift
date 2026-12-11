@@ -28,7 +28,11 @@ import UIKit
     /// current one.
     private var picked: [UUID: (shown: String, name: String?, sent: String?)] = [:]
     /// The sheet's height: the strip takes a share of it (`FixedChoices.messagesMentionListShare`).
-    var room: CGFloat = 600
+    var room: CGFloat = 600 {
+        didSet { if room != oldValue { mentions.roomChanged() } }
+    }
+    /// The strip's height the sheet was last told (0: closed).
+    private var reportedStripHeight: CGFloat = 0
 
     /// The text changed (typed, pasted, a pick, a name turned into `@handle`).
     var onChange: (String) -> Void = { _ in }
@@ -71,6 +75,11 @@ import UIKit
 
         strip.accessibilityIdentifier = "siteComments.mention.list"
         strip.onPick = { [weak self] person in self?.mentions.pick(person, how: "tap") }
+        // The same rows at a new text size or a new share of the sheet: the container follows.
+        strip.onHeight = { [weak self] in
+            guard let self, self.mentions.isListShown else { return }
+            self.reportStrip(shown: true)
+        }
         strip.translatesAutoresizingMaskIntoConstraints = false
         stripContainer.clipsToBounds = true
         stripContainer.accessibilityElementsHidden = true
@@ -111,9 +120,17 @@ import UIKit
             // hide at once, as the chat's strip does (its `isHidden` goes with the close).
             self.stripContainer.accessibilityElementsHidden = !shown
             self.strip.isHidden = !shown
-            self.onStrip(shown, shown ? self.stripHeight() : 0)
+            self.reportStrip(shown: shown)
         }
         return controller
+    }
+
+    /// Tells the sheet the strip's height, the container's: only when it changed.
+    private func reportStrip(shown: Bool) {
+        let height = shown ? stripHeight() : 0
+        guard height != reportedStripHeight else { return }
+        reportedStripHeight = height
+        onStrip(shown, height)
     }
 
     /// The strip's height for the rows it shows, at the width it has.

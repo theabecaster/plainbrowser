@@ -223,6 +223,50 @@ import UIKit
         #expect(!field.mentions.isListShown, "5 named: @ opens nothing more")
     }
 
+    /// Independent review (round 5), item 2: a larger text size with the strip open grew the
+    /// card's own height, but its container kept the sheet's `stripHeight`, which moved only when
+    /// the suggestions changed; the container clips, so the card's last row could not be reached.
+    /// The same suggestions at a new text size: the container takes the card's new height.
+    @Test func c5_2_aTextSizeChangeWithTheStripOpenResizesItsContainer() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        let before = model.stripHeight
+        #expect(before > 0)
+        let people = field.strip.people
+        field.stripContainer.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        field.stripContainer.updateTraitsIfNeeded()
+        await until { model.stripHeight != before }
+        #expect(field.strip.people == people, "the suggestions did not change")
+        let fitted = field.stripHeight()
+        #expect(fitted > before, "the rows grew with the text")
+        #expect(model.stripHeight == fitted, "the container is as tall as the card: nothing clipped")
+        // And back: the container shrinks with the card.
+        field.stripContainer.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+        field.stripContainer.updateTraitsIfNeeded()
+        await until { model.stripHeight != fitted }
+        #expect(model.stripHeight == before)
+    }
+
+    /// The same review item, the room the strip has: the sheet's height changing with the strip
+    /// open gives the strip its share of the new height, the container with it.
+    @Test func c5_2_theSheetsHeightChangingWithTheStripOpenResizesIt() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        // Both friends: two rows, well inside the default room's share.
+        type("hi @", in: field)
+        #expect(field.strip.people.count == 2)
+        let full = model.stripHeight
+        #expect(full > 0)
+        // A share below one row: one row whole, and the card scrolls.
+        field.room = 100
+        #expect(model.stripHeight < full)
+        #expect(model.stripHeight == field.stripHeight())
+        field.room = 700
+        #expect(model.stripHeight == full)
+    }
+
     @Test func row10_aFriendAlreadyNamedIsNotOfferedAndASecondTokenBecomesTheirHandle() async {
         let (model, field, window) = await sheet()
         defer { window.isHidden = true; model.close() }

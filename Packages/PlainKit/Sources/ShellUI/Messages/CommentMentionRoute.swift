@@ -12,7 +12,8 @@ import UIKit
     /// Launch is done, the saved tabs are in and the window is on screen: the route may run.
     var isReadyForCommentMention: Bool { get }
     /// What the person is doing in the window (the tab on screen, the switcher, the address
-    /// field). A change after the tap means they started something else: the route is dropped.
+    /// field). A change after the tap (on a cold tap, after the window's first ready turn) means
+    /// they started something else: the route is dropped.
     var commentMentionMark: AnyHashable { get }
     /// How many things the person has started in the window: a tap or a press anywhere in it, a
     /// key, Back or Forward, a link or form they followed. Any change after the tap, up to and
@@ -86,6 +87,8 @@ import UIKit
         public var openChat: @MainActor (CommentMentionTap) -> Void
         public var accountWait: Duration
         public var catchUpWait: Duration
+        /// Returns once the time given has passed: the catch-up's wait.
+        public var wait: @MainActor (Duration) async -> Void
         /// One step of a wait (the account loading, the window coming).
         public var poll: @MainActor () async -> Void
 
@@ -95,6 +98,7 @@ import UIKit
             stillValid: @escaping @MainActor (CommentMentionTap) -> Bool, window: @escaping @MainActor () -> (any CommentMentionWindow)?,
             openChat: @escaping @MainActor (CommentMentionTap) -> Void, changes: @escaping @MainActor (CommentMentionTap) -> Int = { _ in 0 },
             accountWait: Duration = .seconds(NotificationChoices.openWait), catchUpWait: Duration = .seconds(NotificationChoices.openWait),
+            wait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
             poll: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
         ) {
             self.account = account
@@ -106,6 +110,7 @@ import UIKit
             self.openChat = openChat
             self.accountWait = accountWait
             self.catchUpWait = catchUpWait
+            self.wait = wait
             self.poll = poll
         }
     }
@@ -174,6 +179,26 @@ import UIKit
         }
     }
 
+    /// The route's mark: taken at the tap on a warm tap, else in the window's first ready turn,
+    /// once. Every path that opens something (the comment or the chat) compares with it.
+    @MainActor private final class Baseline {
+        private(set) var mark: Mark?
+
+        init(_ mark: Mark?) { self.mark = mark }
+
+        /// Takes the mark if none was taken yet and `window` is ready.
+        func take(_ window: (any CommentMentionWindow)?) {
+            guard mark == nil, let window, window.isReadyForCommentMention else { return }
+            mark = Mark(window)
+        }
+
+        /// The person started something in the front window since the mark.
+        func started(in window: (any CommentMentionWindow)?) -> Bool {
+            guard let mark, let window else { return false }
+            return Mark(window) != mark
+        }
+    }
+
     private func run(_ tap: CommentMentionTap, mark: Mark?, signpost: CommentMentionSignpost, generation: Int) async {
         let environment = environment
         let chat: @MainActor () -> Void = {
@@ -181,13 +206,23 @@ import UIKit
             environment.openChat(tap)
         }
         // What the person was doing in the window: from the tap on a warm tap, from the window's
-        // first ready turn on a cold one.
-        var mark = mark
+        // first ready turn on a cold one. A cold tap watches for that turn while it waits for the
+        // account, the catch-up and the card, so what the person starts in a window that came up
+        // meanwhile is never taken as where they were (Codex code round 5, item 3).
+        let baseline = Baseline(mark)
+        let watch: Task<Void, Never>? = baseline.mark != nil ? nil : Task { [environment] in
+            while !Task.isCancelled {
+                baseline.take(environment.window())
+                if baseline.mark != nil { return }
+                await environment.poll()
+            }
+        }
+        defer { watch?.cancel() }
         // The chat path, unless the person started something else in the window since the mark:
         // theirs wins, and the route ends with nothing opened, the chat path included (design §3;
         // Codex code round 4, item 2).
         func fallBack() {
-            if let mark, let front = environment.window(), Mark(front) != mark { return signpost.end("cancelled") }
+            if baseline.started(in: environment.window()) { return signpost.end("cancelled") }
             chat()
         }
         // 1. The account, before anything is read for this tap.
@@ -207,7 +242,7 @@ import UIKit
             break
         }
         // 2. A catch-up made after the tap; past the wait or failed: unknown.
-        let caughtUp = await Self.within(environment.catchUpWait, environment.catchUp)
+        let caughtUp = await Self.within(environment.catchUpWait, wait: environment.wait, environment.catchUp)
         guard !Task.isCancelled else { return }
         guard sameAccount(tap) else { return signpost.end("cancelled") }
         guard caughtUp else { return fallBack() }
@@ -235,8 +270,8 @@ import UIKit
             guard sameAccount(tap) else { return signpost.end("cancelled") }
         }
         guard let window else { return }
-        let held = mark ?? Mark(window)
-        mark = held
+        baseline.take(window)
+        let held = baseline.mark ?? Mark(window)
         // The chat changed while the route waited (an unsend, a delete): the card is looked up
         // again (a chat that keeps changing: the chat path).
         var lookups = 0
@@ -297,14 +332,16 @@ import UIKit
     static func same(_ a: String, _ b: String) -> Bool { a.lowercased() == b.lowercased() }
 
     /// `work`'s answer, or false once `limit` has passed (the work goes on, unheard).
-    static func within(_ limit: Duration, _ work: @escaping @MainActor () async -> Bool) async -> Bool {
+    static func within(
+        _ limit: Duration, wait: @escaping @MainActor (Duration) async -> Void, _ work: @escaping @MainActor () async -> Bool
+    ) async -> Bool {
         let race = Race()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 race.start(continuation)
                 race.add(Task { @MainActor in race.finish(await work()) })
                 race.add(Task { @MainActor in
-                    try? await Task.sleep(for: limit)
+                    await wait(limit)
                     race.finish(false)
                 })
             }

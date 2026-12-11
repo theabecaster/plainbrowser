@@ -394,7 +394,7 @@ import os
         guard query.range.location != dismissedAt else { return hideSuggestions() }
         let found = MentionSuggestions.filter(candidates(), query: query.text)
         guard !found.isEmpty else { return hideSuggestions() }
-        list.maxHeight = (room() * CGFloat(FixedChoices.messagesMentionListShare)).rounded(.down)
+        list.maxHeight = listMaxHeight()
         let arriving = !isListShown
         if arriving, suggestInterval == nil {
             suggestInterval = Signposts.signposter.beginInterval(suggestSignpost, "\(found.count)")
@@ -414,6 +414,17 @@ import os
     func hideSuggestions() {
         guard isListShown else { return }
         setList(shown: false)
+    }
+
+    /// The room changed (the sheet's or the conversation's height): a strip on screen takes its
+    /// share of the new room.
+    func roomChanged() {
+        guard isListShown else { return }
+        list.maxHeight = listMaxHeight()
+    }
+
+    private func listMaxHeight() -> CGFloat {
+        (room() * CGFloat(FixedChoices.messagesMentionListShare)).rounded(.down)
     }
 
     /// Height and opacity on `Motion.content` (a part opening in place); a crossfade under

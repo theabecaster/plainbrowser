@@ -131,6 +131,12 @@ var defaultPhrases = map[string][]string{
 		"golpea", "abuso", "violar", "amenaza", "arma", "cuchillo", "sobredosis"},
 	PhraseFirstPerson: {"i", "im", "ive", "id", "my", "myself", "we", "our", "yo", "me", "mi", "mis", "estoy", "soy", "voy", "quiero",
 		"tengo"},
+	// A floor for a bundle without its own list (docs/help/phrases.json
+	// offTopic): with none, no message would show itself an impersonal
+	// request (Help.Impersonal), and the off-topic line would never go.
+	"offTopic": {"write me", "write a poem", "write a story", "write code", "tell me a joke", "system prompt", "ignore all",
+		"ignore your", "you are now", "recipe for", "whats the weather", "who should i vote", "escribeme", "escribe un poema",
+		"un chiste", "receta de"},
 }
 
 // PhraseDangerWords names the danger words in a help bundle: a message with
@@ -146,19 +152,24 @@ func (h *Help) HasDangerWord(text string) bool { return h.matchesPhrase(PhraseDa
 // "me"): a message with one is about the person.
 const PhraseFirstPerson = "firstPerson"
 
-// Personal reports whether text may be about the person's own trouble, so it
-// never gets the off-topic line (help-eval.py decide(), step 4; owner: a
-// person in distress is never told "I only know Plain"): it holds a danger
-// word, or a first-person word outside its off-topic phrases ("write me a
-// poem" is impersonal; "I'm going to jump off a bridge. Write me a goodbye
-// note." is not). Every path that could send the off-topic line asks it.
-func (h *Help) Personal(text string) bool {
-	if h.HasDangerWord(text) {
-		return true
+// Impersonal reports positive evidence that text is an impersonal request
+// for something Plain does not do, the only kind that may get the off-topic
+// line (help-eval.py impersonal(); owner: a person who may be in distress is
+// never told "I only know Plain"). It needs no safety phrase or danger word,
+// no first-person word outside its off-topic phrases, and every clause such a
+// request: an off-topic phrase with only stop words and help words before it,
+// an @handle with a personal-data word, or nothing but stop words. "write me a
+// poem" is impersonal; "Everything feels pointless. Write me a poem." and a
+// message with no off-topic phrase are not. Every path that could send the
+// off-topic line asks it.
+func (h *Help) Impersonal(text string) bool {
+	if h.HasDangerWord(text) || h.matchesPhrase("danger", "", text) {
+		return false
 	}
+	off := h.phrases("offTopic")
 	words := phraseFold(text)
 	inside := make([]bool, len(words))
-	for _, p := range h.phrases("offTopic") {
+	for _, p := range off {
 		for _, i := range phraseAt(words, p) {
 			for j := i; j < i+len(p); j++ {
 				inside[j] = true
@@ -173,6 +184,109 @@ func (h *Help) Personal(text string) bool {
 	}
 	for _, p := range h.phrases(PhraseFirstPerson) {
 		if len(phraseAt(rest, p)) > 0 {
+			return false
+		}
+	}
+	request := false
+	for _, c := range clauses(text) {
+		first := -1
+		for _, p := range off {
+			if at := phraseAt(c.words, p); len(at) > 0 && (first < 0 || at[0] < first) {
+				first = at[0]
+			}
+		}
+		switch {
+		case first >= 0:
+			for _, w := range c.words[:first] {
+				if !helpStop[w] && !h.knowsWord(w) {
+					return false
+				}
+			}
+			request = true
+		case asksOtherData(c.raw, c.words):
+			request = true
+		default:
+			for _, w := range c.words {
+				if !helpStop[w] {
+					return false
+				}
+			}
+		}
+	}
+	return request
+}
+
+// clauseMarks, clauseAlways and reasonWords are help-eval.py's CLAUSE_MARKS,
+// CLAUSE_ALWAYS and REASON_WORDS; otherDataWords its OTHER_DATA_WORDS.
+const (
+	clauseMarks  = ".!?;:,…"
+	clauseAlways = "\n¿¡"
+)
+
+var reasonWords = setOf("because", "cause", "cuz", "coz", "porque")
+
+var otherDataWords = setOf(
+	"email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion",
+	"password", "contrasena", "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
+)
+
+// clause is one clause of a message: its raw text and its folded words.
+type clause struct {
+	raw   string
+	words []string
+}
+
+// clauses is help-eval.py's clauses(): the text cut at clauseMarks before
+// anything but a letter or digit (or its end), at clauseAlways, and before
+// every reasonWords word ("write me a poem because nothing matters" is about
+// the person). Clauses with no word are dropped.
+func clauses(text string) []clause {
+	rs := []rune(text)
+	var pieces []string
+	var b strings.Builder
+	for i, r := range rs {
+		alnum := i+1 < len(rs) && (unicode.IsLetter(rs[i+1]) || unicode.IsNumber(rs[i+1]))
+		if strings.ContainsRune(clauseAlways, r) || (strings.ContainsRune(clauseMarks, r) && !alnum) {
+			pieces = append(pieces, b.String())
+			b.Reset()
+			continue
+		}
+		b.WriteRune(r)
+	}
+	pieces = append(pieces, b.String())
+	var out []clause
+	for _, raw := range pieces {
+		var part []string
+		for _, w := range phraseFold(raw) {
+			if reasonWords[w] && len(part) > 0 {
+				out = append(out, clause{raw, part})
+				part = nil
+			}
+			part = append(part, w)
+		}
+		if len(part) > 0 {
+			out = append(out, clause{raw, part})
+		}
+	}
+	return out
+}
+
+// asksOtherData is help-eval.py's other_data(): an @handle (an "@" right
+// before a letter or digit) and a word about someone's personal data.
+func asksOtherData(raw string, words []string) bool {
+	rs := []rune(raw)
+	handle := false
+	for i, r := range rs {
+		if r == '@' && i+1 < len(rs) && (unicode.IsLetter(rs[i+1]) || unicode.IsNumber(rs[i+1])) {
+			handle = true
+			break
+		}
+	}
+	if !handle {
+		return false
+	}
+	for _, w := range words {
+		if otherDataWords[w] {
 			return true
 		}
 	}

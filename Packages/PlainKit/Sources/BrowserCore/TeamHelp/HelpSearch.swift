@@ -90,6 +90,40 @@ public enum HelpText {
         return zip(words, inside).filter { !$0.1 }.map(\.0)
     }
 
+    /// The message's clauses, each its raw text and folded words: cut at
+    /// `FixedChoices.helpClauseMarks` before anything but a letter or digit (or the end), at
+    /// `helpClauseAlways`, and before every `helpReasonWords` word. Clauses with no word are
+    /// dropped. Mirrors `clauses`.
+    public static func clauses(_ message: String) -> [(raw: String, words: [String])] {
+        let scalars = Array(message.unicodeScalars)
+        var pieces: [String] = []
+        var current = String.UnicodeScalarView()
+        for (i, c) in scalars.enumerated() {
+            let after = i + 1 < scalars.count ? scalars[i + 1] : nil
+            let alnum = after.map { $0.properties.isAlphabetic || $0.properties.numericType != nil } ?? false
+            if FixedChoices.helpClauseAlways.contains(c) || (FixedChoices.helpClauseMarks.contains(c) && !alnum) {
+                pieces.append(String(current))
+                current = String.UnicodeScalarView()
+            } else {
+                current.append(c)
+            }
+        }
+        pieces.append(String(current))
+        var out: [(raw: String, words: [String])] = []
+        for raw in pieces {
+            var part: [String] = []
+            for word in words(raw) {
+                if FixedChoices.helpReasonWords.contains(word), !part.isEmpty {
+                    out.append((raw, part))
+                    part = []
+                }
+                part.append(word)
+            }
+            if !part.isEmpty { out.append((raw, part)) }
+        }
+        return out
+    }
+
     /// An @handle (an "@" right before a letter or digit) and a word about personal data:
     /// someone else's details, which the help never has. Mirrors `other_data`.
     public static func asksOtherData(_ message: String, words: [String]) -> Bool {

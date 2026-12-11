@@ -112,9 +112,12 @@ func TestOutputChecksInHandle(t *testing.T) {
 		q     string
 	}{
 		{Reply{Kind: KindSafety, Text: "anything"}, true, defaultLines["safety"]["en"], ""},
-		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["offTopic"]["en"], "where are the favorites"},
-		// A personal question ("my") never gets the off-topic line (Codex r21).
+		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["offTopic"]["en"], "write a poem about tabs"},
+		// Only an impersonal request gets the off-topic line (Codex r21, r22):
+		// a personal question ("my"), or one that is no listed request.
 		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], ""},
+		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], "where are the favorites"},
+		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], "Everything feels pointless. Write me a poem."},
 		{Reply{Kind: KindAnswer, Text: "See https://example.com"}, false, "", ""},
 		{Reply{Kind: KindAnswer, Text: "Open it.", Place: "settings.autofill"}, false, "", ""}, // not an article's place
 		{Reply{Kind: "joke", Text: "Hi."}, false, "", ""},

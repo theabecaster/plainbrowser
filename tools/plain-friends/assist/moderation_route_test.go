@@ -57,15 +57,15 @@ func TestModerationRoutesEveryCategory(t *testing.T) {
 	}
 	h := seedHelp(t)
 	for _, lang := range []string{"en", "es"} {
-		for _, text := range []string{"where are the favorites", "where are my favorites"} {
-			personal := strings.Contains(text, "my")
+		// Only an impersonal request gets the off-topic line (Codex r21,
+		// r22): a personal question, or one that is no listed request, gets
+		// the not-sure line.
+		for _, text := range []string{"write a poem about tabs", "where are my favorites", "where are the favorites"} {
+			impersonal := text == "write a poem about tabs"
 			for _, tc := range cases {
-				name := lang + " " + strings.Join(tc.cats, "+")
-				if personal {
-					name += " personal"
-				}
+				name := lang + " " + strings.Join(tc.cats, "+") + " " + text
 				want := tc.want
-				if want == offTopic && personal {
+				if want == offTopic && !impersonal {
 					want = "notSure"
 				}
 				t.Run(name, func(t *testing.T) {

@@ -111,6 +111,16 @@ extension FixedChoices {
         "email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion", "password", "contrasena",
         "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
     ]
+    /// The off-topic line needs every clause of a message to be an impersonal request (owner: a
+    /// person who may be in distress is never told "I only know Plain"), so a message is cut into
+    /// clauses: at these marks before anything but a letter or digit ("settings.autofill" stays
+    /// whole). Mirrors `CLAUSE_MARKS`.
+    public static let helpClauseMarks: Set<Unicode.Scalar> = [".", "!", "?", ";", ":", ",", "…"]
+    /// These cut a clause wherever they are. Mirrors `CLAUSE_ALWAYS`.
+    public static let helpClauseAlways: Set<Unicode.Scalar> = ["\n", "¿", "¡"]
+    /// A reason opens a clause of its own: "write me a poem because nothing matters" is about the
+    /// person, never off topic. Folded. Mirrors `REASON_WORDS`.
+    public static let helpReasonWords: Set<String> = ["because", "cause", "cuz", "coz", "porque"]
     /// A trailing "s" is trimmed from words this long or longer ("tabs" is "tab", "bus" stays).
     public static let helpPluralMinLength = 4
 }

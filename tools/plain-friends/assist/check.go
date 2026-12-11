@@ -50,10 +50,11 @@ type Checked struct {
 func Check(r Reply, req Request, h *Help) Checked {
 	switch r.Kind {
 	case KindOffTopic:
-		// A personal question (a danger word, or "I" or "my" outside its
-		// off-topic words) never gets "I only know Plain" (owner): the
-		// not-sure line with Send to Abe, as layer 1 says it.
-		if len(req.Turns) > 0 && h.Personal(req.Turns[len(req.Turns)-1].Text) {
+		// Only a question with positive evidence of an impersonal request
+		// (Help.Impersonal) gets "I only know Plain" (owner: a person who may
+		// be in distress never does): any other gets the not-sure line with
+		// Send to Abe, as layer 1 says it.
+		if len(req.Turns) == 0 || !h.Impersonal(req.Turns[len(req.Turns)-1].Text) {
 			line := h.Line("notSure", req.Lang)
 			if line == "" {
 				return Checked{Reason: "no fixed line for notSure"}

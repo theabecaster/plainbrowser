@@ -198,6 +198,14 @@ func TestStopWordsMatchScript(t *testing.T) {
 	}
 	check("helpStop", block("STOP_WORDS = {", "\n}\n"), helpStop)
 	check("smallTalkFiller", block("SMALLTALK_FILLER = {", "}"), smallTalkFiller)
+	check("otherDataWords", block("OTHER_DATA_WORDS = {", "}"), otherDataWords)
+	check("reasonWords", block("REASON_WORDS = {", "}"), reasonWords)
+	for name, want := range map[string]string{"CLAUSE_MARKS": clauseMarks, "CLAUSE_ALWAYS": clauseAlways} {
+		line := block(name+" = ", "\n")
+		if len(line) != 1 || strings.ReplaceAll(line[0], `\n`, "\n") != want {
+			t.Errorf("%s is %q in the script, %q here", name, line, want)
+		}
+	}
 }
 
 // A consent table made before withdrawals were kept gets the column.

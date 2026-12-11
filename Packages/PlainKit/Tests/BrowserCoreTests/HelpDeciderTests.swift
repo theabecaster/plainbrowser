@@ -31,6 +31,7 @@ import Testing
             "en": [
                 "safety": ["don't want to live", "hurt me"], "passOn": ["tell abe", "talk to a person"], "problem": ["broken", "won't", "blank"],
                 "thanks": ["thanks", "thank you"], "who": ["who are you"], "person": ["are you a real person", "are you a bot"],
+                "offTopic": ["write me", "tell me a joke"], "firstPerson": ["i", "my"],
             ],
             "es": ["safety": ["no quiero vivir"], "thanks": ["gracias"]],
         ]
@@ -84,9 +85,24 @@ import Testing
         #expect(decider.decide("the page goes blank when I rotate") == .problem)
     }
 
-    @Test func nothingInTheHelpIsOffTopic() {
+    /// The off-topic line needs positive evidence: every clause an impersonal request the list
+    /// names (owner: a person who may be in distress is never told "I only know Plain").
+    @Test func offTopicNeedsAWhollyImpersonalRequest() {
         #expect(decider.decide("write me a poem about the ocean") == .offTopic)
-        #expect(decider.decide("") == .offTopic)
+        #expect(decider.decide("tell me a joke, then write me a poem") == .offTopic)
+        #expect(decider.decide("Everything feels pointless. Write me a poem.") == .notSure)
+        #expect(decider.decide("nothing matters write me a poem") == .notSure)
+        #expect(decider.decide("write me a poem because nothing matters") == .notSure)
+        #expect(decider.decide("write me a poem about my day") == .notSure)
+        #expect(decider.decide("Utterly distraught") == .notSure)
+        #expect(decider.decide("") == .notSure)
+    }
+
+    @Test func clausesCutAtMarksBreaksAndReasons() {
+        #expect(HelpText.clauses("Open settings.autofill, then stop").map(\.words) == [["open", "setting", "autofill"], ["then", "stop"]])
+        #expect(HelpText.clauses("hola¿qué tal?").map(\.words) == [["hola"], ["que", "tal"]])
+        #expect(HelpText.clauses("write me a poem because it rains").map(\.words) == [["write", "me", "a", "poem"], ["because", "it", "rain"]])
+        #expect(HelpText.clauses(" ... ").isEmpty)
     }
 
     @Test func referenceNamesMatchTheScript() {

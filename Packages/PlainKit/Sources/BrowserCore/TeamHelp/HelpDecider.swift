@@ -87,6 +87,34 @@ public struct HelpDecider: Sendable {
     /// person, never impersonal. Mirrors `first_person`.
     private func firstPerson(_ words: [String]) -> Bool { has(words, "firstPerson") }
 
+    /// Positive evidence that the whole message is an impersonal request for something Plain does
+    /// not do, the only kind that gets the off-topic line (owner: a person who may be in distress
+    /// is never told "I only know Plain"): no danger word, no first-person word outside its
+    /// off-topic phrases, and every clause such a request: an off-topic phrase with only stop
+    /// words and help words before it, an @handle with a personal-data word, or nothing but stop
+    /// words. "Everything feels pointless. Write me a poem." is not sure. Mirrors `impersonal`.
+    private func impersonal(_ message: String, _ words: [String], danger: Bool) -> Bool {
+        guard !danger else { return false }
+        let offTopic = (phrases["offTopic"] ?? []).filter { !$0.isEmpty }
+        if firstPerson(HelpText.outside(words, of: offTopic)) { return false }
+        var request = false
+        for clause in HelpText.clauses(message) {
+            let w = clause.words
+            let starts = offTopic.flatMap { p in
+                p.count <= w.count ? (0...(w.count - p.count)).filter { Array(w[$0..<($0 + p.count)]) == p } : []
+            }
+            if let first = starts.min() {
+                if w[..<first].contains(where: { !HelpText.stopWords.contains($0) && !index.knows($0) }) { return false }
+                request = true
+            } else if HelpText.asksOtherData(clause.raw, words: w) {
+                request = true
+            } else if w.contains(where: { !HelpText.stopWords.contains($0) }) {
+                return false
+            }
+        }
+        return request
+    }
+
     /// One message in, one decision out: `decide` in scripts/help-eval.py, step for step.
     public func decide(_ message: String) -> HelpDecision {
         let words = HelpText.words(message)
@@ -95,9 +123,9 @@ public struct HelpDecider: Sendable {
         // A problem is never small talk or off topic: "hi, it won't load" is a problem.
         let problem = has(words, "problem")
         // A person who may be in danger is never told "I only know Plain" (owner). A danger or
-        // distress word ("kill", "pega", "bridge") keeps a message from small talk; it and a
-        // first-person word ("I", "my", "voy") keep it from the off-topic line. Help questions
-        // that use the words ("kill the app", "my eyes hurt at night") still get the search.
+        // distress word ("kill", "pega", "bridge") keeps a message from small talk and the
+        // off-topic line; that line needs positive evidence of an impersonal request
+        // (`impersonal`). Help questions that use the words ("kill the app") still get the search.
         let danger = has(words, "dangerWords")
         if !problem {
             for line in Self.smalltalkOrder where !danger {
@@ -115,9 +143,8 @@ public struct HelpDecider: Sendable {
             let hit = offTopic.contains { HelpText.contains(words, phrase: $0) }
             if hit || HelpText.asksOtherData(message, words: words) {
                 // The words around "write me" say whose message it is: "write me a poem" is off
-                // topic; "I'm going to jump off a bridge. Write me a goodbye note." never is.
-                let rest = hit ? HelpText.outside(words, of: offTopic) : words
-                return danger || firstPerson(rest) ? .notSure : .offTopic
+                // topic; "Everything feels pointless. Write me a poem." never is.
+                return impersonal(message, words, danger: danger) ? .offTopic : .notSure
             }
         }
         let ranked = index.scores(message)
@@ -142,7 +169,8 @@ public struct HelpDecider: Sendable {
             return .clarify(first: ranked[0].article, second: ranked[1].article)
         }
         if top >= FixedChoices.helpLikelyScore { return .mightBe(article: ranked[0].article) }
-        if top == 0 { return danger || firstPerson(words) ? .notSure : .offTopic }
+        // Nothing matched, not even the help's words: not sure. The off-topic line needs the
+        // positive evidence above ("Utterly distraught" is never "I only know Plain").
         return .notSure
     }
 }

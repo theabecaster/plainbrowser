@@ -48,6 +48,11 @@ OTHER_DATA_WORDS = {        # with an @handle in the message: someone else's dat
     "email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion",
     "password", "contrasena", "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
 }
+CLAUSE_MARKS = ".!?;:,…"    # cut a message into clauses before a space or its end (settings.autofill stays whole)
+CLAUSE_ALWAYS = "\n¿¡"      # these cut it wherever they are
+# A reason opens a clause of its own (write me a poem because nothing matters): what follows is
+# about the person. Folded words.
+REASON_WORDS = {"because", "cause", "cuz", "coz", "porque"}
 SPANISH_CHARS = "¿¡ñáéíóúü"  # any of these in the message (before folding): Spanish
 SPANISH_WORDS = {           # or at least SPANISH_MIN_WORDS of these (folded) words
     "como", "donde", "que", "mi", "mis", "el", "la", "los", "las", "una", "un", "es", "por",
@@ -162,6 +167,59 @@ def first_person(words, phrases):
     return first_phrase(words, phrase_list(phrases, "firstPerson")) is not None
 
 
+def clauses(message):
+    """[(raw text, folded words)]: the message cut at CLAUSE_MARKS before a space or its end, at
+    CLAUSE_ALWAYS, and before every REASON_WORDS word. Clauses with no word are dropped."""
+    pieces, cur = [], []
+    for i, c in enumerate(message):
+        after = message[i + 1] if i + 1 < len(message) else ""
+        if c in CLAUSE_ALWAYS or (c in CLAUSE_MARKS and not after.isalnum()):
+            pieces.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+    pieces.append("".join(cur))
+    out = []
+    for raw in pieces:
+        part = []
+        for w in fold(raw):
+            if w in REASON_WORDS and part:
+                out.append((raw, part))
+                part = []
+            part.append(w)
+        if part:
+            out.append((raw, part))
+    return out
+
+
+def impersonal(message, words, phrases, index, danger):
+    """Positive evidence that a message is an impersonal request for something Plain does not do,
+    the only kind that gets the off-topic line (owner: a person who may be in distress is never told
+    "I only know Plain"). No danger word; no first-person word outside its offTopic phrases; and
+    every clause is such a request: it holds an offTopic phrase with only stop words and help words
+    before it ("is chrome better than safari"), or an @handle with an OTHER_DATA_WORDS word, or
+    nothing but stop words. Anything else ("Everything feels pointless. Write me a poem.",
+    "write me a poem because nothing matters") is not sure."""
+    if danger:
+        return False
+    off = [fold(p) for p in phrase_list(phrases, "offTopic")]
+    off = [p for p in off if p]
+    if first_person(outside_words(words, phrase_list(phrases, "offTopic")), phrases):
+        return False
+    request = False
+    for raw, cw in clauses(message):
+        starts = [i for p in off for i in range(len(cw) - len(p) + 1) if cw[i:i + len(p)] == p]
+        if starts:
+            if any(w not in STOP and not index.knows(w) for w in cw[:min(starts)]):
+                return False
+            request = True
+        elif other_data(raw, cw):
+            request = True
+        elif any(w not in STOP for w in cw):
+            return False
+    return request
+
+
 def first_phrase(words, phrases):
     """The first phrase (in list order) found in the message, or None."""
     for p in phrases:
@@ -241,17 +299,17 @@ def decide(message, bundle, index):
       problem = the message has a problem phrase ("won't load", "no carga", ...)
       danger = the message has a danger or distress word ("kill", "punch", "pega", "bridge", "pills",
          ...: `dangerWords`): a person who may be in danger never gets small talk or the off-topic line
-      personal(rest) = danger, or a first-person word (`firstPerson`: "I", "my", "voy", "me" in
-         Spanish, ...) in `rest`. The off-topic line needs an impersonal message: "write me a poem"
-         is off topic, "I'm going to jump off a bridge. Write me a goodbye note." never is
+      impersonal() = positive evidence that the whole message is an impersonal request (no danger
+         word, no `firstPerson` word outside its offTopic phrases, every clause a listed request):
+         "write me a poem" is off topic; "Everything feels pointless. Write me a poem." never is
       3. no problem phrase and no danger word: small talk, groups in SMALLTALK_ORDER: a group fires when one of its phrases is in the
          message, there is no problem phrase, at most SMALLTALK_EXTRA_WORDS of the message's words
          lie outside every occurrence of the group's phrases, and none of those outside words is
          a search word (not a stop word, not in SMALLTALK_FILLER) that some article has
                                                -> kind "smalltalk", line = the group's name
       4. no problem phrase, and an offTopic phrase ("write me", "system prompt", ...), or an
-         @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic" when impersonal;
-         personal (outside the offTopic phrases) -> kind "notSure", never off topic
+         @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic" only when
+         impersonal() finds the whole message an impersonal request; otherwise kind "notSure"
       5. search; top = best score, second = next
       6. a problem phrase:
            clear match of a PROBLEM_KINDS article -> kind "answer" with it + "stillWrong"
@@ -262,8 +320,8 @@ def decide(message, bundle, index):
       9. two close: top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top
                                                -> "clarify" with both articles ("which" line)
      10. likely: top >= LIKELY_SCORE           -> "mightBe" with the top article
-     11. top == 0 (no word of the message is in any article) and not personal -> "offTopic"
-     12. otherwise                             -> "notSure"
+     11. otherwise (no word of the message in any article included) -> "notSure": off topic needs
+         the positive evidence of step 4
     """
     phrases = bundle["phrases"]
     words = fold(message)
@@ -288,10 +346,9 @@ def decide(message, bundle, index):
     off_phrases = phrase_list(phrases, "offTopic")
     off_hit = first_phrase(words, off_phrases) is not None
     if not problem and (off_hit or other_data(message, words)):
-        rest = outside_words(words, off_phrases) if off_hit else words
-        if danger or first_person(rest, phrases):
-            return dict(out, kind="notSure", line="notSure")
-        return dict(out, kind="offTopic", line="offTopic")
+        if impersonal(message, words, phrases, index, danger):
+            return dict(out, kind="offTopic", line="offTopic")
+        return dict(out, kind="notSure", line="notSure")
     ranked = index.scores(message)
     top, first = ranked[0] if ranked else (0.0, None)
     second, other = ranked[1] if len(ranked) > 1 else (0.0, None)
@@ -311,8 +368,6 @@ def decide(message, bundle, index):
         return dict(out, kind="clarify", articles=[first["id"], other["id"]], line="which")
     if top >= LIKELY_SCORE:
         return dict(out, kind="mightBe", articles=[first["id"]], line="mightBe")
-    if top == 0 and not danger and not first_person(words, phrases):
-        return dict(out, kind="offTopic", line="offTopic")
     return dict(out, kind="notSure", line="notSure")
 
 

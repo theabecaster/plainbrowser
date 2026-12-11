@@ -94,6 +94,7 @@ final class BarScrollMotionTests: XCTestCase {
         app.typeKey("l", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         let reveal = samples(probe).filter { $0.time >= start }
+        attachFrames(reveal, name: "one-step reveal")
         if let first = reveal.firstIndex(where: { $0.progress == 0 }) {
             let after = reveal[first...].prefix(2)
             // The small pill's drawing is gone with the bar's return, whatever the field does next.
@@ -182,6 +183,11 @@ final class BarScrollMotionTests: XCTestCase {
             let end = frames.last?.progress ?? -1
             XCTAssertLessThanOrEqual(abs(end - returns), 0.001, "\(name): the bar rests at \(end), not \(returns)")
         }
+        attachFrames(frames, name: name)
+    }
+
+    /// Every probe frame of a run, kept with the result.
+    private func attachFrames(_ frames: [Sample], name: String) {
         let report = XCTAttachment(string: frames.map { s in
             String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@'",
                    s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,

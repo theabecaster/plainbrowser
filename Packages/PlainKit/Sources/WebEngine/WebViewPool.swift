@@ -191,6 +191,8 @@ public final class WebViewPool {
         limit: EngineChoices.externalAppLimit, window: EngineChoices.externalAppWindow
     )
     private var crashLimiter = RateLimiter(limit: EngineChoices.crashReloadLimit, window: EngineChoices.crashWindow)
+    /// `EngineChoices.heldPageSettleTimeout`; tests lengthen or shorten it.
+    var heldPageSettleTimeout = EngineChoices.heldPageSettleTimeout
     /// State-file writes and deletes run one after another, in the order they were issued, so an
     /// older write never lands after a newer one or after the tab was closed.
     private var stateWrites: Task<Void, Never>?
@@ -1251,12 +1253,13 @@ public final class WebViewPool {
             let held = slot?.holdsForm == true
             // Past the deadline with the page's own load still to come, no OK can be given.
             let granted = held && slot?.settlesHeldPage != true
-            if granted { slot?.userFormLoads += 1 }
+            if granted { slot?.userFormLoads += 1 } else if held { slot?.ungrantedUserLoads += 1 }
             if work(webView) {
                 if !held || granted { tab?.set(\.isAwaitingResubmit, false) }
-            } else if granted, let slot, slot.userFormLoads > 0 {
-                // Nothing started (a history pick whose entry is gone): its OK is taken back.
-                slot.userFormLoads -= 1
+            } else if let slot {
+                // Nothing started (a history pick whose entry is gone): its count is taken back.
+                if granted, slot.userFormLoads > 0 { slot.userFormLoads -= 1 }
+                if held, !granted, slot.ungrantedUserLoads > 0 { slot.ungrantedUserLoads -= 1 }
             }
         }
         if isNew { enforceTiers() }
@@ -1664,7 +1667,7 @@ public final class WebViewPool {
                 // The page's process first: with none, WebKit keeps the page's load and makes it
                 // whenever the process starts (measured 2026-12-10: after Don't Send, 40 times in
                 // 40), where nothing can tell it from a load the user asks for later.
-                await withWebKitTimeout(fallback: (), timeout: EngineChoices.heldPageSettleTimeout) { done in
+                await withWebKitTimeout(fallback: (), timeout: self?.heldPageSettleTimeout ?? EngineChoices.heldPageSettleTimeout) { done in
                     webView.evaluateJavaScript("0") { _, _ in done(()) }
                 }
             }
@@ -1752,8 +1755,8 @@ public final class WebViewPool {
         let finish: (Data?) -> Void = { [weak self, weak slot, weak tab] session in
             defer { signposter.endInterval(Signposts.tabDiscard, interval) }
             guard let self, let slot, let tab, slot.isDiscarding, self.slots[tab.id] === slot else { return }
-            // It may have started playing or downloading meanwhile.
-            guard !slot.isBusy(in: self) else {
+            // It may have started playing or downloading meanwhile, or the user given it a command.
+            guard !slot.isBusy(in: self), !slot.hasCommandsWaiting else {
                 slot.isDiscarding = false
                 return
             }
@@ -2109,16 +2112,21 @@ public final class WebViewPool {
         if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
             slot.holdsForm = true
             slot.userFormLoads = 0
+            // This crash's own reload, whenever it comes, must not send the form: not even after
+            // the user's reload has ended the hold.
+            slot.noCrashReload = true
             tab.set(\.isAwaitingResubmit, true)
         }
-        // The held page's own load, if it was still to come, died with the process.
+        // The held page's own load, if it was still to come, died with the process: the commands
+        // that waited for it run, and a hidden tab with one just started is not discarded under it.
+        let hadCommands = slot.hasCommandsWaiting
         heldPageSettled(slot)
         if slot.container == nil {
             // If it is kept anyway (still busy), it reloads when shown. A dead process plays nothing.
             slot.needsReload = true
             slot.media = .idle
             slot.isDiscarding = false
-            discard(slot, fetchingSessionStorage: false)
+            if !hadCommands { discard(slot, fetchingSessionStorage: false) }
             return
         }
         if isAppActive {
@@ -2139,6 +2147,7 @@ public final class WebViewPool {
         guard slot.settlesHeldPage else { return }
         slot.settlesHeldPage = false
         slot.settleExpired = false
+        slot.ungrantedUserLoads = 0
         slot.runPendingAfterRestore()
     }
 
@@ -2146,8 +2155,9 @@ public final class WebViewPool {
     /// commands run, but none may send a form until that load has been decided, since nothing
     /// could tell it from theirs.
     private func expireSettling(_ slot: Slot) {
+        let timeout = heldPageSettleTimeout
         Task { [weak slot] in
-            try? await Task.sleep(for: EngineChoices.heldPageSettleTimeout)
+            try? await Task.sleep(for: timeout)
             guard let slot, slot.settlesHeldPage, !slot.settleExpired else { return }
             slot.settleExpired = true
             slot.runPendingAfterRestore()
@@ -2159,7 +2169,8 @@ public final class WebViewPool {
     private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // A form's result: no reload, it waits for the user's (`webContentProcessDidTerminate`).
         // Its sessionStorage comes back for that reload, unless the user reloaded already.
-        if slot.holdsForm {
+        if slot.noCrashReload {
+            slot.noCrashReload = false
             if restoringSessionStorage, tab.isAwaitingResubmit, let session = slot.lastSessionStorage {
                 slot.webView.restoreData(session) { _ in }
             }
@@ -2307,6 +2318,12 @@ extension WebViewPool {
         /// That load was not decided by `EngineChoices.heldPageSettleTimeout`
         /// (`WebViewPool.expireSettling`).
         var settleExpired = false
+        /// The user's loads started past that deadline, with no OK: the held loads that are
+        /// theirs, not the page's own (`TabWebViewHandler`).
+        var ungrantedUserLoads = 0
+        /// The page's process ended on a form's result: the crash's own reload is skipped
+        /// (`WebViewPool.reloadAfterCrash`).
+        var noCrashReload = false
         /// The user's loads waiting in `afterRestore` (`WebViewPool.performUserLoad`).
         var userLoadsWaiting = 0
         /// Commands run now: no restore, cookie wait or held page settling (before its deadline).
@@ -2315,6 +2332,7 @@ extension WebViewPool {
         func endFormHold() {
             holdsForm = false
             userFormLoads = 0
+            ungrantedUserLoads = 0
         }
         var restoreInterval: OSSignpostIntervalState?
         /// The last sessionStorage read or restored, reused by saves that don't fetch it.

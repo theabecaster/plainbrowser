@@ -341,6 +341,9 @@ struct TierTests {
     /// The state of a tab showing the result of one form post to /b, or of posts to each of
     /// `paths` in turn (each a page titled B), and the tab closed.
     private func formResultState(_ harness: Harness, paths: [String] = []) async throws -> TabRestorationState {
+        // The page's own load is always waited for here: a loaded machine can be slow to start a
+        // page's process, and past the deadline the user's commands send nothing.
+        harness.pool.heldPageSettleTimeout = .seconds(60)
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/form", in: tab)
@@ -447,7 +450,7 @@ struct TierTests {
         harness.pool.attach(restored, to: harness.container)
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let slot = try #require(harness.pool.slot(for: restored))
-        try await waitUntil("held page settled") { slot.isReady }
+        try await waitUntil("held page settled") { !slot.settlesHeldPage }
         harness.pool.detach(restored)
         try await waitUntil("discarded") {
             if restored.tier != .discarded { harness.pool.handleMemoryWarning() }
@@ -475,7 +478,8 @@ struct TierTests {
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let slot = try #require(harness.pool.slot(for: restored))
         // No history came back, so no load of it is waited for: the user's commands run.
-        try await waitUntil("ready") { slot.isReady }
+        #expect(!slot.settlesHeldPage)
+        #expect(slot.isReady)
         restored.load(harness.server.url("/a"))
         let webView = try #require(harness.pool.existingWebView(for: restored))
         try await waitUntil("loaded") { webView.url == harness.server.url("/a") && !webView.isLoading }
@@ -491,7 +495,7 @@ struct TierTests {
         harness.pool.attach(restored, to: harness.container)
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let slot = try #require(harness.pool.slot(for: restored))
-        try await waitUntil("held page settled") { slot.isReady }
+        try await waitUntil("held page settled") { !slot.settlesHeldPage }
         let webView = try #require(harness.pool.existingWebView(for: restored))
 
         // A pick whose entry is no longer in the list opens nothing and leaves no OK behind.

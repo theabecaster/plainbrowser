@@ -88,7 +88,12 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             } else {
                 tab.heldFormResends &+= 1
                 decisionHandler(.cancel, preferences)
-                settled(slot, pool)
+                // A held load of the user's own (past the deadline) is not the page's.
+                if slot.ungrantedUserLoads > 0 {
+                    slot.ungrantedUserLoads -= 1
+                } else {
+                    settled(slot, pool)
+                }
                 return
             }
         }

@@ -245,8 +245,16 @@ struct TestDevice: Sendable {
         }
         await step("the loops and transfers to end") { joined.isSet }
         await step("the work under way to end") { await engine.shutDownEnded }
-        let store = await engine.store
-        store?.close()
+        // A due-transfers pass that ran meanwhile may have set a wake for a later retry.
+        await engine.stopTransfers()
+        // Its close error, which `MessagesStore.close` drops, decides too: a connection left open
+        // keeps the folder.
+        if let store = await engine.store {
+            do { try store.writer.close() } catch {
+                clean = false
+                Issue.record(error)
+            }
+        }
         return clean
     }
 

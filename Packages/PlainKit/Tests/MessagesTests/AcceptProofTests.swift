@@ -180,9 +180,13 @@ extension MessagesEngine {
     /// wait on it.
     @Test func aLostNoticeIsHealedByTheStatementAtTheConnect() async throws {
         let t = try await asked()
+        // Ana's connect's own request recheck is over before Ben accepts: it would read his
+        // statement with the conversation and end the wait the way the reconnect below must.
+        try await settled(t.ana)
         await server.loseRequestAccepted(true)
         try await t.ben.acceptRequest(t.conversation)
-        try await settled(t.ana)
+        // Ben's phone posted all it would (his Accept's own name among it) and Ana's handled it.
+        try await settledBoth(t)
         #expect(await waits(t.ana, t.conversation) == true)
         await server.dropStreams()
         try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
@@ -392,7 +396,8 @@ extension MessagesEngine {
             #expect(await first.engine.acceptNeedsProof())
             await first.engine.signOut()
             await first.engine.leavingTask?.value
-            await first.shutDown()
+            // The next run opens the same folder: only once this one let go of it.
+            try #require(await first.shutDown())
             // Plain starts again with its clock set back, and someone signs up.
             let again = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: folder.url))
             await again.engine.setAcceptProofFrom(.max)
@@ -866,7 +871,7 @@ extension MessagesEngine {
             await #expect(throws: (any Error).self) { try await ben.engine.changeGroup(conversationID: group, change: .leave) }
             #expect(await groupRecord(ben, group) == "here=0 refused=1")
             // Plain is killed and starts again: its store is shut before the next run opens it.
-            await ben.shutDown()
+            try #require(await ben.shutDown())
             let back = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: folder.url))
             await back.engine.setAcceptProofFrom(0)
             try await eventually("Ben is back", seconds: 30) { await back.probe.account.isReady }

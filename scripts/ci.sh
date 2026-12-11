@@ -6,7 +6,7 @@
 # deleted afterwards (--keep keeps them).
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
-#                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
+#                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...'] [--lang es|double]
 #                 [--no-unit] [--no-smoke] [--package-ios] [--server] [--out <dir>] [--keep]
 #
 #   --tests         only these tests (on each device) instead of the whole Smoke plan
@@ -14,6 +14,7 @@
 #   --matrix        scripts/matrix.sh rows on hosted runners: the Duo's inner rows use the
 #                   resizable window (no Device Hub there). Shots and sheets land in --out
 #                   (default build/ci-matrix), made here (ImageMagick).
+#   --lang          the matrix rows in this language (scripts/matrix.sh --lang: es or double)
 #   --no-smoke      skip the Smoke plan (e.g. a matrix-only run)
 #   --package-ios   also the PlainKit tests on an iOS simulator (dev's own push runs them)
 #   --server        also go vet and the server's tests (server/scripts/test.sh, throwaway Postgres)
@@ -26,7 +27,7 @@
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 
-tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false server=false out=build/ci-matrix keep=0
+tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false server=false lang="" out=build/ci-matrix keep=0
 while (( $# )); do
   case $1 in
     --tests) tests=$2; shift ;;
@@ -39,6 +40,7 @@ while (( $# )); do
     --no-smoke) smoke=0 ;;
     --package-ios) package_ios=true ;;
     --server) server=true ;;
+    --lang) lang=$2; shift ;;
     --out) out=$2; shift ;;
     --keep) keep=1 ;;
     -h|--help) sed -n '2,25p' $0; exit 0 ;;
@@ -56,9 +58,9 @@ git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- \
 devices_json=$(print -r -- ${(s:,:)devices} | tr ' ' '\n' | jq -R . | jq -sc 'map(select(length > 0))')
 (( smoke )) || devices_json='[]'
 request=$(jq -n --arg tests "$tests" --argjson shards $shards --argjson devices "$devices_json" \
-  --arg matrix $matrix --arg rows "$rows" --arg mt "$matrix_tests" --argjson unit $unit --argjson pkg $package_ios --argjson server $server '
+  --arg matrix $matrix --arg rows "$rows" --arg mt "$matrix_tests" --argjson unit $unit --argjson pkg $package_ios --argjson server $server --arg lang "$lang" '
   {tests: ($tests | split(" ") | map(select(length > 0))), shards: $shards, devices: $devices,
-   matrix: $matrix, rows: $rows, matrixTests: ($mt | split(" ") | map(select(length > 0))), unit: $unit, packageIOS: $pkg, server: $server}')
+   matrix: $matrix, rows: $rows, matrixTests: ($mt | split(" ") | map(select(length > 0))), unit: $unit, packageIOS: $pkg, server: $server, lang: $lang}')
 
 # A parentless commit of HEAD's tree plus the request, in a throwaway index (the checkout, its
 # index and its branches are untouched).

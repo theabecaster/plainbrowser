@@ -25,6 +25,7 @@
 #    "matrix": "none" | "quick" | "full",         scripts/matrix.sh rows, one runner each
 #    "rows": "17,duo-outer",                      only these matrix rows
 #    "matrixTests": ["PlainUITests/CaptureTests/testCaptureX", ...],
+#    "lang": "es" | "double",                     the matrix rows in this language (matrix.sh --lang)
 #    "unit": true,                                swift test for PlainKit
 #    "server": true}                              go vet and the server's tests (default: off on ci/**)
 #
@@ -63,6 +64,7 @@ jobs:
       rows: ${{ steps.plan.outputs.rows }}
       matrix_tests: ${{ steps.plan.outputs.matrix_tests }}
       matrix_mode: ${{ steps.plan.outputs.matrix_mode }}
+      matrix_lang: ${{ steps.plan.outputs.matrix_lang }}
       server: ${{ steps.plan.outputs.server }}
     steps:
       - uses: actions/checkout@v7
@@ -146,6 +148,9 @@ jobs:
             echo "rows=$(printf '%s\n' "${rows[@]}" | jq -R . | jq -sc 'map(select(length > 0))')"
             echo "matrix_tests=$(jq -r '.matrixTests // [] | map("-only-testing:" + .) | join(" ")' "$req")"
             echo "matrix_mode=$matrix"
+            lang=$(jq -r '.lang // ""' "$req")
+            [[ -z $lang || $lang == es || $lang == double ]] || { echo "lang: es or double"; exit 1; }
+            echo "matrix_lang=$lang"
             if [[ $server == true ]] || jq -e '.server == true' "$req" >/dev/null; then echo "server=true"; else echo "server=false"; fi
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
@@ -371,6 +376,7 @@ jobs:
       ROW: ${{ matrix.row }}
       MATRIX_TESTS: ${{ needs.plan.outputs.matrix_tests }}
       MATRIX_MODE: ${{ needs.plan.outputs.matrix_mode }}
+      MATRIX_LANG: ${{ needs.plan.outputs.matrix_lang }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -387,7 +393,7 @@ jobs:
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).
         run: |
-          PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${=MATRIX_TESTS} --out build/matrix-out
+          PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${MATRIX_LANG:+--lang $MATRIX_LANG} ${=MATRIX_TESTS} --out build/matrix-out
       - uses: actions/upload-artifact@v7
         if: always()
         with:

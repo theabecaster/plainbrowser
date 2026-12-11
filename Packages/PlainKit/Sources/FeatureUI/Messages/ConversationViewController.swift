@@ -446,6 +446,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         collectionView.register(ChatMessageCell.self, forCellWithReuseIdentifier: ChatMessageCell.reuseID)
         collectionView.register(ChatKeyChangeCell.self, forCellWithReuseIdentifier: ChatKeyChangeCell.reuseID)
         collectionView.accessibilityIdentifier = "chat.messages"
+        #if DEBUG
+        // A UI test's still press at the history's right edge would grab UIKit's scroll indicator,
+        // which then moves the history itself (ChatSendScrollTests).
+        if ProcessInfo.processInfo.arguments.contains("-PlainHideScrollIndicator") { collectionView.showsVerticalScrollIndicator = false }
+        #endif
         // Rows a little past the screen are ready before they scroll in.
         collectionView.isPrefetchingEnabled = true
         typingView.isHidden = true

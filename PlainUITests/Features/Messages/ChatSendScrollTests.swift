@@ -97,14 +97,21 @@ final class ChatSendScrollTests: XCTestCase {
     /// rises from the composer and the rows glide up with it, and a still press comes down while
     /// they move. The app watches every row on screen at the touch, frame by frame, as drawn
     /// (XCUITest cannot look during a press): none moves, and the presses came while rows moved.
+    /// XCUITest waits for the app to go idle around every event (2.3 s after a send at 1eac79b0e,
+    /// so each press came after the rise), so the send's tap and the press skip those waits.
     /// (The typing world was tried first, at 535d2353e: its message comes as a typing bubble's
     /// handoff, which does not rise, so no press met a moving row.)
     func testAStillFingerStopsTheRowsWhereTheEyeSeesThem() throws {
-        let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 4) { app in
+        let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 6) { app, press in
             let field = app.textViews["chat.composer.field"].firstMatch
             if !app.keyboards.firstMatch.exists { self.tap(field, in: app) }
             field.typeText("Still \(Int.random(in: 100...999))")
-            app.buttons["chat.composer.send"].firstMatch.tap()
+            let send = app.buttons["chat.composer.send"].firstMatch
+            XCTAssertTrue(send.waitFor(timeout: 5), "the send button shows")
+            try self.withoutIdleWaits {
+                send.tap()
+                press()
+            }
         }
         XCTAssertGreaterThanOrEqual(report["caught"] ?? 0, 1, "no press came while rows were moving: \(report)")
         XCTAssertGreaterThan(report["frames"] ?? 0, 10, "the rows were not watched: \(report)")
@@ -113,19 +120,48 @@ final class ChatSendScrollTests: XCTestCase {
 
     /// The same in the long, busy group (someone writes every 1.5 s, the window slides as each
     /// message comes in): under still presses, the row at the eye stays where it shows while
-    /// messages come in (the suites at 931a2b80c saw rows 65 and 133 pt off, frame by frame,
-    /// with the model's own place unmoved: this says whether the eye saw it).
+    /// messages come in. At 535d2353e and 1eac79b0e the row at the eye went 16 to 183 pt, with
+    /// its drawing on its place and the offset's on the offset: the offset itself moved, frame
+    /// by frame, though no change of rows moved it. The press at the right edge is where UIKit's
+    /// scroll indicator is, and a held indicator moves the history: the presses run with it
+    /// shown (reported only) and with it hidden (`-PlainHideScrollIndicator`, asserted).
     func testAStillFingerKeepsTheRowAtTheEyeInABusyGroup() throws {
-        let report = try stillPresses(["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.25"], count: 10)
+        let arguments = ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.25"]
+        _ = try stillPresses(arguments, count: 10)
+        let report = try stillPresses(arguments + ["-PlainHideScrollIndicator"], count: 10)
         XCTAssertGreaterThanOrEqual(report["changes"] ?? 0, 1, "no message came in under the finger: \(report)")
         XCTAssertGreaterThan(report["frames"] ?? 0, 10, "the rows were not watched: \(report)")
         XCTAssertLessThanOrEqual(report["seen"] ?? .infinity, 0.5, "the row at the eye moved under the still finger: \(report)")
     }
 
+    /// Runs `body` with XCUITest's waits for the app to go idle, before and after each event,
+    /// skipped (XCUIAutomation's own switches for them, read as on), so an event can come while
+    /// the app still moves. Fails if this Xcode has no such switches.
+    private func withoutIdleWaits(_ body: () throws -> Void) throws {
+        let names = ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"]
+        guard let process: AnyClass = NSClassFromString("XCUIApplicationProcess") else {
+            XCTFail("XCUIApplicationProcess is gone: the idle waits cannot be skipped")
+            return
+        }
+        var kept: [(Method, IMP)] = []
+        defer { for (method, original) in kept { method_setImplementation(method, original) } }
+        for name in names {
+            guard let method = class_getInstanceMethod(process, NSSelectorFromString(name)) else {
+                XCTFail("XCUIApplicationProcess has no \(name): the idle waits cannot be skipped")
+                return
+            }
+            let on: @convention(block) @Sendable (AnyObject) -> Bool = { _ in true }
+            kept.append((method, method_setImplementation(method, imp_implementationWithBlock(on))))
+        }
+        try body()
+    }
+
     /// Still presses on the history (at its right edge, past the bubbles: no menu, no tap), each
-    /// after `before` if given, and what the app saw under them (`-PlainReportHoldDrift`), field
-    /// by field.
-    private func stillPresses(_ arguments: [String], count: Int, before: ((XCUIApplication) -> Void)? = nil) throws -> [String: Double] {
+    /// made by `each` if given (it gets the press to make), and what the app saw under them
+    /// (`-PlainReportHoldDrift`), field by field.
+    private func stillPresses(
+        _ arguments: [String], count: Int, each: ((XCUIApplication, _ press: () -> Void) throws -> Void)? = nil
+    ) throws -> [String: Double] {
         let app = XCUIApplication.introSeen()
         app.launchArguments += arguments + ["-PlainReportHoldDrift"]
         app.launch()
@@ -133,9 +169,9 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the conversation opens")
         // High in the history: with the keyboard up, its lower part is under the keyboard.
         let still = history.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.3))
+        let press = { still.press(forDuration: 0.5) }
         for _ in 0..<count {
-            before?(app)
-            still.press(forDuration: 0.5)
+            if let each { try each(app, press) } else { press() }
             pause(0.2)
         }
         let report = (history.value as? String) ?? ""

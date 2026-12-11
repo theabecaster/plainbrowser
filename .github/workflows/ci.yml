@@ -219,7 +219,7 @@ jobs:
         if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-save') != ''
         uses: actions/upload-artifact@v7
         with:
-          name: unit
+          name: unit-a${{ github.run_attempt }}
           path: |
             build/test/swift*.log
             build/test/swift*.xml
@@ -327,7 +327,7 @@ jobs:
         if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-save') != ''
         uses: actions/upload-artifact@v7
         with:
-          name: package-ios
+          name: package-ios-a${{ github.run_attempt }}
           path: |
             build/test/package-ios*.log
             build/test/package-ios*.xcresult
@@ -509,7 +509,7 @@ jobs:
         if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-save') != ''
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.plan }}-${{ matrix.device }}-${{ matrix.shard }}
+          name: ${{ matrix.plan }}-${{ matrix.device }}-${{ matrix.shard }}-a${{ github.run_attempt }}
           path: |
             build/test/*.log
             build/test/*.xcresult
@@ -559,7 +559,7 @@ jobs:
         timeout-minutes: 10
         if: always()
         with:
-          name: matrix-${{ matrix.row }}
+          name: matrix-${{ matrix.row }}-a${{ github.run_attempt }}
           path: |
             build/matrix-out
             !build/matrix-out/**/*.xcresult

@@ -95,7 +95,7 @@ git update-index --add --cacheinfo 100644,$blob,.github/ci-request.json
 tree=$(git write-tree)
 unset GIT_INDEX_FILE
 commit=$(GIT_AUTHOR_NAME="Plain CI" GIT_AUTHOR_EMAIL=ci@plain.invalid GIT_COMMITTER_NAME="Plain CI" \
-  GIT_COMMITTER_EMAIL=ci@plain.invalid git commit-tree $tree -m "ci: $lane")
+  GIT_COMMITTER_EMAIL=ci@plain.invalid git commit-tree $tree -m "ci: $lane $EPOCHREALTIME $$")
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 # This run's id, into `run`: the run for this commit (it can appear a few seconds after the
@@ -170,11 +170,13 @@ save_run() {
       matrix\ *) want=matrix-${job#matrix } ;;
       *) continue ;;
     esac
+    # Attempt 1's own upload (ci.yml names each artifact with its attempt): a rerun's does not count.
+    want=$want-a1
     if [[ $kind == warm ]]; then
       found=($part/artifacts/$want/**/warm-*.log(N.))
     else
       case $want in
-        unit) found=($part/artifacts/$want/**/*(N.)) ;;
+        unit-a1) found=($part/artifacts/$want/**/*(N.)) ;;
         matrix-*) found=($part/artifacts/$want/**/*.png(N.)) ;;
         *) found=($part/artifacts/$want/**/*.xcresult/Info.plist(N.)) ;;
       esac
@@ -187,9 +189,10 @@ save_run() {
   print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"
 }
 # The run's flaky tests (ci-report.zsh's "flaky-id:" lines), added to build/flaky.log as check.sh
-# does: time, lane, the local commit, plan and test. Prints how many, plus one when the run asks
-# to be saved ("ci-save:" lines, printed too); fails when the log could not be read or parsed, or
-# flaky.log not written (the run is then kept).
+# does: time, lane, the local commit, plan and test. Sets flaky_count to how many, plus one when
+# the run asks to be saved ("ci-save:" lines, printed); fails when the log could not be read or
+# parsed, or flaky.log not written (the run is then kept). A variable, not printed for $(...): a
+# failure inside a command substitution in the EXIT trap could read as success.
 note_flaky() {
   local log ids
   log=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null) || return 1
@@ -207,12 +210,12 @@ note_flaky() {
   # A "ci-save:" line (a warm-up that needed another try, or failed) counts too: the run is saved.
   print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ ci-save: /) { sub(/^[0-9TZ:.-]+ /, "", $3); print $3 }' \
     | sort -u >&2 || return 1
+  flaky_count=${#list}
   if print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ ci-save: / { found = 1 } END { exit !found }'; then
-    print -r -- $(( ${#list} + 1 ))
-  else
-    print -r -- ${#list}
+    flaky_count=$(( flaky_count + 1 ))
   fi
 }
+flaky_count=0
 # A --tier2 run that passed goes into plain-check.log as check.sh --merge records its own (time,
 # lane, tier 2, tree, commit, pass or flaky), so scripts/check.sh --status sees it; the lane shows
 # as <lane>(ci). Fails when the log can't be read or the line written.
@@ -252,7 +255,7 @@ cleanup_remote() {
   if (( keep )); then
     [[ -n ${run:-} ]] || find_run 6 || true
     if [[ -n $run ]]; then
-      note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
+      note_flaky || print -u2 "ci: could not read run $run's flaky tests"
       record_tier2 || print -u2 "ci: could not record run $run in plain-check.log"
       print -u2 "ci: kept: https://github.com/$repo/actions/runs/$run"
       print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
@@ -265,7 +268,9 @@ cleanup_remote() {
   # Passed: its flaky tests and verdict recorded, saved first when it had a flaky test, then
   # deleted with its branch. Kept whenever one of those steps fails.
   local flaky=0
-  if ! flaky=$(note_flaky); then
+  flaky_count=-1
+  note_flaky && (( flaky_count >= 0 )) && flaky=$flaky_count || flaky=-1
+  if (( flaky < 0 )); then
     print -u2 "ci: kept run $run: its log could not be read (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
@@ -326,7 +331,7 @@ keep_failed() {
       zselect -t 1000 || true
     done
   fi
-  note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
+  note_flaky || print -u2 "ci: could not read run $run's flaky tests"
   # A tier-2 run that passed (ci.sh interrupted after its end) still counts for check.sh --status.
   record_tier2 || print -u2 "ci: could not record run $run in plain-check.log"
   save_run || print -u2 "ci: could not save run $run's logs or artifacts here; they are on its page"
@@ -334,8 +339,9 @@ keep_failed() {
   print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
 }
 # The cleanup is not cut short: a signal during it (an interrupt, the terminal closing) is ignored
-# until it ends. Before it, INT, TERM and HUP end the script and so start it.
-trap 'trap "" INT TERM HUP; cleanup_remote; rm -rf $tmp' EXIT
+# until it ends, and it runs without errexit (a warning that can't be written to a closed
+# terminal must not end it; every step checks its own result). Before it, INT, TERM and HUP end the script and so start it.
+trap 'trap "" INT TERM HUP; set +e; cleanup_remote; rm -rf $tmp' EXIT
 trap 'exit 130' INT TERM
 trap 'exit 129' HUP
 
@@ -402,7 +408,8 @@ if [[ $(jq -r '.matrix // "none"' <<<$request) != none ]]; then
   rm -rf $out $tmp/dl
   mkdir -p $out
   if gh run download $run -R $repo -D $tmp/dl >/dev/null 2>&1; then
-    for d in $tmp/dl/matrix-*(N/); do
+    # Attempt 1's rows only (ci.yml names each artifact with its attempt).
+    for d in $tmp/dl/matrix-*-a1(N/); do
       cp -R $d/. $out/
       [[ -f $d/summary.txt ]] && cat $d/summary.txt >> $tmp/summary.txt
     done

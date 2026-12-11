@@ -439,31 +439,29 @@ struct AutoFillCardEditor: View {
     /// The field's text, shaped as it is set: the text a key leaves is shaped in the same turn.
     /// Shaping in `onChange` came a view update later and, when the next key came first, wrote the
     /// older text back over it (AutoFillTests saw "03/9" for "03/29" on a loaded test Mac,
-    /// 2026-12-10). The field can still hold text not drawn yet ("3" typed, "03/" not drawn, "2"
-    /// typed: the field says "32"), so the shapes below give the same result for it.
-    private func shaped(_ text: Binding<String>, by shape: @escaping (String, String) -> String) -> Binding<String> {
-        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0, text.wrappedValue) })
+    /// 2026-12-10). The field can still hold text not drawn yet ("3" typed, "03" not drawn, "2"
+    /// typed: the field says "32"), so each shape is a function of the text alone and gives the
+    /// same result for it.
+    private func shaped(_ text: Binding<String>, by shape: @escaping (String) -> String) -> Binding<String> {
+        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0) })
     }
 
     /// "4242424242424242" becomes "4242 4242 4242 4242" as it is typed, at most 19 digits.
-    nonisolated static func shapedNumber(_ typed: String, was _: String) -> String {
-        CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
+    nonisolated static func shapedNumber(_ text: String) -> String {
+        CardNumber.grouped(String(text.filter(\.isNumber).prefix(19)))
     }
 
-    /// "0329" becomes "03/29" as it is typed, at most four digits; "3" becomes "03/" (a first digit
-    /// over 1 can only be a one-digit month). Deleting just the slash takes the month's last digit
-    /// with it. Only the digits and that one deletion count, never what the field showed before,
-    /// so keys that land before a shaping is drawn end where they were typed.
-    nonisolated static func shapedExpiry(_ typed: String, was old: String) -> String {
-        var digits = typed.filter(\.isNumber)
-        if old.hasSuffix("/"), typed == old.dropLast() { return String(digits.dropLast()) }
-        // Typed text holds no separator but the slash this puts after the month; a pasted "3/29"
-        // is left as typed, never read as March. A lone digit is a month however it came.
-        let typedOnly = typed.enumerated().allSatisfy { $0.element.isNumber || ($0.offset == 2 && $0.element == "/") }
-        if typedOnly || digits.count == 1, let first = digits.first, first > "1" { digits = "0" + digits }
+    /// "0329" becomes "03/29" as it is typed, at most four digits. The slash comes with the year's
+    /// first digit, so Delete only ever takes what the field shows. "3" becomes "03" (a first
+    /// digit over 1 can only be a one-digit month) when it is a lone digit, or the start of digits
+    /// typed key by key: at most a month and a year, three digits. Longer digits or text with its
+    /// own separators (pasted, or an edit over a selection) keep their digits in order.
+    nonisolated static func shapedExpiry(_ text: String) -> String {
+        var digits = text.filter(\.isNumber)
+        let typedKeys = digits.count == text.count && digits.count <= 3
+        if typedKeys || digits.count == 1, let first = digits.first, first > "1" { digits = "0" + digits }
         digits = String(digits.prefix(4))
-        if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
-        return digits
+        return digits.count > 2 ? String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) : digits
     }
 }
 

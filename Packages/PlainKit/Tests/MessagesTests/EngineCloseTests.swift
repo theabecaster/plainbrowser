@@ -252,6 +252,36 @@ import Testing
         #expect(await log.all == ["no store", "wrote nothing", "started nothing"])
     }
 
+    /// At the tap of Sign Out the extensions see it too: the shared session file says signed out
+    /// and the snapshot they list from is gone, while the flush behind the screen still runs.
+    @Test func theExtensionsSeeTheSignOutAtTheTap() async throws {
+        let shared = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: shared.root) }
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", shared: shared)
+        try await ana.signUp(name: "ana", handle: "ana")
+        await ana.engine.setActive(true)
+        try await eventually("the snapshot is written") { FileManager.default.fileExists(atPath: shared.trustSnapshot.path) }
+        #expect(MessagesSessionFile.read(shared.session)?.signedIn == true)
+        // The flush behind the screen waits on the server (for at most `messagesSignOutFlushWait`).
+        await server.hold("/v1/account/settings", of: "ana")
+        try await ana.engine.setReadReceipts(false)
+        let signedOut = Flag()
+        let engine = ana.engine
+        Task {
+            await engine.signOut()
+            signedOut.set()
+        }
+        try await eventually("signed out on screen") { await ana.probe.account == .signedOut }
+        #expect(MessagesSessionFile.read(shared.session)?.signedIn == false)
+        #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+        #expect(!signedOut.isSet, "the flush did not wait: the check above proves nothing")
+        await server.release("/v1/account/settings")
+        try await eventually("Sign Out ended") { signedOut.isSet }
+        #expect(MessagesSessionFile.read(shared.session)?.signedIn == false)
+        #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+        #expect(await ana.shutDown())
+    }
+
     private actor Log {
         private(set) var all: [String] = []
         func add(_ line: String) { all.append(line) }

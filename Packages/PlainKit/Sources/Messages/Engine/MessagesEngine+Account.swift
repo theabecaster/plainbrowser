@@ -259,6 +259,8 @@ extension MessagesEngine {
     /// "Sign in again" reached another account: the person chose to use it. This device's
     /// Messages data for the old account is erased first.
     func confirmAccountSwitch() async throws {
+        await beginAccountChange()
+        defer { endAccountChange() }
         guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
         try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
     }
@@ -1069,6 +1071,8 @@ extension MessagesEngine {
     func signOut() async {
         await boot()
         guard !signingOut else { return }
+        await beginAccountChange()
+        defer { endAccountChange() }
         signingOut = true
         tasks.holdCalls(true)
         let held = token
@@ -1076,6 +1080,9 @@ extension MessagesEngine {
         signingOutID = pending
         let kept = held.map(keepPendingSignOut) ?? true
         stopLoops()
+        // The extensions see the same at once: the shared session file says signed out and the
+        // snapshot they list and open from is gone (`writeSessionFile`).
+        writeSessionFile(signedIn: false)
         showSignedOut()
         var leftovers: SignOutLeftovers?
         if held != nil {
@@ -1437,7 +1444,21 @@ extension MessagesEngine {
         }
     }
 
+    /// Delete Account, one account change at a time (`accountChange`). The request runs as one
+    /// of the engine's tasks (`callThrowing`: a close cancels it and waits for it); its answer
+    /// erases only the account it deleted, never one signed in since.
     func deleteAccount() async throws {
+        await beginAccountChange()
+        defer { endAccountChange() }
+        let account = session?.accountID, epoch = sessionEpoch
+        try await callThrowing { try await $0.deleteAccountRequest() }
+        guard session?.accountID == account, sessionEpoch == epoch || session == nil else { return }
+        await eraseLocal(deleteAccountKey: true)
+        endNotice = nil
+        emit(.sessionEnd(nil))
+    }
+
+    private func deleteAccountRequest() async throws {
         // This phone's own deletion: the stream's revocation that races the answer must not say
         // "deleted from another device".
         deletingAccount = true
@@ -1453,9 +1474,24 @@ extension MessagesEngine {
             // Only the server's yes deletes the account key: an ended session proves nothing.
             throw surfaced(error)
         }
-        await eraseLocal(deleteAccountKey: true)
-        endNotice = nil
-        emit(.sessionEnd(nil))
+    }
+
+    /// Sign Out, Delete Account and the confirmed switch to another account change which account
+    /// this phone holds: one at a time, each to its end, so none erases what another signed in.
+    func beginAccountChange() async {
+        while changingAccount {
+            let waiter = Waiter()
+            accountChangeWaiters.append(waiter)
+            await waiter.wait(cancellable: false)
+        }
+        changingAccount = true
+    }
+
+    func endAccountChange() {
+        changingAccount = false
+        let waiting = accountChangeWaiters
+        accountChangeWaiters = []
+        for w in waiting { w.resume() }
     }
 
     /// Removes Messages from this device: the loops, the store and its files, the session and

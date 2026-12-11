@@ -231,8 +231,8 @@ extension MessagesEngine: HandoffOutbox {
         )
         snapshot.selfName = ownShownName
         // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
-        // and nothing of the old session is put back.
-        guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
+        // and nothing of the old session is put back. Nor from the tap of Sign Out on.
+        guard !signingOut, self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
         guard let key, let bytes = snapshot.file(key: key) else {
             failClosed(files: files, own: own)
             return

@@ -353,6 +353,9 @@ actor MessagesEngine {
     var leavingTask: Task<Void, Never>?
     /// A Sign Out runs (`signOut`): from its tap to the end of its erase.
     var signingOut = false
+    /// An account change runs (`beginAccountChange`), and the ones waiting for it.
+    var changingAccount = false
+    var accountChangeWaiters: [Waiter] = []
     /// Its pending sign-out's id: the pass over pending sign-outs leaves it until the erase.
     var signingOutID: ID16?
     /// Events that would show the account are held back (`emit`): the screen was signed out at

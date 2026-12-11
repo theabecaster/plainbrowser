@@ -3,6 +3,7 @@ package notices_test
 import (
 	"context"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +24,10 @@ import (
 // runs it right after the read and must act. Seeded and deterministic: the
 // seed picks each change's variant and the order of the kinds.
 
-// tokenTarget is one person's comment, an account and a report about it.
+// tokenTarget is one person's comment, an account and reports about them.
 type tokenTarget struct {
 	ana, ben *user
-	c, m     ids.ID
+	c, cr, m ids.ID
 	event    string // the comment's decision, for appeals
 }
 
@@ -34,6 +35,9 @@ type tokenVerb struct {
 	name  string
 	ready func(e *env, x *tokenTarget)
 	read  func(e *env, x *tokenTarget) []string
+	// can says whether the target is where the verb acts, so a fresh read
+	// must act.
+	can   func(e *env, x *tokenTarget) bool
 	kinds []string
 }
 
@@ -69,53 +73,94 @@ func (e *env) oldState(c ids.ID, state string) {
 	e.exec(`UPDATE comments SET state = $2 WHERE id = $1`, c, state)
 }
 
+// is says whether a query about the target holds.
+func (e *env) is(sql string, args ...any) bool { return e.count(sql, args...) > 0 }
+
+func visible(e *env, x *tokenTarget) bool {
+	return e.is(`SELECT count(*) FROM comments WHERE id = $1 AND state = 'visible'`, x.c)
+}
+
+func restricted(e *env, x *tokenTarget) bool {
+	return e.is(`SELECT count(*) FROM comments WHERE id = $1 AND state IN ('held', 'removed') AND body IS NOT NULL`, x.c)
+}
+
+func appealWaits(e *env, x *tokenTarget) bool {
+	return e.is(`SELECT count(*) FROM mod_appeals WHERE event_id::text = $1 AND state = 'waiting'`, x.event)
+}
+
+func reportOpen(e *env, x *tokenTarget) bool {
+	return e.is(`SELECT count(*) FROM reports WHERE report_id = $1 AND state = 'open' AND NOT hold`, x.m)
+}
+
+func banned(e *env, x *tokenTarget) bool {
+	return e.is(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, x.ana.id)
+}
+
+func bannable(e *env, x *tokenTarget) bool {
+	return !e.is(`SELECT count(*) FROM tombstones WHERE account_id = $1`, x.ana.id) &&
+		(e.is(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NULL`, x.ana.id) ||
+			e.is(`SELECT count(*) FROM pending_cases WHERE account_id = $1`, x.ana.id))
+}
+
 var tokenVerbs = []tokenVerb{
 	{"comments hold", nil, func(e *env, x *tokenTarget) []string {
 		tok, _, tr := e.commentRead(x.c)
 		return commentVerbArgs("hold", x, tok, tr)
-	}, []string{"this build", "previous build", "repost", "retention"}},
+	}, visible, []string{"this build", "previous build", "repost", "retention", "wrong token"}},
 	{"comments remove", nil, func(e *env, x *tokenTarget) []string {
 		tok, _, tr := e.commentRead(x.c)
 		return commentVerbArgs("remove", x, tok, tr)
-	}, []string{"this build", "previous build", "repost", "retention"}},
+	}, visible, []string{"this build", "previous build", "repost", "retention", "wrong token"}},
 	{"comments restore", func(e *env, x *tokenTarget) {
 		e.mustOps("comments", "hold", x.c.String(), "--account", "@ana")
 	}, func(e *env, x *tokenTarget) []string {
 		tok, rev, _ := e.commentRead(x.c)
 		return commentVerbArgs("restore", x, tok, rev)
-	}, []string{"this build", "previous build"}},
+	}, restricted, []string{"this build", "previous build", "wrong token"}},
+	// A removal the previous build made, read before any decision (review
+	// 97-1): the backfill decides it, the person acknowledges it, and
+	// retention deletes the decision.
+	{"comments restore after the previous build", func(e *env, x *tokenTarget) {
+		e.oldState(x.c, "removed")
+		e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2)`, e.clock.Now(), x.c.String())
+	}, func(e *env, x *tokenTarget) []string {
+		tok, rev, _ := e.commentRead(x.c)
+		return commentVerbArgs("restore", x, tok, rev)
+	}, restricted, []string{"previous build", "backfill and retention", "wrong token"}},
 	{"comments unsilence", func(e *env, x *tokenTarget) {
 		e.mustOps("comments", "remove", x.c.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "bulk spam")
 	}, func(e *env, x *tokenTarget) []string {
 		tok, rev, _ := e.commentRead(x.c)
 		return commentVerbArgs("unsilence", x, tok, rev)
-	}, []string{"this build", "previous build"}},
+	}, func(e *env, x *tokenTarget) bool {
+		return e.is(`SELECT count(*) FROM mod_events WHERE comment_id = $1 AND kind = 'comment' AND state = 'active' AND silent`, x.c)
+	}, []string{"this build", "previous build", "wrong token"}},
 	{"appeals uphold", readyAppeal, func(e *env, x *tokenTarget) []string {
 		_, rev, _ := e.commentRead(x.c)
 		return []string{"appeals", "uphold", x.event, "--account", "@ana", "--rev", itoa(rev)}
-	}, []string{"this build", "previous build"}},
+	}, appealWaits, []string{"this build", "previous build", "wrong token"}},
 	{"appeals reverse", readyAppeal, func(e *env, x *tokenTarget) []string {
 		_, rev, _ := e.commentRead(x.c)
 		return []string{"appeals", "reverse", x.event, "--account", "@ana", "--rev", itoa(rev)}
-	}, []string{"this build", "previous build"}},
+	}, appealWaits, []string{"this build", "previous build", "wrong token"}},
 	{"reports close", nil, func(e *env, x *tokenTarget) []string {
 		return []string{"reports", "close", x.m.String(), "--outcome", "no_action", "--rev", itoa(e.mrev(x.m))}
-	}, []string{"this build", "previous build", "repost", "retention"}},
+	}, reportOpen, []string{"this build", "previous build", "repost", "retention", "wrong token"}},
 	{"reports hold", nil, func(e *env, x *tokenTarget) []string {
 		return []string{"reports", "hold", x.m.String(), "on", "--reason", "lawyer", "--rev", itoa(e.mrev(x.m))}
-	}, []string{"this build", "previous build", "repost", "retention"}},
+	}, reportOpen, []string{"this build", "previous build", "repost", "retention", "wrong token"}},
 	{"ban", nil, func(e *env, x *tokenTarget) []string {
-		args := []string{"ban", "@ana", "--rule", "3", "--reason", "account", "--generation", e.generation(x.ana)}
+		args := []string{"ban", x.ana.id.String(), "--rule", "6", "--comment-report", x.cr.String(), "--generation", e.generation(x.ana)}
 		if r := e.banRev(x.ana); r != "0" {
 			args = append(args, "--rev", r)
 		}
 		return args
-	}, []string{"this build", "previous build", "retention"}},
+	}, bannable, []string{"this build", "previous build", "retention", "delete account", "wrong token"}},
 	{"unban", func(e *env, x *tokenTarget) {
 		e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	}, func(e *env, x *tokenTarget) []string {
-		return []string{"unban", "@ana", "--generation", e.generation(x.ana), "--rev", e.banRev(x.ana)}
-	}, []string{"this build", "previous build"}},
+		return []string{"unban", x.ana.id.String(), "--generation", e.generation(x.ana), "--rev", e.banRev(x.ana)}
+	}, banned, []string{"this build", "previous build", "wrong token"}},
 }
 
 // readyAppeal: the comment removed, the removal shown, its appeal waiting.
@@ -132,11 +177,13 @@ func readyAppeal(e *env, x *tokenTarget) {
 func newTokenTarget(e *env, verb, kind string) *tokenTarget {
 	x := &tokenTarget{ana: e.user("ana"), ben: e.user("ben")}
 	x.c = e.post(x.ana, "the person's words")
-	e.report(x.ben, x.c)
+	x.cr = e.report(x.ben, x.c)
 	x.m = ids.NewV7(e.clock.Now())
 	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
 		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, x.ben.id, x.m, x.ben.device, ids.NewV4(), x.ana.id, e.clock.Now())
 	if kind == "retention" {
+		// The thread outlives the 400 days retention needs.
+		e.exec(`UPDATE comments SET expires_at = $2 WHERE id = $1`, x.c, e.clock.Now().Add(1000*day))
 		switch verb {
 		case "comments hold", "comments remove":
 			e.mustOps("comments", "hold", x.c.String(), "--account", "@ana")
@@ -150,11 +197,47 @@ func newTokenTarget(e *env, verb, kind string) *tokenTarget {
 	return x
 }
 
+// withWrong is args with the value of flag replaced by a token read of
+// another target (or another revision): what an operator would pass after
+// reading the wrong thing.
+func (e *env) withWrong(args []string, flag string, x *tokenTarget) []string {
+	out := append([]string(nil), args...)
+	for i := range out {
+		if out[i] != flag {
+			continue
+		}
+		switch flag {
+		case "--rev":
+			n := 0
+			for _, c := range out[i+1] {
+				n = n*10 + int(c-'0')
+			}
+			out[i+1] = itoa(n + 1)
+		case "--incarnation":
+			other, _, _ := e.commentRead(e.post(x.ana, "another comment"))
+			out[i+1] = other
+		case "--generation":
+			out[i+1] = e.generation(x.ben)
+		}
+	}
+	return out
+}
+
 // change makes one kind of change to the verb's target; afterwards the
 // target is where the verb could act again (an A-B-A where one exists).
 func (e *env) change(r *rand.Rand, verb, kind string, x *tokenTarget) {
 	e.t.Helper()
 	switch {
+	case kind == "delete account":
+		if err := e.app.Auth.DeleteWithoutSession(e.t.Context(), x.ana.id, true, nil, nil); err != nil {
+			e.t.Fatal(err)
+		}
+	case kind == "backfill and retention":
+		e.mustOps("notices", "backfill")
+		ev := e.commentEvent(x.c)
+		e.seen(x.ana, ev.ID, ev.Rev)
+		e.clock.Advance(400 * day)
+		e.runJob("expire_mod_events")
 	case kind == "retention" && strings.HasPrefix(verb, "reports"):
 		e.exec(`DELETE FROM reports WHERE report_id = $1`, x.m) // purged
 	case kind == "retention":
@@ -216,7 +299,7 @@ func (e *env) change(r *rand.Rand, verb, kind string, x *tokenTarget) {
 		e.mustOps("comments", "hold", x.c.String(), "--account", "@ana", "--rev", itoa(tr))
 	default:
 		// unsilence and appeals: the decision changes (a restore), which
-		// no A-B-A undoes.
+		// no A-B-A undoes; the fresh read then finds nothing to act on.
 		_, rev, _ := e.commentRead(x.c)
 		e.mustOps("comments", "restore", x.c.String(), "--account", "@ana", "--rev", itoa(rev))
 	}
@@ -235,27 +318,56 @@ func (e *env) refusedStale(args ...string) {
 	}
 }
 
+// acts runs a command that must act: it changes something.
+func (e *env) acts(args ...string) {
+	e.t.Helper()
+	before := e.snapshot()
+	e.mustOps(args...)
+	if e.rows() == before[:strings.LastIndex(before, "|")] {
+		e.t.Fatalf("plain-server %v changed nothing", args)
+	}
+}
+
 func TestEveryTokenGoesStaleOnEveryChange(t *testing.T) {
 	for _, seed := range []uint64{1, 2} {
-		r := rand.New(rand.NewPCG(seed, 2026))
 		for _, v := range tokenVerbs {
+			// Each case's own generator, from the seed and its name, so a
+			// case run alone (-run) is the same case.
+			order := rand.New(rand.NewPCG(seed, 2026))
 			kinds := append([]string(nil), v.kinds...)
-			r.Shuffle(len(kinds), func(i, j int) { kinds[i], kinds[j] = kinds[j], kinds[i] })
+			order.Shuffle(len(kinds), func(i, j int) { kinds[i], kinds[j] = kinds[j], kinds[i] })
 			for _, kind := range append([]string{"control"}, kinds...) {
-				t.Run(v.name+"/"+kind+"/"+itoa(int(seed)), func(t *testing.T) {
+				name := v.name + "/" + kind + "/" + itoa(int(seed))
+				t.Run(name, func(t *testing.T) {
+					r := rand.New(rand.NewPCG(seed, uint64(len(name))*7919+uint64(name[0])))
 					e := newEnv(t)
 					x := newTokenTarget(e, v.name, kind)
 					if v.ready != nil {
 						v.ready(e, x)
 					}
-					e.warned.Reset()
 					args := v.read(e, x)
-					if kind == "control" {
-						e.mustOps(args...)
+					switch kind {
+					case "control":
+						e.acts(args...)
+						return
+					case "wrong token":
+						for _, flag := range []string{"--incarnation", "--generation", "--rev"} {
+							if slices.Contains(args, flag) {
+								e.refusedStale(e.withWrong(args, flag, x)...)
+							}
+						}
+						e.acts(args...)
 						return
 					}
 					e.change(r, v.name, kind, x)
 					e.refusedStale(args...)
+					// What a fresh read gives acts, when there is still
+					// something to act on (the backfill first, as the
+					// refusal of a moved decision says).
+					e.mustOps("notices", "backfill")
+					if v.can(e, x) {
+						e.acts(v.read(e, x)...)
+					}
 				})
 			}
 		}

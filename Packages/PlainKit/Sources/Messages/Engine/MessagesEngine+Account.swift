@@ -1851,7 +1851,7 @@ extension MessagesEngine {
             // rx-code10) or the check. A vault that cannot write stops here: the check stays too
             // (review rx-adv10).
             do {
-                guard raw == check || (try vault.holds(raw)) else { continue }
+                guard try raw == check || vault.holds(raw) else { continue }
                 try vault.record(raw, verdictHere(error, account: nil), nowMs: now)
             } catch {
                 Self.logFailure("messages.resetProof", error)

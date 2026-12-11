@@ -621,67 +621,24 @@ extension MessagesEngine {
 
     private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
 
-    private var maybeTakenURL: URL? { config.directory?.appending(path: "maybe-taken-keys") }
-
-    /// Start Fresh keys the server may have taken: noted before each send, dropped when the key
-    /// signs a list read here (promoted) or the server refuses it for good. Lists showing it
-    /// retired keep the note: they are the server's, which can sign one with a key it made. No enrollment under
-    /// another key deletes one (a replayed list and a made-up yes prove nothing about it).
-    /// Entries are "account hex:key hex".
-    func maybeTakenKeys() -> Set<String> {
-        guard let url = maybeTakenURL else { return maybeTakenInMemory }
-        return Set((try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
-    }
-
-    func isMaybeTaken(_ key: Bytes32, account: ID16) -> Bool { maybeTakenKeys().contains("\(account.hex):\(key.hex)") }
-
-    /// Throws when the note could not be kept: a send that needs it does not go.
-    func setMaybeTaken(_ key: Bytes32, account: ID16, _ taken: Bool) throws {
-        var keys = maybeTakenKeys()
-        let entry = "\(account.hex):\(key.hex)"
-        guard keys.contains(entry) != taken else { return }
-        if taken { keys.insert(entry) } else { keys.remove(entry) }
-        try writeMaybeTaken(keys)
-    }
-
     /// Before this device's own copy (`localAccountKey`) takes another key: a key made here that
-    /// the server may hold and iCloud Keychain lacks is kept apart by its public key first. The
-    /// server's lists never decide it spent.
+    /// iCloud Keychain lacks is kept apart by its public key first. Whether it was ever sent is not
+    /// asked: a note of the send lived in the app's folder, which a reinstall empties while the
+    /// Keychain keeps the key (both review lenses, final20/adv12), and an older build kept none.
+    /// The server may hold any such key, and its lists never decide it spent.
     func keepAsideBeforeReplacing(_ account: ID16, with newKey: AccountKey) throws {
         guard let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
-              isMaybeTaken(held.key.publicKey, account: account),
               try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
         else { return }
         try config.secrets.keepAside(held.key, account: account)
     }
 
-    /// A key leaving its slot (pending, or this device's own copy): one this device sent by Start
-    /// Fresh that iCloud Keychain lacks is kept apart first. True when the slot may be emptied
-    /// (false: it could not be kept, so it stays where it is).
-    func setAsideIfSent(_ key: AccountKey, account: ID16) -> Bool {
-        guard isMaybeTaken(key.publicKey, account: account),
-              (try? config.secrets.accountKey(account, signing: key.publicKey)) == nil
-        else { return true }
+    /// A key leaving its slot (pending, or this device's own copy made here): one iCloud Keychain
+    /// lacks is kept apart first, sent or not (`keepAsideBeforeReplacing`). True when the slot may
+    /// be emptied (false: it could not be kept, so it stays where it is).
+    func setAsideIfUnsynced(_ key: AccountKey, account: ID16) -> Bool {
+        guard (try? config.secrets.accountKey(account, signing: key.publicKey)) == nil else { return true }
         return (try? config.secrets.keepAside(key, account: account)) != nil
-    }
-
-    /// Delete Account: its keys are gone, and so are their notes.
-    func forgetMaybeTaken(account: ID16) {
-        let keys = maybeTakenKeys().filter { !$0.hasPrefix(account.hex + ":") }
-        if keys != maybeTakenKeys() { try? writeMaybeTaken(keys) }
-    }
-
-    private func writeMaybeTaken(_ keys: Set<String>) throws {
-        guard let url = maybeTakenURL else {
-            maybeTakenInMemory = keys
-            return
-        }
-        if keys.isEmpty {
-            try? FileManager.default.removeItem(at: url)
-        } else {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(keys.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
-        }
     }
 
     /// Sign Out with a sign-out still to reach the server: the device's own copy of the key goes

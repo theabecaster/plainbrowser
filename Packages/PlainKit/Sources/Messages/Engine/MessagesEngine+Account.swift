@@ -564,8 +564,8 @@ extension MessagesEngine {
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
                 try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
                 // From here the server may take it, whatever this phone hears back (a refusal is
-                // its word too): the note stays until the key signs a list read here.
-                try setMaybeTaken(newKey.publicKey, account: account, true)
+                // its word too): the key stays on this phone, pending or kept apart, until it
+                // signs a list read here (`setAsideIfUnsynced`).
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
                         try await self.api.run(
@@ -781,17 +781,17 @@ extension MessagesEngine {
         // A Start Fresh that never became the account's key (refused, or the key came another way
         // meanwhile) leaves no copy of its key here; nor does a copy of a key the list left.
         let signer = signed.list.accountKey
-        // A key this phone sent by Start Fresh is kept apart first, whatever this enrollment's
-        // list: that list and the yes to it are the server's word (a replayed list, a made-up
+        // A key made here that iCloud Keychain lacks (sent by Start Fresh or not) is kept apart
+        // first, whatever this enrollment's list: that list and the yes to it are the server's word (a replayed list, a made-up
         // yes, a made-up refusal). It never stays in a slot where it could pass for the account's.
         if let pendingKey {
             // The key this enrollment signed with is a Start Fresh's that never settled (kept
             // from an earlier sign-in): it signs the list now, so it syncs.
             if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces) }
-            else if setAsideIfSent(pendingKey, account: account) { try? config.secrets.deletePendingAccountKey(account) }
+            else if setAsideIfUnsynced(pendingKey, account: account) { try? config.secrets.deletePendingAccountKey(account) }
         }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
-            let free: Bool = if case .made = held.provenance { setAsideIfSent(held.key, account: account) } else { true }
+            let free: Bool = if case .made = held.provenance { setAsideIfUnsynced(held.key, account: account) } else { true }
             if free { try? config.secrets.deleteLocalAccountKey(account) }
         }
         setSetupStep(.publishing)
@@ -909,7 +909,6 @@ extension MessagesEngine {
     /// the older builds' item moves off it, and its own item leaves iCloud Keychain.
     func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
         try config.secrets.store(key, account: account, retiring: retiring)
-        try? setMaybeTaken(key.publicKey, account: account, false)
         // In iCloud Keychain now: no copy kept apart is needed.
         try? config.secrets.delete(.keptAccountKey(account, key.publicKey))
         if let retiring, retiring != key.publicKey { try? config.secrets.forgetRetiredAccountKey(retiring, account: account) }
@@ -1442,7 +1441,9 @@ extension MessagesEngine {
     /// off `left`.
     func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
         guard let account = ID16(uuidString: left.account) else { return true }
-        func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
+        // An answer that could not be read (`decode`) is no answer either: a list nobody read proves
+        // nothing, and a send whose reply was garbled may have gone (review final20).
+        func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 || error.code == "decode" }
         // The key they were made under, and no other: with the pin gone, a guess among the keys
         // iCloud Keychain holds could be a retired one.
         let key: AccountKey?
@@ -1807,7 +1808,6 @@ extension MessagesEngine {
         removeStoreFiles()
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
-            forgetMaybeTaken(account: account)
         } else {
             // A joined key goes first, before the session's token it is recognized by: a stop
             // between the two never leaves it on the phone with nothing to finish the erase.

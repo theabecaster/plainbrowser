@@ -397,15 +397,15 @@ struct NewDeviceJoinTests {
         await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
         #expect(await server.exact("POST \(replace)") == sent + 2, "no new key after the proven refusal")
         #expect(try first.secrets.localAccountKey(account)?.key == refused, "the refused key went before a new one landed")
-        // The lists that showed it retired are the server's (it could sign the newer one with a
-        // key it made): the note that the server may hold the key stays.
-        #expect(await first.engine.isMaybeTaken(refused.publicKey, account: account), "the server's lists cleared the note")
 
         try await first.engine.replaceAccountKey()
         try await eventually("ready") { await first.probe.account.isReady }
         let landed = try #require(await server.headAccountKey(account))
         #expect(landed != refused.publicKey)
         #expect(try first.secrets.localAccountKey(account)?.key.publicKey == landed, "the refused key outlived the new one")
+        // The lists that showed it retired are the server's (it could sign the newer one with a
+        // key it made): the refused key is kept apart, never dropped on their word.
+        #expect(try first.secrets.keptAccountKey(account, signing: refused.publicKey) == refused, "the refused key went on the server's lists")
     }
 
     /// Start Fresh's answer lost, then the server shows no list at all: the phone never makes a
@@ -1423,6 +1423,56 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.pendingAccountKey(account) == nil, "the key stayed where it could pass for the account's")
     }
 
+    /// The same after a reinstall (review final20/adv12): the app's folder is new, the Keychain
+    /// keeps the Start Fresh key whose answer was lost. Nothing in the folder decides it: the
+    /// older list and a yes to it still never cost the key.
+    @Test func aReinstallNeverCostsAKeyTheServerMayHold() async throws {
+        let first = FileManager.default.temporaryDirectory.appending(path: "join-reinstall-\(UUID().uuidString)")
+        let second = FileManager.default.temporaryDirectory.appending(path: "join-reinstall-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: first)
+            try? FileManager.default.removeItem(at: second)
+        }
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud, directory: first)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.rememberList(of: "ana")
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+
+        // Plain deleted and installed again: a new folder and defaults, the same Keychain.
+        await new.engine.setActive(false)
+        await new.probe.stop()
+        let suite = "NewDeviceJoinTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: second, clientHeader: "ios/1/1",
+            secrets: FreshInstallSecrets(SyncedSecretStore(local: new.secrets, cloud: newCloud), defaults: defaults, directory: second),
+            transport: server, devAuthSecret: "s"
+        )
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.baseURL = Self.base
+        let engine = MessagesEngine(config)
+        let probe = Probe()
+        await probe.attach(engine)
+
+        await server.restoreList(of: "ana", shown: true)
+        await server.takeRetiredLists()
+        try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
+        try await engine.signInForDevelopment(name: "ana")
+        try await eventually("ready on the older list") { await probe.account.isReady }
+        #expect(try new.secrets.keptAccountKey(account, signing: taken.publicKey) == taken, "the reinstall lost the key on the server's word")
+        #expect(try new.secrets.pendingAccountKey(account) == nil, "the key stayed where it could pass for the account's")
+        await engine.setActive(false)
+        await probe.stop()
+    }
+
     /// A phone let in by a scan signs out offline with history it has not sent up: its key goes at
     /// once, and the sealed records wait with the sign-out, reaching the account once the network
     /// is back.
@@ -1453,6 +1503,47 @@ struct NewDeviceJoinTests {
         await new.engine.leavingTask?.value
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+    }
+
+    /// The same offline sign-out, then the account's list comes back unreadable (review final20):
+    /// that proves nothing, so the sealed records wait for a list that can be read.
+    @Test func anUnreadableListNeverDropsAJoinedPhonesHistory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        // Only the joined phone hears the message, and it cannot send it up.
+        await old.engine.setActive(false)
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        await new.engine.setActive(true)
+        try await eventually("the stream") { await new.probe.connection == .connected }
+        await server.fail("/v1/history", times: 1000)
+        let ana = try await ben.engine.lookUp(handle: "ana")
+        let chat = try await ben.engine.openConversation(withAccount: ana.id)
+        _ = await ben.send("hi", in: chat)
+        try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
+
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.read(.localAccountKey(account)) == nil)
+        for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        // The list's answer cannot be read (a 200 whose body is no list): it proves nothing, so
+        // the records and the sign-out wait for the next try.
+        await server.showList(of: "ana", ["dl": 1])
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty ?? true, "history went under a list nobody read")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "the sign-out ended on an unreadable list, its records dropped")
+        await server.showRealList(of: "ana")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)

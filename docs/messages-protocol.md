@@ -463,17 +463,18 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    the key stays on the phone until the account signs in there again. That enrollment uses it
    if it signs the list, and drops it only after publishing a list of its own: the server takes
    each list only on the one before, so an older Start Fresh can no longer land. That holds only
-   for an honest server: a Start Fresh key the server may have taken (noted on disk before the
-   request goes; the note goes only when the key signs a list read here or the server refuses
-   it for good, never on lists showing it retired, which a server can sign with a key it made)
-   survives an enrollment under any other key, since a replayed list and a made-up yes cost the
-   server nothing. When this device's own copy must take another key, such a key is kept apart
-   first, in its own item named by its public key (`keptAccountKey`, app-only, this device
-   only); it is never written over, serves again if a list it signs comes back, goes when it is
-   promoted to iCloud Keychain, and otherwise only with Delete Account. A refusal is the
-   server's word too: the note stays through it, and an enrollment under another key moves
-   such a key out of the pending and own slots into its kept item, so it never passes for the
-   account's key there. A pending key sent again on a list another key signs names no replaced
+   for an honest server: any key made here that iCloud Keychain lacks (pending, or this
+   device's own copy) may have been taken by the server, sent or not: whether it was sent is
+   never asked, since a note of the send in the app's folder would go with a reinstall while
+   the Keychain keeps the key, and an older build kept none. Such a key survives an enrollment
+   under any other key, since a replayed list and a made-up yes cost the server nothing; lists
+   showing it retired never decide it spent either (a server can sign one with a key it made).
+   When this device's own copy must take another key, such a key is kept apart first, in its
+   own item named by its public key (`keptAccountKey`, app-only, this device only); it is never
+   written over, serves again if a list it signs comes back, goes when it is promoted to iCloud
+   Keychain, and otherwise only with Delete Account. A refusal is the server's word too: an
+   enrollment under another key moves such a key out of the pending and own slots into its
+   kept item, so it never passes for the account's key there. A pending key sent again on a list another key signs names no replaced
    key (which send lands is unknown): a replay of its first list never retires a newer key in
    iCloud Keychain. On the old device, a second Allow after a lost answer that hears "used" or
    "gone" waits for the new device in the list like the first, since the key may have gone. A joined phone's leftovers, sealed before Sign Out deleted its key, go only

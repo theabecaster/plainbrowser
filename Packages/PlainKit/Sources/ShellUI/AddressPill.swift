@@ -3256,6 +3256,24 @@ final class HostLabel: UILabel {
             context.saveGState()
             context.translateBy(x: x, y: y)
             context.scaleBy(x: fit.scale, y: fit.scale)
+            #if DEBUG
+            // Measurement only (the stock comparison's settings): "text" 1 draws as a stock
+            // label's string drawing does (a line fragment's rect), 2 through Core Text's line.
+            switch Canvas.settingsForTest["text"] {
+            case 1:
+                text.draw(with: CGRect(x: 0, y: 0, width: 100_000, height: 1_000), options: [.usesLineFragmentOrigin], context: nil)
+                context.restoreGState()
+                return
+            case 2:
+                let line = CTLineCreateWithAttributedString(text)
+                context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+                context.textPosition = CGPoint(x: 0, y: fit.baseline / max(fit.scale, 0.01))
+                CTLineDraw(line, context)
+                context.restoreGState()
+                return
+            default: break
+            }
+            #endif
             text.draw(at: .zero)
             context.restoreGState()
         }

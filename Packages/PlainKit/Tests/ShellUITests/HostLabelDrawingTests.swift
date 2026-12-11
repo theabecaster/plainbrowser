@@ -67,7 +67,7 @@ struct HostLabelDrawingTests {
                 // Which of the canvas's text settings the stock label's context holds: each tried
                 // alone, the miss it leaves (measurement only).
                 var tried: [String] = []
-                for (key, values) in [("direct", [1, 2]), ("interpolation", [0, 1, 2, 3, 4]), ("position", [0, 1]), ("quantize", [0, 1]), ("smooth", [0, 1])] {
+                for (key, values) in [("direct", [1, 2]), ("text", [1, 2]), ("interpolation", [0, 1, 2, 3, 4]), ("position", [0, 1]), ("quantize", [0, 1]), ("smooth", [0, 1])] {
                     for value in values {
                         HostLabel.Canvas.settingsForTest = [key: value]
                         let (miss, _) = Self.compare(Self.render(label, scale: scale), theirs)

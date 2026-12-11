@@ -379,7 +379,11 @@ Each entry: what was chosen, and why. Newest last.
   with its redirects. A Reload given while the tab comes back is the answer: nothing is asked and
   the form goes once. Past `EngineChoices.heldPageSettleTimeout` without that decision (a process
   that never answers) the commands run, but none sends a form until the page's load comes: a
-  time can't tell which load comes after it.
+  time can't tell which load comes after it. Why not a fresh web view instead: WebKit's only
+  public way to bring history back, `interactionState`, always loads its current entry (at once,
+  or when the process starts), and that archive is WebKit's private format, so a web view can't
+  hold the history without that load. Holding the history off the web view until the user acts
+  would lose Back on the page (`canGoBack` comes from the web view's list).
   Not covered: private tabs restored after a relaunch don't keep whether their page was a form
   result (`PrivateTabsKeeper`), so they don't ask.
 - **A killed process is not always a crash.** A hidden tab's process kill (iOS reclaims suspended
@@ -388,6 +392,10 @@ Each entry: what was chosen, and why. Newest last.
   does not reload (it would send the form again): it waits for the user's reload, as a restored
   one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
   download.
+- **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
+  result's own load): the commands would be lost. Tier limits apply to it again at the next
+  enforcement, not when its commands have run: enforcing right then could discard the tab whose
+  command just started (2026-12-10, accepted).
 - **`window.close()`** closes only tabs a page opened.
 - **Scroll restore lag (measured):** WebKit copies the scroll position into the history item a few
   hundred ms after scrolling stops (not at 200 ms, always by 350 ms on the simulator). A tab

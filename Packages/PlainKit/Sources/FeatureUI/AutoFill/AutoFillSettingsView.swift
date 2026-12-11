@@ -456,7 +456,9 @@ struct AutoFillCardEditor: View {
     /// digit over 1 can only be a one-digit month): digits alone are shaped as if typed key by key,
     /// so they end the same whether or not a shaping was drawn between keys ("3295" before any
     /// redraw is "03/29", as with one). Text with its own separators (pasted, or an edit over a
-    /// selection) keeps its digits in order, as it always did, unless it is one lone digit.
+    /// selection) keeps its digits in order, as it always did, unless it is one lone digit. A
+    /// pasted run of digits can't be told from keys not yet drawn, and reads as those keys typed
+    /// ("229" is "02/29", as typing 2, 2, 9 gives).
     nonisolated static func shapedExpiry(_ text: String) -> String {
         var digits = text.filter(\.isNumber)
         let typedKeys = digits.count == text.count

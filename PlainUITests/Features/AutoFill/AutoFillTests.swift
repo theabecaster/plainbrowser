@@ -281,6 +281,12 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { number.hasKeyboardFocus }, "the number field opens with the keyboard")
         number.typeText("4242424242424242")
         XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
+        // At most 19 digits: a twentieth is not kept, and the field shows it was not; Delete then
+        // takes the digits that were kept.
+        number.typeText("4244")
+        XCTAssertEqual(number.value as? String, "4242 4242 4242 4242 424")
+        number.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
         let expiry = app.textFields["autoFill.field.expiry"]
         expiry.tap()
         expiry.typeText("0329")

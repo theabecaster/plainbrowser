@@ -61,6 +61,7 @@ struct CardFieldShapeTests {
         #expect(expiry("23/29") == "23/29")
         // Digits alone read as typed key by key: "2", "3", "2", "9" typed is "02/32".
         #expect(expiry("2329") == "02/32")
+        #expect(expiry("229") == "02/29")
         #expect(expiry("3/29") == "32/9")
         #expect(expiry("/29") == "29")
     }

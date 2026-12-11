@@ -37,6 +37,28 @@ extension MessagesFixtureModel {
         if pinned { pins.append(item.id) }
         galleryPins[conversation] = pins
         galleryRevisions[conversation, default: 0] += 1
+        keepPins()
+    }
+
+    /// `-PlainMessagesKeepPins`: the made-up pins outlive a relaunch, kept in the app's defaults
+    /// (`TestIsolation.defaults`: with `-PlainTestStore` they survive one), so a UI test sees a
+    /// pin after a relaunch, as the real store keeps it.
+    nonisolated static var keepsPins: Bool { ProcessInfo.processInfo.arguments.contains("-PlainMessagesKeepPins") }
+    nonisolated static let keptPinsKey = "PlainMessagesKeptPins"
+
+    private func keepPins() {
+        guard Self.keepsPins else { return }
+        let stored = Dictionary(uniqueKeysWithValues: galleryPins.map { ($0.key.uuidString, $0.value) })
+        TestIsolation.defaults.set(stored, forKey: Self.keptPinsKey)
+    }
+
+    /// The pins kept by an earlier launch under `keptPinsKey`, over the made-up world's.
+    private func restoreKeptPins() {
+        guard Self.keepsPins, let stored = TestIsolation.defaults.dictionary(forKey: Self.keptPinsKey) as? [String: [String]] else { return }
+        for (conversation, pins) in stored {
+            guard let id = UUID(uuidString: conversation) else { continue }
+            galleryPins[id] = pins
+        }
     }
 
     public func galleryRevision(of conversation: UUID) -> Int {
@@ -127,6 +149,8 @@ extension MessagesFixtureModel {
         let messages = [
             ChatMessage(id: Self.id(3201), sender: people[0], isOwn: false, text: "Saturday: Mount Tam loop, 8am", date: now.addingTimeInterval(-7200)),
             ChatMessage(id: Self.id(3202), sender: me, isOwn: true, text: "I'm in", date: now.addingTimeInterval(-3600), delivery: .read),
+            // A post card in the chat itself: its row in Links opens Post View, as its bubble does.
+            ChatMessage(id: Self.id(3204), sender: people[3], isOwn: false, text: "", card: Self.cards[1], date: now.addingTimeInterval(-1800)),
             ChatMessage(id: Self.id(3203), sender: people[1], isOwn: false, text: "Bringing the map https://alltrails.com/trail/tam", date: now.addingTimeInterval(-600)),
         ]
         add(crew, title: "Trail Crew", people: people, group: true, admin: true, messages: messages, pinned: true)
@@ -180,6 +204,7 @@ extension MessagesFixtureModel {
         let mediaIDs = only.filter { $0.media != nil }.map(\.id)
         let linkIDs = only.filter { $0.link != nil }.map(\.id)
         galleryPins[crew] = [mediaIDs[40], linkIDs[3], mediaIDs[12], mediaIDs[2]]
+        restoreKeptPins()
         // The pictures: 24 photos and one video on disk, shared by the tiles (each tile still
         // decodes its own copy: its key is its id).
         galleryFilesTask = Task { [weak self] in

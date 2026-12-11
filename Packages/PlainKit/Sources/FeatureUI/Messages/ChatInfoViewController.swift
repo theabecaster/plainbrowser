@@ -181,8 +181,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // A Hide or Unhide (here or from another phone) reaches the visit before any read.
         if let marks = summary?.hiddenMessageIDs, marks != notedMarks, tabs.values.contains(where: \.loaded) { noteItems() }
-        // The visit may have changed: what shows is worked out again (it reads nothing).
-        apply(animated: false)
+        // The visit may have changed: what shows is worked out again (it reads nothing). After
+        // Show All the items crossfade in (design §8), once they come.
+        if showAllFade {
+            let before = byID.count
+            Motion.crossfade(collectionView) { self.apply(animated: false) }
+            if byID.count > before || !listsCover { showAllFade = false }
+        } else {
+            apply(animated: false)
+        }
         if tabs[selectedTab]?.loaded != true {
             // A change while the first page is on its way: read again once it lands.
             if revisionChanged, tabs[selectedTab]?.loading == true { tabs[selectedTab]?.stale = true }
@@ -330,7 +337,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             fresh.stale = changedMeanwhile
             self.tabs[tab] = fresh
             self.noteItems()
-            if tab == self.selectedTab { self.apply(animated: !Motion.prefersCrossfade) }
+            if tab == self.selectedTab {
+                if let moving = self.pinMotion, fresh.pinned.contains(where: { $0.id == moving }) != self.pinMotionPinned {
+                    // The read still has the old pin (the op not in yet): the next read moves it.
+                    self.apply(animated: !Motion.prefersCrossfade)
+                } else if let moving = self.pinMotion {
+                    self.pinMotion = nil
+                    self.movePinned(moving)
+                } else {
+                    self.apply(animated: !Motion.prefersCrossfade)
+                }
+            }
             self.closeIfGone()
             if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
         }
@@ -460,6 +477,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         snapshot.reconfigureItems(changed)
         shownItems = byID
+        followTransfers()
         if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
         if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
             openWhenHere = nil
@@ -478,6 +496,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private var shownItems: [String: ChatGalleryItem] = [:]
+    /// Show All was tapped: the items it shows crossfade in when the visit lets them.
+    private var showAllFade = false
+    /// Show All (the cover or its row) is in the list now.
+    private var listsCover: Bool { dataSource.snapshot().itemIdentifiers.contains { if case .cover = $0 { true } else { false } } }
 
 
     private func endOpenInterval() {
@@ -688,7 +710,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         let tile = UICollectionView.CellRegistration<ChatGalleryTileCell, ChatGalleryItem> { [weak self] cell, _, item in
             guard let self, let media = item.media else { return }
-            cell.show(item, media: media, pictures: self.pictures, hidden: self.hiddenTile == item.id)
+            cell.show(
+                item, media: media, pictures: self.pictures, hidden: self.hiddenTile == item.id,
+                transfer: media.state == .loading ? self.fractions[item.id] ?? nil : nil
+            )
         }
         let line = UICollectionView.CellRegistration<UICollectionViewListCell, ChatGalleryItem> { [weak self] cell, _, item in
             self?.configureLine(cell, item)
@@ -801,15 +826,68 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if item.file?.state == .remote {
             accessories.append(.customView(configuration: .init(customView: Self.accessory("arrow.down.circle", color: Palette.accentOnPaper), placement: .trailing())))
         } else if item.file?.state == .loading {
-            let spinner = UIActivityIndicatorView(style: .medium)
-            spinner.startAnimating()
-            accessories.append(.customView(configuration: .init(customView: spinner, placement: .trailing())))
+            // The chat's ring, where the download's arrow was (design §5.2).
+            let ring = fileRings[item.id] ?? ChatProgressRing(frame: CGRect(x: 0, y: 0, width: Self.fileRingSide, height: Self.fileRingSide))
+            fileRings[item.id] = ring
+            ring.set(fractions[item.id] ?? nil)
+            accessories.append(.customView(configuration: .init(
+                customView: ring, placement: .trailing(), reservedLayoutWidth: .custom(Self.fileRingSide), maintainsFixedSize: true
+            )))
         }
         if item.isPinned {
             accessories.append(.customView(configuration: .init(customView: Self.accessory("pin.fill", color: Palette.inkSecondary), placement: .trailing())))
         }
         cell.accessories = accessories
         cell.accessibilityValue = item.isPinned ? MessagesWording.pinned : nil
+    }
+
+    /// A file row's download ring: the row's trailing glyph's room.
+    static let fileRingSide: CGFloat = 28
+    /// The rings of files on their way, by item: the transfer's ticks move the same ring.
+    private var fileRings: [String: ChatProgressRing] = [:]
+    /// The download rings follow `transfer(of:)` while anything listed is on its way.
+    private var tracksTransfers = false
+
+    /// Starts following the transfers when an item listed is on its way.
+    private func followTransfers() {
+        guard !tracksTransfers, byID.values.contains(where: Self.isLoading) else { return }
+        tracksTransfers = true
+        // Started on its own turn: inside `update()`'s tracking the transfers' reads would join
+        // it, and every tick would apply the whole list again.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            MessagesObservation.track(self) { [weak self] in self?.updateTransfers() }
+        }
+    }
+
+    /// The transfers last read, by item: cells read these, never the model, so drawing a cell
+    /// inside `update()` does not make it follow every tick.
+    private var fractions: [String: Double?] = [:]
+
+    nonisolated static func isLoading(_ item: ChatGalleryItem) -> Bool {
+        item.media?.state == .loading || item.file?.state == .loading
+    }
+
+    /// Moves the rings of the items on their way that are on screen. Reads the transfer of each
+    /// listed item on its way, so a change to any of them runs this again; with none left it
+    /// reads nothing, and the following ends until one starts.
+    private func updateTransfers() {
+        let loading = byID.values.filter(Self.isLoading)
+        fileRings = fileRings.filter { id, _ in loading.contains { $0.id == id && $0.file != nil } }
+        guard !loading.isEmpty else {
+            tracksTransfers = false
+            fractions = [:]
+            return
+        }
+        var fractions: [String: Double?] = [:]
+        for item in loading { fractions[item.id] = model.transfer(of: item.message) }
+        self.fractions = fractions
+        for (id, ring) in fileRings { if let fraction = fractions[id] { ring.set(fraction) } }
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let fraction = fractions[id],
+                  let cell = collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell else { continue }
+            cell.setTransfer(fraction)
+        }
     }
 
     private static func accessory(_ symbol: String, color: UIColor) -> UIView {
@@ -1104,6 +1182,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // The visit's set first: Show All grants only what it holds as hidden (hidden-rework).
         noteItems()
+        showAllFade = true
         host?.galleryShowAll(loaded)
     }
 
@@ -1149,6 +1228,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuItem = nil
+        guard let animator else { return }
+        menuClosing = true
+        animator.addCompletion { [weak self] in
+            guard let self else { return }
+            self.menuClosing = false
+            let next = self.afterMenuCloses
+            self.afterMenuCloses = nil
+            next?()
+        }
     }
 
     /// The item whose menu is open: it closes if the item stops showing (covered, gone).
@@ -1208,8 +1296,60 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return UIMenu(children: [top, middle, last].filter { !$0.isEmpty }.map { UIMenu(options: .displayInline, children: $0) })
     }
 
+    /// The item a Pin or Unpin moves, once the read that has the change lands (design §8).
+    private var pinMotion: String?
+    /// Whether that change pins it (true) or unpins it.
+    private var pinMotionPinned = false
+    /// The hold menu's close is under way: a move waits for it, so the lifted tile goes back to
+    /// its place before the place moves.
+    private var menuClosing = false
+    private var afterMenuCloses: (() -> Void)?
+
+    /// Pin and Unpin (design §8): the item's ink goes first (`stepFadeOut`), then it takes its
+    /// place in the pinned group (or back in its month) and the gap closes, on `Motion.content`.
+    /// Reduce Motion: the list crossfades to its new order, nothing moves.
+    private func movePinned(_ id: String) {
+        guard !menuClosing else {
+            afterMenuCloses = { [weak self] in self?.movePinned(id) }
+            // A close whose end never comes (the interaction torn down) holds nothing for long.
+            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesGalleryMenuCloseWait) { [weak self] in
+                guard let self, self.menuClosing else { return }
+                self.menuClosing = false
+                let next = self.afterMenuCloses
+                self.afterMenuCloses = nil
+                next?()
+            }
+            return
+        }
+        guard !Motion.prefersCrossfade, view.window != nil else {
+            Motion.crossfade(collectionView) { self.apply(animated: false) }
+            return
+        }
+        let cell = dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+        let move: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            Motion.animate(spring: Motion.contentSpring) {
+                self.apply(animated: true)
+                self.collectionView.layoutIfNeeded()
+                // The same cell moved (or a new one at the new place): its ink comes back there.
+                cell?.alpha = 1
+                if let indexPath = self.dataSource.indexPath(for: .gallery(id)) { self.collectionView.cellForItem(at: indexPath)?.alpha = 1 }
+            } completion: {
+                cell?.alpha = 1
+            }
+        }
+        guard let cell else { return move() }
+        UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+            cell.alpha = 0
+        } completion: { _ in
+            move()
+        }
+    }
+
     private func setPinned(_ pinned: Bool, _ item: ChatGalleryItem) {
         Signposts.signposter.emitEvent(pinned ? Signposts.messagesGalleryPin : Signposts.messagesGalleryUnpin)
+        pinMotion = item.id
+        pinMotionPinned = pinned
         // The pinned group off screen: the change is not seen, so it is felt (design §8).
         let pinnedOnScreen = collectionView.indexPathsForVisibleItems.contains {
             if case .pinned? = dataSource.sectionIdentifier(for: $0.section) { return true }
@@ -1286,7 +1426,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// For a test: the gallery reads, decodes and prefetches nothing while it is covered.
     var decodesStarted: Int { pictures.decodesStarted }
     /// Show All is in the list now.
-    var coverListed: Bool { dataSource.snapshot().itemIdentifiers.contains { if case .cover = $0 { true } else { false } } }
+    var coverListed: Bool { listsCover }
     /// The Show All row's button.
     func showAllForTest() { showAll() }
     /// Photos and videos in the list now.
@@ -1378,11 +1518,15 @@ final class ChatGalleryTileCell: UICollectionViewCell {
     private let pinPlate = UIView()
     private let pinGlyph = UIImageView(image: UIImage(systemName: "pin.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)))
     private var media: ChatMedia?
+    /// A download under way: the chat's ring over the tile (design §5.2).
+    private let ring = ChatProgressRing()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         tile.isCompact = true
         contentView.addSubview(tile)
+        ring.isHidden = true
+        contentView.addSubview(ring)
         pinPlate.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         pinPlate.isUserInteractionEnabled = false
         pinGlyph.tintColor = .white
@@ -1397,11 +1541,13 @@ final class ChatGalleryTileCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ item: ChatGalleryItem, media: ChatMedia, pictures: ChatMediaPictures, hidden: Bool) {
+    func show(_ item: ChatGalleryItem, media: ChatMedia, pictures: ChatMediaPictures, hidden: Bool, transfer: Double?) {
         self.media = media
         tile.show(media, pictures: pictures, radius: 0)
         tile.isHidden = hidden
         pinPlate.isHidden = !item.isPinned
+        ring.isHidden = hidden || media.state != .loading
+        setTransfer(transfer)
         let date = DateFormatter.localizedString(from: item.date, dateStyle: .medium, timeStyle: .none)
         let sender = item.isOwn ? MessagesWording.youName : item.sender.name
         accessibilityLabel = media.kind == .video
@@ -1417,6 +1563,12 @@ final class ChatGalleryTileCell: UICollectionViewCell {
         if let media { pictures.cancel(media) }
     }
 
+    /// How far the download has come, 0 to 1; nil while it starts (a short arc turns).
+    func setTransfer(_ fraction: Double?) {
+        guard !ring.isHidden else { return }
+        ring.set(fraction)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         tile.frame = contentView.bounds
@@ -1424,11 +1576,16 @@ final class ChatGalleryTileCell: UICollectionViewCell {
         pinPlate.frame = CGRect(x: contentView.bounds.maxX - side - 6, y: 6, width: side, height: side)
         pinPlate.layer.cornerRadius = side / 2
         pinGlyph.frame = pinPlate.bounds
+        // The chat's play plate's size: a third of the tile, 44 pt at most.
+        let ringSide = min(44, contentView.bounds.width * 0.36)
+        ring.frame = CGRect(x: contentView.bounds.midX - ringSide / 2, y: contentView.bounds.midY - ringSide / 2, width: ringSide, height: ringSide)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         tile.isHidden = false
+        ring.isHidden = true
+        alpha = 1
     }
 }
 

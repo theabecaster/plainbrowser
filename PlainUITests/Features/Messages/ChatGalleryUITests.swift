@@ -115,18 +115,106 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertEqual(first.label, label, "the pinned link shows first")
     }
 
-    /// Show in Chat closes Info and the chat shows the message.
+    /// Show in Chat closes Info and the chat goes to the message: an older one, off screen where
+    /// the chat opened, comes on screen.
     func testShowInChatClosesInfo() throws {
         let app = launch("media")
+        // Ivy's oldest file, far above the chat's end where it opens.
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
+        XCTAssertFalse(bubble.exists && bubble.isHittable, "the file's message starts off screen")
         openInfo(app)
-        let tile = tiles(app).firstMatch
-        XCTAssertTrue(tile.waitFor(timeout: 10))
-        tile.press(forDuration: 0.8)
+        pick(app, "Files")
+        let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the file is listed")
+        row.press(forDuration: 0.8)
         let show = app.buttons["chat.gallery.showInChat"].firstMatch
         XCTAssertTrue(show.waitFor(timeout: 5))
         show.tap()
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].waitForNonExistence(timeout: 5), "Info closes")
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.exists, "the chat shows")
+        let end = Date().addingTimeInterval(5)
+        while !(bubble.exists && bubble.isHittable), Date() < end { pause(0.2) }
+        XCTAssertTrue(bubble.isHittable, "the chat went to the file's message")
+    }
+
+    /// A file's row opens it in Quick Look over Info; Done comes back to Info.
+    func testAFileOpensQuickLook() throws {
+        let app = launch("media")
+        openInfo(app)
+        pick(app, "Files")
+        let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the file is listed")
+        let title = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map")).firstMatch
+        // The made-up document is written to disk just after launch: until it is there the row
+        // has no file to open, so a tap that opened nothing is tried again (three at most).
+        for _ in 0..<3 where !title.exists {
+            row.tap()
+            _ = title.waitFor(timeout: 5)
+        }
+        XCTAssertTrue(title.exists, "Quick Look shows the file")
+        app.navigationBars.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "Quick Look closes")
+        XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "Info is still there")
+    }
+
+    /// A plain address opens in a tab, as its tap in the bubble does: Messages closes and the
+    /// address bar has the site.
+    func testALinkOpensATab() throws {
+        let app = launch()
+        openInfo(app)
+        pick(app, "Links")
+        let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.link")
+            .matching(NSPredicate(format: "label CONTAINS %@", "alltrails.com")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the chat's address is listed")
+        row.tap()
+        XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].waitForNonExistence(timeout: 5), "Info closes")
+        let pill = app.descendants(matching: .any)["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 10), "a tab shows")
+        let end = Date().addingTimeInterval(10)
+        func says() -> String { pill.label + " " + (pill.value as? String ?? "") }
+        while !says().contains("alltrails.com"), Date() < end { pause(0.2) }
+        XCTAssertTrue(says().contains("alltrails.com"), "the tab has the address: \(says())")
+    }
+
+    /// A post card's row opens Post View over the chat, as the card's tap does.
+    func testACardOpensPostView() throws {
+        let app = launch()
+        openInfo(app)
+        pick(app, "Links")
+        let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.link")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Building a cabin")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the chat's card is listed")
+        row.tap()
+        XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].waitForNonExistence(timeout: 5), "Info closes")
+        XCTAssertTrue(app.descendants(matching: .any)["postViewer"].firstMatch.waitFor(timeout: 10), "Post View opens")
+    }
+
+    /// A pin outlives a relaunch (the test store on disk keeps the made-up pins).
+    func testAPinSurvivesARelaunch() throws {
+        let keep = ["-PlainTestStore", "-PlainMessagesKeepPins"]
+        var app = launch(extra: keep + ["-PlainResetStore"])
+        openInfo(app)
+        XCTAssertTrue(tiles(app).firstMatch.waitFor(timeout: 10))
+        let tile = try XCTUnwrap(
+            tiles(app).allElementsBoundByIndex.first { $0.isHittable && ($0.value as? String ?? "").isEmpty }, "an unpinned tile on screen"
+        )
+        let label = tile.label
+        tile.press(forDuration: 0.8)
+        let pin = app.buttons["chat.gallery.pin"].firstMatch
+        XCTAssertTrue(pin.waitFor(timeout: 5), "the menu offers Pin")
+        pin.tap()
+        let end = Date().addingTimeInterval(5)
+        while !(tiles(app).firstMatch.label == label), Date() < end { pause(0.2) }
+        XCTAssertEqual(tiles(app).firstMatch.label, label, "pinned, it shows first")
+        app.terminate()
+        app = launch(extra: keep)
+        openInfo(app)
+        let first = tiles(app).firstMatch
+        XCTAssertTrue(first.waitFor(timeout: 10))
+        XCTAssertEqual(first.label, label, "after a relaunch the pin still shows first")
+        XCTAssertTrue((first.value as? String ?? "").contains("Pinned"), "with the pin's mark")
     }
 
     /// A tile opens the viewer over Info.

@@ -344,7 +344,9 @@ final class ChatMediaTile: UIView {
         layer.cornerRadius = radius
         let video = item.kind == .video
         // Play only where it can play: a video still on the server says how to get it instead.
-        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote || (isCompact && item.durationSeconds != nil)
+        // A gallery tile on its way shows its ring there instead (chat-gallery design §5.2).
+        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote
+            || (isCompact && (item.durationSeconds != nil || item.state == .loading))
         // Gone for good: the stand-in stays, faded, under its line.
         imageView.alpha = item.state == .unavailable ? 0.35 : 1
         duration.isHidden = !video || item.durationSeconds == nil

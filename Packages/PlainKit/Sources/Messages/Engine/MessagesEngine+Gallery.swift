@@ -106,7 +106,7 @@ extension MessagesEngine {
         BEGIN
           INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id) VALUES (new.id, new.conversation_id);
         END;
-        CREATE TRIGGER gallery_link_au AFTER UPDATE OF body, card_url, sort_key, state ON message
+        CREATE TRIGGER gallery_link_au AFTER UPDATE OF body, card_url, sort_key, state, mentions ON message
         BEGIN
           DELETE FROM gallery_link WHERE message_id = new.id;
           INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id)
@@ -165,7 +165,7 @@ extension MessagesEngine {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT t.message_id, m.conversation_id, m.sort_key, m.kind, m.state, m.body, m.card_url FROM gallery_link_todo t
+                SELECT t.message_id, m.conversation_id, m.sort_key, m.kind, m.state, m.body, m.card_url, m.mentions FROM gallery_link_todo t
                 JOIN message m ON m.id = t.message_id
                 \(conversationRow == nil ? "" : "WHERE t.conversation_id = ?")
                 LIMIT ?
@@ -183,7 +183,11 @@ extension MessagesEngine {
                 addresses.append(card)
             }
             if let body = r["body"] as String? {
-                for link in MessageMentions.links(in: body) where seen.insert(link.url.absoluteString).inserted {
+                // The bubble's own links: a bare address a mention covers is the person's name
+                // (a member called "robin.dev"), never a link (`MentionDisplay.make`).
+                let mentions = StoredMentions.ranges(r["mentions"], for: body)
+                for link in MessageMentions.links(in: body)
+                where !mentions.contains(where: { NSIntersectionRange($0.nsRange, link.range).length > 0 }) && seen.insert(link.url.absoluteString).inserted {
                     addresses.append(link.url.absoluteString)
                 }
             }

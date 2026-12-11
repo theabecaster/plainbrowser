@@ -153,6 +153,24 @@ import UIKit
         #expect(ChatInfoViewController.isMarked(flagged, marks: nil))
     }
 
+    /// A tile on its way shows the chat's ring (design §5.2); a tile that is here, or waits for
+    /// its tap, shows none.
+    @MainActor @Test func aDownloadingTileShowsTheRing() throws {
+        let cell = ChatGalleryTileCell(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let pictures = ChatMediaPictures()
+        func ringShows() -> Bool { cell.contentView.subviews.contains { $0 is ChatProgressRing && !$0.isHidden } }
+        for (state, shows) in [(ChatMedia.State.loading, true), (.ready, false), (.remote, false), (.unavailable, false)] {
+            let item = Self.item("t", Self.photo(state))
+            guard let media = item.media else { continue }
+            cell.show(item, media: media, pictures: pictures, hidden: false, transfer: state == .loading ? 0.4 : nil)
+            #expect(ringShows() == shows, "\(state)")
+        }
+        // Under the viewer (its tile lent to the zoom) the ring hides with the tile.
+        let loading = Self.item("t", Self.photo(.loading))
+        cell.show(loading, media: try #require(loading.media), pictures: pictures, hidden: true, transfer: nil)
+        #expect(!ringShows())
+    }
+
     /// The viewer only grows at its end, in the gallery's order: a photo that became ready
     /// earlier in the order stays out (independent review 1).
     @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {

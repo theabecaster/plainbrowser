@@ -36,4 +36,8 @@ extension FixedChoices {
     /// puts its header in one row, picture beside the name, so the tabs
     /// and a full row of tiles show at the first height (lead, 2026-12-11).
     public static let messagesInfoCompactHeaderBelowHeight: Double = 700
+    /// A Pin's move waits for the hold menu's close (its preview goes back to the tile's place
+    /// first). The close takes about 0.4 s; if its end never comes, the move starts after this,
+    /// in seconds, so a pin is never left unmoved.
+    public static let messagesGalleryMenuCloseWait: Double = 0.8
 }

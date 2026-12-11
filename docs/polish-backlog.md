@@ -21,19 +21,6 @@ New items go under "Open" or "New".
 
 ## New
 
-### Chat gallery (2026-12-11, chat-gallery lane, Codex polish left after the last rounds)
-
-- **A tile downloading shows no ring**: `.loading` only hides the download badge; the chat's
-  bubble shows `ChatProgressRing`. Give the compact tile the same ring (design §5.2).
-- **Pin and Unpin move with the list's default animation**, not the designed step fade-out and
-  `Motion.content` move; under Reduce Motion the change is a cut, not a crossfade (design §8).
-- **Links ignores mention ranges**: a member named like a site (`robin.dev`) mentioned in a
-  message lists as a link; the chat's bubble does not link it. Filter the link finder's matches
-  by the message's stored mention ranges.
-- **UI tests still owed**: Show in Chat lands on an older message (the test checks Info closes),
-  a card opens Post View and a plain link a tab, Quick Look opens a file, a pin survives a
-  relaunch (the store's reopen is covered by a package test, the fixtures do not persist).
-
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
 - At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even

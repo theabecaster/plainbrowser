@@ -63,7 +63,9 @@ final class ChatGalleryCaptureTests: XCTestCase {
         pause(1)
         // The newest cover on screen: a photo in Ivy's chat.
         let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
-        let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) }
+        // Hittable too: on the Duo's inner screen held upright the window's frame and the
+        // elements' are in different axes, and a cover under the composer was picked (captures-6).
+        let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) && $0.isHittable }
         onScreen.max { $0.frame.minY < $1.frame.minY }?.tap()
         pause(1.5)
         shot("gallery-i-chat-one-shown")
@@ -81,11 +83,9 @@ final class ChatGalleryCaptureTests: XCTestCase {
 
     /// A DM's Info, the empty tabs (Sam's chat has no links or files).
     func testCapture3DirectMessage() throws {
-        let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:1", "-PlainFixturePhotos"]
-        app.launch()
-        dismissSearch(app)
-        openInfo(app)
+        // Info open at launch: a tap on the side pane's header missed on the Duo's inner screen
+        // (captures-6), as `launchInInfo` says.
+        let app = launchInInfo("media", conversation: 1)
         pause(2)
         shot("gallery-g-dm")
         pick(app, "Links")
@@ -98,9 +98,9 @@ final class ChatGalleryCaptureTests: XCTestCase {
 
     /// Info open at launch (`info:0`): the side pane's header is not always hittable on the
     /// Duo's inner screen, where a tap on it left Info closed (2026-12-10).
-    private func launchInInfo(_ scenario: String) -> XCUIApplication {
+    private func launchInInfo(_ scenario: String, conversation: Int = 0) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "info:0", "-PlainFixturePhotos"]
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "info:\(conversation)", "-PlainFixturePhotos"]
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }

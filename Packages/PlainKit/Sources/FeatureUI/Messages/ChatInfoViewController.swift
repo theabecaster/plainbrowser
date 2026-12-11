@@ -1193,6 +1193,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     ) -> UIContextMenuConfiguration? {
         guard indexPaths.count == 1, let indexPath = indexPaths.first, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
               let item = byID[id] else { return nil }
+        // A field under Info that still holds the keyboard (the address field, focused after
+        // Info opened) would raise it over the menu (captures-6, Duo).
+        view.window?.endEditing(true)
         menuItem = id
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
             self?.menu(for: item, at: indexPath)

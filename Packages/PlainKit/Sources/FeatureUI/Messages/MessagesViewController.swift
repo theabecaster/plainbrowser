@@ -224,6 +224,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The info sheet of the conversation on screen.
     public func showInfo() {
         guard let id = openConversation else { return }
+        // Info covers the window's field (the composer, or the address field beside the pane on
+        // the Duo's inner screen): its keyboard goes, and does not come back over a tile's hold
+        // menu (captures-6, Duo inner).
+        view.window?.endEditing(true)
         let bridge = ChatGalleryBridge(messages: self, conversation: conversation)
         var info = ChatInfoView(
             model: model, conversation: id, onDone: { [weak self] in self?.dismiss(animated: true) },

@@ -91,8 +91,8 @@ import WebKit
         #expect(!again.isSet)
         #expect(!saved.isSet)
         await gate.open()
-        await save.value
-        await second.value
+        #expect(await ends(save), "the first save returns once the write is done")
+        #expect(await ends(second), "the second save returns once the write is done")
         #expect(saved.isSet && again.isSet)
         await load.value
         let session = try await database.loadTabSession()
@@ -381,7 +381,12 @@ import WebKit
         await gate.waitForArrival()
         app.release(x)
         app.discard([x])
-        try await makeSessionReadable(database)
+        do {
+            try await makeSessionReadable(database)
+        } catch {
+            await gate.open()
+            throw error
+        }
         await app.retryLoad()
         #expect(app.isLoaded)
         await gate.open()
@@ -734,7 +739,10 @@ import WebKit
         #expect(app.store.window(window)?.split(of: left) == nil, "Separate Tabs from that menu works")
     }
 
-    @Test func aSaveWhoseTimeRanOutStopsWaitingForASlowWrite() async throws {
+    /// The time runs out before the save started (`cancelInTheWait` false) or once it waits for
+    /// its write (true).
+    @Test(arguments: [false, true])
+    func aSaveWhoseTimeRanOutStopsWaitingForASlowWrite(cancelInTheWait: Bool) async throws {
         let database = try AppDatabase.inMemory()
         let app = AppTabs(database: { database })
         let window = app.claim(saved: nil)
@@ -751,13 +759,22 @@ import WebKit
             }
         }
         let tab = app.store.open(URL(string: "https://example.com/slow"), in: window)
+        let changes = Changes()
+        app.onWriteStart = changes.fire
         let ended = Flag()
         let save = Task {
             await app.flush()
             ended.isSet = true
+            changes.fire()
         }
-        // The system's background time runs out (`BrowserSession.saveTabs` cancels its save),
-        // whether the save has reached its wait yet or not: it ends while the write is held.
+        if cancelInTheWait {
+            // The save handed its write to a task and waits for it: the test runs again only
+            // once the save is suspended in that wait (one main actor).
+            let started = await changes.until { app.lastWrite != nil || ended.isSet }
+            #expect(started && app.lastWrite != nil && !ended.isSet, "the save waits for its write")
+        }
+        // The system's background time runs out (`BrowserSession.saveTabs` cancels its save):
+        // it ends while the write is held.
         save.cancel()
         #expect(await ends(save), "the cancelled save returns")
         #expect(ended.isSet, "the save stops waiting")
@@ -831,7 +848,7 @@ import WebKit
         await changes.until { keeper.isSaveWaitingForRead || ended.isSet }
         #expect(keeper.isSaveWaitingForRead)
         await gate.open()
-        await save.value
+        #expect(await ends(save), "the save returns once the read is in and its write done")
         guard case .windows(let saved) = await database.privateTabs.read() else {
             Issue.record("the private tabs file was not read back")
             return
@@ -946,7 +963,7 @@ import WebKit
 /// `until` checks its condition then and at every later call, never on a timer. All on the main
 /// actor, so a change can't land between the check and the wait.
 ///
-/// A condition that never comes (a bug) ends the wait at `hangGuard`; the checks that follow fail.
+/// A condition that never comes (a bug) ends the wait at `hangGuard` and records the failure.
 @MainActor private final class Changes {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     /// The wait `until` is in; a guard left from an earlier wait finds a newer one and does nothing.
@@ -959,7 +976,9 @@ import WebKit
         for waiter in waiting { waiter.resume() }
     }
 
-    func until(_ condition: () -> Bool) async {
+    /// Returns true once `condition` holds; false (and a recorded issue) when the guard ran out.
+    @discardableResult
+    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
         wait += 1
         let this = wait
         var isGuardArmed = false
@@ -976,6 +995,9 @@ import WebKit
             }
             await withCheckedContinuation { waiters.append($0) }
         }
+        if condition() { return true }
+        Issue.record("waited \(hangGuard) for a change that never came", sourceLocation: sourceLocation)
+        return false
     }
 }
 

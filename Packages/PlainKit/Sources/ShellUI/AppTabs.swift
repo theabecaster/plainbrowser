@@ -38,6 +38,8 @@ public final class AppTabs {
     /// The last write a save started once the session was in (`flush`). It goes on when the save
     /// stops waiting for it (AppTabsLoadTests wait on it).
     private(set) var lastWrite: Task<Void, Never>?
+    /// Called when a save starts `lastWrite`: AppTabsLoadTests wait on it, never on a time.
+    var onWriteStart: () -> Void = {}
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -212,6 +214,7 @@ public final class AppTabs {
         }
         let write = Task { [store] in await store.flush() }
         lastWrite = write
+        onWriteStart()
         await waitUnlessCancelled { await write.value }
     }
 

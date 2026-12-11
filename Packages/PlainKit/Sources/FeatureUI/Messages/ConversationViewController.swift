@@ -96,6 +96,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     isolated deinit {
         endLease()
+        #if DEBUG
+        stopStillWatch()
+        #endif
     }
 
     /// Who a held message waits for ("Sends when Ana accepts"): an input of the rows, so a
@@ -1684,7 +1687,66 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard hold != nil, let index = indexByMessage[held.0], let frame = layout.frame(at: index) else { return }
         changesUnderHold += 1
         holdDrift = max(holdDrift, abs(frame.minY - collectionView.contentOffset.y - held.1))
-        if Self.reportsHoldDrift { collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold)" }
+        reportHold()
+    }
+
+    private func reportHold() {
+        guard Self.reportsHoldDrift else { return }
+        collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) caught=\(motionsCaught) frames=\(stillFrames)"
+    }
+
+    /// Under a still finger, where every row on screen at the touch shows, frame by frame, as the
+    /// eye sees it (its presentation, and the offset's), from the moment of the touch, before
+    /// anything is stopped: the farthest any of them went (`stillDrift`), the frames looked at,
+    /// and the presses that came while a row or the offset was still on its way (`motionsCaught`,
+    /// seen apart from the code that stops them). XCUITest cannot look during a press: the UI test
+    /// reads these after.
+    private(set) var stillDrift: CGFloat = 0
+    private(set) var motionsCaught = 0
+    private var stillFrames = 0
+    private var stillWatch: CADisplayLink?
+    private var stillTops: [UUID: CGFloat] = [:]
+
+    private func seenTop(of message: UUID) -> CGFloat? {
+        guard let index = indexByMessage[message], let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) else { return nil }
+        let frame = cell.layer.presentation()?.frame ?? cell.frame
+        let top = collectionView.layer.presentation()?.bounds.minY ?? collectionView.contentOffset.y
+        return frame.minY - top
+    }
+
+    private func startStillWatch() {
+        guard Self.reportsHoldDrift, stillWatch == nil else { return }
+        let offset = collectionView.layer.presentation()?.bounds.minY ?? collectionView.contentOffset.y
+        var moving = abs(offset - collectionView.contentOffset.y) > 0.5
+        for index in collectionView.indexPathsForVisibleItems.map(\.item) where rows.indices.contains(index) {
+            let id = rows[index].id.message
+            stillTops[id] = seenTop(of: id)
+            if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)), let seen = cell.layer.presentation()?.frame,
+               abs(seen.minY - cell.frame.minY) > 0.5 {
+                moving = true
+            }
+        }
+        if moving { motionsCaught += 1 }
+        guard !stillTops.isEmpty else { return }
+        let watch = CADisplayLink(target: self, selector: #selector(lookStill))
+        watch.add(to: .main, forMode: .common)
+        stillWatch = watch
+    }
+
+    @objc private func lookStill() {
+        guard fingerOn, hold?.dragging != true else { return stopStillWatch() }
+        stillFrames += 1
+        for (id, start) in stillTops {
+            guard let top = seenTop(of: id) else { continue }
+            stillDrift = max(stillDrift, abs(top - start))
+        }
+        reportHold()
+    }
+
+    private func stopStillWatch() {
+        stillWatch?.invalidate()
+        stillWatch = nil
+        stillTops = [:]
     }
     #endif
 
@@ -1710,6 +1772,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let followed = glide == nil ? followsNewest : followsNewest && isNearEnd
         // Whatever of this screen's own animates the offset stops where it is: a glide, the
         // spring back of the last release; and rows still gliding to their places.
+        #if DEBUG
+        startStillWatch()
+        #endif
         stopScrollAnimation()
         freezeRowMotion()
         if let glide {
@@ -1722,6 +1787,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The last finger lifted (or UIKit took the touch for a menu).
     func fingerUp() {
         fingerOn = false
+        #if DEBUG
+        stopStillWatch()
+        #endif
         releaseIfOver()
     }
 

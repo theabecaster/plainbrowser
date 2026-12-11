@@ -91,6 +91,39 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "on screen (\(bubble.frame))")
     }
 
+    /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
+    /// 72a3e659d: rows still rising into place went on under the finger, and jumped when the next
+    /// message reloaded them). At the newest message of the long, busy group, someone writing
+    /// every 1.5 s, motion at a quarter speed: short still presses, again and again, some of them
+    /// while rows rise. The app watches the row at the eye on screen, frame by frame, during each
+    /// press (its presentation, as drawn: XCUITest cannot look during a press) and reports how far
+    /// it went and how many presses caught rows moving.
+    func testAStillFingerStopsTheRowsWhereTheEyeSeesThem() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift", "-PlainAnimationSpeed", "0.25",
+        ]
+        app.launch()
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
+        pause(2)
+        // At the right edge, past the bubbles: a press there opens no menu and taps nothing.
+        let still = history.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.5))
+        for _ in 0..<10 {
+            still.press(forDuration: 0.4)
+            pause(0.3)
+        }
+        let report = (history.value as? String) ?? ""
+        let fields = Dictionary(report.split(separator: " ").compactMap { field -> (String, Double)? in
+            let parts = field.split(separator: "=")
+            guard parts.count == 2, let value = Double(parts[1]) else { return nil }
+            return (String(parts[0]), value)
+        }, uniquingKeysWith: { $1 })
+        XCTAssertGreaterThanOrEqual(fields["caught"] ?? 0, 1, "no press came while rows were moving: \(report)")
+        XCTAssertGreaterThan(fields["frames"] ?? 0, 10, "the row at the eye was not watched: \(report)")
+        XCTAssertLessThanOrEqual(fields["seen"] ?? .infinity, 0.5, "the row at the eye moved under the still finger: \(report)")
+    }
+
     /// The frame strip of one send while reading a little above (`PLAIN_CAPTURE=1` only): the
     /// app's motion at a quarter speed, shot after shot from the tap on, with no query between
     /// shots. The bubble rises from the composer and the history goes to it, no pop, no jump.

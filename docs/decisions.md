@@ -15600,7 +15600,11 @@ and performant bad message scrolling shows bad quality right off the bat."
   before. `ConversationStateCostTests.aSendShows` measures the main thread's cost and the tap
   to the bubble at 60 and 3,000 (lead's condition: at 3,000 no later than before by more than a
   frame, at 60 the same). A row stopped mid-glide under a still finger keeps its place through
-  a change of rows (frozen by row, not by cell, as cells are reused). Tested as a class: `ThreadLeaseTests` runs random steps of three
+  a change of rows (frozen by row, not by cell, as cells are reused). The rows' rise is a UIKit
+  animation without a Core Animation key a package test can find, so the proof is a UI test
+  (`ChatSendScrollTests.testAStillFingerStopsTheRowsWhereTheEyeSeesThem`): real still presses
+  on the busy group at a quarter speed, while the app (Debug, `-PlainReportHoldDrift`) reads every
+  row's on-screen frame, as drawn, each frame of the press. Tested as a class: `ThreadLeaseTests` runs random steps of three
   screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
   on the engine's store, and checks after every step that each open screen's oldest message is
   in the window, an anchor moves only for a reason, a closed lease never comes back and the cap
@@ -15624,8 +15628,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   preview behind the real adapter and thread) at 60 and 3,000 messages, in each side state (a Hide
   on its way in another chat, a photo loading on screen, a Retry, a menu open, two windows, all at
   once), and the cut back to one page, and measures the main thread's own CPU time from the
-  change until the screen is quiet, so a walk or a free anywhere on the main thread counts; the
-  bound is relative to a fixed piece of main-thread work timed beside each sample.
+  change until the screen is quiet, so a walk or a free anywhere on the main thread counts. The
+  bound states the class, flat in history size (lead, 2026-12-11: a borderline bound is
+  tomorrow's flaky test): seven samples at each size, the sizes taken in turn in one run, and
+  the median at 3,000 within `flatFactor` (3) of the median at 60 (the cut: against the same cut
+  with 120 read). The factor is the spread of the same work on a loaded test Mac (medians timed
+  minutes apart differed by up to 3.1x on one path; taken in turn, every flat case stayed within
+  the spread recorded in `build/chat-send-scroll-proof/costs/`), and building 3,000 messages'
+  rows once, the cheapest history walk that matters, is past it; each case prints its walk.
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
   in a row found new holes).** A measure off the main thread takes the history as it shows and
   what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had

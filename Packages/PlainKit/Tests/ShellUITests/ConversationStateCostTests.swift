@@ -12,8 +12,9 @@ import UIKit
 /// history loaded). Each state at 60 and at 3,000 loaded messages; the cost is the main thread's
 /// own CPU time from the arrival until its row shows and the screen is quiet, so any walk of the
 /// history on the main thread, or any history-sized value freed there, counts wherever it is.
-/// The bound is relative to a same-run reference (a fixed piece of main-thread work timed beside
-/// each sample), never wall time.
+/// The bound states the class: flat in history size. The 60 and the 3,000 are timed in turn in one
+/// run (which goes first alternates), several times each, and the median at 3,000 is held to a
+/// fixed factor of the median at 60 (`flatFactor`), never to wall time.
 @MainActor
 @Suite(.serialized) struct ConversationStateCostTests {
     /// The preview's group ("Saturday hike").
@@ -58,32 +59,47 @@ import UIKit
         Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
     }
 
-    private static let referenceRows = ChatTimeline(
-        messages: MessagesFixtureModel.longGroupHistory(
-            count: 30, me: ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe"),
-            people: [ChatPerson(id: MessagesFixtureModel.id(6), name: "Ivy Tran", handle: "ivy")], end: MessagesFixtureModel.referenceNow
-        ),
-        isGroup: true, now: MessagesFixtureModel.referenceNow
-    ).rows
+    /// Samples of each size per case, taken in turn.
+    private static let repeats = 7
 
-    /// A fixed piece of main-thread work (thirty rows built and measured, nothing cached): how
-    /// fast the host is at that moment.
-    private static func reference() -> Double {
+    /// The class bound: at 3,000 loaded messages, the median main-thread cost of a change is at
+    /// most this many times the median of the same change at 60. Why 3: the spread of the same
+    /// work on a loaded test Mac. Medians of five timed minutes apart differed by up to 3.1x for
+    /// one and the same path (aa347c39c, mac1 under other lanes' runs: 1.83 against 5.64 ms);
+    /// taken in turn, the spread is the host's for both sizes at once (each case prints its
+    /// ratio; the runs are in `build/chat-send-scroll-proof/costs/`). The cheapest walk of the history that matters,
+    /// building 3,000 messages' rows (`walk`, 13 ms at 3,000 against about 5 for an arrival at
+    /// 60), is past it: each case prints its own `walk` and `teeth` beside the bound.
+    static let flatFactor = 3.0
+    /// Below this, a median at 60 counts as this much: noise is not a factor of nothing.
+    private static let floorMs = 1.0
+
+    private static func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
+
+    private static func ms(_ values: [Double]) -> String { values.map { String(format: "%.1f", $0) }.joined(separator: ",") }
+
+    /// The cheapest walk of the history on the main thread: building its rows once (what the
+    /// bound must still see).
+    private static func walk(_ messages: [ChatMessage]) -> Double {
         let start = cpu()
-        let rows = ChatMeasurer.measure(referenceRows, width: 390, isGroup: true, fonts: ChatFonts(category: .large))
+        let rows = ChatTimeline(messages: messages, isGroup: true, now: MessagesFixtureModel.referenceNow).rows
         withExtendedLifetime(rows) {}
         return cpu() - start
     }
 
-    private static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
-
-    /// Within twice the cost at 60 (or 2 ms over it), times how much slower the host was while
-    /// the 3,000 were timed; only a slower host widens it.
-    private static func expectFlat(_ name: String, small: Double, large: Double, calm: Double, busy: Double, detail: String = "") {
-        let load = max(1, busy / max(calm, 0.001))
+    /// The median at 3,000 within `flatFactor` of the median at 60 (`small`: the same change on a
+    /// small history), both from samples taken in turn.
+    private static func expectFlat(_ name: String, key: String, small: [Double], large: [Double], walks: [Double], detail: String = "") {
+        let low = median(small), high = median(large), walk = median(walks)
+        let bound = flatFactor * max(low, floorMs)
+        print(
+            "COST \(key) small=\(String(format: "%.2f", low)) large=\(String(format: "%.2f", high)) ratio=\(String(format: "%.2f", high / max(low, floorMs)))"
+                + " bound=\(String(format: "%.2f", bound)) walk=\(String(format: "%.2f", walk)) teeth=\(low + walk > bound)"
+                + " samplesSmall=[\(ms(small))] samplesLarge=[\(ms(large))]"
+        )
         #expect(
-            large <= load * max(2 * small, small + 2),
-            "\(name): \(large) ms of main-thread CPU at 3,000 messages against \(small) ms at 60 (host \(load)x as slow)\(detail)"
+            high <= bound,
+            "\(name): median \(high) ms of main-thread CPU at 3,000 messages against \(low) ms on a small history, more than \(flatFactor)x (samples \(ms(small)) and \(ms(large)))\(detail)"
         )
     }
 
@@ -202,25 +218,24 @@ import UIKit
     /// the history loaded.
     @Test(.timeLimit(.minutes(5)), arguments: SideState.allCases)
     func aMessageComingIn(_ state: SideState) async throws {
-        var medians: [Int: Double] = [:], references: [Int: Double] = [:]
+        let screens = [60: try await open(size: 60, state: state), 3000: try await open(size: 3000, state: state)]
+        let big = try #require(screens[3000])
+        let history = big.model.messages(in: big.chat)
+        var costs: [Int: [Double]] = [:], walks: [Double] = []
         var detail = ""
-        for size in Self.sizes {
-            let screen = try await open(size: size, state: state)
-            var costs: [Double] = [], reference: [Double] = []
-            for step in 0..<5 {
-                reference.append(Self.reference())
-                costs.append(try await arrival(screen, state: state, step: step))
-                detail += "\n  n=\(size) #\(step) \(String(format: "%.1f", costs.last ?? 0)) ms: \(Self.split(screen.controller))"
+        for step in 0..<Self.repeats {
+            for size in step.isMultiple(of: 2) ? Self.sizes : Self.sizes.reversed() {
+                let screen = try #require(screens[size])
+                costs[size, default: []].append(try await arrival(screen, state: state, step: step))
+                detail += "\n  n=\(size) #\(step) \(String(format: "%.1f", costs[size]?.last ?? 0)) ms: \(Self.split(screen.controller))"
             }
-            medians[size] = Self.median(costs)
-            references[size] = Self.median(reference)
-            print("COST state.\(state.rawValue).arrival.cpu n=\(size) ms=\(String(format: "%.2f", Self.median(costs))) reference=\(String(format: "%.2f", Self.median(reference)))")
-            withExtendedLifetime(screen) {}
+            walks.append(Self.walk(history))
         }
         Self.expectFlat(
-            "a message coming in (\(state.rawValue))", small: medians[60] ?? 0, large: medians[3000] ?? .infinity,
-            calm: references[60] ?? 0, busy: references[3000] ?? 0, detail: detail
+            "a message coming in (\(state.rawValue))", key: "state.\(state.rawValue).arrival.cpu", small: costs[60] ?? [],
+            large: costs[3000] ?? [], walks: walks, detail: detail
         )
+        withExtendedLifetime(screens) {}
     }
 
     /// The user's own message sent, at 60 and 3,000 loaded: the main thread's cost follows the
@@ -231,13 +246,13 @@ import UIKit
     /// history loaded: the send takes this one to its newest message, which alone would let the
     /// earlier pages go.
     @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
-        var medians: [Int: Double] = [:], references: [Int: Double] = [:]
-        for size in Self.sizes {
-            let screen = try await open(size: size, state: .twoScreens)
-            let controller = screen.controller
-            var costs: [Double] = [], reference: [Double] = [], waits: [Double] = []
-            for step in 0..<5 {
-                reference.append(Self.reference())
+        let screens = [60: try await open(size: 60, state: .twoScreens), 3000: try await open(size: 3000, state: .twoScreens)]
+        let big = try #require(screens[3000])
+        let history = big.model.messages(in: big.chat)
+        var costs: [Int: [Double]] = [:], waits: [Int: [Double]] = [:], walks: [Double] = []
+        for step in 0..<Self.repeats {
+            for size in step.isMultiple(of: 2) ? Self.sizes : Self.sizes.reversed() {
+                let controller = try #require(screens[size]).controller
                 let text = "On my way \(step)"
                 var shown: ContinuousClock.Instant?
                 // The newest rows only: a walk of 3,000 here would count.
@@ -252,51 +267,44 @@ import UIKit
                 let start = Self.cpu(), tapped = ContinuousClock.now
                 controller.composer.send()
                 try await until("the bubble") { shown != nil }
-                try await quiet(screen)
-                costs.append(Self.cpu() - start)
+                try await quiet(try #require(screens[size]))
+                costs[size, default: []].append(Self.cpu() - start)
                 let wait = (shown ?? tapped) - tapped
-                waits.append(Double(wait.components.attoseconds) / 1e15 + Double(wait.components.seconds) * 1000)
+                waits[size, default: []].append(Double(wait.components.attoseconds) / 1e15 + Double(wait.components.seconds) * 1000)
                 controller.onRowsShownForTests = nil
             }
-            medians[size] = Self.median(costs)
-            references[size] = Self.median(reference)
-            print(
-                "COST state.send.cpu n=\(size) ms=\(String(format: "%.2f", Self.median(costs))) reference=\(String(format: "%.2f", Self.median(reference)))"
-                    + " tapToBubble=\(String(format: "%.2f", Self.median(waits))) all=\(waits.map { String(format: "%.1f", $0) })"
-            )
-            withExtendedLifetime(screen) {}
+            walks.append(Self.walk(history))
         }
-        Self.expectFlat(
-            "a send", small: medians[60] ?? 0, large: medians[3000] ?? .infinity, calm: references[60] ?? 0, busy: references[3000] ?? 0
-        )
+        for size in Self.sizes {
+            print(
+                "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", Self.median(waits[size] ?? [])))"
+                    + " all=[\(Self.ms(waits[size] ?? []))] cpu=\(String(format: "%.2f", Self.median(costs[size] ?? [])))"
+            )
+        }
+        Self.expectFlat("a send", key: "state.send.cpu", small: costs[60] ?? [], large: costs[3000] ?? [], walks: walks)
+        withExtendedLifetime(screens) {}
     }
 
-    /// Back at the newest message after reading 3,000 up: the earlier pages are let go. What
-    /// that costs the main thread, against one message coming in at 60.
+    /// Back at the newest message after reading up: the earlier pages are let go. What that
+    /// costs the main thread with 3,000 read, against the same cut with 120 read (two pages, the
+    /// smallest history with a page to let go); a fresh screen for each, the sizes in turn.
     @Test(.timeLimit(.minutes(10))) func theEarlierPagesLetGo() async throws {
-        let small = try await open(size: 60, state: .plain)
-        var arrivals: [Double] = [], calm: [Double] = []
-        for step in 0..<5 {
-            calm.append(Self.reference())
-            arrivals.append(try await arrival(small, state: .plain, step: step))
+        let sizes = [120, 3000]
+        var cuts: [Int: [Double]] = [:], walks: [Double] = []
+        for step in 0..<Self.repeats {
+            for size in step.isMultiple(of: 2) ? sizes : sizes.reversed() {
+                let screen = try await open(size: size, state: .plain)
+                if size == 3000 { walks.append(Self.walk(screen.model.messages(in: screen.chat))) }
+                let start = Self.cpu()
+                read(screen, distanceFromEnd: 0)
+                try await until("the cut") { screen.model.messages(in: screen.chat).count < size }
+                try await until("the cut's rows") { screen.controller.rows.count < size }
+                try await quiet(screen)
+                cuts[size, default: []].append(Self.cpu() - start)
+                withExtendedLifetime(screen) {}
+            }
         }
-        withExtendedLifetime(small) {}
-        var cuts: [Double] = [], busy: [Double] = []
-        for _ in 0..<3 {
-            let screen = try await open(size: 3000, state: .plain)
-            busy.append(Self.reference())
-            let start = Self.cpu()
-            read(screen, distanceFromEnd: 0)
-            try await until("the cut") { screen.model.messages(in: screen.chat).count < 3000 }
-            try await until("the cut's rows") { screen.controller.rows.count < 3000 }
-            try await quiet(screen)
-            cuts.append(Self.cpu() - start)
-            withExtendedLifetime(screen) {}
-        }
-        print("COST state.cut.cpu n=3000 ms=\(String(format: "%.2f", Self.median(cuts))) arrival60=\(String(format: "%.2f", Self.median(arrivals)))")
-        Self.expectFlat(
-            "the earlier pages let go", small: Self.median(arrivals), large: Self.median(cuts), calm: Self.median(calm), busy: Self.median(busy)
-        )
+        Self.expectFlat("the earlier pages let go", key: "state.cut.cpu", small: cuts[120] ?? [], large: cuts[3000] ?? [], walks: walks)
     }
 }
 

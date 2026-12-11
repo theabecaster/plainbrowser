@@ -124,12 +124,31 @@ final class BarScrollMotionTests: XCTestCase {
             let revealFrame = reveal[first]
             let before: Sample? = first > 0 ? reveal[first - 1] : all.last { $0.time < revealFrame.time }
             let gap = before.map { revealFrame.time - $0.time } ?? 0
-            if revealFrame.morphing && gap > 1.5 * BarMotionCheck.tick(all) {
+            let tick = BarMotionCheck.tick(all)
+            if revealFrame.morphing && gap > 1.5 * tick {
                 summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0; the reveal's frame was not sampled (a tick %.0f ms late), tried again", attempt, before?.progress ?? -1, gap * 1000))
                 if attempt == 4 { XCTFail("one-step reveal: the reveal's frame was not sampled in 4 tries") }
                 continue
             }
+            // The frame after it shows what the reveal's frame set (the drawn rect is a frame
+            // behind): without it on time the screen's reveal is unseen, and it is tried again.
+            guard first + 1 < reveal.count, reveal[first + 1].time - revealFrame.time <= 1.5 * tick else {
+                summaries.append(String(format: "one-step reveal, try %d: the frame after the reveal's was not sampled on time, tried again", attempt))
+                if attempt == 4 { XCTFail("one-step reveal: the frame after the reveal's was not sampled on time in 4 tries") }
+                continue
+            }
+            let next = reveal[first + 1]
             judged = true
+            // Drawn as set, on screen: the reveal's frame draws its own glass or the last frame's
+            // (the hidden bar's), the frame after draws the reveal's or its own. A glass left
+            // hidden on the screen while its model is back fails here.
+            let pairs: [(Sample, CGRect?)] = [(revealFrame, before?.model), (next, revealFrame.model)]
+            for (s, last) in pairs {
+                let ok = distance(s.drawn, s.model) <= 1.5 || last.map { distance(s.drawn, $0) <= 1.5 } == true
+                XCTAssertTrue(ok, String(format: "one-step reveal: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f",
+                                         s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                                         s.model.minX, s.model.minY, s.model.width, s.model.height))
+            }
             let m = revealFrame.model
             XCTAssertLessThanOrEqual(distance(m, resting), 1,
                                      String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",

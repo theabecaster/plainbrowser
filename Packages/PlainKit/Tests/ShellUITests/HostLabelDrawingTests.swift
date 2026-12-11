@@ -65,7 +65,7 @@ struct HostLabelDrawingTests {
                     + "stock text rect \(stock.textRect(forBounds: frame, limitedToNumberOfLines: 1)) line origin \(label.lineOrigin)"
                 Attachment.record(([measures] + label.headMappingsForTest).joined(separator: "\n"), named: "\(name)-\(Int(scale))x-mappings.txt")
             }
-            #expect(ink > 0.3, "\(name) at \(scale)x: the stock label drew \(ink) ink")
+            #expect(ink > 0.3, "\(name) at \(scale)x: a render holds only \(ink) ink (both labels must draw)")
             #expect(most <= Self.tolerance, "\(name) at \(scale)x: \(most) from a stock label's pixels")
         }
     }
@@ -177,15 +177,17 @@ struct HostLabelDrawingTests {
         }
     }
 
-    /// The most two renders differ at a pixel, and the most ink the second holds (1 black).
+    /// The most two renders differ at a pixel, and the least ink either holds at its darkest (1
+    /// black): two blank renders compare as equal, so a comparison needs both inked.
     private static func compare(_ a: UIImage, _ b: UIImage) -> (most: Double, ink: Double) {
         let pa = gray(a), pb = gray(b)
-        var most = 0.0, ink = 0.0
+        var most = 0.0, inkA = 0.0, inkB = 0.0
         for (x, y) in zip(pa, pb) {
             most = max(most, abs(Double(x) - Double(y)) / 255)
-            ink = max(ink, 1 - Double(y) / 255)
+            inkA = max(inkA, 1 - Double(x) / 255)
+            inkB = max(inkB, 1 - Double(y) / 255)
         }
-        return (most, ink)
+        return (most, min(inkA, inkB))
     }
 
     private static func gray(_ image: UIImage) -> [UInt8] {

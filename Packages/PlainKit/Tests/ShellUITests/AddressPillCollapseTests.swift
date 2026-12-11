@@ -247,6 +247,9 @@ struct AddressPillCollapseTests {
     @MainActor
     private struct Renderer {
         let content: UIView
+        /// Light letters (a private pill's, drawn for its dark glass): rendered on black and the
+        /// render inverted, so they read as dark letters on white, as every check reads a render.
+        var lightLetters = false
         enum Mode {
             case asShown
             /// One label alone, drawn whole and opaque.
@@ -298,9 +301,14 @@ struct AddressPillCollapseTests {
             let format = UIGraphicsImageRendererFormat()
             format.scale = scale
             let image = UIGraphicsImageRenderer(bounds: content.bounds, format: format).image { context in
-                UIColor.white.setFill()
+                (lightLetters ? UIColor.black : UIColor.white).setFill()
                 context.fill(content.bounds)
                 content.layer.render(in: context.cgContext)
+                if lightLetters {
+                    context.cgContext.setBlendMode(.difference)
+                    UIColor.white.setFill()
+                    context.fill(content.bounds)
+                }
             }
             for (label, state) in zip(labels, saved) {
                 (label.isHidden, label.alpha, label.part, label.transform, label.headFade, label.center, label.plainLineForTest) =
@@ -539,8 +547,11 @@ struct AddressPillCollapseTests {
             let start = renderer.render(scale: scale), rest = renderer.render(.only(host), scale: scale)
             let check = try #require(HostCheck(pill: pill, renderer: renderer, frame: start, widening: 0.001, scale: scale))
             // Before the shared host the resting drawing itself (its lead, drawn by its stand-in).
-            let before = CGRect(x: 0, y: 0, width: max(0, check.start), height: all.height)
-            #expect(Self.inkDifference(start, rest, in: before, most: true) <= Self.same, "the start before the shared host, at \(scale)x")
+            // (Nothing lies before a host shared from its first letter.)
+            if check.start > 0 {
+                let before = CGRect(x: 0, y: 0, width: check.start, height: all.height)
+                #expect(Self.inkDifference(start, rest, in: before, most: true) <= Self.same, "the start before the shared host, at \(scale)x")
+            }
             // From it on the small pill's drawing scaled down to the resting size, which lies on
             // the resting letters but is a scaled bitmap, a touch softer: closer to the resting
             // drawing than that drawing is to itself moved a pixel any way (0.011 against 0.021 at 3x).
@@ -646,8 +657,8 @@ struct AddressPillCollapseTests {
         let region = try hostEnd()
         let blank = renderer.render(.only(HostLabel()))
         // Both drew something there: a drawing the render leaves out would compare as equal.
-        #expect(Self.inkDifference(restOnly, blank, in: region) > 0.02, "the resting drawing rendered nothing")
-        #expect(Self.inkDifference(wideOnly, blank, in: region) > 0.02, "the small pill's drawing rendered nothing")
+        #expect(Self.inkDifference(restOnly, blank, in: region, blankAllowed: true) > 0.02, "the resting drawing rendered nothing")
+        #expect(Self.inkDifference(wideOnly, blank, in: region, blankAllowed: true) > 0.02, "the small pill's drawing rendered nothing")
         // On each other to the pixel: closer than with either moved a pixel (a third of a point)
         // any way. Each layer's bitmap is scaled by its own transform, so even lined up they differ
         // a little (0.011 measured); a pixel off measured 0.021 to 0.025, and the doubled drawing
@@ -699,7 +710,7 @@ struct AddressPillCollapseTests {
             let fadeEnd = host.convert(CGPoint(x: fit.leadWidth + CGFloat(FixedChoices.pillHostFadeWidth), y: 0), to: content).x
             let atRest = renderer.render(.only(host)), blank = renderer.render(.only(HostLabel()))
             let column = CGRect(x: fadeEnd - 1.0 / 3, y: 0, width: 2.0 / 3, height: content.bounds.height)
-            if Self.inkDifference(atRest, blank, in: column, most: true) > 0.1 { throughALetter += 1 }
+            if Self.inkDifference(atRest, blank, in: column, most: true, blankAllowed: true) > 0.1 { throughALetter += 1 }
             pill.setCollapse(0.5)
             // A small pill with room for the host whole, and one so narrow that its own drawing
             // fades too: the crossover goes from the resting fade to that one, never both at once.
@@ -754,8 +765,8 @@ struct AddressPillCollapseTests {
                     let pill = AddressPill(frame: CGRect(x: 100, y: 80, width: width, height: ChromeGeometry.pillHeight))
                     window.addSubview(pill)
                     defer { pill.removeFromSuperview() }
-                    // Private's text without its dark glass: dark letters on the white the renders
-                    // are read against.
+                    // Private's text: white letters, for its dark glass (rendered on black and
+                    // inverted, `Renderer.lightLetters`).
                     pill.isPrivateTint = true
                     pill.fitsNarrowRow = true
                     pill.searchQuery = { _ in words }
@@ -767,7 +778,7 @@ struct AddressPillCollapseTests {
                     let name = "\(count) m at \(width) in \(wideWidth)"
                     guard !pill.restingHostFades else { continue }
                     let content = try #require(rest.superview)
-                    let renderer = Renderer(content: content)
+                    let renderer = Renderer(content: content, lightLetters: true)
                     pill.setCollapse(0.5)
                     pill.setCollapseOutset(1, widening: 0.001, wideWidth: wideWidth)
                     let shown = (pill.wideHostView as? HostLabel).map { "'\($0.attributedText?.string ?? "")' fades \($0.drawing?.fades ?? false)" } ?? "none"
@@ -889,8 +900,8 @@ struct AddressPillCollapseTests {
                     let caret = try #require(a.caretX(index))
                     let beforeOnly = render([a]), fromOnly = render([b])
                     let reach = 3 * (a.drawing?.scale ?? 1)
-                    aPast = Self.inkDifference(beforeOnly, blank, in: CGRect(x: caret + reach, y: 0, width: room, height: 40), most: true)
-                    bBefore = Self.inkDifference(fromOnly, blank, in: CGRect(x: 0, y: 0, width: max(0, caret - reach), height: 40), most: true)
+                    aPast = Self.inkDifference(beforeOnly, blank, in: CGRect(x: caret + reach, y: 0, width: room, height: 40), most: true, blankAllowed: true)
+                    bBefore = Self.inkDifference(fromOnly, blank, in: CGRect(x: 0, y: 0, width: max(0, caret - reach), height: 40), most: true, blankAllowed: true)
                 }
                 if both > Self.same || aPast > Self.same || bBefore > Self.same {
                     if failing.isEmpty {
@@ -1012,23 +1023,36 @@ struct AddressPillCollapseTests {
     }
 
     /// How two renders differ over `region`: on average, or (`most`) at the pixel that differs
-    /// most. `shift` moves `b` by whole pixels.
-    static func inkDifference(_ a: UIImage, _ b: UIImage, in region: CGRect, shift: (x: Int, y: Int) = (0, 0), most: Bool = false) -> Double {
+    /// most. `shift` moves `b` by whole pixels. Each render must hold ink there, or the test fails
+    /// (two blank renders, or an empty region, compare as equal and would check nothing), unless
+    /// `blankAllowed`: a comparison with a blank render, or of a region that may hold nothing.
+    static func inkDifference(
+        _ a: UIImage, _ b: UIImage, in region: CGRect, shift: (x: Int, y: Int) = (0, 0), most: Bool = false, blankAllowed: Bool = false,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) -> Double {
         let pa = gray(a), pb = gray(b)
         let w = a.cgImage!.width, h = a.cgImage!.height, scale = a.scale
         let x0 = max(1, Int((region.minX * scale).rounded(.down))), x1 = min(w - 1, Int((region.maxX * scale).rounded(.up)))
         let y0 = max(1, Int(region.minY * scale)), y1 = min(h - 1, Int(region.maxY * scale))
-        var total = 0.0, largest = 0.0, count = 0
+        var total = 0.0, largest = 0.0, count = 0, inkA = 0.0, inkB = 0.0
         for y in y0..<max(y0, y1) {
             for x in x0..<max(x0, x1) {
-                let d = abs(Double(pa[y * w + x]) - Double(pb[(y - shift.y) * w + x - shift.x])) / 255
+                let va = Double(pa[y * w + x]), vb = Double(pb[(y - shift.y) * w + x - shift.x])
+                let d = abs(va - vb) / 255
                 total += d
                 largest = max(largest, d)
                 count += 1
+                (inkA, inkB) = (max(inkA, 1 - va / 255), max(inkB, 1 - vb / 255))
             }
+        }
+        if !blankAllowed, min(inkA, inkB) < Self.inked {
+            Issue.record("a render compared holds no ink over \(region): \(inkA) and \(inkB) (two blank renders compare as equal)", sourceLocation: sourceLocation)
         }
         return most ? largest : (count > 0 ? total / Double(count) : 0)
     }
+
+    /// The least ink a render compared must hold at its darkest pixel: any letter holds far more.
+    static let inked = 0.1
 
     /// A rest that narrows under the small pill (Forward's slot), same text and row: the resting
     /// host is now drawn smaller, so the small pill takes over with its whole drawing.

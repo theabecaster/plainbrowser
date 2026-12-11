@@ -9,6 +9,8 @@ import Testing
 /// scripted server; a countdown sent, answered, extended and cancelled, and what every phone folds.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct CountdownEngineTests {
     let server = FakeServer()
+    // The engine's own back-off between retries, shortened (as GroupSeenTests does): never a wait
+    // before a check.
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String) async throws -> TestDevice {

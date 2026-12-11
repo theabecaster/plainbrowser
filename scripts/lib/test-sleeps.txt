@@ -30,6 +30,7 @@
 11 Packages/PlainKit/Tests/MessagesTests/AccountDataTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/AccountLifecycleTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CardBuilderPlatformTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/CountdownEngineTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/DeliveryTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/EngineSupport.swift
 2 Packages/PlainKit/Tests/MessagesTests/EngineTests.swift

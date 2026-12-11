@@ -142,6 +142,76 @@ import UIKit
     }
 
     #if os(iOS)
+    /// The gallery and the chat agree on what is covered, in random visits (lead): both ask the
+    /// one rule, `HiddenCoverRule`, the chat through `HiddenVisitState`, the gallery through its
+    /// list's plan (`ChatInfoViewController.shown`, worked out off the main thread).
+    @MainActor @Test(arguments: [0, 1, 2, 3] as [UInt64])
+    func theGalleryAndTheChatAgreeOnWhatIsCovered(_ seed: UInt64) {
+        var random = SplitMix(seed: seed &+ 0x5eed)
+        var covered = 0, open = 0
+        for _ in 0..<250 {
+            let hidesMedia = Bool.random(using: &random)
+            let messages = (0..<8).map { i -> ChatMessage in
+                var m = ChatMessage(id: UUID(), sender: Self.ana, isOwn: false, text: "m\(i)", date: Date())
+                m.isHidden = Bool.random(using: &random)
+                if Bool.random(using: &random) { m.file = ChatFile(name: "f.pdf", mimeType: "application/pdf", byteSize: 1) }
+                return m
+            }
+            var visit = HiddenVisit()
+            if Bool.random(using: &random) { visit.confirm() }
+            for _ in 0..<Int.random(in: 0...6, using: &random) {
+                let id = messages.randomElement(using: &random)!.id
+                switch Int.random(in: 0..<5, using: &random) {
+                case 0: visit.show([id], in: messages, hidesMedia: hidesMedia)
+                case 1: visit.hide(id)
+                case 2: visit.unhide(id)
+                case 3: visit.showElsewhere([id: (Bool.random(using: &random), Bool.random(using: &random))])
+                default: visit.show(messages.filter { _ in Bool.random(using: &random) }.map(\.id), in: messages, hidesMedia: hidesMedia)
+                }
+            }
+            let state = HiddenVisitState()
+            state.record(visit, hidesMedia: hidesMedia)
+            let items = messages.map { m in
+                let carries = HiddenMessages.carriesMedia(m)
+                let file = ChatFile(name: "f.pdf", mimeType: "application/pdf", byteSize: 1)
+                return ChatGalleryItem(
+                    id: "\(m.id)/a0", message: m.id, sender: Self.ana, isOwn: false, date: m.date,
+                    content: carries ? .file(file) : .link(ChatGalleryLink(url: URL(string: "https://example.com")!)),
+                    messageCarriesMedia: carries, isHidden: m.isHidden
+                )
+            }
+            // The chat's marks as the list of chats has them: the model's own.
+            let cover = ChatInfoViewController.Cover(
+                rule: state.coverRule, marks: Set(messages.filter(\.isHidden).map(\.id)), hidesMedia: hidesMedia
+            )
+            let shown = ChatInfoViewController.shown(ChatInfoViewController.TabData(items: items, loaded: true), cover: cover)
+            let galleryCovers = Set(items.map(\.message)).subtracting(shown.items.map(\.message))
+            let chatCovers = Set(messages.filter { state.isCovered($0) }.map(\.id))
+            #expect(galleryCovers == chatCovers)
+            for (m, item) in zip(messages, items) {
+                #expect(cover.covers(item) == state.isCovered(m))
+                #expect(state.isCovered(id: m.id, isHidden: m.isHidden, carriesMedia: HiddenMessages.carriesMedia(m)) == state.isCovered(m))
+            }
+            covered += chatCovers.count
+            open += messages.count - chatCovers.count
+        }
+        // The states were mixed: both answers came up.
+        #expect(covered > 100 && open > 100)
+    }
+
+    /// A small seeded generator: the random states are the same on every run.
+    struct SplitMix: RandomNumberGenerator {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
     /// The chat's marks decide over a page's old flag, both ways (an Unhide or a Hide from
     /// another phone, before the page is read again); a page's flag only without them.
     @MainActor @Test func theChatsMarksDecide() {
@@ -568,8 +638,12 @@ import UIKit
         /// Messages covered whatever they carry (a Hide from another phone).
         var covered: Set<UUID> = []
         var changed: (@MainActor () -> Void)?
-        func galleryCoverRule() -> ChatGalleryCoverRule {
-            ChatGalleryCoverRule(covered: covered, shown: shown.union(shownByShowAll), hidesMedia: hidesMedia)
+        /// The chat's own rule: `covered` as the visit's marks (a Hide), never shown.
+        func galleryCoverRule() -> HiddenCoverRule {
+            HiddenCoverRule(
+                marks: Dictionary(uniqueKeysWithValues: covered.map { ($0, true) }), shown: shown.union(shownByShowAll).subtracting(covered),
+                hidesMedia: hidesMedia
+            )
         }
         func galleryShowAll(_ loaded: Set<UUID>) {
             shownByShowAll.formUnion(loaded)

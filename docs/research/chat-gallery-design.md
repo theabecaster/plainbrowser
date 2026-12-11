@@ -429,7 +429,7 @@ The hold menu is the system's context menu: its lift and haptic, nothing of Plai
   (`MessagesServiceModel.mapped`), and the list's plan (what the visit covers, the months, the
   finished snapshot with its reconfigured items, what left) and the visit's notes are worked out
   off the main thread from values (`ChatInfoViewController.plan`, the visit as
-  `ChatGalleryCoverRule`). The main thread tells the visit and applies the finished snapshot.
+  `HiddenCoverRule`, the chat's own rule). The main thread tells the visit and applies the finished snapshot.
   What must show at once (the visit, a Hide, a tab change, a Pin's move) still applies on the
   main thread. A new message alone applies nothing until its read lands.
 - An action during a read again (a tap, a menu action, Save, Share) reads only its own item

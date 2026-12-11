@@ -15,7 +15,7 @@ protocol ChatGalleryHost: AnyObject {
     /// The visit as a value: an item is covered when hidden (its message's mark, or the chat's
     /// Hide Media for what carries media) and not shown in this visit. A value, so the list can be
     /// worked out off the main thread.
-    func galleryCoverRule() -> ChatGalleryCoverRule
+    func galleryCoverRule() -> HiddenCoverRule
     /// The visit's Show All: the chat's hidden messages loaded at the tap and `loaded`, the
     /// gallery's covered items then; the owner is asked once per visit, as in the chat. Pages
     /// read later come covered.
@@ -231,7 +231,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// chats has them (a Hide from another phone counts before the loaded pages are read again,
     /// review round 4) and its Hide Media. No chat under Info (it closed): nothing hidden shows.
     nonisolated struct Cover: Equatable, Sendable {
-        var rule: ChatGalleryCoverRule?
+        var rule: HiddenCoverRule?
         var marks: Set<UUID>?
         var hidesMedia: Bool
 

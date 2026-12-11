@@ -57,6 +57,26 @@ nonisolated enum HiddenMessages {
     }
 }
 
+/// The one rule for whether a message shows as its cover in a visit, for the chat and for its
+/// gallery alike (lead: two copies would drift and leak): hidden (its mark, with this visit's own
+/// Hide or Unhide on top, or the chat's Hide Media for what carries media) and not shown in this
+/// visit. A value, so the gallery can work its list out off the main thread.
+nonisolated struct HiddenCoverRule: Equatable, Sendable {
+    /// Hide or Unhide done in this visit, before the model says so.
+    var marks: [UUID: Bool] = [:]
+    /// Hidden messages shown in this visit.
+    var shown: Set<UUID> = []
+    var hidesMedia: Bool
+
+    /// The message `id`, marked hidden or not as the model has it (`isHidden`), carrying a photo,
+    /// video, file or card (`carriesMedia`). Only a message the user can hide is asked.
+    func isCovered(id: UUID, isHidden: Bool, carriesMedia: Bool) -> Bool {
+        let marked = marks[id] ?? isHidden
+        guard marked || (hidesMedia && carriesMedia) else { return false }
+        return !shown.contains(id)
+    }
+}
+
 /// One visit to one chat screen (docs/decisions.md, "Hidden messages"): what the user showed, and
 /// whether the device's owner was confirmed. It ends, and everything covers again, when the
 /// screen leaves, its window goes to the background, or at Hide Again.
@@ -101,7 +121,14 @@ nonisolated struct HiddenVisit: Equatable {
     }
 
     func isCovered(_ message: ChatMessage, hidesMedia: Bool) -> Bool {
-        isHidden(message, hidesMedia: hidesMedia) && !shown.contains(message.id)
+        HiddenMessages.canHide(message) && coverRule(hidesMedia: hidesMedia).isCovered(
+            id: message.id, isHidden: message.isHidden, carriesMedia: HiddenMessages.carriesMedia(message)
+        )
+    }
+
+    /// The visit's cover rule for a chat that hides its media or not.
+    func coverRule(hidesMedia: Bool) -> HiddenCoverRule {
+        HiddenCoverRule(marks: marks, shown: shown, hidesMedia: hidesMedia)
     }
 
     /// The history as the conversation shows it: covered messages as their covers, quotes of
@@ -351,10 +378,11 @@ final class HiddenVisitState {
     /// (`carriesMedia`), shows as a cover in this visit: hidden, and not shown by a tap or a Show
     /// All of this visit. A Hide or Unhide made here before the store has it counts.
     func isCovered(id: UUID, isHidden: Bool, carriesMedia: Bool) -> Bool {
-        let marked = visit.marks[id] ?? isHidden
-        guard marked || (hidesMedia && carriesMedia) else { return false }
-        return !visit.shown.contains(id)
+        coverRule.isCovered(id: id, isHidden: isHidden, carriesMedia: carriesMedia)
     }
+
+    /// The visit's rule as a value: what the gallery asks, off the main thread too.
+    var coverRule: HiddenCoverRule { visit.coverRule(hidesMedia: hidesMedia) }
 
     /// The conversation's visit after a change (`end`: why it ended, when it did).
     func record(_ new: HiddenVisit, hidesMedia newHidesMedia: Bool, end: End? = nil) {

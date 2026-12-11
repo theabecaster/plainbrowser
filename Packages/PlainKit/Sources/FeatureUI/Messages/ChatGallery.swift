@@ -109,22 +109,10 @@ nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     }
 }
 
-/// The visit's answer for every item at once, as a value (`ChatGalleryHost.galleryCoverRule`):
-/// what the list works out off the main thread asks this, never the visit itself.
-nonisolated struct ChatGalleryCoverRule: Equatable, Sendable {
-    /// Covered whatever they carry (the visit's own marks, a Hide from another phone).
-    var covered: Set<UUID> = []
-    /// The visit's marks, over an item's own.
-    var marks: [UUID: Bool] = [:]
-    /// Hidden messages shown in this visit.
-    var shown: Set<UUID> = []
-    var hidesMedia: Bool
-
+extension HiddenCoverRule {
+    /// A gallery item's message, asked by the visit's one rule.
     func isCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-        if covered.contains(item.message) { return true }
-        let marked = marks[item.message] ?? item.isMarked
-        guard marked || (hidesMedia && item.carriesMedia) else { return false }
-        return !shown.contains(item.message)
+        isCovered(id: item.message, isHidden: item.isMarked, carriesMedia: item.carriesMedia)
     }
 }
 

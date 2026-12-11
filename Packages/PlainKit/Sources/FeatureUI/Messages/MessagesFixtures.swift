@@ -373,7 +373,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func loadEarlier(in conversation: UUID) async {}
 
     public func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = history[conversation] ?? []
+        var messages = history[conversation] ?? []
+        // The store's order: a fixture's history is in it, oldest first.
+        for index in messages.indices where messages[index].sortKey == 0 { messages[index].sortKey = Int64(index + 1) }
         let hidesMedia = summary(conversation)?.hidesMedia ?? false
         // A quote of a hidden message says so until it is shown, as the engine's quotes do.
         let hidden = Set(messages.filter { HiddenMessages.isHidden($0, hidesMedia: hidesMedia) }.map(\.id))
@@ -785,6 +787,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             summary.date = last.date
             summary.isWaitingToSend = last.isOwn && last.delivery == .sending
             summary.hasFailed = last.isOwn && last.delivery == .failed
+            summary.hiddenMessageIDs = Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
         }
         // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }

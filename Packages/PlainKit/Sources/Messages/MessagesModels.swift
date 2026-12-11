@@ -508,6 +508,10 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide): covered until shown.
     public var isHidden = false
+    /// Its place in the conversation's history: the store's order, the server's for a sent
+    /// message, so a later arrival has a larger key whatever its sender's clock said. 0 when not
+    /// known (previews).
+    public var sortKey: Int64 = 0
     /// The mentions in `text` (a group's), in order.
     public var mentions: [Mention] = []
     /// A group: the members whose read position is this message, the last they read (a face

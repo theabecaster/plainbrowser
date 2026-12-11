@@ -16,6 +16,12 @@ Not server code, docs/privacy.md, the server's privacy template or research docs
 policy is where the provider is named.
 A name that is part of a host name (chatgpt.com, *.grok.bot) is a domain, not a name, and passes.
 
+The one exception (owner, 2026-12-10; App Review 5.1.2(i)): the consent card's small line
+"Processed by <company>." under its Privacy Policy link. The company comes from the server; the app
+holds only the templates, "Processed by %@." and "Procesado por %@.", once each, in TeamChat.swift
+(TEMPLATE_FILE). Any other "Processed by" or "Procesado por" in what the app shows fails: a typed
+company name in it would pass the name list, so the phrase itself is held to the templates.
+
 The [words] of the same file ("AI provider", "proveedor de IA") fail the same way: the app calls it
 Plain's AI (owner, 2026-12-10). They are not looked for in what a person may type and the app never
 shows: the help's `keys:` and `asks:` lines, and the compiled `keys`, `asks` and `phrases`.
@@ -31,6 +37,10 @@ SOURCES = os.path.join("Packages", "PlainKit", "Sources")
 SKIP_RESOURCES = (os.path.join(SOURCES, "ContentBlocking", "Resources"),)
 TEXT_EXT = {".json", ".txt", ".md", ".strings", ".xcstrings", ".html", ".js", ".css", ".plist", ".tsv"}
 EXTRA_FILES = [os.path.join("tools", "plain-friends", "help", "help-dev.json")]
+# The "Processed by <company>." line: its templates, and the one file that may hold them.
+PROCESSED = re.compile(r"(?<![\w])(?:process(?:ed|ing)\s+by|procesad[oa]s?\s+por)(?![\w])", re.IGNORECASE)
+TEMPLATES = ("Processed by %@.", "Procesado por %@.")
+TEMPLATE_FILE = os.path.join(SOURCES, "FeatureUI", "Messages", "Team", "TeamChat.swift")
 
 
 def load(path=NAMES_FILE):
@@ -155,6 +165,17 @@ def scan_words(rx, rel, text, problems, from_line=1):
         problems.append(f"{where}: {m.group(0)!r}: say Plain's AI, never an AI provider")
 
 
+def scan_processed(rel, text, kind, problems, seen, from_line=1):
+    """The "Processed by" phrase only as a whole template literal, only in TEMPLATE_FILE."""
+    for m in PROCESSED.finditer(text):
+        ln = from_line + text.count("\n", 0, m.start())
+        if kind == "swift" and rel == TEMPLATE_FILE and text in TEMPLATES:
+            seen.append(text)
+            continue
+        problems.append(f"{rel}:{ln}: {text.strip()[:60]!r}: the only \"Processed by\" line is the server's company in "
+                        f"TeamWording's templates {TEMPLATES} ({TEMPLATE_FILE})")
+
+
 def files():
     for folder, _, names in os.walk(os.path.join(ROOT, SOURCES)):
         rel_folder = os.path.relpath(folder, ROOT)
@@ -175,7 +196,7 @@ def files():
 
 def lint():
     rx, words, allow = load()
-    problems = []
+    problems, seen = [], []
     for rel, kind in files():
         text = open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace").read()
         allowed = allow.get(rel, set())
@@ -183,9 +204,14 @@ def lint():
             for ln, lit in swift_literals(text):
                 scan_text(rx, rel, lit, allowed, problems, ln)
                 scan_words(words, rel, lit, problems, ln)
+                scan_processed(rel, lit, kind, problems, seen, ln)
         else:
             scan_text(rx, rel, text, allowed, problems)
             scan_words(words, rel, shown_text(rel, text), problems)
+            scan_processed(rel, shown_text(rel, text), kind, problems, seen)
+    for t in TEMPLATES:
+        if seen.count(t) != 1:
+            problems.append(f"{TEMPLATE_FILE}: the template {t!r} is there {seen.count(t)} times, not once")
     for rel in allow:
         if not os.path.exists(os.path.join(ROOT, rel)):
             problems.append(f"provider_names.txt: allowed file {rel} does not exist")
@@ -213,6 +239,17 @@ def self_test():
     js = shown_text("x.json", json.dumps({"articles": [{"keys": {"en": ["ai provider"]}, "body": {"en": "ok"}}]}))
     if len(find(words, md)) != 1 or md.count("\n") != 2 or find(words, js):
         bad.append(f"shown text: {md!r} {js!r}")
+    p_hits = ['"Processed by Example Co."', '"processed  by x"', '"Processing by"', '"Procesado por Acme."', '"procesada por"']
+    p_misses = ['"Processed"', '"Process by"', '"processed byte"', '"por"']
+    bad += [h for h in p_hits if not PROCESSED.search(h)] + [m for m in p_misses if PROCESSED.search(m)]
+    probs, seen = [], []
+    scan_processed(TEMPLATE_FILE, TEMPLATES[0], "swift", probs, seen)
+    scan_processed(TEMPLATE_FILE, TEMPLATES[1], "swift", probs, seen)
+    scan_processed(TEMPLATE_FILE, "Processed by Example Co.", "swift", probs, seen)
+    scan_processed("other.swift", TEMPLATES[0], "swift", probs, seen)
+    scan_processed("x.json", "Processed by %@.", "text", probs, seen)
+    if len(probs) != 3 or seen != list(TEMPLATES):
+        bad.append(f"processed-by: {probs} {seen}")
     lits = swift_literals('let a = "x" // "ChatGPT"\n/* "Claude" /* nested */ */\nlet b = #"Gemini"#\nlet c = """\nOpenAI\n"""\n')
     if [t for _, t in lits] != ["x", "Gemini", "\nOpenAI\n"] or [ln for ln, _ in lits] != [1, 3, 4]:
         bad.append(f"swift literals: {lits}")

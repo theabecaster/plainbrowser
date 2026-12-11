@@ -1247,6 +1247,46 @@ struct NewDeviceJoinTests {
         #expect(pending.replaces != b, "a replay of A's first list would retire B")
     }
 
+    /// The same resend, answered yes (review final21): which send landed is still unknown, so the
+    /// yes retires no key in iCloud Keychain. B, which reached iCloud Keychain meanwhile, stays
+    /// there: a server replaying A's first list with a made-up yes could otherwise take it from
+    /// every device.
+    @Test func aResendsYesRetiresNoNewerKey() async throws {
+        let server = FakeServer()
+        let firstCloud = InMemorySecretStore()
+        let (_, first) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: firstCloud)
+        let account = try #require(ID16(uuidString: await first.accountID))
+        let replace = "/v1/account/identity/replace"
+        let ended = Data(#"{"error":"session_invalid","message":"","reason":"device_replaced"}"#.utf8)
+        await server.loseAnswer(replace, times: 1)
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        let a = try #require(try first.secrets.pendingAccountKey(account)).key
+
+        let secondCloud = InMemorySecretStore()
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: secondCloud, keyWait: 0.1)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second ask") { await second.probe.setupStep == .keyMissing }
+        try await second.engine.replaceAccountKey()
+        let b = try #require(await server.headAccountKey(account))
+        let bSeed = try #require(try secondCloud.read(.syncedAccountKey(account, b)))
+        await first.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: ended, retryAfter: nil))
+        try await eventually("sign in again") { await first.probe.account == .signInAgain }
+        try await first.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask again") { await first.probe.setupStep == .keyMissing }
+
+        // The resend, on B's list, is taken; while its yes is on the way B reaches iCloud
+        // Keychain here.
+        await server.holdAnswers(replace)
+        let resend = Task { try await first.engine.replaceAccountKey() }
+        try await eventually("the resend taken") { await server.answersWaiting(replace) > 0 }
+        try firstCloud.write(.syncedAccountKey(account, b), bSeed)
+        await server.releaseAnswers(replace)
+        try await resend.value
+        #expect(await server.headAccountKey(account) == a.publicKey)
+        #expect(try firstCloud.read(.syncedAccountKey(account, a.publicKey)) != nil, "the key that landed did not sync")
+        #expect(try firstCloud.read(.syncedAccountKey(account, b)) == bSeed, "a resend's yes retired B in iCloud Keychain")
+    }
+
     /// Two Start Fresh keys of this phone the server may hold (each answer lost), each shown
     /// retired by another phone's Start Fresh: the first is kept apart when this phone's own
     /// copy takes the second, never written over, and serves again when a list it signs comes

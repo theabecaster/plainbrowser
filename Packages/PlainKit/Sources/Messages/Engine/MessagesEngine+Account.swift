@@ -629,11 +629,14 @@ extension MessagesEngine {
                 }
                 // This device keeps its own copy too, with the key it replaced (§7.3), and a joined
                 // key is forgotten. The new key gets its own item in iCloud Keychain, which nothing
-                // writes over; the replaced key, retired by the server's yes, leaves it.
+                // writes over; the replaced key, retired by the server's yes, leaves it. A resend
+                // on a list another key signed names none (`replaces` names the key itself): its
+                // yes may answer a replay of the first send's list, so no key leaves iCloud
+                // Keychain on it (review final21).
+                let retired: Bytes32? = replaces == newKey.publicKey ? nil : replaces
                 try keepAsideBeforeReplacing(account, with: newKey)
-                try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
-                try promoteAccountKey(newKey, account: account, retiring: serverHead.list.accountKey)
-                try? config.secrets.forgetRetiredAccountKey(serverHead.list.accountKey, account: account)
+                try config.secrets.storeMade(newKey, replacing: replaces, account: account)
+                try promoteAccountKey(newKey, account: account, retiring: retired)
                 accountKey = newKey
             }
         } else {

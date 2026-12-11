@@ -23,7 +23,7 @@ nonisolated enum TeamStorefront {
     }
 
     /// Resumes its continuation once: the first of the answer and the time limit wins.
-    private final class Once: Sendable {
+    nonisolated private final class Once: Sendable {
         private let state = Mutex<(continuation: CheckedContinuation<String?, Never>?, value: String??)>((nil, nil))
 
         func set(_ continuation: CheckedContinuation<String?, Never>) {

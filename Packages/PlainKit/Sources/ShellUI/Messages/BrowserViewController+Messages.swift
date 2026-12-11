@@ -127,9 +127,10 @@ final class MessagesShellState {
     /// The generation of the last zoom Back runs into a chat's card (`messagesBeginBack`): that
     /// zoom puts Messages on screen, not a page.
     var backZoomGeneration: Int?
-    /// A page asked for while Back's zoom runs: it gets its room once the zoom lands
-    /// (`messagesBackEnded`), so the zoom's end never covers it (second round 13).
-    var pageAskedDuringBack: PageAsk?
+    /// A page asked for while Back's zoom runs, and whether it asked to animate: it gets its
+    /// room once the zoom lands (`messagesBackEnded`), so the zoom's end never covers it
+    /// (second round 13).
+    var pageAskedDuringBack: (ask: PageAsk, animated: Bool)?
     /// The zoom running now is Back's, into a chat's card.
     var isZoomingBack: Bool { zoom != nil && backZoomGeneration == zoomGeneration }
     /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
@@ -1075,12 +1076,14 @@ extension BrowserViewController {
         state.zoomSource = nil
         let asked = state.pageAskedDuringBack
         state.pageAskedDuringBack = nil
-        // A page asked for while the zoom ran (from outside, a link's menu) was the newer
-        // intent: once Messages has landed and follows the layout, the page gets its room
-        // through the one door, and Messages leaves over it (second round 13).
-        defer { if let asked { givePageItsRoom(for: asked) } }
         // The window may have changed sides while the zoom ran: where Messages shows follows.
+        // (Runs last: after the page asked for, below, has had its room.)
         defer { messagesFollowLayout() }
+        // A page asked for while the zoom ran (from outside, a link's menu) was the newer
+        // intent: once Messages has landed, the page gets its room through the one door, before
+        // the layout moves Messages or the focused pane (a split's half asked for, a widening
+        // meanwhile; Codex r48), and Messages leaves over it (second round 13).
+        defer { if let asked { givePageItsRoom(for: asked.ask, animated: asked.animated) } }
         switch end {
         case .gallery:
             // The switcher came up meanwhile: it is the screen; Messages steps aside.
@@ -1096,7 +1099,8 @@ extension BrowserViewController {
             view.bringSubviewToFront(surface.view)
             // The bar stays out: Messages is the screen.
             setChromeHiddenForGallery(true, animated: false)
-            if let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
+            // Not when a page was asked for meanwhile: that may be this very tab (Codex r48).
+            if asked == nil, let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
                 dropLaunchCover(animated: false)

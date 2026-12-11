@@ -790,7 +790,7 @@ extension BrowserViewController {
         // Back's zoom into a chat's card is the other way: it puts Messages on screen, so the
         // page asked for meanwhile gets its room when that zoom lands (`messagesBackEnded`).
         if ask != .post, messagesUI.zoom != nil, !isShowingPostViewer {
-            if messagesUI.isZoomingBack { messagesUI.pageAskedDuringBack = ask }
+            if messagesUI.isZoomingBack { messagesUI.pageAskedDuringBack = (ask, animated) }
             return
         }
         if ask != .post {

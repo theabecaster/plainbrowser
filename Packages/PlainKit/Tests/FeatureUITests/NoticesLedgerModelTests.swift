@@ -49,6 +49,7 @@ private let modelSeeds: [UInt64] = Array(1...32)
         while ContinuousClock.now < deadline {
             let held = await server.heldRequests
             if condition(held) { return held }
+            // The poll's interval inside the 10 s bound: the server reports no event to wait on.
             try await Task.sleep(for: .milliseconds(5))
         }
         Issue.record("the server never held what the test waits for")
@@ -500,6 +501,8 @@ private final class NoticesModel {
                 stable = 0
             }
             last = now
+            // The poll's interval inside a bounded wait (4,000 turns): nothing reports that every
+            // task launched has reached the transport.
             try? await Task.sleep(for: .microseconds(300))
         }
         fail("the app never settled")

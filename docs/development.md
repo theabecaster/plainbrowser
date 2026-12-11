@@ -118,7 +118,8 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Device Hub needs the host's logged-in GUI session and Accessibility access for whatever runs
   `osascript` there (over ssh, `sshd`). Without it ("osascript is not allowed assistive access",
   in `<row>/duo-fold.log`) the Duo's closed rows keep the simulator's default fold (closed), the
-  inner rows use the resizable window, and `summary.txt` says so. Granting it takes the host's
+  inner rows are NOT captured (the run says so and exits 1; `--resizable` for the stand-in).
+  A locked screen does the same: System Events sees no Device Hub window or menu. Granting it takes the host's
   System Settings (Privacy & Security > Accessibility), from its screen or Screen Sharing.
 - Clean up when you finish: delete your `plain-*` simulators on the host (the matrix deletes its
   own) and remove the lane (`remote_clean <host> <lane>`, or `ssh <host> 'rm -rf

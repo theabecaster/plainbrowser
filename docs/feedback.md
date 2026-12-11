@@ -4,6 +4,26 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
+  tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
+  bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
+  The video showed it: once the bar reached the small pill, a short spring of its own widened the
+  pill to the row and held the pill's place on screen while it ran, so the pill froze for about
+  ten frames and then jumped (down and away as it hid, or up to full size as the bar came back,
+  after the buttons were already out). Now the pill follows the scroll on every frame, in one
+  motion: it keeps its place while the buttons drop away (by a third of the collapse), then widens
+  to the row with the finger, and back the same way; nothing runs after the finger, and the host
+  ends whole in the small pill. A spring for the widening was built and recorded beside it and
+  rejected (it moved the pill on its own, up to 54 pt a frame). docs/decisions.md, "The bar's
+  collapse follows the finger".
+
+- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
+  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
+  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
+  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
+  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
+  "Messages: group mentions".
+
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the
@@ -29,7 +49,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
   members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
-  name (a wash when it is you), a tap opens you your Passport and anyone else their person card
+  name, a tap opens you your Passport and anyone else their person card
   (as a commenter's name does); a mention of you alerts in a muted group
   (as `@username` already did), at most 10 times an hour per sender. Design:
   docs/research/group-mentions-design.md; decision: "Messages: group mentions".

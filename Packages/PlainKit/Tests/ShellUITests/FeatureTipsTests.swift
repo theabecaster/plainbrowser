@@ -29,10 +29,10 @@ struct FeatureTipsTests {
     /// TipKit counts a donation and works out eligibility on its own time.
     private static let settle = Duration.seconds(1)
 
-    /// Returns as soon as the condition holds; the deadline only bounds a hang. TipKit works on
-    /// its own tasks and store, outside Plain: on the 3-core runners the whole test process
-    /// stood still 9 to 25 s at a time while TipKit worked (CI runs of 2026-12-10), and the 5 s
-    /// that was here ran out on a pass.
+    /// TipKit's answer reaches `FeatureTips` on the main actor, which the other suites in this
+    /// process share: under load a 50 ms poll there took 10 s, and the pinch tip's answer came
+    /// 17.5 s into the wait (2026-12-10; the old 5 s deadline failed). The wait is on TipKit,
+    /// outside Plain, so it gets the 60 s guard (docs/testing.md); a pass returns at once.
     private func eventually(_ condition: () -> Bool) async -> Bool {
         let clock = ContinuousClock()
         let end = clock.now + .seconds(60)

@@ -145,13 +145,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var barSpansRow: NSLayoutConstraint!
     /// The pill's leading edge on the bottom row (off while the top bar holds it, `+TopBar`).
     private var pillOnRowLeading: NSLayoutConstraint!
-    /// The pill between the capsules of the phone bar's one row (`usesSingleRow`).
+    /// The pill between the capsules of the phone bar's one row (`usesSingleRow`). Collapsed, its
+    /// glass spans the row while its frame stays here (`ChromeGeometry.phoneBarPill`).
     private var pillInSingleRow: [NSLayoutConstraint] = []
-    /// Once the phone bar has collapsed to the small pill, the pill takes the whole row, so the
-    /// reading pill shows the host whole: one width change as the collapse settles, about the
-    /// row's centre. On the way back it narrows first, at the start of the rise, while the
-    /// capsules are still out of sight (docs/research/phone-bar.md, round 2).
-    private var pillWideWhileCollapsed = false
+    /// The pill's resting width and centre and the row's, as the last layout pass left them: the
+    /// collapsed phone bar's place follows them (`viewDidLayoutSubviews`).
+    private var phoneBarPillInputs: [CGFloat] = []
     /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
     let barTouches = BarTouchTracker()
     /// Forward's place changed under a finger and was kept; the lift applies it.
@@ -679,7 +678,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
-        if singleRow, !open, !pillWideWhileCollapsed {
+        if singleRow, !open {
             NSLayoutConstraint.activate(pillInSingleRow)
         } else if !pillOnTop {
             pillOnRowLeading.isActive = true
@@ -731,7 +730,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The open sheet follows every pass: the bounds, the lane, the keyboard's layout.
         layOutSearchSheet()
         startGeometryMayHaveChanged()
-        guard next != geometry || top != duo.topGeometry else { return }
+        // The phone bar's collapsed pill is placed from the pill's resting frame and the row's
+        // (`ChromeGeometry.phoneBarPill`): when either changes under a collapsed bar (Forward's
+        // slot, a new width), the pill is placed again in the same pass, never on the next scroll.
+        let row = chromeRow.layoutFrame
+        let pillInputs = usesSingleRow ? [pill.bounds.width, pill.center.x, row.width, row.midX] : []
+        let pillMoved = pillInputs != phoneBarPillInputs
+        phoneBarPillInputs = pillInputs
+        guard next != geometry || top != duo.topGeometry else {
+            if pillMoved, collapse.progress > 0 { applyCollapse(collapse.progress) }
+            return
+        }
         geometry = next
         duo.topGeometry = top
         if let top { logTopChrome(top) }
@@ -1494,32 +1503,33 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // While the search sheet holds the pill and the bar, their place is its progress.
         guard !sheetUI.isLaidOutOpen else { return applyFocusProgress(sheetUI.driver.value) }
         if let top = duo.topGeometry {
+            // A fold to the inner screen mid-collapse: the top bar's pill is its frame alone.
+            pill.setCollapseOutset(0)
             applyTopBarCollapse(progress, geometry: top)
             updateSplitGutterTop()
             return
         }
         let pillMove = geometry.pillTransform(progress: progress)
-        // The phone bar: the collapsed pill comes to the row's centre, as the buttons beside it
-        // drop away.
+        // The phone bar: the pill holds its place while the capsules beside it drop away, then
+        // widens to the row and comes to its centre (`ChromeGeometry.phoneBarPill`). Its glass
+        // takes the width, frame by frame with the rest of the bar: the laid-out frame stays, so
+        // nothing lays out the chrome mid-scroll and no UIKit animation runs over the finger's
+        // (until 2026-12-09 a 0.15 s spring widened it once the collapse rested, and held the
+        // pill's place on screen while it ran: the bar's stutter on scroll).
         var centring: CGFloat = 0
+        var outset: CGFloat = 0
+        var widening: CGFloat = 0
+        var rowWidth: CGFloat = 0
         if usesSingleRow {
-            centring = (chromeRow.layoutFrame.midX - pill.center.x) * min(max(progress, 0), 1)
-            // Never over a capsule in sight: wide only at the small pill's rest and past it; the
-            // capsules show again only below `ChromeGeometry.barGoneProgress`.
-            let wide = progress >= ChromeRest.pill.progress
-            if wide != pillWideWhileCollapsed {
-                pillWideWhileCollapsed = wide
-                // One width change per motion, after this layout pass: a short spring.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.updatePillRestConstraint()
-                    Motion.animate(Motion.quick) {
-                        self.view.layoutIfNeeded()
-                        self.applyCollapse(self.collapse.progress)
-                    }
-                }
-            }
+            let row = chromeRow.layoutFrame
+            widening = ChromeGeometry.phoneBarWidening(progress: progress)
+            rowWidth = row.width
+            (centring, outset) = ChromeGeometry.phoneBarPill(
+                widening: widening, scale: pillMove.scale, restWidth: pill.bounds.width, rowWidth: row.width,
+                restMidX: pill.center.x, rowMidX: row.midX
+            )
         }
+        pill.setCollapseOutset(outset, widening: widening, wideWidth: rowWidth)
         pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)
         pill.alpha = ChromeGeometry.pillAlpha(progress: progress)
@@ -1529,7 +1539,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if pill.accessibilityElementsHidden != isGone { pill.accessibilityElementsHidden = isGone }
         guard !usesVerticalBar else { return }
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.barTranslation(progress: progress))
-        if !isEditingAddress { buttonBar.alpha = ChromeGeometry.barAlpha(progress: progress) }
+        let barAlpha = usesSingleRow ? ChromeGeometry.phoneBarCapsulesAlpha(progress: progress) : ChromeGeometry.barAlpha(progress: progress)
+        if !isEditingAddress { buttonBar.alpha = barAlpha }
     }
 
     func expandChrome(animated: Bool) {

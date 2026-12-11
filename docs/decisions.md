@@ -373,10 +373,13 @@ Each entry: what was chosen, and why. Newest last.
   waits, a load that would send a form (POST or a form resubmit) is cancelled in the navigation
   policy: WebKit loads the restored history item on its own when the page's process comes up
   (measured 2026-12-10: after a "no", 40 times in 40). So after a "no" Plain starts the page's
-  process itself and keeps the user's commands waiting until that load has come and been held
-  (at most `EngineChoices.heldPageSettleTimeout`); then the next load that sends a form can only
-  be one the user asked for (Reload, Back, Forward, a history pick), and it goes. A Reload given
-  while the tab comes back is the answer: nothing is asked and the form goes once.
+  process before history comes back, and keeps the user's commands waiting until the page's load
+  has been decided (held, failed, committed, or its process ended). No deadline: a time can't
+  tell which load comes after it. Then the next load that sends a form can only be one the user
+  asked for (Reload, Back, Forward, a history pick), and it goes, with its redirects. A Reload
+  given while the tab comes back is the answer: nothing is asked and the form goes once.
+  Not covered: private tabs restored after a relaunch don't keep whether their page was a form
+  result (`PrivateTabsKeeper`), so they don't ask.
 - **A killed process is not always a crash.** A hidden tab's process kill (iOS reclaims suspended
   processes) discards the tab, so it restores in place. A visible tab reloads at once, or when the
   app is active again; only those reloads count toward the crash-loop limit. A visible form result

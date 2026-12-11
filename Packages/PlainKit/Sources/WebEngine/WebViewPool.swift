@@ -863,8 +863,9 @@ public final class WebViewPool {
             afterCookies(of: slot) { [weak self, weak slot] lost in
                 if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
             }
-        } else if webView.url == nil, !webView.isLoading, !slot.isRestoring, !slot.waitsForCookies, let url = tab.url {
-            // The WebContent process died while hidden and WebKit never told us.
+        } else if webView.url == nil, !webView.isLoading, slot.isReady, !slot.holdsForm, let url = tab.url {
+            // The WebContent process died while hidden and WebKit never told us. Not a form's
+            // result that waits for the user: its address alone would replace it.
             webView.load(URLRequest(url: url))
         }
         enforceTiers()
@@ -1648,7 +1649,6 @@ public final class WebViewPool {
             }
             guard let slot, slot.pendingRestore != nil else { return }
             Self.apply(state, to: webView, slot: slot, resubmit: resubmit)
-            if slot.settlesHeldPage { self?.endSettling(slot, after: EngineChoices.heldPageSettleTimeout) }
             // The restored page is not a new visit: history already has it.
             slot.markCurrentItemVisited()
             slot.pendingRestore = nil
@@ -1719,7 +1719,8 @@ public final class WebViewPool {
     /// Saves the tab's history, scroll and sessionStorage, then releases its web view. The state
     /// read is asynchronous; attaching the tab meanwhile cancels the discard.
     private func discard(_ slot: Slot, fetchingSessionStorage: Bool) {
-        guard !slot.isDiscarding, slot.container == nil, let tab = slot.tab else { return }
+        // Commands the user gave wait in the slot (behind a restore or a held page): kept for them.
+        guard !slot.isDiscarding, slot.container == nil, !slot.hasCommandsWaiting, let tab = slot.tab else { return }
         slot.isDiscarding = true
         slot.pendingSave?.cancel()
         let signposter = Signposts.signposter
@@ -2111,19 +2112,9 @@ public final class WebViewPool {
         }
     }
 
-    /// A held page's load that has not been decided by `after` is stopped (its process never
-    /// started): the user's commands go.
-    private func endSettling(_ slot: Slot, after: Duration) {
-        Task { [weak self, weak slot] in
-            try? await Task.sleep(for: after)
-            guard let self, let slot, slot.settlesHeldPage else { return }
-            slot.webView.stopLoading()
-            self.heldPageSettled(slot)
-        }
-    }
-
-    /// The restored page's load has been decided (held, committed or failed): the user's commands
-    /// that waited for it run.
+    /// The restored page's load has been decided (held, committed, failed, or its process ended):
+    /// the user's commands that waited for it run. No deadline: a time can't tell which load
+    /// comes after it, and the load comes once the process runs (started before the restore).
     func heldPageSettled(_ slot: Slot) {
         guard slot.settlesHeldPage else { return }
         slot.settlesHeldPage = false

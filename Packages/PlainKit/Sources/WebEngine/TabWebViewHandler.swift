@@ -260,6 +260,11 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            // The held page's own load failed (not the warm web view's stopped page): decided.
+            if let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+               failed == webView.backForwardList.currentItem?.url {
+                settled(slot, pool)
+            }
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
@@ -286,9 +291,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab?.loadFailures += 1
     }
 
-    /// The held page's load was decided (held, or a page committed): the user's commands that
-    /// waited for it run, after this callback. A failed load does not count: the warm web view's
-    /// stopped page fails too.
+    /// The held page's load was decided (held, failed, or a page committed): the user's commands
+    /// that waited for it run, after this callback.
     private func settled(_ slot: WebViewPool.Slot, _ pool: WebViewPool) {
         guard slot.settlesHeldPage else { return }
         Task { @MainActor [weak pool, weak slot] in

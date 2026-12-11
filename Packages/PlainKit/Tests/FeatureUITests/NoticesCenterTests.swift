@@ -2307,7 +2307,6 @@ import Testing
     }
 }
 
-@MainActor
 /// A clock a test moves on.
 private final class MovingClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -2328,6 +2327,7 @@ private final class MovingClock: @unchecked Sendable {
     }
 }
 
+@MainActor
 private final class CenterBox {
     var center: NoticesCenter?
     var release = false

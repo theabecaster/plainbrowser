@@ -224,7 +224,7 @@ Server: `DELETE /v1/comments/{id}/mention`, signed in, no body; deletes the row
 `(id, the session's account)`; 204 also when there is none (a repeat, a comment that is gone), so
 the route tells nobody which comments mention whom.
 
-### 1.4a Your Name in Comments (Q1 = yes, owner 2026-12-11; PROPOSED, for the lead's review)
+### 1.4a Your Name in Comments (Q1 = yes, owner 2026-12-11; approved by the lead 2026-12-11, second merge after the lane)
 
 Why: D1 publishes a friend's name, and a modified client can mention without sending the card.
 This list is the one place a person finds every comment that shows their name and removes it.
@@ -287,7 +287,8 @@ screen). Signposts: `commentsNamesList` (open to first rows) and the existing
 **Tests.** Server: own rows only, paging and cursor, every filter (block either way, banned author
 or root author, expired root, held/removed/deleted comment, gone account), banned session reads,
 flag off 404, bad cursor 400. Engine: account binding, a Sign Out mid-read. FeatureUI: model states
-(loading, empty, failed, paging, a removal and its failure). UI: open the list, remove a name, open
+(loading, empty, failed, paging, a removal and its failure, and a removal whose comment was deleted
+or hidden between the list's load and the swipe: the row goes and no error shows). UI: open the list, remove a name, open
 a comment; captures on every matrix row, Duo inner included.
 
 ### 1.5 A tap on a mention, and the person card

@@ -14965,7 +14965,8 @@ rounds; §15 lists where the build differs).
   (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it,
   and a stamp is a row every writer of its target locks: retention, which deleted decisions in
   one statement with no target lock, now deletes them one target per transaction under the
-  locks that target's writers take (review 108-3), and forgets a count before its stamp.
+  locks that target's writers take, in Delete Account's order (reviews 108-3 and 110), and
+  forgets a count before its stamp. A deleted account's sanction takes the floors' lock too.
 - **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
   2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
   the value they name. They refuse the flag rather than ignore it.

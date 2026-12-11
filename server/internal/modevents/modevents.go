@@ -518,7 +518,10 @@ func FormatGeneration(account ids.ID, exists bool, stamp string) string {
 // account's row lock (every ban and unban takes it before its stamp moves,
 // and ForgetBanCounts before it forgets one), so no change of the ban moves
 // the token before the command commits; retention deletes a ban decision
-// under that lock too (deleteDecisions).
+// under that lock too (deleteDecisions). A deleted account has no row: its
+// sanctions hold its advisory lock and the floors' lock instead, which
+// retention holds while it forgets a gone account's stamps or deletes its
+// decisions (review 110-2).
 func CheckGeneration(ctx context.Context, q db.Querier, account ids.ID, gen *string) error {
 	if gen == nil {
 		return nil
@@ -1572,23 +1575,35 @@ func deleteDecisions(ctx context.Context, q db.Querier, cond string, now time.Ti
 		}
 		if err := inTx(func(tx pgx.Tx) error {
 			match, arg := `e.kind = 'ban' AND e.account_id = $2`, any(t.account)
+			// The account's row first, in the package's order (accounts
+			// rows, then the floors' lock, then the guard), the order Delete
+			// Account takes them in: retention never holds the guard while
+			// it waits for the floor a deletion holds (review 110-1). A ban
+			// takes it FOR UPDATE, as ban and unban do; a comment FOR SHARE,
+			// as a comment's report does.
+			lock := `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`
 			if t.ban {
-				// As ban and unban take it.
-				if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, t.account); err != nil {
-					return err
-				}
-			} else {
-				// The author's guard (comments' guard), while the account is there.
-				if _, err := tx.Exec(ctx, `INSERT INTO account_guard (account_id) SELECT $1 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $1)
-					ON CONFLICT DO NOTHING`, t.account); err != nil {
+				lock = `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`
+			}
+			var one int
+			err := tx.QueryRow(ctx, lock, t.account).Scan(&one)
+			here := err == nil
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err := LockFloor(ctx, tx); err != nil {
+				return err
+			}
+			if !t.ban && here {
+				// The author's guard (comments' guard). Only while the
+				// account is there, read under its lock: a deletion that
+				// finished meanwhile gets no guard back (review 110).
+				if _, err := tx.Exec(ctx, `INSERT INTO account_guard (account_id) VALUES ($1) ON CONFLICT DO NOTHING`, t.account); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE`, t.account); err != nil {
 					return err
 				}
-			}
-			if err := LockFloor(ctx, tx); err != nil {
-				return err
 			}
 			if !t.ban {
 				if _, err := tx.Exec(ctx, `SELECT 1 FROM comments WHERE id = $1 FOR UPDATE`, *t.comment); err != nil {

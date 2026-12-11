@@ -82,6 +82,13 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, sanctionLock, id.String()); err != nil {
 			return nil, nil, nil, nil, nil, false, err
 		}
+		// Its generation moves under the floors' lock as well: retention
+		// forgets a gone account's stamps and deletes its decisions under
+		// it. Taken here, in the accounts rows' place, as Delete Account
+		// takes it (review 110-2).
+		if err = modevents.LockFloor(ctx, tx); err != nil {
+			return nil, nil, nil, nil, nil, false, err
+		}
 	}
 	err = tx.QueryRow(ctx, `SELECT tags, handle, handle_tag FROM pending_cases WHERE account_id = $1 FOR UPDATE`, id).Scan(&caseTags, &caseHandle, &caseHandleTag)
 	switch {
@@ -92,6 +99,16 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 	}
 	if _, err = tx.Exec(ctx, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE`, id); err != nil {
 		return nil, nil, nil, nil, nil, false, err
+	}
+	if a == nil {
+		// The ban's record of a deleted account is its tombstones: locked
+		// last, after the guard, where the previous build's unban deletes
+		// them. A previous build's unban of the same account under way
+		// then finishes first, and this one reads what it did; one that
+		// comes after waits for this one's rows (review 110-2).
+		if _, err = tx.Exec(ctx, `SELECT 1 FROM tombstones WHERE account_id = $1 FOR UPDATE`, id); err != nil {
+			return nil, nil, nil, nil, nil, false, err
+		}
 	}
 	return a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, nil
 }

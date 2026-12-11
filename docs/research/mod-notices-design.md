@@ -979,9 +979,12 @@ Where the build differs from the text above, and why:
   `TestATokenMovesWithEveryWrite` (every kind of write, the token never repeats) and
   `TestAReportIsKeptOnlyForItsOwnRestrictions` (each restriction keeps the report only within
   its own bound). A stamp is a row every writer of its target locks, so retention deletes
-  decisions one target per transaction, under that target's writers' locks (the account's row
-  for a ban, the author's guard for a comment, then the floors' lock, then the comment's row),
-  and forgets a count before its stamp (reviews 101-1 and 108-3).
+  decisions one target per transaction, under that target's writers' locks in Delete Account's
+  order: the account's row (FOR UPDATE for a ban, FOR SHARE for a comment), the floors' lock,
+  the author's guard (only while the account is there: a deleted one gets none back), then the
+  comment's row; and it forgets a count before its stamp (reviews 101-1, 108-3 and 110). A
+  deleted account has no row: its ban and unban take its advisory lock (31033), the floors'
+  lock, and last its tombstones' rows, where the previous build's unban deletes them.
 
 ## 16. Sources
 

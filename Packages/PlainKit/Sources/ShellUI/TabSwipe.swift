@@ -243,8 +243,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// A finger came down on the phone bar or the grabber's zone: it may lift the page.
     func barTouchDown(_ touch: UITouch) {
         guard let browser else { return }
-        // A finger ends the taught motion at once: the page goes back to its place, the finger's next.
-        if hint != nil { return hintTouched() }
+        // A finger lands the taught motion at once (`BrowserRootView` did already, before the touch
+        // was hit-tested; this is the backstop), and the touch goes on as on a page at rest.
+        if hint != nil { yieldHint() }
         endPreLift(animated: false, reason: "down")
         guard preLiftAllowed(browser) else { return }
         preLift = PreLift(start: touch.location(in: browser.view))

@@ -13,20 +13,19 @@ extension MessagesServiceModel {
             Self.tab(tab), conversationID: chat, after: cursor.map { GalleryCursor(sortKey: $0.sortKey, messageRow: $0.row, position: $0.position) },
             includeHidden: includeHidden
         )
-        return ChatGalleryPage(
-            items: shownAhead(page.items.compactMap(Self.item), includeHidden: includeHidden),
-            next: page.next.map { ChatGalleryCursor(sortKey: $0.sortKey, row: $0.messageRow, position: $0.position) }
-        )
+        // Mapped off the main thread (AGENTS.md; lead): a read again maps every loaded page.
+        let items = await Self.mapped(page.items, ahead: aheadMarks(), includeHidden: includeHidden)
+        return ChatGalleryPage(items: items, next: page.next.map { ChatGalleryCursor(sortKey: $0.sortKey, row: $0.messageRow, position: $0.position) })
     }
 
     func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] {
         let items = await service.galleryPinned(Self.tab(tab), conversationID: Self.string(conversation), includeHidden: includeHidden)
-        return shownAhead(items.compactMap(Self.item), includeHidden: includeHidden)
+        return await Self.mapped(items, ahead: aheadMarks(), includeHidden: includeHidden)
     }
 
     func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
         guard let found = await service.galleryItem(key: id, conversationID: Self.string(conversation)), let item = Self.item(found) else { return nil }
-        return shownAhead([item], includeHidden: true).first
+        return Self.shownAhead([item], ahead: aheadMarks(), includeHidden: true).first
     }
 
     func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {
@@ -42,13 +41,23 @@ extension MessagesServiceModel {
         service.loadAttachment(messageID: Self.string(item.message), index: item.index, conversationID: Self.string(conversation))
     }
 
+    /// Hides and Unhides made here that the store has not published yet, by message.
+    private func aheadMarks() -> [String: Bool] {
+        service.hiddenAhead.mapValues(\.hidden)
+    }
+
+    /// The engine's items in the interface's types, off the main thread.
+    @concurrent
+    nonisolated static func mapped(_ items: [GalleryItem], ahead: [String: Bool], includeHidden: Bool) async -> [ChatGalleryItem] {
+        shownAhead(items.compactMap(Self.item), ahead: ahead, includeHidden: includeHidden)
+    }
+
     /// A Hide made here that the store has not published yet leaves its items out at once.
-    private func shownAhead(_ items: [ChatGalleryItem], includeHidden: Bool) -> [ChatGalleryItem] {
-        let marks = service.hiddenAhead
-        guard !marks.isEmpty else { return items }
+    nonisolated static func shownAhead(_ items: [ChatGalleryItem], ahead: [String: Bool], includeHidden: Bool) -> [ChatGalleryItem] {
+        guard !ahead.isEmpty else { return items }
         return items.compactMap { item in
             var item = item
-            if let ahead = marks[Self.string(item.message)] { item.isHidden = ahead.hidden }
+            if let hidden = ahead[string(item.message)] { item.isHidden = hidden }
             return item.isHidden && !includeHidden ? nil : item
         }
     }

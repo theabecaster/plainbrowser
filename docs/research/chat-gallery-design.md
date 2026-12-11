@@ -424,6 +424,16 @@ The hold menu is the system's context menu: its lift and haptic, nothing of Plai
   Video frames are kept in memory only: a copy on disk would outlive a deleted or unsent video.
   The tiny stand-in blur shows first, never an empty square.
 - No full-thread read: pages of 40 messages; the link finder in batches of 200 off the main thread.
+- A page or a read again landing (lead, 2026-12-11; AGENTS.md, the main thread is for UI only):
+  the engine's rows are mapped into the interface's types off the main thread
+  (`MessagesServiceModel.mapped`), and the list's plan (what the visit covers, the months, the
+  finished snapshot with its reconfigured items, what left) and the visit's notes are worked out
+  off the main thread from values (`ChatInfoViewController.plan`, the visit as
+  `ChatGalleryCoverRule`). The main thread tells the visit and applies the finished snapshot.
+  What must show at once (the visit, a Hide, a tab change, a Pin's move) still applies on the
+  main thread. A new message alone applies nothing until its read lands.
+- An action during a read again (a tap, a menu action, Save, Share) reads only its own item
+  (`galleryItem`: its message alone, off the main thread), never waits for the read again.
 - The 3,000-item fixture (a group with 2,400 photos and videos, 400 links, 200 files over 18
   months, some pinned, some hidden): measured and reported are the page query (package test, in
   memory and on disk), Info to first tiles (`messages.gallery.open`), a fling through all 3,000
@@ -436,7 +446,9 @@ drawn), `messages.gallery.tab` (event), `messages.gallery.page` (interval: query
 `messages.gallery.decode` (interval), `messages.gallery.scroll` (interval, drag to rest),
 `messages.gallery.links` (interval: the link finder's batch), `messages.gallery.pin` and
 `messages.gallery.unpin` (events), `messages.gallery.openItem` (event: viewer, link, file),
-`messages.gallery.showInChat` (event), `messages.gallery.showAll` (event).
+`messages.gallery.showInChat` (event), `messages.gallery.showAll` (event),
+`messages.gallery.gateHold` (interval: an action held while its item is read),
+`messages.gallery.readAgainApply` (interval: a read again's main-thread part, under one frame).
 
 ## 10. Strings
 

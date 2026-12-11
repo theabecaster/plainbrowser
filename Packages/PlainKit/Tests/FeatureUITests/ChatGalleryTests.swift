@@ -476,8 +476,9 @@ import UIKit
 
     /// A tap during a read again never feels slow, and the read again's landing never holds a
     /// scroll frame (lead): with all 2,400 of Trail Crew's photos and videos listed, each change
-    /// reads every page again; an action meanwhile is held only while its one item is read. The
-    /// worst hold and the worst landing are printed for the report.
+    /// reads every page again; an action meanwhile is held only while its one item is read, and
+    /// the landing's plan (the diff included) is worked out off the main thread. The worst hold
+    /// and the worst landing's main-thread time are printed for the report.
     @MainActor @Test func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -516,13 +517,15 @@ import UIKit
         let holds = controller.holdsForTest
         let applies = controller.readAgainAppliesForTest
         #expect(holds.count == rounds)
-        #expect(applies.count >= rounds)
+        // A landing a newer apply took over is applied by that one, and not counted.
+        #expect(!applies.isEmpty)
         let worstHold = holds.max() ?? .zero
         let worstApply = applies.max() ?? .zero
         print("gallery 3000 gate: \(holds.count) held actions, worst hold \(worstHold); \(applies.count) reads again over \(listed.count) items, worst landing on main \(worstApply)")
-        // A frame at 120 Hz is 8.3 ms; the bound is wide for a shared test Mac's simulator, the
+        // A frame at 120 Hz is 8.3 ms; the bounds are wide for a shared test Mac's simulator, the
         // printed numbers are the report's.
         #expect(worstHold < .milliseconds(50), "worst hold \(worstHold)")
+        #expect(worstApply < .milliseconds(50), "worst landing \(worstApply)")
     }
 
     /// A link picture still being decoded for an item that is covered stops with it: none is
@@ -565,9 +568,8 @@ import UIKit
         /// Messages covered whatever they carry (a Hide from another phone).
         var covered: Set<UUID> = []
         var changed: (@MainActor () -> Void)?
-        func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-            if covered.contains(item.message) { return true }
-            return !shown.contains(item.message) && !shownByShowAll.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
+        func galleryCoverRule() -> ChatGalleryCoverRule {
+            ChatGalleryCoverRule(covered: covered, shown: shown.union(shownByShowAll), hidesMedia: hidesMedia)
         }
         func galleryShowAll(_ loaded: Set<UUID>) {
             shownByShowAll.formUnion(loaded)

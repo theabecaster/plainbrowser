@@ -349,7 +349,102 @@ import UIKit
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
+    /// The other order: the send's own bubble first, last of all (after the tall waiting ones),
+    /// then the store's answer puts it before them. The send stays in view, the view still follows,
+    /// and someone's message after it shows (Codex review, round 3).
+    @Test func aSendBeforeTallWaitingMessagesStaysInViewWhenTheStoreReorders() async throws {
+        var messages = history(60)
+        let long = String(repeating: "This one did not go out, the signal dropped on the bridge. ", count: 5)
+        let waiting = (0..<3).map { n in
+            ChatMessage(id: MessagesFixtureModel.id(71_200 + n), sender: me, isOwn: true, text: long, date: Date(), delivery: .failed)
+        }
+        messages += waiting
+        let screen = try await open(messages)
+        scroll(screen, toDistanceFromEnd: 500)
+        let id = try #require(send(screen, "Trying again"))
+        try await settle(screen, until: lastRowIs(id))
+        #expect(shows(screen, id), "its own bubble, last: \(describe(screen))")
+        let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
+        let stored = messages.filter { !waiting.map(\.id).contains($0.id) }
+        screen.model.replaceHistory(Array(stored.dropFirst()) + [sent] + waiting, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[stored[0].id] == nil }
+        #expect(shows(screen, id), "the store's order: \(describe(screen))")
+        #expect(screen.controller.followsNewest, "still following the newest message")
+        let theirs = incoming(6)
+        screen.model.replaceHistory(Array(stored.dropFirst(2)) + [sent, theirs] + waiting, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[theirs.id] != nil }
+        #expect(shows(screen, theirs.id), "someone's message after it: \(describe(screen))")
+    }
+
     // MARK: Under the finger
+
+    /// The keyboard dragged down by a finger that holds the history a little above the newest
+    /// message: the history rides the composer as far under it as it was, no jump to the end
+    /// (Codex review, round 3).
+    @Test func aKeyboardDragNearTheEndKeepsTheDistance() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = screen.controller.layout.contentHeight - list.bounds.height - 30
+        screen.controller.scrollViewDidScroll(list)
+        for step in stride(from: CGFloat(60), through: Self.keyboard, by: 60) {
+            screen.window.frame.size.height = Self.phoneHeight - Self.keyboard + step
+            screen.controller.view.frame = screen.window.bounds
+            screen.controller.view.layoutIfNeeded()
+            #expect(abs(screen.distanceFromEnd - 30) < 0.5, "keys \(step) pt down: \(describe(screen))")
+        }
+        setKeyboard(screen, up: true)
+        #expect(abs(screen.distanceFromEnd - 30) < 0.5, "keys back up: \(describe(screen))")
+    }
+
+    /// Under the finger a tall message comes in and is taken back (Undo Send) while the finger
+    /// carries the history well up: let go there, the view stays where the person put it
+    /// (Codex review, round 3: what came and went still counted as grown).
+    @Test func aMessageThatComesAndGoesUnderTheFingerDoesNotPullTheViewBack() async throws {
+        let messages = history(60)
+        let screen = try await open(messages)
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        screen.controller.scrollViewDidScroll(list)
+        let before = screen.controller.layout.contentHeight
+        let tall = incoming(7, text: String(repeating: "A long story about the route and the weather on the way. ", count: 8))
+        screen.model.replaceHistory(messages + [tall], in: conversation)
+        try await settle(screen, until: lastRowIs(tall.id))
+        let grown = screen.controller.layout.contentHeight - before
+        #expect(grown > 100, "the message is tall: \(grown) pt")
+        list.contentOffset.y -= grown + 20
+        screen.controller.scrollViewDidScroll(list)
+        screen.model.replaceHistory(messages, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[tall.id] == nil }
+        let resting = list.contentOffset.y
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(!screen.controller.followsNewest, "let go \(screen.distanceFromEnd) pt up: \(describe(screen))")
+        #expect(!screen.controller.scrollAnimates && abs(list.contentOffset.y - resting) < 0.5, "the view stays: \(describe(screen))")
+    }
+
+    /// Sent while the finger holds the history far up (the bubble waits under the finger): let go,
+    /// the view goes to the send (Codex review, round 3: the send was never shown after).
+    @Test func aSendUnderTheFingerShowsOnRelease() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - 400)
+        screen.controller.scrollViewDidScroll(list)
+        let id = try #require(send(screen, "Typed with the other thumb"))
+        try await settle(screen, until: lastRowIs(id))
+        #expect(!shows(screen, id), "nothing moves under the finger: \(describe(screen))")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(screen.controller.followsNewest, "\(describe(screen))")
+        let end = max(0, screen.controller.layout.contentHeight - list.bounds.height)
+        #expect(screen.controller.scrollAnimates && abs((screen.controller.lastScrollTarget ?? -1) - end) < 0.5, "the glide to the send: \(describe(screen))")
+        if screen.controller.scrollAnimates {
+            list.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+            screen.controller.scrollViewDidEndScrollingAnimation(list)
+        }
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
+        #expect(shows(screen, id), "\(describe(screen))")
+        #expect(screen.controller.followsNewest)
+    }
 
     /// A message comes in while the finger drags near the end: the history does not pull against
     /// the finger; the rows under it stay put. Let go near the end, the view settles on the newest.
@@ -474,6 +569,20 @@ import UIKit
         // The scenario's next arrival (one every 1.5 s) lands while the glide is still under way: a
         // package test has no display, so UIKit's animation never ends by itself.
         try await settle(screen) { $0.controller.rows.last?.id != last && $0.controller.indexByMessage[oldest] == nil }
+        #expect(screen.model.messages(in: conversation).count <= MessagesFixtureModel.windowPage + 2, "one page again")
+        #expect(abs(screen.distanceFromEnd) < 0.5, "on the newest message: \(describe(screen))")
+    }
+
+    /// Jump to Latest from far up, and the keyboard goes down before the glide ends: the view is at
+    /// the newest message, and the earlier pages go (Codex review, round 3).
+    @Test func aJumpCutShortByTheKeyboardLetsTheEarlierPagesGo() async throws {
+        let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        defer { screen.model.setVisible(false, conversation: conversation) }
+        screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        #expect(screen.controller.scrollAnimates, "the glide is under way")
+        setKeyboard(screen, up: false)
+        try await settle(screen) { $0.controller.indexByMessage[oldest] == nil }
         #expect(screen.model.messages(in: conversation).count <= MessagesFixtureModel.windowPage + 2, "one page again")
         #expect(abs(screen.distanceFromEnd) < 0.5, "on the newest message: \(describe(screen))")
     }

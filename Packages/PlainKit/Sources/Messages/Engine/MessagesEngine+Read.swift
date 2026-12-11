@@ -344,16 +344,17 @@ extension MessagesEngine {
         if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
     }
 
-    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
-        guard let store, let own else { return ([], false, 0) }
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
+        guard let store, let own else { return ([], false, 0, nil) }
+        let pageSize = MessagesThread.pageSize
         let me = own.account.uuidString
         let now = nowMs
         let attachments = attachmentsFolder()
         let waits = waitsSQL()
-        let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
+        let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT c.id, c.kind, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq, c.hides_media FROM conversation c WHERE c.server_id = ?", arguments: [conversationID]
-            ) else { return ([], false, 0) }
+            ) else { return ([], false, 0, nil) }
             let latest: Int64 = conversation["ingest_seq"]
             let hidesMedia = (conversation["hides_media"] as Int64) == 1
             let hiddenMarks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversationID])
@@ -393,7 +394,7 @@ extension MessagesEngine {
                 notices = (notices.map { ($0, 0) } + keyNotices.map { ($0, 1) })
                     .sorted { ($0.0.sortKey, $0.1) < ($1.0.sortKey, $1.1) }.map { $0.0 }
             }
-            guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest) }
+            guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest, nil) }
             let marks = ids.map { _ in "?" }.joined(separator: ",")
             let idArguments = StatementArguments(ids)
 
@@ -597,6 +598,15 @@ extension MessagesEngine {
                 }
                 sortKeys.append(r["sort_key"])
             }
+            // Where one page would begin: the first message at or after the page's oldest stored
+            // row (a run of photo changes counts its rows; joins, leaves and key changes count
+            // none, and those before it are left to the read). Only when there is more than a page.
+            var newestPage: String?
+            let pageRows = min(limit, pageSize)
+            if pageRows > 0, rows.count > pageRows {
+                let boundary: Int64 = rows[pageRows - 1]["sort_key"]
+                if let first = sortKeys.firstIndex(where: { $0 >= boundary }) { newestPage = items[first].id }
+            }
             // A group's faces: each member under the last message they read (group-seen). Read
             // Receipts off: nobody's (protocol §9B).
             if (conversation["kind"] as Int64) == 1, receiptsOn, !places.isEmpty {
@@ -617,9 +627,9 @@ extension MessagesEngine {
                 merged += notices[n...].map(\.item)
                 items = merged
             }
-            return (items, hasEarlier, latest)
+            return (items, hasEarlier, latest, newestPage)
         }
-        return page ?? ([], false, 0)
+        return page ?? ([], false, 0, nil)
     }
 
     /// Puts each member's face under the last message in `places` (ascending `seq`) at or before

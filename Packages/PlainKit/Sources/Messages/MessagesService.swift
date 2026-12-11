@@ -585,7 +585,7 @@ public final class MessagesService {
 @Observable
 @MainActor
 public final class MessagesThread {
-    public static let pageSize = 60
+    public nonisolated static let pageSize = 60
 
     public let conversationID: String
     /// Oldest first. Ids are stable from the send tap on, so one batched diff per update works.
@@ -616,6 +616,8 @@ public final class MessagesThread {
     @ObservationIgnored private var limit = MessagesThread.pageSize
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var optimistic: [MessageItem] = []
+    /// Where the last read's newest page begins (the engine's `newestPage`): the cut back to one page.
+    @ObservationIgnored private var newestPage: String?
     @ObservationIgnored private var unsaved: [String: (message: OutgoingMessage, sentAt: Date)] = [:]
 
     init(conversationID: String, backend: any MessagesBackend) {
@@ -636,18 +638,14 @@ public final class MessagesThread {
     /// The window is cut here and now, on the main actor, while the person is at the newest
     /// message (a read would answer later, when they may have gone back up into those pages); a
     /// read of the new limit follows, and any read still on its way for the old one loses to it.
-    ///
-    /// The cut counts shown items, and a page is counted in stored rows (notices are added, a run
-    /// of photo changes is one item), so the read that follows can still add or take a few rows at
-    /// the very top. The person is at the newest message, and any scroll that reaches the top asks
-    /// for an earlier page first (`messagesLoadEarlierDistance`): that read starts later and wins,
-    /// at the larger limit, so the top rows stay.
+    /// The cut is where the last read said one page begins (a page counts stored rows: a run of
+    /// photo changes is one item, joins and key changes are none), so the read that follows holds
+    /// every row kept; it can only add, above them, a notice the cut left out.
     public func dropEarlier() {
         guard limit > Self.pageSize else { return }
         limit = Self.pageSize
-        let stored = messages.count - optimistic.count
-        if stored > Self.pageSize {
-            messages.removeFirst(stored - Self.pageSize)
+        if let newestPage, let first = messages.firstIndex(where: { $0.id == newestPage }), first > 0 {
+            messages.removeFirst(first)
             hasEarlier = true
         }
         // A read of the old limit still on its way would put the pages back: it loses now.
@@ -712,6 +710,7 @@ public final class MessagesThread {
         if messages != merged { messages = merged }
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }
+        newestPage = page.newestPage
         if !isLoaded { isLoaded = true }
         return true
     }

@@ -140,9 +140,11 @@ protocol MessagesBackend: Sendable {
     func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool
 
     // Messages.
-    /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
-    /// conversation `seq` this device has processed (a report's snapshot).
-    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64)
+    /// The newest `limit` messages, oldest first, whether older ones exist, the highest
+    /// conversation `seq` this device has processed (a report's snapshot), and the id of the first
+    /// item a read of one page (`MessagesThread.pageSize`) would hold as its oldest message, when
+    /// there is more than a page (`MessagesThread.dropEarlier` cuts there).
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?)
     /// `id` was made by the service, so the bubble is on screen before this returns. False: the
     /// message could not be stored (it is not in the outbox).
     @discardableResult

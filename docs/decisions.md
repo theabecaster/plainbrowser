@@ -15348,11 +15348,16 @@ and performant bad message scrolling shows bad quality right off the bat."
   message comes in below (from this screen, wherever its row lands: `followOnArrival`; or from
   another device), after Jump to Latest, and when the person's scroll comes to rest within
   `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll away or a
-  jump to an older message ends it. Under the finger nothing moves the history: a message that
-  comes in during a drag waits below, and a drag let go where the end was (within the follow
-  distance, not counting what came in meanwhile) follows again and glides to the newest. A send
-  whose row lands before messages still waiting to be stored is itself brought into view, not
-  only the end. Every change honours it: rows appended or changed any other
+  jump to an older message ends it. Following, the view stands at the end, or at the newest
+  message's top when what comes after it is taller than the view (the user's messages still
+  waiting to be stored stay last, so a send or an arrival lands before them): that message is
+  never pushed above the header, through every later change. Under the finger nothing moves the
+  history to the end: a message that comes in during a drag waits below; a keyboard dragged down
+  or springing back carries the history as far under the composer as it was; a drag let go where
+  the view followed (the row that was last when it began, back within the follow distance of
+  where it was, whatever came in or left meanwhile) follows again and glides there, and so does
+  a drag during which the user sent. A send, and a Jump to Latest cut short by a change or a
+  resize, are back at the newest message: the earlier pages go. Every change honours it: rows appended or changed any other
   way, the keyboard and the composer (the offset is set to the end, not moved by the change:
   UIKit may already have pulled it in as the room grew, and moving it again left 60 pt under the
   composer; a test caught that), the typing bubble. Reading further up, what is under the eye
@@ -15378,7 +15383,10 @@ and performant bad message scrolling shows bad quality right off the bat."
     full conversion (4.2 ms at 3,000) and a compare each time.
   - Back at the newest message (a scroll comes to rest there, Jump to Latest, a send), the earlier pages
     read on the way up go (`MessagesThread.dropEarlier`), cut at once on the main actor so no
-    later read takes rows the person has gone back into. The 3,000-row costs above are now only
+    later read takes rows the person has gone back into. The cut is where the last read said one
+    page begins (`newestPage` from the engine: a page counts stored rows, a run of photo changes
+    is one line for several, joins and key changes count none), so the read that follows holds
+    every row kept and can only add a notice above them. The 3,000-row costs above are now only
     those of reading far up; at the newest message a change costs one page.
   - Signposts `messages.apply` (rows shown) and `messages.loadEarlier` (an earlier page asked
     for, until its rows show).
@@ -15393,11 +15401,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
-- **Tests.** `ConversationPinTests` (16: sends while reading above in every way the rows can
+- **Tests.** `ConversationPinTests` (22: sends while reading above in every way the rows can
   change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
-  springs back, an arrival under the finger, arrivals counted, the earlier pages dropped back at
-  the newest), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
+  springs back or drags near the end, an arrival under the finger, a message that comes and goes
+  under it, a send under it, arrivals counted, the earlier pages dropped back at the newest by a
+  scroll, a send, and a Jump to Latest cut short by an arrival or the keyboard, the store
+  reordering a send before tall waiting messages), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
   change, and measures again only the rows a change touched),
-  `ThreadDropEarlierTests`, `ChatSendScrollTests` (the real keyboard, the long busy group, three
+  `ThreadDropEarlierTests` (the cut keeps what the next read holds, with a run of photo
+  changes), `ChatSendScrollTests` (the real keyboard, the long busy group, three
   sends while reading above, a keyboard drag held while someone writes, and the frame strip), and the fixture scenario `scroll` (3,000
   messages read through the store's window, someone writing every 1.5 s).

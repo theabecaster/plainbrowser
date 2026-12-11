@@ -567,7 +567,7 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
-    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
+    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
         var all = byID[conversationID]?.messages ?? []
         // A quote of a hidden message says so, as the engine's do.
         let hidesMedia = byID[conversationID]?.summary.hidesMedia ?? false
@@ -580,7 +580,9 @@ actor PreviewBackend: MessagesBackend {
             }
         }.map(\.id))
         for index in all.indices where all[index].reply.map({ hidden.contains($0.messageID) }) == true { all[index].reply?.isHidden = true }
-        return (Array(all.suffix(limit)), all.count > limit, Int64(all.count))
+        let window = Array(all.suffix(limit))
+        let page = min(limit, MessagesThread.pageSize)
+        return (window, all.count > limit, Int64(all.count), window.count > page ? window[window.count - page].id : nil)
     }
 
     func sendDueNow(within seconds: TimeInterval) -> Bool { true }

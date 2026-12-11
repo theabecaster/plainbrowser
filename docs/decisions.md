@@ -15254,7 +15254,48 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   drawn smaller or faded) a second drawing, fitted once to the wide glass, crosses over the
   widening, their ends together and the letters the same size, and ends centred and whole: the
   host stays whole in the small pill (the owner's behaviour; 028883046 cut it and was reverted).
-  The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
+  A host drawn smaller is the full-size text scaled as a whole, not text set at a smaller size,
+  and every host label draws its own text, so the two drawings' ends and baselines are exact to
+  the fraction of a point and they lie on each other letter for letter (a long host read doubled
+  mid-crossover when the smaller size set its own spacing, 2026-12-10). Two drawings of the same
+  letters on each other read about a fifth bolder however well they lie, so mid-crossover what
+  the two share is drawn once, by the small pill's drawing: the whole host (all of the line where
+  both texts are the same and neither fades) wherever both lines set it alike, which a host
+  behind a left-to-right lead always is. Only what differs, the leads, crosses over. Where a
+  line sets the host's first letters differently (a right-to-left lead), only the end set alike
+  is shared: the letters before it are not drawn alike, so they never lie on each other, and
+  they cross over with the leads. A resting host whose head fades hands its fade to that one
+  drawing, and so does a small pill's drawing that fades its own head (a host too long even for
+  the small pill, or one after the warning in words): over the head the drawing shows the lesser
+  of the resting look and its own, pixel by pixel, made once, and two drawings over it, also
+  made once, add what each look has more (`(look − lesser) / (1 − lesser's alpha)` per
+  premultiplied channel), the resting one's at opacity 1 − t and its own at t. They never share
+  a pixel, so the head is exactly t of the way from the one look to the other, either way round,
+  and nothing draws per frame (transform and opacity only, `docs/ui-motion.md`); never the two
+  fades multiplied. Moved by a fraction of a pixel, the two layers are each resampled, which does not
+  commute with the composite: at a hard glyph edge in the head a pixel can be off by at most an
+  eighth mid-crossover, less on antialiased text; any opacity-only crossover of two layers shares
+  it, and a drawing per frame is what the rule forbids. The two split a line between them by
+  character: each draws the whole line, set the same way, with the other's characters clear (a
+  colour does not change how the line is set), so every glyph is drawn once and whole. A split
+  is only between whole glyphs, never inside a composed character or a ligature ("fi" set as one
+  glyph), and only where both lines set the shared end alike from their ends (the same glyphs at
+  the same places, read from the lines as Core Text sets them): a right-to-left host behind a
+  left-to-right lead is shared; a host behind a right-to-left lead, which that line sets at its
+  other end, is not, and the two cross over whole (no right-to-left language ships). Earlier
+  designs (2026-12-10/11) split inside the host, at a set distance, then at a measured gap
+  between letters, then past the faded head: a point can run through a letter, two halves of
+  a letter at different scales leave a seam, a ligature cannot be split by colour, and the
+  faded head was still drawn by both drawings.
+  Known cost: through the widening a host drawn smaller at rest is the full-size drawing scaled
+  down, a touch softer than text set at that size (ink difference 0.011 against 0.02 for a
+  pixel's shift); it takes over in the widening's first frame. Any transform-only motion
+  resamples the drawings from its first frame; the small pill's is the one that ends whole, so
+  the end is crisp, and the rest's own drawing scaled up would be softer there. A faded head fades in the drawing itself, not through a layer mask. The small pill's drawing is never cut at the glass's start while the glass is
+  still narrower than it ("ot Secure" for a frame): the crossover goes no further than the glass
+  holds that drawing, none while its start is outside the glass, so it is clear there and comes
+  in as the glass reaches it, one of the two drawings always whole. Opacity, not a mask: masks
+  on moving content are off limits (`docs/ui-motion.md`). The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
   under a collapsed bar (Forward's slot, a new width), the same layout pass places it again.
 - **The widening, two designs compared (2026-12-10).** The first fix widened over the last 40% of
   the collapse on a smoothstep: 6.4 times the finger, about 30 pt a frame on a slow drag, and the

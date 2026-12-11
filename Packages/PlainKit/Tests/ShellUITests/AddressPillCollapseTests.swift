@@ -119,16 +119,18 @@ struct AddressPillCollapseTests {
         pill.setCollapseOutset(1, widening: 0.001, wideWidth: 560)
         let wide = try #require(pill.wideHostView)
         let host = pill.hostLabelView
+        // The resting drawing as shown: mid-crossover a copy stands in for the label.
+        func restAlpha() -> CGFloat { pill.restingHostDrawingView.alpha }
         // Its first frame is the resting drawing: the small pill's barely there, at its end.
-        #expect(host.alpha == 1 && wide.alpha < 0.01)
+        #expect(restAlpha() == 1 && wide.alpha < 0.01)
         let restEnd = host.frame.maxX
         #expect(abs(wide.frame.maxX - restEnd) < 1)
-        var lastHost = host.alpha, lastWide = wide.alpha
+        var lastHost = restAlpha(), lastWide = wide.alpha
         for step in 1...10 {
             let e = CGFloat(step) / 10
             pill.setCollapseOutset(CGFloat(step) * 16, widening: e, wideWidth: 560)
             // One drawing always whole, the resting one only leaving, the small pill's only coming.
-            #expect(host.alpha <= lastHost && wide.alpha >= lastWide && max(host.alpha, wide.alpha) == 1, "at \(e)")
+            #expect(restAlpha() <= lastHost && wide.alpha >= lastWide && max(restAlpha(), wide.alpha) == 1, "at \(e)")
             // The two ends together and the letters the same size all along, so the host's own
             // letters lie on each other; never past the glass's end.
             let content = pill.glassContentWidthForTest
@@ -139,10 +141,10 @@ struct AddressPillCollapseTests {
             #expect(abs(drawnEnd(host) - drawnEnd(wide)) < 0.5, "at \(e)")
             #expect(abs(host.transform.a * pill.restingHostScale - wide.transform.a * ((wide as? HostLabel)?.fit?.scale ?? 1)) < 0.001, "at \(e)")
             #expect(wide.frame.maxX <= content - lead + 0.5, "at \(e)")
-            lastHost = host.alpha
+            lastHost = restAlpha()
             lastWide = wide.alpha
         }
-        #expect(host.alpha == 0 && wide.alpha == 1 && wide.transform.a == 1 && wide.transform.d == 1)
+        #expect(restAlpha() == 0 && host.alpha == 0 && wide.alpha == 1 && wide.transform.a == 1 && wide.transform.d == 1)
         // Centred in the small pill, as the resting host is in the resting pill.
         #expect(abs(wide.frame.midX - pill.glassContentWidthForTest / 2) < 0.5)
         // Its host whole: drawn at its size, nothing faded.
@@ -164,6 +166,31 @@ struct AddressPillCollapseTests {
         let wide = try #require(pill.wideHostView)
         #expect(wide.attributedText?.string.contains("Not Secure") == true)
         #expect(pill.hostLabelView.alpha == 0 && wide.alpha == 1)
+    }
+
+    /// The small pill's drawing is never cut at the glass's start while the glass is still
+    /// narrower than it ("ot Secure"): clear while its start is outside the glass, coming in as
+    /// the glass reaches it, and the resting drawing stays meanwhile.
+    @Test func theWarningsWordsAreNeverCutAtTheGlasssStart() throws {
+        let pill = pill(url: URL(string: "http://a-fairly-long-example-site.com/"), notSecure: true)
+        pill.setCollapse(1)
+        var outside = 0, inside = 0
+        for step in 1...40 {
+            let e = CGFloat(step) / 40
+            pill.setCollapseOutset(CGFloat(step) * 4, widening: e, wideWidth: 560)
+            let wide = try #require(pill.wideHostView)
+            let start = wide.frame.minX
+            if start < -0.01 {
+                outside += 1
+                #expect(wide.alpha == 0, "at \(e): its start \(start) is outside the glass")
+                #expect(pill.restingHostDrawingView.alpha == 1, "at \(e)")
+            } else if start >= 3 * Spacing.l {
+                inside += 1
+                #expect(wide.alpha == min(1, 2 * e), "at \(e)")
+            }
+        }
+        // The sweep saw both: a drawing wider than the glass early, held by it later.
+        try #require(outside > 0 && inside > 0, "outside \(outside), inside \(inside)")
     }
 
     /// A host that the resting pill already shows whole needs no second drawing: nothing moves
@@ -212,6 +239,702 @@ struct AddressPillCollapseTests {
         pill.display(url: URL(string: "https://a.org/"))
         pill.layoutIfNeeded()
         #expect(pill.wideHostView == nil && pill.hostLabelView.alpha == 1)
+    }
+
+    /// The glass's content as its layers draw it (each label's own drawing, placed, scaled and
+    /// faded as on screen): a test host's window shows nothing, so the layers are rendered. Every
+    /// host label draws at the render's scale (its own drawing, not only the output resampled).
+    @MainActor
+    private struct Renderer {
+        let content: UIView
+        enum Mode {
+            case asShown
+            /// One label alone, drawn whole and opaque.
+            case only(HostLabel)
+            /// As shown, with this label drawn whole and opaque on top too (a drawing twice).
+            case alsoWhole(HostLabel)
+            /// As shown, with these labels moved together by `x` and `y` points (out of place).
+            case moved([HostLabel], x: CGFloat, y: CGFloat)
+            /// One label alone, opaque, its line from character `from` on drawn plain (its host
+            /// neither cut nor faded), centred at `center` and transformed so.
+            case placed(HostLabel, center: CGPoint, transform: CGAffineTransform, from: Int)
+        }
+
+        func render(_ mode: Mode = .asShown, scale: CGFloat = 3) -> UIImage {
+            let labels = content.subviews.compactMap { $0 as? HostLabel }
+            let saved = labels.map { ($0.isHidden, $0.alpha, $0.part, $0.contentScaleFactor, $0.transform, $0.headFade, $0.center, $0.plainLineForTest) }
+            func alone(_ only: HostLabel) {
+                for label in labels { label.isHidden = label !== only }
+                only.alpha = 1
+                only.part = .whole
+                only.headFade = nil
+            }
+            switch mode {
+            case .asShown: break
+            case .only(let only):
+                alone(only)
+            case .alsoWhole(let label):
+                label.isHidden = false
+                label.alpha = 1
+                label.part = .whole
+                label.headFade = nil
+            case .moved(let moved, let x, let y):
+                for label in moved { label.transform = label.transform.concatenating(CGAffineTransform(translationX: x, y: y)) }
+            case .placed(let label, let center, let transform, let from):
+                alone(label)
+                label.part = .from(from)
+                label.plainLineForTest = true
+                label.center = center
+                label.transform = transform
+            }
+            for label in labels where label.contentScaleFactor != scale {
+                label.contentScaleFactor = scale
+                label.setNeedsDisplay()
+            }
+            Self.display(labels)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            let image = UIGraphicsImageRenderer(bounds: content.bounds, format: format).image { context in
+                UIColor.white.setFill()
+                context.fill(content.bounds)
+                content.layer.render(in: context.cgContext)
+            }
+            for (label, state) in zip(labels, saved) {
+                (label.isHidden, label.alpha, label.part, label.transform, label.headFade, label.center, label.plainLineForTest) =
+                    (state.0, state.1, state.2, state.4, state.5, state.6, state.7)
+                if label.contentScaleFactor != state.3 {
+                    label.contentScaleFactor = state.3
+                    label.setNeedsDisplay()
+                }
+            }
+            Self.display(labels)
+            return image
+        }
+
+        /// Each label's drawing and then what it holds (a faded head's unwinding), as a frame's
+        /// display pass does.
+        static func display(_ labels: [HostLabel]) {
+            for label in labels {
+                label.layer.displayIfNeeded()
+                for view in label.subviews { view.layer.displayIfNeeded() }
+            }
+        }
+    }
+
+    /// Mid-crossover, over the host the two drawings share (from past both leads to the glass's
+    /// end): how far the frame is from what it must be, worked out here independently of how
+    /// the pill splits and places its drawings: the small pill's drawing alone, placed as the
+    /// spec has it at `widening` (from the labels as laid out, untransformed: the ends together
+    /// from the resting end to the small pill's centred in the glass, never past the glass's end
+    /// less the host's inset, the baselines from the resting one's to the small pill's, the
+    /// letters from the resting size to the small pill's), with the resting drawing's faded head
+    /// on it as far as the crossover has unwound it. A host drawn twice anywhere (heavier), a
+    /// letter cut, missing or out of place, or a fade that does not unwind, each differs by far
+    /// more than rounding.
+    @MainActor
+    private struct HostCheck {
+        /// Where the shared host starts in the glass's content, and the first shared character.
+        let start: CGFloat
+        let index: Int
+        /// The most any pixel differs from the reference, and where.
+        let most: Double
+        let mostAt: CGFloat
+        /// The reference's ink there (a drawing the render left out would compare as equal).
+        let ink: Double
+        /// How far the crossover has gone, as the spec has it, and as the pill reports it.
+        let crossover: CGFloat
+        let reported: CGFloat
+
+        /// Rounding: each layer's 8-bit drawing and its resampling, with the fade applied before
+        /// the resampling on screen and after it here (a sixtieth of the fade a pixel at 3x).
+        static let tolerance = 8.0 / 255
+
+        init?(
+            pill: AddressPill, renderer: Renderer, frame: UIImage, widening e: CGFloat, wideWidth: CGFloat = 560, scale: CGFloat = 3,
+            crossoverError: CGFloat = 0
+        ) {
+            guard let wide = pill.wideHostView as? HostLabel, let tail = pill.wideHostTailView as? HostLabel,
+                  let stand = pill.restingHostDrawingView as? HostLabel, stand !== pill.hostLabelView,
+                  let host = pill.hostLabelView as? HostLabel, let crossover = pill.hostCrossoverForTest,
+                  case .from(let index) = tail.part, case .before(let restIndex) = stand.part,
+                  let wideCaret = tail.caretX(index), let restCaret = host.caretX(restIndex) else { return nil }
+            let content = renderer.content
+            func x(_ label: UIView, _ x: CGFloat) -> CGFloat { label.convert(CGPoint(x: x, y: 0), to: content).x }
+            // Past the small pill's lead (cut at its own fade where its head fades) and the
+            // resting one's (cut where its host's head fades).
+            var start = index == 0 ? 0 : x(tail, wideCaret)
+            if index > 0, let fit = wide.drawing, fit.fades { start = max(start, x(tail, fit.leadWidth)) }
+            if restIndex > 0 { start = max(start, x(host, restCaret)) }
+            if restIndex > 0, let fit = host.drawing, fit.fades { start = max(start, x(host, fit.leadWidth)) }
+            self.start = start
+            self.index = index
+            // Where the spec places the two drawings at `e`, from the labels as laid out.
+            let restScale = host.fit?.scale ?? 1, wideScale = wide.fit?.scale ?? 1
+            let size = restScale + (wideScale - restScale) * e
+            let glass = content.bounds.width
+            let wideCenter = CGPoint(x: glass / 2, y: host.center.y)
+            let restHalf = host.bounds.width / 2 - host.drawnTrailingInset, wideHalf = wide.bounds.width / 2 - wide.drawnTrailingInset
+            let restEnd = host.center.x + restHalf, wideEnd = wideCenter.x + wideHalf
+            let end = min(restEnd + (wideEnd - restEnd) * e, glass - pill.hostInsetForTest)
+            let restBase = host.center.y + host.drawnBaselineOffset, wideBase = wideCenter.y + wide.drawnBaselineOffset
+            let base = restBase + (wideBase - restBase) * e
+            func placement(center: CGPoint, half: CGFloat, baseline: CGFloat, scale: CGFloat) -> CGAffineTransform {
+                CGAffineTransform(translationX: end - (center.x + scale * half), y: base - (center.y + scale * baseline))
+                    .scaledBy(x: scale, y: scale)
+            }
+            let widePlaced = placement(center: wideCenter, half: wideHalf, baseline: wide.drawnBaselineOffset, scale: size / wideScale)
+            let restPlaced = placement(center: host.center, half: restHalf, baseline: host.drawnBaselineOffset, scale: size / restScale)
+            let reference = renderer.render(.placed(wide, center: wideCenter, transform: widePlaced, from: index), scale: scale)
+            // The crossover as the spec has it: none while the small pill's drawing starts outside
+            // the glass, all once it starts three insets inside (or where it will start in the
+            // whole row, if that is nearer), and never ahead of the widening.
+            let inset = pill.hostInsetForTest
+            let wideStart = end - size / wideScale * (wideHalf + wide.bounds.width / 2)
+            let finalStart = min(wideWidth / 2 + wideHalf, wideWidth - inset) - (wideHalf + wide.bounds.width / 2)
+            let ramp = max(1, min(finalStart, 3 * inset))
+            let expected = e >= 1 ? 1 : min(e, min(max(wideStart / ramp, 0), 1))
+            (self.crossover, self.reported) = (expected, crossover)
+            let shownCrossover = min(max(expected + crossoverError, 0), 1)
+            // The fades as the spec has them, each clear where its drawing's host is cut and whole
+            // a fade's width on, in its own label's points (placed as above), 1 where it draws the
+            // host whole: the frame goes from the resting fade to the small pill's own,
+            // `crossover` of the way, over the shared line drawn plain (the reference), never the
+            // two multiplied, either way round.
+            let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
+            func fade(_ label: HostLabel, center: CGPoint, placed: CGAffineTransform, at contentX: CGFloat) -> CGFloat {
+                guard let fit = label.drawing, fit.fades else { return 1 }
+                let x = (contentX - center.x - placed.tx) / placed.a + label.bounds.width / 2
+                return min(max((x - fit.leadWidth) / fadeWidth, 0), 1)
+            }
+            func alpha(at contentX: CGFloat) -> Double {
+                let resting = fade(host, center: host.center, placed: restPlaced, at: contentX)
+                let own = fade(wide, center: wideCenter, placed: widePlaced, at: contentX)
+                return Double(resting + (own - resting) * shownCrossover)
+            }
+            let a = AddressPillCollapseTests.gray(frame), b = AddressPillCollapseTests.gray(reference)
+            let w = frame.cgImage!.width, h = frame.cgImage!.height
+            var most = 0.0, mostAt = start, ink = 0.0
+            for px in max(0, Int((start * scale).rounded(.up)))..<w {
+                let contentX = (CGFloat(px) + 0.5) / scale
+                let shown = alpha(at: contentX)
+                for py in 0..<h {
+                    let wanted = (1 - Double(b[py * w + px]) / 255) * shown
+                    let got = 1 - Double(a[py * w + px]) / 255
+                    ink = max(ink, wanted)
+                    if abs(got - wanted) > most { (most, mostAt) = (abs(got - wanted), contentX) }
+                }
+            }
+            (self.most, self.mostAt, self.ink) = (most, mostAt, ink)
+        }
+
+        var holds: Bool { most <= Self.tolerance && ink > 0.3 && abs(crossover - reported) < 0.000_1 }
+        var description: String {
+            "shared from \(index) at \(start): most \(most) at \(mostAt), ink \(ink), crossover \(reported) (spec \(crossover))"
+        }
+    }
+
+    /// A host too long for the resting pill, mid-crossover (a long host, and one behind the
+    /// warning's symbol that turns into its words): the resting drawing (smaller) and the small
+    /// pill's (whole, scaled to the same size) lie on each other letter for letter, baselines
+    /// included, and mid-crossover the host they share is drawn once, by one drawing, so it
+    /// reads once and never bolder, and no letter is cut; a resting head that fades unwinds in
+    /// that drawing. Renders the real layers; records the frames as a strip (attachments).
+    @Test(arguments: [
+        ("https://www.registrable-domain-a-bit-long.com/page", false, "long", 226),
+        ("http://registrable-domain-a-bit-long.com/", true, "warning", 226),
+        ("http://localhost/", true, "short-warning", 190),
+        ("https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page", false, "faded", 226),
+    ] as [(String, Bool, String, CGFloat)])
+    func aLongHostCrossesOverDrawnOnce(url: String, notSecure: Bool, name: String, width: CGFloat) throws {
+        let pill = pill(width: width, url: URL(string: url), notSecure: notSecure)
+        if name != "short-warning" {
+            try #require(pill.restingHostScale < 1 || pill.restingHostFades, "the rest draws the host smaller")
+        }
+        if name == "faded" { try #require(pill.restingHostFades, "the rest fades the host's head") }
+        pill.setCollapse(0.5)
+        let host = pill.hostLabelView as! HostLabel
+        let content = try #require(host.superview)
+        let renderer = Renderer(content: content)
+        // Over the host's last 60 points (its end is shared): the drawings' ink, compared.
+        func hostEnd() throws -> CGRect {
+            let wide = try #require(pill.wideHostView)
+            let end = wide.frame.maxX - wide.transform.a * ((wide as? HostLabel)?.drawnTrailingInset ?? 0)
+            return CGRect(x: end - 60, y: 0, width: 60, height: content.bounds.height)
+        }
+        // The glass as the bar collapses, before any widening: the resting drawing alone.
+        pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
+        let zeroBefore = renderer.render()
+        // Every frame, forward and back, finer at the start and the end, on a 3x and a 2x screen
+        // (each label drawn at that scale, as on that screen).
+        let es: [CGFloat] = [0.001, 0.02, 0.05] + (1...9).map { CGFloat($0) / 10 } + [0.95, 0.98, 1]
+        pill.setCollapseOutset(1.16, widening: 0.001, wideWidth: 560)
+        let labels = content.subviews.compactMap { $0 as? HostLabel }
+        let screenScale = host.contentScaleFactor
+        let all = content.bounds
+        for scale: CGFloat in [3, 2] {
+            for label in labels {
+                label.contentScaleFactor = scale
+                label.setNeedsDisplay()
+            }
+            var checks: [String] = [], failing: [String] = []
+            for (index, e) in (es + es.reversed().dropFirst()).enumerated() {
+                pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+                let frame = renderer.render(scale: scale)
+                if index < es.count, scale == 3 {
+                    Attachment.record(try #require(frame.pngData()), named: String(format: "%@-crossover-e%03d.png", name, Int((e * 100).rounded())))
+                }
+                guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, scale: scale) else {
+                    failing.append("e \(e): the shared host is not drawn once")
+                    continue
+                }
+                checks.append("e \(e): \(check.description)")
+                if !check.holds { failing.append("e \(e): \(check.description)") }
+                // The whole host is shared: never split inside it.
+                let wide = try #require(pill.wideHostView as? HostLabel)
+                let hostStart = (wide.attributedText?.length ?? 0) - (wide.hostLength ?? 0)
+                if check.index > hostStart { failing.append("e \(e): the host is split at \(check.index), it starts at \(hostStart)") }
+            }
+            Attachment.record(checks.joined(separator: "\n"), named: "\(name)-crossover-checks-\(Int(scale))x.txt")
+            #expect(failing.isEmpty, "the crossover differs from its reference at \(scale)x: \(failing)")
+            // The ends: as the widening starts the frame is the resting drawing, and at its end
+            // the small pill's alone.
+            pill.setCollapseOutset(1.16, widening: 0.001, wideWidth: 560)
+            let start = renderer.render(scale: scale), rest = renderer.render(.only(host), scale: scale)
+            let check = try #require(HostCheck(pill: pill, renderer: renderer, frame: start, widening: 0.001, scale: scale))
+            // Before the shared host the resting drawing itself (its lead, drawn by its stand-in).
+            let before = CGRect(x: 0, y: 0, width: max(0, check.start), height: all.height)
+            #expect(Self.inkDifference(start, rest, in: before, most: true) <= Self.same, "the start before the shared host, at \(scale)x")
+            // From it on the small pill's drawing scaled down to the resting size, which lies on
+            // the resting letters but is a scaled bitmap, a touch softer: closer to the resting
+            // drawing than that drawing is to itself moved a pixel any way (0.011 against 0.021 at 3x).
+            let end = try hostEnd().maxX
+            let region = CGRect(x: check.start, y: 0, width: end - check.start, height: all.height)
+            let soft = Self.inkDifference(start, rest, in: region)
+            let moved = [(1, 0), (-1, 0), (0, 1), (0, -1)].map { Self.inkDifference(rest, rest, in: region, shift: $0) }
+            Attachment.record("the start's host against the resting drawing: \(soft); the resting drawing a pixel off: \(moved)",
+                              named: "\(name)-start-softness-\(Int(scale))x.txt")
+            #expect(moved.allSatisfy { soft < $0 }, "the start's host, at \(scale)x: \(soft) against a pixel off \(moved)")
+            pill.setCollapseOutset(161, widening: 1, wideWidth: 560)
+            let wide = try #require(pill.wideHostView as? HostLabel)
+            // Over the glass as wide as it is now, the whole host inside it.
+            let now = content.bounds
+            #expect(wide.frame.minX >= now.minX - 0.5 && wide.frame.maxX <= now.maxX + 0.5, "the end's host inside the glass, at \(scale)x")
+            #expect(Self.inkDifference(renderer.render(scale: scale), renderer.render(.only(wide), scale: scale), in: now, most: true) <= Self.same, "the end, at \(scale)x")
+        }
+        for label in labels {
+            label.contentScaleFactor = screenScale
+            label.setNeedsDisplay()
+        }
+        // The check itself fails a host drawn twice, a pixel out of place, or both of the small
+        // pill's drawings a pixel out of place together, mid-crossover and near its ends.
+        let tail = try #require(pill.wideHostTailView as? HostLabel)
+        let wideLabel = try #require(pill.wideHostView as? HostLabel)
+        let pixel = 1.0 / 3
+        for e: CGFloat in [0.2, 0.5, 0.8] {
+            pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+            let modes: [(Renderer.Mode, String)] = [
+                (.alsoWhole(wideLabel), "drawn twice"),
+                (.moved([tail], x: pixel, y: 0), "a pixel out of place"),
+                (.moved([wideLabel, tail], x: 0, y: pixel), "drawn a pixel low"),
+                (.moved([wideLabel, tail], x: -pixel, y: 0), "drawn a pixel left"),
+            ]
+            for (mode, kind) in modes {
+                let bad = try #require(HostCheck(pill: pill, renderer: renderer, frame: renderer.render(mode), widening: e))
+                #expect(bad.most > 0.05, "the check passed a host \(kind) at \(e): \(bad.description)")
+            }
+        }
+        // A faded head unwound a little more or less than the spec's crossover fails too, at
+        // frames where the crossover is far enough from its ends for both errors to change it.
+        if pill.restingHostFades {
+            var tried = 0
+            // Finer than the frames above: the crossover's ramp can be short.
+            for e in stride(from: CGFloat(0.02), to: 1, by: 0.02) where tried < 3 {
+                pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+                let frame = renderer.render()
+                let good = try #require(HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e))
+                guard good.crossover >= 0.15, good.crossover <= 0.85 else { continue }
+                tried += 1
+                for error: CGFloat in [-0.15, 0.15] {
+                    let bad = try #require(HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, crossoverError: error))
+                    #expect(bad.most > 0.05, "the check passed a fade unwound \(error) off at \(e): \(bad.description)")
+                }
+            }
+            #expect(tried > 0, "no frame's crossover was far enough from its ends to test the fade's check")
+        }
+        // Back to the collapse's start after a whole widening and back: the frame as it was.
+        pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
+        let zeroAfter = renderer.render()
+        #expect(Self.inkDifference(zeroAfter, zeroBefore, in: all, most: true) <= Self.same, "the resting frame after a whole widening")
+        #expect(Self.inkDifference(zeroAfter, renderer.render(.only(host)), in: all, most: true) <= Self.same, "the resting drawing alone")
+        #expect(content.subviews.compactMap { $0 as? HostLabel }.allSatisfy { $0.layer.mask == nil })
+        // Moving and fading only: nothing draws again while the widening goes on, a faded
+        // head's unwinding included (an opacity over a drawing made once).
+        pill.setCollapseOutset(2, widening: 0.01, wideWidth: 560)
+        Renderer.display(labels)
+        let draws = labels.map { $0.drawCountForTest + $0.headUnwindDrawCountForTest }
+        var unwound: [CGFloat] = []
+        for e in es + es.reversed() {
+            pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+            Renderer.display(labels)
+            unwound.append(tail.headUnwound)
+        }
+        for (label, before) in zip(labels, draws) {
+            #expect(label.drawCountForTest + label.headUnwindDrawCountForTest == before, "a label drew again mid-widening")
+        }
+        if pill.restingHostFades {
+            #expect(tail.headFade != nil && Set(unwound).count > 3, "the faded head never unwound: \(unwound)")
+        }
+        pill.setCollapseOutset(81, widening: 0.5, wideWidth: 560)
+        let wide = try #require(pill.wideHostView as? HostLabel)
+        let restOnly = renderer.render(.only(host))
+        let wideOnly = renderer.render(.only(wide))
+        for (image, kind) in [(restOnly, "rest-only"), (wideOnly, "wide-only")] {
+            Attachment.record(try #require(image.pngData()), named: "\(name)-crossover-\(kind).png")
+        }
+        let region = try hostEnd()
+        let blank = renderer.render(.only(HostLabel()))
+        // Both drew something there: a drawing the render leaves out would compare as equal.
+        #expect(Self.inkDifference(restOnly, blank, in: region) > 0.02, "the resting drawing rendered nothing")
+        #expect(Self.inkDifference(wideOnly, blank, in: region) > 0.02, "the small pill's drawing rendered nothing")
+        // On each other to the pixel: closer than with either moved a pixel (a third of a point)
+        // any way. Each layer's bitmap is scaled by its own transform, so even lined up they differ
+        // a little (0.011 measured); a pixel off measured 0.021 to 0.025, and the doubled drawing
+        // this replaces 0.05.
+        let difference = Self.inkDifference(restOnly, wideOnly, in: region)
+        let moved = [(1, 0), (-1, 0), (0, 1), (0, -1)].map { Self.inkDifference(restOnly, wideOnly, in: region, shift: $0) }
+        Attachment.record(
+            "ink difference over the host's end: \(difference), a pixel off: \(moved)",
+            named: "\(name)-crossover-difference.txt"
+        )
+        #expect(difference < 0.016 && moved.allSatisfy { difference < $0 }, "the two drawings of the host differ: \(difference), \(moved)")
+    }
+
+    /// The same symbol in two texts made apart (the resting pill's and the small pill's) is the
+    /// same attachment, so the texts are equal and the crossover shares it: the private mark and
+    /// a lead's symbol are never two copies on each other.
+    @Test func aSymbolMadeTwiceIsOneAttachment() throws {
+        for onPage in [true, false] {
+            let a = AddressPill.privateMarkedForTest("apple.com", onPage: onPage)
+            let b = AddressPill.privateMarkedForTest("apple.com", onPage: onPage)
+            #expect(a.isEqual(to: b), "two private texts of one host differ (on a page: \(onPage))")
+        }
+        let url = try #require(URL(string: "http://localhost/"))
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        for lead: PillLead in [.notSecure, .reader, .translated] {
+            for onNight in [false, true] {
+                let a = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onNight: onNight))
+                let b = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onNight: onNight))
+                #expect(a.isEqual(to: b), "two \(lead) texts of one host differ (night: \(onNight))")
+            }
+        }
+    }
+
+    /// A faded rest's head can end anywhere, through a letter too: the small pill's drawing
+    /// takes the whole host over with the resting fade on it, so the crossover's first frame is
+    /// the resting drawing (scaled bitmap aside), and every frame is its reference. Rests a point
+    /// apart move the fade's end across the host's letters.
+    @Test func aFadedHeadUnwindsInOneDrawing() throws {
+        var throughALetter = 0, rests = 0, bothFade = 0, failing: [String] = []
+        for width in stride(from: CGFloat(200), through: 236, by: 1) {
+            let pill = pill(width: width, url: URL(string: "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page"))
+            guard pill.restingHostFades else { continue }
+            rests += 1
+            let host = pill.hostLabelView as! HostLabel
+            let content = try #require(host.superview)
+            let renderer = Renderer(content: content)
+            let fit = try #require(host.fit)
+            // Whether a letter's ink lies where the fade ends, at rest.
+            let fadeEnd = host.convert(CGPoint(x: fit.leadWidth + CGFloat(FixedChoices.pillHostFadeWidth), y: 0), to: content).x
+            let atRest = renderer.render(.only(host)), blank = renderer.render(.only(HostLabel()))
+            let column = CGRect(x: fadeEnd - 1.0 / 3, y: 0, width: 2.0 / 3, height: content.bounds.height)
+            if Self.inkDifference(atRest, blank, in: column, most: true) > 0.1 { throughALetter += 1 }
+            pill.setCollapse(0.5)
+            // A small pill with room for the host whole, and one so narrow that its own drawing
+            // fades too: the crossover goes from the resting fade to that one, never both at once.
+            for wideWidth in [560, width + 24] {
+                let reach = (wideWidth - width) / 2
+                for e: CGFloat in [0.001, 0.3, 0.5, 0.8, 1] {
+                    pill.setCollapseOutset(1 + e * reach, widening: e, wideWidth: wideWidth)
+                    let frame = renderer.render()
+                    guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, wideWidth: wideWidth) else {
+                        failing.append("\(width) in \(wideWidth) at \(e): not shared")
+                        continue
+                    }
+                    let wide = try #require(pill.wideHostView as? HostLabel)
+                    if wideWidth < 560, e == 0.001, wide.drawing?.fades == true { bothFade += 1 }
+                    if !check.holds { failing.append("\(width) in \(wideWidth) at \(e): \(check.description)") }
+                    guard e == 0.001 || e == 1 else { continue }
+                    // The ends, against each drawing alone: the first frame over the host is the
+                    // small pill's drawing scaled to the rest and faded as the rest, the last its
+                    // own; each closer to that drawing than the drawing is to itself a pixel off.
+                    let alone = renderer.render(.only(e == 1 ? wide : host))
+                    let end = wide.frame.maxX
+                    let region = CGRect(x: check.start, y: 0, width: end - check.start, height: content.bounds.height)
+                    let soft = Self.inkDifference(frame, alone, in: region)
+                    let moved = [(1, 0), (-1, 0)].map { Self.inkDifference(alone, alone, in: region, shift: $0) }
+                    if !moved.allSatisfy({ soft < $0 }) {
+                        failing.append("\(width) in \(wideWidth) at \(e): \(soft) from the drawing alone, a pixel off \(moved)")
+                    }
+                }
+                pill.setCollapseOutset(1, widening: 0, wideWidth: wideWidth)
+            }
+        }
+        try #require(rests > 10, "the sweep saw \(rests) faded rests")
+        #expect(bothFade > 0, "no small pill faded its own drawing too")
+        #expect(throughALetter > 0, "no rest put the fade's end through a letter")
+        #expect(failing.isEmpty, "\(failing)")
+    }
+
+    /// The other way round: a resting host drawn whole (behind the warning's symbol) whose small
+    /// pill's drawing, the warning in words before it, has room for it only with its head faded.
+    /// The head turns from whole to that fade over the crossover, and is never faded at its start.
+    @Test func aHeadTheSmallPillFadesTurnsToItsFade() throws {
+        var cases = 0, failing: [String] = []
+        for count in stride(from: 8, through: 40, by: 4) {
+            let host = String(repeating: "m", count: count) + ".com"
+            for extra: CGFloat in [24, 60, 100] {
+                let width: CGFloat = 226, wideWidth = width + extra
+                let pill = pill(width: width, url: URL(string: "http://\(host)/"), notSecure: true)
+                guard !pill.restingHostFades else { continue }
+                let rest = try #require(pill.hostLabelView as? HostLabel)
+                let content = try #require(rest.superview)
+                let renderer = Renderer(content: content)
+                pill.setCollapse(0.5)
+                pill.setCollapseOutset(1, widening: 0.001, wideWidth: wideWidth)
+                guard let wide = pill.wideHostView as? HostLabel, wide.drawing?.fades == true, pill.wideHostTailView != nil else { continue }
+                cases += 1
+                for e: CGFloat in [0.001, 0.3, 0.5, 0.8, 1] {
+                    pill.setCollapseOutset(1 + e * extra / 2, widening: e, wideWidth: wideWidth)
+                    let frame = renderer.render()
+                    let name = "\(host) in \(wideWidth) at \(e)"
+                    guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, wideWidth: wideWidth) else {
+                        failing.append("\(name): not shared")
+                        continue
+                    }
+                    if !check.holds { failing.append("\(name): \(check.description)") }
+                    guard e == 0.001 || e == 1 else { continue }
+                    // The ends, against each drawing alone, closer than the drawing to itself a
+                    // pixel off. At the start from the resting host's first shared letter: its
+                    // head is whole there, under where the small pill's words will come in.
+                    let alone = renderer.render(.only(e == 1 ? wide : rest))
+                    var from = check.start
+                    if e < 1, let stand = pill.restingHostDrawingView as? HostLabel, case .before(let index) = stand.part,
+                       let caret = rest.caretX(index) {
+                        from = min(from, rest.convert(CGPoint(x: caret, y: 0), to: content).x)
+                    }
+                    let region = CGRect(x: from, y: 0, width: wide.frame.maxX - from, height: content.bounds.height)
+                    let soft = Self.inkDifference(frame, alone, in: region)
+                    let moved = [(1, 0), (-1, 0)].map { Self.inkDifference(alone, alone, in: region, shift: $0) }
+                    if !moved.allSatisfy({ soft < $0 }) { failing.append("\(name): \(soft) from the drawing alone, a pixel off \(moved)") }
+                }
+                // Its fade taken on early (the crossover's start shown with the small pill's own
+                // fade) fails the check.
+                pill.setCollapseOutset(1 + 0.5 * extra / 2, widening: 0.5, wideWidth: wideWidth)
+                let frame = renderer.render()
+                if let good = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth),
+                   good.crossover >= 0.15, good.crossover <= 0.85 {
+                    let early = try #require(HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth, crossoverError: 0.15))
+                    if early.most <= 0.05 { failing.append("\(host) in \(wideWidth): the check passed a fade taken on early: \(early.description)") }
+                }
+            }
+        }
+        try #require(cases > 0, "no resting host drawn whole had a small pill that fades it")
+        #expect(failing.isEmpty, "\(failing)")
+    }
+
+    /// Two labels that split a line at any character they allow between them draw it exactly as
+    /// one label draws it whole: every glyph once and whole, where letters touch or reach past
+    /// their room ("ff", "fj", "/"), with a symbol in the lead, in a font that joins "fi" into
+    /// one glyph (never split inside it), and in a line of two fonts. Each part draws nothing of
+    /// the other's.
+    @Test(arguments: ["words", "symbol", "none", "ligatures", "mixed"])
+    func twoPartsOfALineDrawEveryGlyphOnce(lead: String) throws {
+        let host = "jiffy-fjord.of/wikipedia.org"
+        let system = UIFont.preferredFont(forTextStyle: .body)
+        let serif = try #require(UIFont(name: "HoeflerText-Regular", size: system.pointSize))
+        let font = lead == "ligatures" ? serif : system
+        let text = NSMutableAttributedString()
+        switch lead {
+        case "words", "mixed": text.append(NSAttributedString(string: "Not Secure — ", attributes: [.font: font]))
+        case "symbol":
+            let symbol = try #require(UIImage(systemName: "lock.slash"))
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: symbol)))
+            text.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        default: break
+        }
+        text.append(NSAttributedString(string: host, attributes: [.font: font]))
+        let hostStart = text.length - (host as NSString).length
+        if lead == "mixed" {
+            text.addAttribute(.font, value: serif, range: NSRange(location: hostStart + 6, length: 9))
+        }
+        for (room, scale) in [(CGFloat(800), CGFloat(3)), (800, 2), (220, 3)] {
+            let container = UIView(frame: CGRect(x: 0, y: 0, width: room, height: 40))
+            let a = HostLabel(frame: container.bounds), b = HostLabel(frame: container.bounds)
+            for label in [a, b] {
+                label.font = font
+                label.attributedText = text
+                label.hostLength = (host as NSString).length
+                label.contentScaleFactor = scale
+                container.addSubview(label)
+            }
+            // A character inside a glyph that sets several ("ff" in the serif font): no glyph
+            // starts at it, and no split is allowed there.
+            let shape = try #require(a.lineShape)
+            let string = text.string as NSString
+            let joined = (1..<text.length).filter {
+                string.rangeOfComposedCharacterSequence(at: $0).location == $0 && !shape.glyphStarts.contains($0)
+            }
+            if lead == "ligatures" { try #require(!joined.isEmpty, "the serif font joins no letters") }
+            #expect(joined.allSatisfy { !a.canSplit(at: $0) }, "\(lead): split inside a glyph at \(joined)")
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            func render(_ shown: [HostLabel]) -> UIImage {
+                for label in [a, b] {
+                    label.isHidden = !shown.contains { $0 === label }
+                    label.layer.displayIfNeeded()
+                }
+                return UIGraphicsImageRenderer(bounds: container.bounds, format: format).image { context in
+                    UIColor.white.setFill()
+                    context.fill(container.bounds)
+                    container.layer.render(in: context.cgContext)
+                }
+            }
+            a.part = .whole
+            let whole = render([a]), blank = render([])
+            var failing: [String] = [], splits = 0
+            for index in 1..<text.length where a.canSplit(at: index) {
+                splits += 1
+                a.part = .before(index)
+                b.part = .from(index)
+                let both = Self.inkDifference(render([a, b]), whole, in: container.bounds, most: true)
+                var aPast = 0.0, bBefore = 0.0
+                // Each part's ink stays its own side of the caret, a letter's reach aside (where
+                // the line is drawn whole: a faded one draws its lead apart from the line).
+                if a.drawing?.fades == false {
+                    let caret = try #require(a.caretX(index))
+                    let beforeOnly = render([a]), fromOnly = render([b])
+                    let reach = 3 * (a.drawing?.scale ?? 1)
+                    aPast = Self.inkDifference(beforeOnly, blank, in: CGRect(x: caret + reach, y: 0, width: room, height: 40), most: true)
+                    bBefore = Self.inkDifference(fromOnly, blank, in: CGRect(x: 0, y: 0, width: max(0, caret - reach), height: 40), most: true)
+                }
+                if both > Self.same || aPast > Self.same || bBefore > Self.same {
+                    failing.append("\(index) at \(room) pt, \(scale)x: both \(both), before part past its caret \(aPast), from part before it \(bBefore)")
+                }
+            }
+            #expect(splits > (host as NSString).length / 2, "\(lead): only \(splits) splits allowed")
+            #expect(failing.isEmpty, "\(lead): \(failing)")
+        }
+    }
+
+    /// Two lines share their end only where both set it the same way from the line's end: a
+    /// right-to-left host behind a left-to-right lead (in either lead), not a host behind a
+    /// right-to-left lead (that line sets the host at its other end).
+    @Test func linesShareTheirEndOnlyWhereSetAlike() throws {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        func label(_ string: String, host: String) -> HostLabel {
+            let label = HostLabel(frame: CGRect(x: 0, y: 0, width: 800, height: 40))
+            label.font = font
+            label.attributedText = NSAttributedString(string: string + host, attributes: [.font: font])
+            label.hostLength = (host as NSString).length
+            return label
+        }
+        let hebrew = "דוגמה.example.com"
+        let count = (hebrew as NSString).length
+        #expect(HostLabel.setAlike(label("Not Secure — ", host: hebrew), label("Private ", host: hebrew), last: count))
+        #expect(HostLabel.setAlike(label("Not Secure — ", host: "example.com"), label("Reader — ", host: "example.com"), last: 11))
+        #expect(!HostLabel.setAlike(label("غير آمن — ", host: "example.com"), label("Not Secure — ", host: "example.com"), last: 11))
+    }
+
+    /// A host drawn smaller at rest, at 2x and 3x, each drawn at that scale: as sharp and as heavy
+    /// as the same text set at the smaller size by UIKit, as the resting pill drew it before the
+    /// scaled drawing.
+    @Test(arguments: [2, 3] as [CGFloat])
+    func aSmallerHostAtRestIsAsSharpAsTextSetSmaller(scale: CGFloat) throws {
+        var found: AddressPill?
+        for width in stride(from: CGFloat(200), through: 320, by: 4) {
+            let pill = pill(width: width, url: URL(string: "https://www.registrable-domain-a-bit-long.com/page"))
+            if pill.restingHostScale < 1, !pill.restingHostFades { found = pill; break }
+        }
+        let pill = try #require(found, "no rest draws the host smaller and whole")
+        let host = pill.hostLabelView as! HostLabel
+        let fit = try #require(host.fit)
+        host.contentScaleFactor = scale
+        host.setNeedsDisplay()
+        host.layer.displayIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let renderer = UIGraphicsImageRenderer(bounds: host.bounds, format: format)
+        let now = renderer.image { context in
+            UIColor.white.setFill()
+            context.fill(host.bounds)
+            host.layer.render(in: context.cgContext)
+        }
+        // The text set at the smaller size, centred on whole points: the resting drawing before.
+        let text = NSMutableAttributedString(attributedString: try #require(host.attributedText))
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            let font = value as? UIFont ?? host.font!
+            text.addAttribute(.font, value: font.withSize(font.pointSize * fit.scale), range: range)
+        }
+        let size = text.size()
+        let before = renderer.image { context in
+            UIColor.white.setFill()
+            context.fill(host.bounds)
+            text.draw(at: CGPoint(x: ((host.bounds.width - ceil(size.width)) / 2).rounded(), y: ((host.bounds.height - size.height) / 2).rounded()))
+        }
+        let a = Self.sharpness(now), b = Self.sharpness(before)
+        Attachment.record("now \(a), before \(b), scale \(fit.scale)", named: "rest-sharpness-\(Int(scale))x.txt")
+        #expect(abs(a.ink - b.ink) / b.ink < 0.04, "ink now \(a.ink), before \(b.ink)")
+        #expect(a.edge >= 0.97 * b.edge, "edges per ink now \(a.edge), before \(b.edge)")
+    }
+
+    /// How much ink an image holds (1 for a black pixel) and how sharp it is: the change between
+    /// neighbouring pixels across and down, per unit of ink (a softer drawing spreads the same ink
+    /// over gentler edges).
+    private static func sharpness(_ image: UIImage) -> (ink: Double, edge: Double) {
+        let pixels = gray(image), w = image.cgImage!.width, h = image.cgImage!.height
+        var ink = 0.0, edges = 0.0
+        for y in 0..<(h - 1) {
+            for x in 0..<(w - 1) {
+                let p = Double(pixels[y * w + x])
+                ink += 1 - p / 255
+                edges += (abs(p - Double(pixels[y * w + x + 1])) + abs(p - Double(pixels[(y + 1) * w + x]))) / 255
+            }
+        }
+        return (ink, ink > 0 ? edges / ink : 0)
+    }
+
+    /// Two renders of the same glyphs differ by rounding at most: a few levels where two layers'
+    /// soft edges share a pixel (4 of 255 measured), against 0.1 and more for a letter cut,
+    /// missing or drawn twice.
+    static let same = 5.0 / 255
+
+    static func gray(_ image: UIImage) -> [UInt8] {
+        let cg = image.cgImage!
+        let w = cg.width, h = cg.height
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        let context = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return pixels
+    }
+
+    /// How two renders differ over `region`: on average, or (`most`) at the pixel that differs
+    /// most. `shift` moves `b` by whole pixels.
+    static func inkDifference(_ a: UIImage, _ b: UIImage, in region: CGRect, shift: (x: Int, y: Int) = (0, 0), most: Bool = false) -> Double {
+        let pa = gray(a), pb = gray(b)
+        let w = a.cgImage!.width, h = a.cgImage!.height, scale = a.scale
+        let x0 = max(1, Int((region.minX * scale).rounded(.down))), x1 = min(w - 1, Int((region.maxX * scale).rounded(.up)))
+        let y0 = max(1, Int(region.minY * scale)), y1 = min(h - 1, Int(region.maxY * scale))
+        var total = 0.0, largest = 0.0, count = 0
+        for y in y0..<max(y0, y1) {
+            for x in x0..<max(x0, x1) {
+                let d = abs(Double(pa[y * w + x]) - Double(pb[(y - shift.y) * w + x - shift.x])) / 255
+                total += d
+                largest = max(largest, d)
+                count += 1
+            }
+        }
+        return most ? largest : (count > 0 ? total / Double(count) : 0)
     }
 
     /// A rest that narrows under the small pill (Forward's slot), same text and row: the resting

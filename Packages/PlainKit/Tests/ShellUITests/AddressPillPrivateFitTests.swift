@@ -58,6 +58,57 @@ struct AddressPillPrivateFitTests {
 
     /// A page that is not secure: the warning becomes its symbol, the word stays, and the host is
     /// cut at its head behind the symbol, never in the middle of the word ("Priva….1.nip.io").
+    /// A private search for words with a line break in them (a link's "%0A") reads on one line:
+    /// the pill draws them side by side, never a second line below its own, cut.
+    @Test func aSearchWithALineBreakReadsOnOneLine() throws {
+        for width: CGFloat in [226, 360] {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
+            let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: width, height: ChromeGeometry.pillHeight))
+            window.addSubview(pill)
+            pill.isPrivateTint = true
+            pill.setPrivate(true)
+            pill.searchQuery = { _ in "cats\ndogs\r\nbirds\u{2028}fish" }
+            pill.display(url: URL(string: "https://www.google.com/search?q=cats%0Adogs"))
+            pill.setReload(.reload)
+            pill.setNeedsLayout()
+            pill.layoutIfNeeded()
+            let label = try #require(pill.hostLabelView as? HostLabel)
+            let text = try #require(label.attributedText?.string)
+            #expect(text.contains("cats dogs birds fish"), "\(text)")
+            let lineBreaks = text.filter { $0.isNewline }.count
+            #expect(lineBreaks == 0, "\(text)")
+            // One line high: no taller than the same label's text with its words on one line.
+            if let drawing = label.drawing, let font = label.font {
+                #expect(drawing.height <= font.lineHeight * 1.5, "drawn \(drawing.height) high, a line is \(font.lineHeight)")
+            }
+        }
+    }
+
+    /// A very long search (here in Hebrew, whose words may set the line right to left) costs a
+    /// few comparisons of the two lines as the small pill takes over, not one per character.
+    @Test func aLongSearchIsComparedAFewTimes() throws {
+        let words = String(repeating: "שלום עולם ", count: 300)
+        for isPrivate in [true, false] {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 266, height: 200))
+            let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 226, height: ChromeGeometry.pillHeight))
+            window.addSubview(pill)
+            pill.isPrivateTint = isPrivate
+            pill.setPrivate(isPrivate)
+            pill.fitsNarrowRow = true
+            pill.searchQuery = { _ in words }
+            pill.display(url: URL(string: "https://www.google.com/search?q=x"))
+            pill.setReload(.reload)
+            pill.setNeedsLayout()
+            pill.layoutIfNeeded()
+            pill.setCollapse(1)
+            for e: CGFloat in [0.2, 0.5, 1] {
+                pill.setCollapseOutset(240 * e, widening: e, wideWidth: 706)
+            }
+            // Halving over 3,000 characters: at most a dozen comparisons per widening's width.
+            #expect(pill.hostShareComparisonsForTest <= 3 * 13, "\(pill.hostShareComparisonsForTest) comparisons (private: \(isPrivate))")
+        }
+    }
+
     @Test func notSecureKeepsTheWordAndTheSymbol() throws {
         let url = try #require(URL(string: "http://www.a-rather-long-host-name-for-plain.127.0.0.1.nip.io:8080/a"))
         for width in stride(from: CGFloat(160), through: 360, by: 10) {

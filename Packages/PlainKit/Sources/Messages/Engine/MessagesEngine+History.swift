@@ -638,11 +638,11 @@ extension MessagesEngine {
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
         // Counted from now: the read or flush that waits for its rest is work under way.
-        sideWorkRunning += 1
+        sideWork.add(1)
         Task { [weak self, sleep = config.sleep] in
             await sleep(FixedChoices.messagesWriteRetryDelay)
             if flush { await self?.flushHistory() } else { await self?.readHistory() }
-            await self?.endSideWork()
+            self?.endSideWork()
         }
     }
 

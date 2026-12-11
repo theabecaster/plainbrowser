@@ -11,6 +11,8 @@ import Testing
 @Suite(.serialized) struct PublishOrderTests {
     let server = FakeServer()
     let root = FileManager.default.temporaryDirectory.appending(path: "plain-publish-order-tests-\(UUID().uuidString)")
+    /// A phone in `root` did not shut down: `end` keeps the folder, a store may be open in it.
+    private let keepRoot = Flag()
 
     /// Holds a round of `publishAll` at a stage, fails reads, counts rounds, and runs a step
     /// of the test's inside a round.
@@ -73,7 +75,7 @@ import Testing
         try await eventually("the group is listed", seconds: 30) { await ana.probe.conversations.first { $0.id == group }?.title == "S0" }
         // Nothing else publishes from here on: Ben is gone and Ana is offline.
         // Ben's store is in `root`, which `end` removes: shut now.
-        await ben.shutDown()
+        if !(await ben.shutDown()) { keepRoot.set() }
         await ana.engine.setActive(false)
         try await quiet(ana)
         let gate = Gate()
@@ -115,9 +117,8 @@ import Testing
 
     private func end(_ d: TestDevice) async {
         await d.engine.setPublishHook(nil)
-        // Its store is in `root`: shut before it goes.
-        await d.shutDown()
-        try? FileManager.default.removeItem(at: root)
+        // Its store is in `root`: shut before it goes, and it stays if one did not shut down.
+        if await d.shutDown(), !keepRoot.isSet { try? FileManager.default.removeItem(at: root) }
     }
 
     /// A read S0 and waits to send it; the store becomes S1 and B is called. A's S0 goes out,

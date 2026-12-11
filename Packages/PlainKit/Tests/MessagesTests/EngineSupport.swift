@@ -141,7 +141,7 @@ final class Flag: @unchecked Sendable {
 
 /// A folder for the store of a phone a test starts again on it. `run` removes it when the test
 /// ends, passed or thrown, after it shut every phone made in it (`shutDown`): a failing test
-/// never removes a store still in use.
+/// never removes a store still in use. A phone that did not shut down cleanly keeps the folder.
 final class StoreFolder: @unchecked Sendable {
     let url: URL
     private let lock = NSLock()
@@ -166,8 +166,11 @@ final class StoreFolder: @unchecked Sendable {
     }
 
     private func remove() async {
-        for d in lock.withLock({ devices }) { await d.shutDown() }
-        try? FileManager.default.removeItem(at: url)
+        var clean = true
+        for d in lock.withLock({ devices }) {
+            if !(await d.shutDown()) { clean = false }
+        }
+        if clean { try? FileManager.default.removeItem(at: url) }
     }
 }
 
@@ -212,33 +215,39 @@ struct TestDevice: Sendable {
     /// (6922), logged as "vnode unlinked while in use" and "disk I/O error in PRAGMA
     /// schema_version", and retried by the orphaned engine for the rest of the run, in whatever
     /// test runs then. Call it instead of `setActive(false)`, which forgets the stream's task: the
-    /// loops and transfers are stopped and waited for, then all the work they started. A wait
-    /// that times out is recorded as an issue; the store is shut either way.
-    func shutDown() async {
+    /// boot is waited for (it opens the store before the engine holds it), the loops and
+    /// transfers are stopped and waited for, then all the work they started. Every step runs even
+    /// when one before it timed out; a timeout is recorded as an issue. False when one did: the
+    /// caller keeps the folder, since a store may still be open in it.
+    @discardableResult
+    func shutDown() async -> Bool {
         await probe.stop()
         let engine = engine
-        do {
-            // The boot first: it opens the store before the engine holds it.
-            let booted = Flag()
-            Task {
-                await engine.boot()
-                booted.set()
+        var clean = true
+        func step(_ what: String, _ condition: @Sendable () async -> Bool) async {
+            do { try await eventually(what, condition) } catch {
+                clean = false
+                Issue.record(error)
             }
-            try await eventually("the boot to end") { booted.isSet }
-            let running = await engine.stopForShutDown()
-            // Bounded: a call the server holds must not hang the run.
-            let joined = Flag()
-            Task {
-                for task in running { await task.value }
-                joined.set()
-            }
-            try await eventually("the loops and transfers to end") { joined.isSet }
-            try await eventually("the work under way to end") { await engine.shutDownEnded }
-        } catch {
-            Issue.record(error)
         }
+        let booted = Flag()
+        Task {
+            await engine.boot()
+            booted.set()
+        }
+        await step("the boot to end") { booted.isSet }
+        let running = await engine.stopForShutDown()
+        // Bounded: a call the server holds must not hang the run.
+        let joined = Flag()
+        Task {
+            for task in running { await task.value }
+            joined.set()
+        }
+        await step("the loops and transfers to end") { joined.isSet }
+        await step("the work under way to end") { await engine.shutDownEnded }
         let store = await engine.store
         store?.close()
+        return clean
     }
 
     /// Signs in, takes a handle and waits until the device is enrolled.

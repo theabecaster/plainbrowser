@@ -1352,12 +1352,21 @@ extension MessagesEngine {
     /// ends (counted here, in the caller's step, so whoever sees that step done sees it counted).
     /// `work` runs on the engine, as a `Task {}` started here would: no extra hop.
     func startSideWork(_ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) {
-        sideWorkRunning += 1
+        sideWork.add(1)
         Task {
             await work(self)
-            await self.endSideWork()
+            self.endSideWork()
         }
     }
 
-    func endSideWork() { sideWorkRunning -= 1 }
+    /// `startSideWork` for a caller off the engine (a database write): the work hops onto it.
+    nonisolated func startSideWorkOffEngine(_ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) {
+        sideWork.add(1)
+        Task {
+            await work(self)
+            self.sideWork.add(-1)
+        }
+    }
+
+    nonisolated func endSideWork() { sideWork.add(-1) }
 }

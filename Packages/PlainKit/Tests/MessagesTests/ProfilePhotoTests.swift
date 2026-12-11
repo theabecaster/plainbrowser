@@ -83,9 +83,12 @@ import UniformTypeIdentifiers
     }
 
     private func stop(_ devices: TestDevice...) async {
-        // Each store is in `root`: shut before it goes.
-        for d in devices { await d.shutDown() }
-        try? FileManager.default.removeItem(at: root)
+        // Each store is in `root`: shut before it goes, and it stays if one did not shut down.
+        var clean = true
+        for d in devices {
+            if !(await d.shutDown()) { clean = false }
+        }
+        if clean { try? FileManager.default.removeItem(at: root) }
     }
 
     /// A photo set on Ana's phone shows on Ben's phone and on Ben's second phone, which came

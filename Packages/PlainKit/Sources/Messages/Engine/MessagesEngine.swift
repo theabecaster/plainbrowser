@@ -240,8 +240,10 @@ actor MessagesEngine: MessagesBackend {
     /// under way or waiting for its rest: a history read or a settings or profile sync, a request
     /// recheck, owed statements, a DM's own accept, the name after an accept, a photo or group
     /// photo upload pass, the transfers that are due. Tests wait for it to end before they check
-    /// that something did not happen, instead of waiting on the clock.
-    var sideWorkRunning = 0
+    /// that something did not happen, instead of waiting on the clock. Under a lock, so work a
+    /// database write starts (`saveChain`, nonisolated) counts too.
+    let sideWork = SideWorkCount()
+    var sideWorkRunning: Int { sideWork.value }
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.
@@ -787,4 +789,12 @@ enum PublishStage: Sendable { case beforeRead, afterRead }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
+}
+
+/// `MessagesEngine.sideWork`: a count kept under a lock, read and changed from any context.
+final class SideWorkCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add(_ n: Int) { lock.withLock { count += n } }
 }

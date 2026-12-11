@@ -1155,7 +1155,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
 | Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
 | Info's height when it opens | Half height in a window at least 800 pt tall; full height in a shorter one (the iPhone SE, the Duo's two screens), where half held only the avatar, and at the accessibility text sizes (`FixedChoices.messagesInfoTallBelowHeight`) | `messages.info` |
-| Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
+| Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone. Another tab on screen or a page asked for while it zooms wins: Messages does not stay over it | `messages.backToConversation` |
 
 ### The post viewer (post-viewer lane, 2026-12-07)
 

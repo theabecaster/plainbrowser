@@ -1080,9 +1080,8 @@ extension BrowserViewController {
         // (Runs last: after the page asked for, below, has had its room.)
         defer { messagesFollowLayout() }
         // A page asked for while the zoom ran (from outside, a link's menu) was the newer
-        // intent: once Messages has landed, the page gets its room through the one door, before
-        // the layout moves Messages or the focused pane (a split's half asked for, a widening
-        // meanwhile; Codex r48), and Messages leaves over it (second round 13).
+        // intent: Messages does not come up over it (below), and the rest of its room (Full
+        // Width, the post viewer) comes through the one door before the layout moves anything.
         defer { if let asked { givePageItsRoom(for: asked.ask, animated: asked.animated) } }
         switch end {
         case .gallery:
@@ -1093,14 +1092,33 @@ extension BrowserViewController {
                 setChromeHiddenForGallery(false, animated: false)
                 return
             }
+            // Messages lands only on the screen Back left. Another tab on screen now (a tab
+            // picked, a key, Switch to Window) or a page asked for meanwhile is the newer
+            // intent, whatever door it came by: Messages does not take that screen (second
+            // round 13, Codex r48, second round 14: each door found one at a time).
+            if asked != nil || tab == nil || tab !== currentTab {
+                if messagesShowsInPane {
+                    // The window widened meanwhile: the full-window card has no place; it goes
+                    // as a short swipe's does.
+                    surface.view.isHidden = true
+                    setMessagesOpen(false, motion: .placed)
+                    setChromeHiddenForGallery(false, animated: true)
+                } else {
+                    // Landed in the card, it leaves over the page at once, one move.
+                    setMessagesOpen(true, motion: .placed)
+                    view.bringSubviewToFront(surface.view)
+                    setChromeHiddenForGallery(true, animated: false)
+                    setMessagesOpen(false, motion: asked?.animated == false ? .instant : .animated)
+                }
+                return
+            }
             // In the card: Messages is the screen now, and the tab goes, unless it changed
-            // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
+            // meanwhile (navigated, Reader): then it stays, under it.
             setMessagesOpen(true, motion: .placed)
             view.bringSubviewToFront(surface.view)
             // The bar stays out: Messages is the screen.
             setChromeHiddenForGallery(true, animated: false)
-            // Not when a page was asked for meanwhile: that may be this very tab (Codex r48).
-            if asked == nil, let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
+            if let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
                 dropLaunchCover(animated: false)

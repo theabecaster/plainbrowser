@@ -424,7 +424,8 @@ Nothing changed` on stderr with exit 1. Every change below:
   quote anyone else." before its line, once the answer went through (a refused command prints
   nothing on stdout). Cleaned (line breaks to spaces, control, format and bidi
   characters dropped, trimmed), then refused when over 280 characters, when it holds a link or
-  anything shaped like a domain, or an `@handle` other than the person's own.
+  anything shaped like a domain (in any script, with any script's dots), an IP address or a
+  scheme such as `tel:` or `mailto:`, or an `@handle` other than the person's own.
 - `reports close` needs `--rev`: the report's `rev` as read (`reports list|show --json`, or the
   `rev` in `reports show`'s first line). A close whose `--rev` is not the report's current one is
   refused, so a close typed before another close, a comment move or a previous build's close

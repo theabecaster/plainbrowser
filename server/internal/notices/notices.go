@@ -255,6 +255,12 @@ func parseCursor(s string) (*cursor, error) {
 	if err0 != nil || err1 != nil || err2 != nil || err3 != nil || g < 0 || g > 3 {
 		return nil, errBadRequest
 	}
+	// Both times within what a cursor this server wrote can hold (review
+	// 80): the epoch to the year 9999, which the database stores too.
+	const maxMicros = 253402300799999999
+	if asOf < 0 || asOf > maxMicros || micros < 0 || micros > maxMicros {
+		return nil, errBadRequest
+	}
 	return &cursor{asOf: time.UnixMicro(asOf), g: g, at: time.UnixMicro(micros), id: id}, nil
 }
 

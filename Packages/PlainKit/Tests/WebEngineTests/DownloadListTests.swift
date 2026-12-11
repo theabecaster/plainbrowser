@@ -23,7 +23,19 @@ import UIKit
         /// Saves that have run to the end.
         var saves: Int { lock.withLock { _saves } }
 
-        func entries() async -> [DownloadEntry] { lock.withLock { rows.values.sorted { $0.finishedAt < $1.finishedAt } } }
+        /// Reads that fail before the list reads again, as a database that cannot read for a moment.
+        var failingReads = 0
+        struct ReadFailed: Error {}
+
+        func entries() async throws -> [DownloadEntry] {
+            try lock.withLock {
+                if failingReads > 0 {
+                    failingReads -= 1
+                    throw ReadFailed()
+                }
+                return rows.values.sorted { $0.finishedAt < $1.finishedAt }
+            }
+        }
         func save(_ entry: DownloadEntry) async {
             if saveDelay > .zero { try? await Task.sleep(for: saveDelay) }
             lock.withLock {
@@ -113,6 +125,28 @@ import UIKit
         await coordinator.refreshFiles()
         #expect(coordinator.downloads.isEmpty)
         try await waitUntil("forgotten") { store.all.isEmpty }
+    }
+
+    /// A list read that fails leaves the list unread, not empty, and the kept downloads come back
+    /// when it goes again (`LaunchRead`).
+    @Test func keptListComesBackAfterAFailedRead() async throws {
+        let store = MemoryStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
+        let keptID = UUID()
+        await store.save(DownloadEntry(id: keptID, fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        store.failingReads = 1
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        #expect(coordinator.downloads.isEmpty, "not read yet")
+        await coordinator.listReadFinished()
+        #expect(coordinator.downloads.map(\.id) == [keptID], "the kept download comes back after the retry")
+        #expect(store.all.map(\.id) == [keptID], "a failed read drops no row")
     }
 
     @Test func clearListKeepsFilesAndDeleteFileRemovesIt() async throws {

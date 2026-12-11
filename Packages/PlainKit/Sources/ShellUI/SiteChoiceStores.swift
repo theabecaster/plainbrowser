@@ -105,6 +105,7 @@ final class StorageSiteContentModeStore {
     /// Choices made before the stored map arrived, applied on top of it.
     private var editsBeforeLoad: [String: ContentMode?] = [:]
     private var isLoaded = false
+    private let reads = LaunchRead("siteChoices.readContentModes")
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -126,10 +127,18 @@ final class StorageSiteContentModeStore {
         writes.clear("siteChoices.clearContentModes") { try await database()?.clearSiteSettings([.contentModes]) }
     }
 
-    /// Reads the stored choices off the main thread. Call once, after the first frame.
+    /// Reads the stored choices off the main thread. Call once, after the first frame. A failed
+    /// read leaves the store unloaded and goes again (`LaunchRead`).
     func load() async {
+        await reads.run { [weak self] in try await self?.read() }
+    }
+
+    /// Tests: a launch read that failed has gone again.
+    func readsFinished() async { await reads.finished() }
+
+    private func read() async throws {
         guard !isLoaded, let database = await database() else { return }
-        let stored = (try? await database.siteContentModes()) ?? [:]
+        let stored = try await database.siteContentModes()
         guard !isLoaded else { return }
         modes = stored.compactMapValues(ContentMode.init(rawValue:))
         for (site, mode) in editsBeforeLoad { modes[site] = mode }
@@ -157,6 +166,7 @@ final class StorageSitePageZoomStore {
     /// Choices made before the stored map arrived, applied on top of it.
     private var editsBeforeLoad: [String: Double?] = [:]
     private var isLoaded = false
+    private let reads = LaunchRead("siteChoices.readZooms")
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -177,10 +187,18 @@ final class StorageSitePageZoomStore {
         writes.clear("siteChoices.clearZooms") { try await database()?.clearSiteSettings([.pageZooms]) }
     }
 
-    /// Reads the stored zooms off the main thread. Call once, after the first frame.
+    /// Reads the stored zooms off the main thread. Call once, after the first frame. A failed read
+    /// leaves the store unloaded and goes again (`LaunchRead`).
     func load() async {
+        await reads.run { [weak self] in try await self?.read() }
+    }
+
+    /// Tests: a launch read that failed has gone again.
+    func readsFinished() async { await reads.finished() }
+
+    private func read() async throws {
         guard !isLoaded, let database = await database() else { return }
-        let stored = (try? await database.sitePageZooms()) ?? [:]
+        let stored = try await database.sitePageZooms()
         guard !isLoaded else { return }
         zooms = stored
         for (site, zoom) in editsBeforeLoad { zooms[site] = zoom }
@@ -218,6 +236,7 @@ final class StoragePageAppearanceStore {
     /// Choices made before the stored list arrived, applied on top of it.
     private var editsBeforeLoad: [String: PageAppearance?] = [:]
     private var isLoaded = false
+    private let reads = LaunchRead("siteChoices.readAppearances")
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -249,12 +268,23 @@ final class StoragePageAppearanceStore {
     }
 
     /// Reads the stored site choices off the main thread. Call once, after the first frame.
-    /// Returns whether the policy changed, so the pools can update their pages.
+    /// Returns whether the policy changed, so the pools can update their pages (a read that works
+    /// on a later try tells them through `observe`).
     func load() async -> Bool {
+        var changed = false
+        await reads.run { [weak self] in changed = try await self?.read() ?? false }
+        return changed
+    }
+
+    /// Tests: a launch read that failed has gone again.
+    func readsFinished() async { await reads.finished() }
+
+    /// A failed read keeps the launch copy and the store unloaded, and goes again (`LaunchRead`):
+    /// an empty list would show sites otherwise than the user chose.
+    private func read() async throws -> Bool {
         guard !isLoaded, let database = await database() else { return false }
-        // A failed read keeps the launch copy (and the next launch reads again): an empty list
-        // would show sites otherwise than the user chose.
-        guard let stored = try? await database.sitePageAppearances(), !isLoaded else { return false }
+        let stored = try await database.sitePageAppearances()
+        guard !isLoaded else { return false }
         var loaded = PageAppearanceChoices(defaultAppearance: choices.defaultAppearance, sites: stored)
         for (site, appearance) in editsBeforeLoad { loaded.sites[site] = appearance }
         editsBeforeLoad = [:]
@@ -317,6 +347,7 @@ final class StorageHiddenItemsStore {
     /// Lists set before the stored ones arrived, applied on top of them.
     private var editsBeforeLoad: [String: [String]] = [:]
     private var isLoaded = false
+    private let reads = LaunchRead("siteChoices.readHiddenItems")
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -349,9 +380,17 @@ final class StorageHiddenItemsStore {
 
     /// Reads the stored lists off the main thread. Call once, after the first frame.
     func load() async {
+        await reads.run { [weak self] in try await self?.read() }
+    }
+
+    /// Tests: a launch read that failed has gone again.
+    func readsFinished() async { await reads.finished() }
+
+    /// A failed read keeps the launch copy and the store unloaded, and goes again (`LaunchRead`).
+    private func read() async throws {
         guard !isLoaded, let database = await database() else { return }
-        // A failed read keeps the launch copy (and the next launch reads again).
-        guard let stored = try? await database.siteHiddenItems(), !isLoaded else { return }
+        let stored = try await database.siteHiddenItems()
+        guard !isLoaded else { return }
         let order = stored.sorted { $0.value.changed < $1.value.changed }.map(\.key)
         var loaded = HiddenItemsChoices(sites: stored.mapValues(\.selectors), order: order)
         for (site, selectors) in editsBeforeLoad { loaded.set(selectors, forSite: site) }
@@ -399,6 +438,7 @@ final class StorageSitePopupStore {
     /// Choices made before the stored list arrived, applied on top of it.
     private var editsBeforeLoad: [String: Bool] = [:]
     private var isLoaded = false
+    private let reads = LaunchRead("siteChoices.readPopups")
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -423,11 +463,18 @@ final class StorageSitePopupStore {
     /// Reads the stored list off the main thread. Call once, after the first frame. A read that
     /// fails leaves the store unloaded (the choices made meanwhile wait in `editsBeforeLoad`), so
     /// a later write reads again before it stores the whole list: a failed read never stands for
-    /// an empty one.
+    /// an empty one. It goes again on its own too (`LaunchRead`).
     func load() async {
-        guard !isLoaded, let database = await database(),
-              let stored = try? await database.popupsAllowedSites(), !isLoaded
-        else { return }
+        await reads.run { [weak self] in try await self?.read() }
+    }
+
+    /// Tests: a launch read that failed has gone again.
+    func readsFinished() async { await reads.finished() }
+
+    private func read() async throws {
+        guard !isLoaded, let database = await database() else { return }
+        let stored = try await database.popupsAllowedSites()
+        guard !isLoaded else { return }
         var sites = stored
         for (site, allowed) in editsBeforeLoad {
             if allowed { sites.insert(site) } else { sites.remove(site) }
@@ -474,6 +521,7 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
     /// Choices made before the stored list arrived, applied on top of it.
     private var editsBeforeLoad: [String: Bool] = [:]
     private var isLoaded = false
+    private let reads = LaunchRead("siteChoices.readCookieBanners")
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -494,10 +542,18 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
         writes.clear("siteChoices.clearCookieBanners") { try await database()?.clearSiteSettings([.cookieBannersOff]) }
     }
 
-    /// Reads the stored list off the main thread. Call once, after the first frame.
+    /// Reads the stored list off the main thread. Call once, after the first frame. A failed read
+    /// leaves the store unloaded and goes again (`LaunchRead`).
     func load() async {
+        await reads.run { [weak self] in try await self?.read() }
+    }
+
+    /// Tests: a launch read that failed has gone again.
+    func readsFinished() async { await reads.finished() }
+
+    private func read() async throws {
         guard !isLoaded, let database = await database() else { return }
-        let stored = (try? await database.cookieBannersOffSites()) ?? []
+        let stored = try await database.cookieBannersOffSites()
         guard !isLoaded else { return }
         var sites = stored
         for (site, off) in editsBeforeLoad {

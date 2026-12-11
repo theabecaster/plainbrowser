@@ -1,0 +1,140 @@
+import BrowserCore
+import Foundation
+import PlainSQLite
+@testable import ShellUI
+@testable import Storage
+import Testing
+import WebEngine
+
+/// A launch read that fails never stands for "nothing chosen" (`LaunchRead`): each store that
+/// reads what the person keeps at launch stays unloaded, and what they chose applies once the
+/// read goes again. The read fails here because its table is away for the first try.
+@MainActor @Suite struct LaunchReadTests {
+    /// Moves `table` away, so every read of it fails, until `bringBack` runs.
+    private func moveAway(_ table: String, in database: AppDatabase) async throws {
+        try await database.writer.write { db in try db.execute(sql: "ALTER TABLE \"\(table)\" RENAME TO \"\(table)_away\"") }
+    }
+
+    private func bringBack(_ table: String, in database: AppDatabase) async throws {
+        try await database.writer.write { db in try db.execute(sql: "ALTER TABLE \"\(table)_away\" RENAME TO \"\(table)\"") }
+    }
+
+    @Test func aContentModeReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setSiteContentMode(ContentMode.desktop.rawValue, forSite: "a.example")
+        try await moveAway(Schema.siteContentMode, in: database)
+        let store = StorageSiteContentModeStore(database: { database })
+        await store.load()
+        #expect(store.contentMode(forSite: "a.example") == nil, "not read yet")
+        // A choice made while the store is unread wins over the stored one.
+        store.setContentMode(.mobile, forSite: "b.example")
+        try await bringBack(Schema.siteContentMode, in: database)
+        await store.readsFinished()
+        #expect(store.contentMode(forSite: "a.example") == .desktop, "the stored choice applies after the retry")
+        #expect(store.contentMode(forSite: "b.example") == .mobile)
+        await store.writesFinished()
+    }
+
+    @Test func aZoomReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setSitePageZoom(1.25, forSite: "a.example")
+        try await moveAway(Schema.sitePageZoom, in: database)
+        let store = StorageSitePageZoomStore(database: { database })
+        await store.load()
+        #expect(store.pageZoom(forSite: "a.example") == nil, "not read yet")
+        try await bringBack(Schema.sitePageZoom, in: database)
+        await store.readsFinished()
+        #expect(store.pageZoom(forSite: "a.example") == 1.25, "the stored zoom applies after the retry")
+    }
+
+    @Test func aCookieBannersReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setCookieBannersOff(true, forSite: "a.example")
+        try await moveAway(Schema.cookieBannersOff, in: database)
+        let store = StorageSiteCookieBannersStore(database: { database })
+        await store.load()
+        #expect(store.offSites.isEmpty, "not read yet")
+        try await bringBack(Schema.cookieBannersOff, in: database)
+        await store.readsFinished()
+        #expect(store.offSites == ["a.example"], "the stored choice applies after the retry")
+    }
+
+    @Test func anAppearanceReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        let suite = "plain-launch-read-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try await database.setPageAppearance(.off, forSite: "a.example")
+        try await moveAway(Schema.sitePageAppearance, in: database)
+        let store = StoragePageAppearanceStore(database: { database }, defaults: defaults)
+        var changes = 0
+        store.observe { changes += 1 }
+        _ = await store.load()
+        #expect(store.choices.sites.isEmpty, "not read yet")
+        try await bringBack(Schema.sitePageAppearance, in: database)
+        await store.readsFinished()
+        #expect(store.choices.sites == ["a.example": .off], "the stored choice applies after the retry")
+        #expect(changes == 1, "the pools hear of it")
+    }
+
+    @Test func aHiddenItemsReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        let suite = "plain-launch-read-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try await database.setSiteHiddenItems(["#promo"], forSite: "a.example", changed: 1)
+        try await moveAway(Schema.siteHiddenItems, in: database)
+        let store = StorageHiddenItemsStore(database: { database }, defaults: defaults)
+        await store.load()
+        #expect(store.choices.sites.isEmpty, "not read yet")
+        try await bringBack(Schema.siteHiddenItems, in: database)
+        await store.readsFinished()
+        #expect(store.choices.sites == ["a.example": ["#promo"]], "the stored items apply after the retry")
+    }
+
+    @Test func aPopupsReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.savePopupsAllowedSites(["a.example"])
+        try await moveAway(Schema.setting, in: database)
+        let store = StorageSitePopupStore(database: { database })
+        await store.load()
+        #expect(store.allowedSites.isEmpty, "not read yet")
+        try await bringBack(Schema.setting, in: database)
+        await store.readsFinished()
+        #expect(store.allowedSites == ["a.example"], "the stored choice applies after the retry")
+    }
+
+    @Test func aSettingsReadThatFailsGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        var saved = BrowserSettings.defaults
+        saved.archiveAfter = .never
+        try await database.saveSettings(saved)
+        try await moveAway(Schema.setting, in: database)
+        let data = LiveAddressBarData()
+        await data.attach(database)
+        #expect(data.archiveAfter == nil, "unread: the shell keeps what launch had")
+        try await bringBack(Schema.setting, in: database)
+        await data.settingsReadFinished()
+        #expect(data.archiveAfter == ArchiveAfter.never, "the saved setting applies after the retry")
+    }
+
+    /// The retry comes on its own after a rest, with no later load.
+    @Test func aFailedReadGoesAgainOnItsOwn() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setSitePageZoom(1.25, forSite: "a.example")
+        try await moveAway(Schema.sitePageZoom, in: database)
+        let read = LaunchRead("test.read", retryDelay: .milliseconds(20))
+        var zoom: Double?
+        var tries = 0
+        await read.run {
+            tries += 1
+            zoom = try await database.sitePageZooms()["a.example"]
+        }
+        #expect(zoom == nil && tries == 1)
+        try await bringBack(Schema.sitePageZoom, in: database)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while zoom == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(zoom == 1.25, "read again after the rest")
+        #expect(tries >= 2)
+    }
+}

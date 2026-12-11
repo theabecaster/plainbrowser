@@ -156,6 +156,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// Keeps the app running while downloads are in progress after it leaves the screen.
     @ObservationIgnored private var backgroundTask: BackgroundWork?
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// The kept list's launch read: a failed one goes again, never "no downloads".
+    @ObservationIgnored private let listRead = LaunchRead("downloads.read")
     /// Downloads WebKit is done with whose file is still being moved, failed or cancelled:
     /// the background task lasts until they end.
     @ObservationIgnored private var finishing: Set<UUID> = []
@@ -184,34 +186,42 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     /// Reads the kept list once (later calls wait for the same read), drops rows whose file is
     /// gone, and empties the staging folder of what an earlier launch left. Off the main thread.
+    /// A read that fails leaves the list unread, never empty, and goes again (`LaunchRead`).
     public func load() async {
         if let loading { return await loading.value }
-        let task = Task { [store, directory, stagingDirectory] in
-            let clearsAtStart = clears
+        let task = Task { [store, stagingDirectory] in
             let running = Set(downloads.map(\.id.uuidString))
             await Self.removeStaging(in: stagingDirectory, keeping: running)
             guard let store else { return }
-            // After every write queued before it (a clear among them), so it never reads rows a
-            // clear already asked to remove.
-            await persisting?.value
-            let entries = await store.entries()
-            let existing = await Self.existing(entries.map { directory.appending(path: $0.fileName) })
-            var kept: [Download] = []
-            var gone: [UUID] = []
-            for entry in entries {
-                let file = directory.appending(path: entry.fileName)
-                if existing.contains(file) { kept.append(Download(entry: entry, file: file)) } else { gone.append(entry.id) }
-            }
-            persist { [gone] in await store.remove(gone) }
-            // Cleared while reading: what was read is gone.
-            guard clears == clearsAtStart else { return }
-            let known = Set(downloads.map(\.id))
-            kept.removeAll { known.contains($0.id) }
-            for item in kept { item.coordinator = self }
-            downloads.insert(contentsOf: kept, at: 0)
+            await listRead.run { [weak self] in try await self?.readList(from: store) }
         }
         loading = task
         await task.value
+    }
+
+    /// Tests: a list read that failed has gone again.
+    func listReadFinished() async { await listRead.finished() }
+
+    private func readList(from store: any DownloadListStore) async throws {
+        let clearsAtStart = clears
+        // After every write queued before it (a clear among them), so it never reads rows a
+        // clear already asked to remove.
+        await persisting?.value
+        let entries = try await store.entries()
+        let existing = await Self.existing(entries.map { directory.appending(path: $0.fileName) })
+        var kept: [Download] = []
+        var gone: [UUID] = []
+        for entry in entries {
+            let file = directory.appending(path: entry.fileName)
+            if existing.contains(file) { kept.append(Download(entry: entry, file: file)) } else { gone.append(entry.id) }
+        }
+        persist { [gone] in await store.remove(gone) }
+        // Cleared while reading: what was read is gone.
+        guard clears == clearsAtStart else { return }
+        let known = Set(downloads.map(\.id))
+        kept.removeAll { known.contains($0.id) }
+        for item in kept { item.coordinator = self }
+        downloads.insert(contentsOf: kept, at: 0)
     }
 
     /// The list opened: rows whose file was deleted in Files go. Off the main thread.

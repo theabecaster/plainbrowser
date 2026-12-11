@@ -139,6 +139,8 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 				{"the backfill", func() bool { return true }, func() { e.mustOps("notices", "backfill") }},
 			}
 
+			var trail []string
+			dayOf := func(at time.Time) int { return int(at.Sub(t0) / day) }
 			for i := range 40 {
 				var open []step
 				for _, s := range steps {
@@ -147,6 +149,7 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 					}
 				}
 				s := open[r.IntN(len(open))]
+				trail = append(trail, itoa(dayOf(e.clock.Now()))+" "+s.name)
 				comments, bans := decisions(ofComment, c), decisions(ofBan, ana.id)
 				hadWrite, hadBan := !wrote.IsZero(), !banned.IsZero()
 				s.do()
@@ -168,8 +171,15 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 					WHERE h.kind = 'comment' AND h.report_id = $1 AND e.state = 'active' AND h.at > $2::timestamptz - interval '180 days'`, cr, now)
 				kept := e.is(`SELECT count(*) FROM report_keeps WHERE kind = 'comment' AND report_id = $1`, cr)
 				if live := commentLive || banLive || holdLive; kept != live {
-					t.Fatalf("seed %d, step %d (%s), day %d: the report's keep exists: %v; live restrictions: comment %v, ban %v, hold %v",
-						seed, i, s.name, int(now.Sub(t0)/day), kept, commentLive, banLive, holdLive)
+					t.Fatalf("seed %d, step %d (%s), day %d: the report's keep exists: %v; live restrictions: comment %v (written day %d), ban %v (day %d), hold %v\nsteps: %v\nstate: %s",
+						seed, i, s.name, dayOf(now), kept, commentLive, dayOf(wrote), banLive, dayOf(banned), holdLive, trail, e.str(`SELECT concat_ws(' | ',
+						(SELECT state || CASE WHEN body IS NULL THEN ' no-text' ELSE '' END FROM comments WHERE id = $1),
+						(SELECT string_agg(k::text, ',') FROM report_keeps k WHERE k.report_id = $2),
+						(SELECT string_agg(h::text, ',') FROM report_holds h WHERE h.report_id = $2),
+						(SELECT string_agg(concat_ws(' ', e.kind, e.state, e.phase, e.rev, e.at, e.changed_at, e.changes_seen, e.backfilled, e.inferred), ',' ORDER BY e.at) FROM mod_events e WHERE e.comment_id = $1 OR (e.account_id = $3 AND e.kind = 'ban')),
+						(SELECT string_agg(concat_ws(' ', s.kind, s.at, s.report_id), ',' ORDER BY s.at) FROM sanctions s WHERE s.account_id = $3),
+						(SELECT string_agg(t::text, ',') FROM target_changes t WHERE t.target IN ('c:' || $1::text, 'b:' || $3::text)),
+						(SELECT coalesce(banned_at::text, 'not banned') FROM accounts WHERE id = $3))`, c, cr, ana.id))
 				}
 				if !e.is(`SELECT count(*) FROM comment_reports WHERE id = $1`, cr) {
 					return // purged with nothing resting on it: the model ends here

@@ -163,16 +163,22 @@ struct ScannerPresentation: ViewModifier {
     /// Full screen only in a compact window (an iPhone); a sheet the size of a form otherwise.
     static func coversScreen(windowIsRegular: Bool) -> Bool { !windowIsRegular }
 
+    /// Both presentations always stand, and the width only picks which one shows. Never a branch
+    /// around `content`: a width that changed (the first report, once the Passport has come in, or
+    /// an iPad window resized) would rebuild the whole Passport, and every sheet open over it (the
+    /// new phone's code) would come up again in its first state (matrix-r, iPad mini).
     func body(content: Content) -> some View {
-        if isCompact {
-            content.fullScreenCover(isPresented: ready ? $coordinator.showsScanner : .constant(false), onDismiss: { coordinator.scannerDismissed() }) {
+        content
+            .fullScreenCover(isPresented: shown(isCompact), onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator)
             }
-        } else {
-            content.sheet(isPresented: ready ? $coordinator.showsScanner : .constant(false), onDismiss: { coordinator.scannerDismissed() }) {
+            .sheet(isPresented: shown(!isCompact), onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator).presentationSizing(.form)
             }
-        }
+    }
+
+    private func shown(_ fits: Bool) -> Binding<Bool> {
+        ready && fits ? $coordinator.showsScanner : .constant(false)
     }
 }
 

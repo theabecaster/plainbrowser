@@ -582,7 +582,16 @@ cleanup() {
 # While waiting, a signal (the caller's alarm too: SIGALRM, exit 142) ends the job and takes its
 # tickets and marks with it. Before the job starts they go back to the default, so a signal stops
 # this process at once, as it always did.
-waiting_traps() { trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 142' ALRM; trap 'exit 143' TERM; }
+# A signal that comes while a gate is asked (asking) ends the job only once that gate has answered
+# (at most sshq's 30 s): zsh runs a trap at once during a command substitution, and the gate goes on
+# after the job's exit, so its heartbeat would put the ticket (and a priority job's mark) back after
+# cleanup removed them, holding up the jobs behind it until the ticket runs out.
+asking=0 pending=0
+on_signal() { (( asking )) && { pending=$1; return 0; }; exit $1; }
+waiting_traps() { trap 'on_signal 129' HUP; trap 'on_signal 130' INT; trap 'on_signal 142' ALRM; trap 'on_signal 143' TERM; }
+# Asks the gate on a host (on_host's arguments) and sets v to its answer; a signal that came
+# meanwhile ends the job now.
+ask_gate() { asking=1; v=$(on_host "$@"); asking=0; (( pending )) && exit $pending; return 0; }
 running_traps() { trap - HUP INT ALRM TERM; }
 # The pause between polling rounds; a signal ends it at once. After a lost race (the gate said go
 # but the slot was taken, often by another job's brief slot check) the next round comes in 2 s.
@@ -689,9 +698,9 @@ while true; do
       on_host $h "$mark_sh" $lane $ticket && unmarked_off=(${unmarked_off:#$h})
     fi
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
-    if [[ $h == local ]]; then v=$(on_host $h "$gate" $ticket local$local_slots $stale "$colock" $local_cap)
+    if [[ $h == local ]]; then ask_gate $h "$gate" $ticket local$local_slots $stale "$colock" $local_cap
     else
-      v=$(on_host $h "$gate" $ticket sim $stale "" ${cap[$h]})
+      ask_gate $h "$gate" $ticket sim $stale "" ${cap[$h]}
       if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
     fi
     # The gate of a priority job writes its mark there: it is cleaned up with the others.
@@ -738,7 +747,8 @@ while true; do
       # older than its sync.
       put_tickets
       remark
-      [[ $(on_host $h "$gate" $ticket sim $stale "" ${cap[$h]}) == go ]] || continue
+      ask_gate $h "$gate" $ticket sim $stale "" ${cap[$h]}
+      [[ $v == go ]] || continue
     fi
     drop_tickets_bg $h
     gone

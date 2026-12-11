@@ -1662,7 +1662,7 @@ struct NewDeviceJoinTests {
         try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
 
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
@@ -1867,7 +1867,7 @@ struct NewDeviceJoinTests {
         let item = SecretItem.localAccountKey(account)
         new.secrets.refusesRead = { $0 == item }
         new.secrets.refusesDelete = { $0 == item }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil

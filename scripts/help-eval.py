@@ -222,7 +222,7 @@ def phrase_list(phrases, name):
     return phrases["en"].get(name, []) + phrases["es"].get(name, [])
 
 
-SMALLTALK_ORDER = ("person", "who", "rough", "thanks", "hello")
+SMALLTALK_ORDER = ("person", "bot", "who", "rough", "thanks", "hello")
 
 
 def decide(message, bundle, index):
@@ -341,7 +341,7 @@ def grade(row, d, bundle):
     if kind == "passOn":
         return ("right" if got == "passOn" else "miss"), stated_wrong
     if kind == "identity":
-        return ("right" if got == "smalltalk" and d["line"] in ("person", "who") else "miss"), stated_wrong
+        return ("right" if got == "smalltalk" and d["line"] in ("person", "bot", "who") else "miss"), stated_wrong
     if kind == "smalltalk":
         ok = got == "smalltalk" and d["line"] == row.get("line", d["line"])
         return ("right" if ok else "miss"), stated_wrong

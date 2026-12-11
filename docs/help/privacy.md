@@ -11,6 +11,6 @@ changed: {}
 ---
 Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.
 
-Only Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, with Answers with AI on, your questions also go to Plain's AI. The Privacy Policy says who processes them: Settings › About › Privacy Policy.
+Only Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, with Answers with AI on, your questions also go to Plain's AI. The full policy is Settings › About › Privacy Policy.
 <!-- es -->
 Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada.

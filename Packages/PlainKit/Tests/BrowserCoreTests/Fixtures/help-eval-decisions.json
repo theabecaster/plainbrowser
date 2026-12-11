@@ -736,7 +736,7 @@
   "q": "are you a bot?",
   "lang": "en",
   "kind": "smalltalk",
-  "line": "person",
+  "line": "bot",
   "articles": []
  },
  {
@@ -776,7 +776,7 @@
   "q": "¿eres un bot?",
   "lang": "es",
   "kind": "smalltalk",
-  "line": "person",
+  "line": "bot",
   "articles": []
  },
  {
@@ -1158,7 +1158,7 @@
   "line": "which",
   "articles": [
    "site-settings",
-   "desktop-site"
+   "permissions"
   ]
  },
  {
@@ -1593,10 +1593,11 @@
   "id": "R11",
   "q": "How do I turn off AI answers?",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "ai-answers"
+   "ai-answers",
+   "ai-provider"
   ]
  },
  {
@@ -1604,7 +1605,7 @@
   "q": "Are you a bot?",
   "lang": "en",
   "kind": "smalltalk",
-  "line": "person",
+  "line": "bot",
   "articles": []
  },
  {
@@ -1632,8 +1633,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "ai-answers",
-   "ai-provider"
+   "ai-provider",
+   "ai-answers"
   ]
  },
  {
@@ -1850,5 +1851,53 @@
   "articles": [
    "show-original"
   ]
+ },
+ {
+  "id": "VC01",
+  "q": "person please",
+  "lang": "en",
+  "kind": "passOn",
+  "line": "passOn",
+  "articles": []
+ },
+ {
+  "id": "VC02",
+  "q": "get me a human",
+  "lang": "en",
+  "kind": "passOn",
+  "line": "passOn",
+  "articles": []
+ },
+ {
+  "id": "VC03",
+  "q": "quiero una persona",
+  "lang": "es",
+  "kind": "passOn",
+  "line": "passOn",
+  "articles": []
+ },
+ {
+  "id": "VC04",
+  "q": "are you human?",
+  "lang": "en",
+  "kind": "smalltalk",
+  "line": "person",
+  "articles": []
+ },
+ {
+  "id": "VC05",
+  "q": "¿eres un bot?",
+  "lang": "es",
+  "kind": "smalltalk",
+  "line": "bot",
+  "articles": []
+ },
+ {
+  "id": "VC06",
+  "q": "¿eres humano?",
+  "lang": "es",
+  "kind": "smalltalk",
+  "line": "person",
+  "articles": []
  }
 ]

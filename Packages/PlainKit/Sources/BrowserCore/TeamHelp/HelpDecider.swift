@@ -11,21 +11,21 @@ public enum HelpDecision: Sendable, Equatable {
     case safety
     /// The person asked for Abe: the report card at once.
     case passOn
-    /// A fixed small-talk line (`thanks`, `hello`, `who`, `person`, `rough`).
+    /// A fixed small-talk line (`thanks`, `hello`, `who`, `person`, `bot`, `rough`).
     case smalltalk(HelpLine)
     /// A clear match: the article's answer and its place.
     case answer(article: Int)
-    /// A likely match: "This might be it:" and the article.
+    /// A likely match: the `mightBe` line and the article.
     case mightBe(article: Int)
     /// Two close matches: one short question naming both, each with its card.
     case clarify(first: Int, second: Int)
-    /// A problem with an article that explains it: the article, then "Still wrong? Send it to Abe."
+    /// A problem with an article that explains it: the article, then the `stillWrong` line.
     case problemArticle(article: Int)
-    /// A problem with no article: "Sorry about that." and the report card.
+    /// A problem with no article: the `sorry` line and the report card.
     case problem
-    /// Some words match, none well: "Not sure. I can pass it to Abe." with a quiet report card.
+    /// Some words match, none well: the `notSure` line with a quiet report card.
     case notSure
-    /// Nothing in the help is about it: "I only help with Plain. Anything there?"
+    /// Nothing in the help is about it: the `offTopic` line.
     case offTopic
 
     /// The decision as scripts/help-eval.py names it (`kind`, and the line where it has one), so
@@ -62,7 +62,7 @@ public struct HelpDecider: Sendable {
     private let phrases: [String: [[String]]]
 
     /// The small-talk groups, in the order they are tried. Mirrors `SMALLTALK_ORDER`.
-    public static let smalltalkOrder: [HelpLine] = [.person, .who, .rough, .thanks, .hello]
+    public static let smalltalkOrder: [HelpLine] = [.person, .bot, .who, .rough, .thanks, .hello]
 
     public init(_ bundle: HelpBundle) {
         // Articles this build does not have (`since` above it) never answer; the builder already

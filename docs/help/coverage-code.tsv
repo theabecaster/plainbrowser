@@ -299,8 +299,8 @@ Outside the app	Default browser	Set as Default Browser | (iOS Settings) | Apps |
 Sync	iCloud sync	(no switch)	iOS Settings › your name › iCloud › Plain	dev	icloud-sync	covered	
 Sync	iCloud full	(a note that iCloud is full)	Tabs menu › On Other Devices	dev	icloud-full	covered	not mentioned
 Plain Team	AI Answers switch	AI Answers	Plain Team chat › Plain Team at the top › AI Answers	dev	ai-answers	covered	
-Plain Team	Consent card	Answers with AI | No Thanks | Continue	Plain Team chat, first AI question	dev	ai-answers	covered	
-Plain Team	Privacy Policy link	Privacy Policy	Plain Team chat › the consent card's words	dev	ai-provider	covered	the policy names the provider (owner, 2026-12-10)
+Plain Team	Consent card	Answers with AI | No Thanks | Sure	Plain Team chat, first AI question	dev	ai-answers	covered	
+Plain Team	Privacy Policy link	Privacy Policy	Plain Team chat › under the consent card's words	dev	ai-answers	covered	the card's one link; the policy names who processes questions (owner, 2026-12-10)
 Plain Team	Send to Abe card	Send to Abe	Plain Team chat › describe a problem	dev	report-problem	covered	
 Site Comments	Mention a friend in a comment	(type @ and pick a friend)	Site Comments › type @ at a word's start	comment-mentions	site-comments	covered	article has no mentions
 Site Comments	Page capsule on a mention	(the page address above the field, with its ×)	Site Comments › a comment with a name › capsule above the field	comment-mentions	site-comments	covered	

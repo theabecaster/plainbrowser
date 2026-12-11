@@ -164,8 +164,14 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
 
+    /// How many screens show each conversation now (two windows may show one): the earlier pages
+    /// are let go only while one does (`dropEarlier`).
+    @ObservationIgnored private(set) var screensShowing: [UUID: Int] = [:]
+
     func setVisible(_ visible: Bool, conversation: UUID) {
-        if visible { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
+        let screens = max(0, (screensShowing[conversation] ?? 0) + (visible ? 1 : -1))
+        screensShowing[conversation] = screens == 0 ? nil : screens
+        if screens > 0 { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
         service.setVisible(visible, conversationID: Self.string(conversation))
         // Off screen, nothing is being written here (the engine ends it too).
         if !visible { service.setTyping(false, conversationID: Self.string(conversation)) }
@@ -237,7 +243,9 @@ final class MessagesServiceModel: MessagesUIModel {
             keepConverted((items, messages, each, nil, Self.memberChange(items)), for: conversation)
         }
         let chat = Self.string(conversation)
-        let marks = service.hiddenAhead
+        // Only this conversation's marks: a Hide waiting in another chat never sends this one's
+        // whole history through the copy below (Codex review on c18035c3d).
+        let marks = service.hiddenAhead.filter { $0.value.conversationID == chat }
         // Hide Media set here, until every publication has it: a quote of a message outside the
         // loaded window holds back, as its target can't be judged (the conversation judges the
         // loaded ones, `HiddenVisit.apply`).
@@ -324,7 +332,13 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
-    func dropEarlier(in conversation: UUID) { threads[conversation]?.dropEarlier() }
+    /// The thread is shared by every screen showing the conversation: one at its newest message
+    /// never cuts the pages another is reading (Codex review on c18035c3d). With two showing it,
+    /// nothing is let go.
+    func dropEarlier(in conversation: UUID) {
+        guard (screensShowing[conversation] ?? 0) <= 1 else { return }
+        threads[conversation]?.dropEarlier()
+    }
     func holdsHidden(in conversation: UUID) -> Bool? { hiddenHint[conversation] }
 
     /// What was last read. The list is read again whenever the group's row changed since (a

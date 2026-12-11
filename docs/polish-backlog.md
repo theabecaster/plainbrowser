@@ -42,6 +42,11 @@ New items go under "Open" or "New".
   that made `messages(in:)` convert on the main actor again, or dropped reuse, would pass. Drive
   a `MessagesThread`'s derived hand-off through the adapter and bound the main actor's share
   against a same-run reference.
+- **The measure-cache tests compare part of each row (2026-12-11, chat-send-scroll, Codex review
+  on c18035c3d):** `ChatMeasureCacheTests.expectSame` compares the source row and the outer
+  rectangles; nested media geometry, attributed text and footer state are not compared, and
+  hidden covers, open edit history and text-size changes are not among the cases. Compare whole
+  `ChatRowLayout` values (make it Equatable) and add those cases.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

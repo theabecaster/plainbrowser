@@ -595,6 +595,7 @@ private struct ModelRandom {
 }
 
 /// The ledger's ordering rule on its own, for schedules the model reaches only by chance.
+@MainActor
 @Suite struct NoticeLedgerTests {
     private static func entry(_ id: String, rev: Int = 1) -> ModerationNotice {
         ModerationNotice(id: id, rev: rev, kind: .comment, phase: .removed, rule: 6, at: Date(timeIntervalSince1970: 0), host: "example.com")

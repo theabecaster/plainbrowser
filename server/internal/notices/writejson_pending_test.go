@@ -180,7 +180,13 @@ func TestFlagValuesNeverFlags(t *testing.T) {
 		before := e.snapshot()
 		token := e.tok("dash" + itoa(i))
 		m := e.opFails("invalid", append(append([]string{}, args...), "--json", "--op", token)...)
-		if !strings.HasSuffix(m["message"].(string), "needs a value") || m["op"] != token {
+		// The token is echoed when it is the one --op given; an --op with
+		// no value counts as one.
+		var want any = token
+		if args[len(args)-1] == "--op" {
+			want = nil
+		}
+		if !strings.HasSuffix(m["message"].(string), "needs a value") || m["op"] != want {
 			t.Fatalf("%v --json: %v", args, m)
 		}
 		if e.snapshot() != before {

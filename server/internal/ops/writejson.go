@@ -130,6 +130,10 @@ func scan(args []string) (pos []string, flags map[string][]string) {
 		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "--"):
 			flags[name] = append(flags[name], args[i+1])
 			i++
+		default:
+			// A flag with no value counts too: an --op given twice is
+			// never echoed, one of them empty or not.
+			flags[name] = append(flags[name], "")
 		}
 	}
 	return pos, flags

@@ -664,7 +664,7 @@ extension MessagesEngine {
     /// is already stored and shown with its stand-in, and its pending row (`recordCardImage`)
     /// names what to fetch.
     nonisolated func fetchCardImage(messageID: Int64, conversation: ID16) {
-        Task { await self.downloadCardImage(messageID: messageID, conversation: conversation) }
+        startSideWork { await $0.downloadCardImage(messageID: messageID, conversation: conversation) }
     }
 
     /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
@@ -682,7 +682,7 @@ extension MessagesEngine {
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
         // One at a time, behind whatever this run receives: a backlog never fetches all at once.
-        Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        startSideWork { engine in for (message, conversation) in waiting { await engine.downloadCardImage(messageID: message, conversation: conversation) } }
     }
 
     private func downloadCardImage(messageID: Int64, conversation: ID16) async {

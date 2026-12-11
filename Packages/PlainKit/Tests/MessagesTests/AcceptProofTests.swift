@@ -376,31 +376,31 @@ extension MessagesEngine {
     /// The cut-over is the phone's, not the account's: Sign Out removes the account's data and
     /// leaves the mark, so a clock set back before the next sign-in changes nothing.
     @Test func signOutKeepsTheCutOver() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-accept-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let first = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
-        await first.engine.setAcceptProofFrom(.max)
-        try await first.signUp(name: "ana", handle: "ana")
-        #expect(await first.engine.acceptNeedsProof() == false)
-        await first.engine.setAcceptProofFrom(0)
-        #expect(await first.engine.acceptNeedsProof())
-        await first.engine.signOut()
-        await first.engine.leavingTask?.value
-        await first.shutDown()
-        // Plain starts again with its clock set back, and someone signs up.
-        let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
-        await again.engine.setAcceptProofFrom(.max)
-        try await again.signUp(name: "cat", handle: "cat")
-        #expect(await again.engine.acceptNeedsProof())
-        // Another phone, never past the date: not yet.
-        let other = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
-        try await other.signUp(name: "dan", handle: "dan")
-        await other.engine.setAcceptProofFrom(.max)
-        #expect(await other.engine.acceptNeedsProof() == false)
-        // Shut before the folder goes (`defer`): never removed under an open store.
-        await again.shutDown()
-        await stop(other)
+        let folder = StoreFolder("plain-accept")
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        // Every phone in the folder is shut before it goes, passed or failed.
+        try await folder.run {
+            let first = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: folder.url))
+            await first.engine.setAcceptProofFrom(.max)
+            try await first.signUp(name: "ana", handle: "ana")
+            #expect(await first.engine.acceptNeedsProof() == false)
+            await first.engine.setAcceptProofFrom(0)
+            #expect(await first.engine.acceptNeedsProof())
+            await first.engine.signOut()
+            await first.engine.leavingTask?.value
+            await first.shutDown()
+            // Plain starts again with its clock set back, and someone signs up.
+            let again = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: folder.url))
+            await again.engine.setAcceptProofFrom(.max)
+            try await again.signUp(name: "cat", handle: "cat")
+            #expect(await again.engine.acceptNeedsProof())
+            // Another phone, never past the date: not yet.
+            let other = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+            try await other.signUp(name: "dan", handle: "dan")
+            await other.engine.setAcceptProofFrom(.max)
+            #expect(await other.engine.acceptNeedsProof() == false)
+            await stop(other)
+        }
     }
 
     /// A statement still owed is not sent once Ben blocked Ana: the Accept is taken back.
@@ -845,38 +845,38 @@ extension MessagesEngine {
     /// gets no statement.
     @Test func aGroupLeftBeforeARestartSignsNothing() async throws {
         await server.setDMRequestsAtCreate(true)
-        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-accept-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let ana = try await signUp("ana", name: "Ana Lopez")
-        let secrets = InMemorySecretStore()
-        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory)
-        try await ben.signUp(name: "ben", handle: "ben")
-        try await connect(ben)
-        for d in [ana, ben] { await d.engine.setAcceptProofFrom(0) }
-        let benID = await ben.accountID
-        let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
-        try await ben.acceptRequest(group)
-        #expect(await groupRecord(ben, group) == "here=1 refused=0")
-        await server.fail("/conversations/\(group)/commits", times: 100, of: "ben")
-        await #expect(throws: (any Error).self) { try await ben.engine.changeGroup(conversationID: group, change: .leave) }
-        #expect(await groupRecord(ben, group) == "here=0 refused=1")
-        // Plain is killed and starts again: its store is shut before the next run opens it.
-        await ben.shutDown()
-        let back = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory)
-        await back.engine.setAcceptProofFrom(0)
-        try await eventually("Ben is back", seconds: 30) { await back.probe.account.isReady }
-        try await connect(back)
-        #expect(await groupRecord(back, group) == "here=0 refused=1")
-        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
-        try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(back, conversation) != "none" }
-        await back.engine.autoAccept(try #require(ID16(uuidString: conversation)))
-        try await reconnect(back)
-        try await settled(ana)
-        #expect(await server.count("/conversations/\(conversation)/accept") == 0)
-        #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
-        // Shut before the folder goes (`defer`): never removed under an open store.
-        await back.shutDown()
-        await stop(ana)
+        let folder = StoreFolder("plain-accept")
+        // Every phone in the folder is shut before it goes, passed or failed.
+        try await folder.run {
+            let ana = try await signUp("ana", name: "Ana Lopez")
+            let secrets = InMemorySecretStore()
+            let ben = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: folder.url))
+            try await ben.signUp(name: "ben", handle: "ben")
+            try await connect(ben)
+            for d in [ana, ben] { await d.engine.setAcceptProofFrom(0) }
+            let benID = await ben.accountID
+            let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
+            try await ben.acceptRequest(group)
+            #expect(await groupRecord(ben, group) == "here=1 refused=0")
+            await server.fail("/conversations/\(group)/commits", times: 100, of: "ben")
+            await #expect(throws: (any Error).self) { try await ben.engine.changeGroup(conversationID: group, change: .leave) }
+            #expect(await groupRecord(ben, group) == "here=0 refused=1")
+            // Plain is killed and starts again: its store is shut before the next run opens it.
+            await ben.shutDown()
+            let back = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: folder.url))
+            await back.engine.setAcceptProofFrom(0)
+            try await eventually("Ben is back", seconds: 30) { await back.probe.account.isReady }
+            try await connect(back)
+            #expect(await groupRecord(back, group) == "here=0 refused=1")
+            let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+            try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(back, conversation) != "none" }
+            await back.engine.autoAccept(try #require(ID16(uuidString: conversation)))
+            try await reconnect(back)
+            try await settled(ana)
+            #expect(await server.count("/conversations/\(conversation)/accept") == 0)
+            #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
+            await stop(ana)
+        }
     }
 
     /// Review round 7, second finding. No set of groups is read ahead for several DMs: each

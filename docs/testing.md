@@ -114,6 +114,15 @@ and what replaced them (lane flaky-load):
   answer is meant to come in time passes a long window (`LiveAddressBarData(holdWindow:)`): a
   loaded Mac delivered even a fake's instant answer past 120 ms (AddressBarDataTests, twice,
   2026-12-10). A test of the late case keeps the real window and a delay well past it.
+- **"Nothing happened" waits for the engine to settle.** Messages' AcceptProofTests check a
+  negative after `settled`: a marker row queued after everything came through, the stream is
+  up, and no side task (`startSideWork`, counted in `sideWorkRunning`), upload or download
+  runs. A sleep there failed on a 3-core runner (CI run 29).
+- **Shut a store before its folder goes.** A folder removed under an open SQLite store makes
+  every engine still using it log "vnode unlinked while in use" and "disk I/O error in PRAGMA
+  schema_version" for the rest of the run, in whatever test runs then. Call
+  `TestDevice.shutDown()` first; a test that starts a phone again on its folder uses
+  `StoreFolder`, which shuts its phones even when the test throws.
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.

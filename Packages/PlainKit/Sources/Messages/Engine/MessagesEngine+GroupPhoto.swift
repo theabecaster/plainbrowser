@@ -435,7 +435,7 @@ extension MessagesEngine {
         case .photo(let ref, let hash, of: nil):
             if groupChangesWaiting.contains(item.clientID) { groupChangesRefused.insert(item.clientID) }
             groupPhotoUploads[ref.id] = nil
-            Task { await self.dropUnusedPhotoFile(Self.avatarFile(hash)) }
+            startSideWork { await $0.dropUnusedPhotoFile(Self.avatarFile(hash)) }
         case .noPhoto(of: nil), .name(_, of: nil):
             if groupChangesWaiting.contains(item.clientID) { groupChangesRefused.insert(item.clientID) }
         default: break

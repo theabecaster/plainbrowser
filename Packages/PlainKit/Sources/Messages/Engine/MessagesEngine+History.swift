@@ -219,7 +219,7 @@ extension MessagesEngine {
         guard let store, !targets.isEmpty else { return }
         let keys = accountDataKeys()
         guard await store.attempt("messages.forget", { db -> Void in try Self.noteForget(targets, keys: keys, in: db) }) != nil else { return }
-        Task { await self.flushHistory() }
+        startSideWork { await $0.flushHistory() }
     }
 
     /// `forget`'s writes, in the caller's transaction (the one that erased the messages).
@@ -410,7 +410,7 @@ extension MessagesEngine {
             return true
         }
         guard deleted else { return false }
-        Task { await self.flushHistory() }
+        startSideWork { await $0.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         return true
@@ -856,7 +856,7 @@ extension MessagesEngine {
             return (true, [], parked)
         }
         if !outcome.parked.isEmpty { await applyParked(outcome.parked, conversation: u.conversation) }
-        if !outcome.forget.isEmpty { Task { await self.flushHistory() } }
+        if !outcome.forget.isEmpty { startSideWork { await $0.flushHistory() } }
         return outcome.changed
     }
 
@@ -1038,7 +1038,7 @@ extension MessagesEngine {
             ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
         }
         // Deleted for me, or unsent here: the log's copy is forgotten again.
-        if forgetCopy { Task { await self.flushHistory() } }
+        if forgetCopy { startSideWork { await $0.flushHistory() } }
         guard let parked else { return false }
         await applyParked(parked, conversation: s.conversation)
         return true

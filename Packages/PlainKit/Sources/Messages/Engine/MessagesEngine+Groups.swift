@@ -203,7 +203,7 @@ extension MessagesEngine {
                 await pruneGroupPhotoUploads()
                 await sweepAttachmentFiles()
                 await writeTrustSnapshotIfNeeded(force: true)
-                Task { await self.flushHistory() }
+                startSideWork { await $0.flushHistory() }
             }
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))

@@ -113,10 +113,14 @@ extension MessagesEngine {
     /// (`sideWorkRunning`) and every upload and download, read in one step.
     var workEnded: Bool { loopsWorkEnded && sideWorkRunning == 0 && uploadTasks.isEmpty && loadTasks.isEmpty }
 
-    /// The tasks a shut-down waits for once it stopped them: the stream, the outbox, the
-    /// transfers. Taken before anything cancels them, which also forgets them.
-    var runningTasks: [Task<Void, Never>] {
-        [streamTask, outboxTask].compactMap { $0 } + Array(uploadTasks.values) + Array(loadTasks.values)
+    /// Plain closed, in one step: the loops and transfers stopped. Returns their tasks (the
+    /// stream, the outbox, every upload and download), taken in the same step, since stopping
+    /// them also forgets them.
+    func stopForShutDown() -> [Task<Void, Never>] {
+        let running = [streamTask, outboxTask].compactMap { $0 } + Array(uploadTasks.values) + Array(loadTasks.values)
+        active = false
+        stopLoops()
+        return running
     }
 }
 
@@ -126,6 +130,38 @@ final class Flag: @unchecked Sendable {
     private var value = false
     var isSet: Bool { lock.withLock { value } }
     func set() { lock.withLock { value = true } }
+}
+
+/// A folder for the store of a phone a test starts again on it. `run` removes it when the test
+/// ends, passed or thrown, after it shut every phone made in it (`shutDown`): a failing test
+/// never removes a store still in use.
+final class StoreFolder: @unchecked Sendable {
+    let url: URL
+    private let lock = NSLock()
+    private var devices: [TestDevice] = []
+
+    init(_ prefix: String) {
+        url = FileManager.default.temporaryDirectory.appending(path: "\(prefix)-\(UUID().uuidString)")
+    }
+
+    /// `d`, whose store is in this folder.
+    func add(_ d: TestDevice) -> TestDevice {
+        lock.withLock { devices.append(d) }
+        return d
+    }
+
+    func run(_ body: () async throws -> Void) async throws {
+        do { try await body() } catch {
+            await remove()
+            throw error
+        }
+        await remove()
+    }
+
+    private func remove() async {
+        for d in lock.withLock({ devices }) { await d.shutDown() }
+        try? FileManager.default.removeItem(at: url)
+    }
 }
 
 /// One person on one device: an engine with its own Keychain, store and probe.
@@ -175,8 +211,7 @@ struct TestDevice: Sendable {
         await probe.stop()
         let engine = engine
         do {
-            let running = await engine.runningTasks
-            try await engine.closeForTest()
+            let running = await engine.stopForShutDown()
             // Bounded: a transfer the server holds must not hang the run.
             let joined = Flag()
             Task {

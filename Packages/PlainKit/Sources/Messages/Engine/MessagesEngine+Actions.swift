@@ -133,7 +133,7 @@ extension MessagesEngine {
         await recheckHeldInConversation(conversation)
         await publishAll()
         // A group's photo is fetched from Accept on, never before.
-        Task { await self.fetchPendingGroupPhotos() }
+        startSideWork { await $0.fetchPendingGroupPhotos() }
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -689,7 +689,7 @@ extension MessagesEngine {
             return true
         }
         guard deleted == true else { return }
-        Task { await self.flushHistory() }
+        startSideWork { await $0.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
@@ -865,7 +865,7 @@ extension MessagesEngine {
             return wasMarked
         }
         guard let wasMarked = changed ?? nil else { return }
-        if wasMarked { Task { await self.syncSettings() } }
+        if wasMarked { startSideWork { await $0.syncSettings() } }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -1050,8 +1050,8 @@ extension MessagesEngine {
         // The App Group holds only what the store names now, whatever the snapshot's inputs say.
         await writeTrustSnapshotIfNeeded(force: true)
         if deleted != nil {
-            Task { await self.flushHistory() }
-            Task { await self.syncSettings() }
+            startSideWork { await $0.flushHistory() }
+            startSideWork { await $0.syncSettings() }
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))

@@ -594,7 +594,7 @@ actor MessagesEngine: MessagesBackend {
             Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
             // from it while Plain is in the background, so it is never older than this run.
-            Task { await self.writeTrustSnapshotIfNeeded(force: true) }
+            startSideWork { await $0.writeTrustSnapshotIfNeeded(force: true) }
             await resume()
             // Back from the background with a conversation still on screen: what came meanwhile
             // is read, and its signal runs again.

@@ -207,7 +207,7 @@ extension MessagesEngine {
         await store.attempt("messages.skipExpired") { db -> Void in
             try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
         }
-        if let token { Task { await self.syncBlocks(token: token) } }
+        if let token { startSideWork { await $0.syncBlocks(token: token) } }
     }
 
     private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
@@ -396,13 +396,13 @@ extension MessagesEngine {
                 try self.commitQueue(r.q, in: db)
                 return forget
             }
-            if !forget.isEmpty { Task { await self.flushHistory() } }
+            if !forget.isEmpty { startSideWork { await $0.flushHistory() } }
             if state == .deleted {
                 // Deleted on another phone: its photo's file goes here now, not at some later sweep.
                 await sweepAttachmentFiles()
             } else if state == .active {
                 // Accepted on another phone: its photo is fetched from now on.
-                Task { await self.fetchPendingGroupPhotos() }
+                startSideWork { await $0.fetchPendingGroupPhotos() }
             }
             return r.conversationID
         case .requestAccepted(let r):

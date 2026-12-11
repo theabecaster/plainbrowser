@@ -15555,7 +15555,15 @@ and performant bad message scrolling shows bad quality right off the bat."
   one spot, the release. Tested as a class: `whileThePersonHoldsTheHistoryNothingMovesIt` (a still
   finger, a drag, a throw, a finger on a glide, against an arrival, the user's own from another
   device and a jump); the keyboard-drag UI test reads, from the app, how far the row at the eye
-  moved through every change under the real finger (`-PlainReportHoldDrift`).
+  moved through every change under the real finger (`-PlainReportHoldDrift`). The Codex pair on
+  9819fc7a6 found three more paths outside the rule, now in it: a grid's reveal animated the
+  offset on its own (it is a glide now, `.message(top:)`, so a finger stops it); the room changing
+  under a still finger near the end rode the composer (only UIKit's drag, the keyboard dragged
+  with the finger, rides it now; under any other hold the offset goes back to where it was, past
+  the end if need be); the typing bubble leaving under a hold let UIKit pull the offset in (it goes
+  back). A finger that comes down stops any animation of the screen's own, the spring back of the
+  last release included. The class test now also covers the room growing, the typing bubble
+  leaving and a grid's reveal, and checks that no animation of the offset runs under the hold.
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
   in a row found new holes).** A measure off the main thread takes the history as it shows and
   what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had
@@ -15567,8 +15575,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   the version is unchanged, and a voided one is made again from the history as it shows now.
   Tested as a class: `aChangeToWhatMayShowVoidsEveryMeasureUnderWay` runs each change (Hide
   Again, the visit ending as its message leaves, Hide here, Hide elsewhere, Hide Media, a quote's
-  message hidden elsewhere, a Retry that failed again) against a measure held at a barrier while
-  the change lands.
+  message hidden elsewhere, a Retry that failed again, Hide Edits) against a measure held at a
+  barrier while the change lands. The Codex pair on 9819fc7a6 found two more: the edits shown and
+  the piles opened are inputs too (they bump the version now), and a cover put on voided every
+  measure, so under Hide Media each photo coming in covered voided the one under way and a busy
+  chat showed no rows until the photos paused. A cover is judged by the messages it covers
+  instead: the measure keeps the ids covered while it ran, and its rows are voided only if one of
+  them shows there uncovered, or a reply there quotes one (the quoted ids are gathered off the
+  main thread with the measure). A photo that came in after the measure began is not in it.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
 - **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can

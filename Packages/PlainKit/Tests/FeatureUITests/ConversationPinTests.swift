@@ -665,14 +665,14 @@ import UIKit
         #expect(screen.controller.scrollAnimates, "Jump to Latest glides")
         screen.controller.fingerDown()
         #expect(!screen.controller.scrollAnimates, "the glide goes on under the finger")
-        let (under, top) = try rowUnderTheEye(screen)
+        let eye = try rowUnderTheEye(screen)
         let window = screen.model.messages(in: conversation)
         let theirs = incoming(31)
         screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
-        #expect(abs(try position(screen, under) - top) < 0.5, "the history moved under the finger: \(describe(screen))")
+        #expect(abs(try moved(screen, eye)) < 0.5, "the history moved under the finger: \(describe(screen))")
         screen.controller.fingerUp()
-        #expect(!screen.controller.scrollAnimates && abs(try position(screen, under) - top) < 0.5, "the lift moved the history: \(describe(screen))")
+        #expect(!screen.controller.scrollAnimates && abs(try moved(screen, eye)) < 0.5, "the lift moved the history: \(describe(screen))")
         #expect(!screen.controller.followsNewest, "caught far from the end, it follows the newest message")
     }
 
@@ -692,21 +692,6 @@ import UIKit
         landGlide(screen)
         try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
         #expect(shows(screen, theirs.id), "after the lift, the newest message is not in sight: \(describe(screen))")
-    }
-
-    /// The row at the middle of the view, and where its top stands in the view.
-    private func rowUnderTheEye(_ screen: Screen) throws -> (UUID, CGFloat) {
-        let list = screen.list
-        let point = CGPoint(x: list.bounds.midX, y: list.contentOffset.y + list.bounds.height / 2)
-        let index = try #require(list.indexPathForItem(at: point)?.item)
-        let id = screen.controller.rows[index].id.message
-        return (id, try position(screen, id))
-    }
-
-    private func position(_ screen: Screen, _ id: UUID) throws -> CGFloat {
-        let index = try #require(screen.controller.indexByMessage[id])
-        let frame = try #require(screen.controller.layout.frame(at: index))
-        return frame.minY - screen.list.contentOffset.y
     }
 
     /// How the person holds the history.
@@ -730,6 +715,12 @@ import UIKit
         case ownArrival
         /// A jump to a message further up (a quote's original found, the gallery's Show in Chat).
         case jump
+        /// The composer grows (a second line typed with another finger), at the newest message.
+        case composerGrows
+        /// Someone's typing bubble leaves, at the newest message.
+        case typingEnds
+        /// A pile of photos opens as a grid whose top is above the view.
+        case gridReveal
         var testDescription: String { rawValue }
     }
 
@@ -740,9 +731,40 @@ import UIKit
     /// finger) takes the history over at once, as the person's newest wish.
     @Test(arguments: PersonHold.allCases, ScreenMove.allCases)
     func whileThePersonHoldsTheHistoryNothingMovesIt(_ held: PersonHold, _ move: ScreenMove) async throws {
-        let screen = try await open(history(60))
+        // A drag at the newest message as the room changes is the keyboard dragged with the
+        // finger: the newest message rides the composer, on purpose (UIKit's drag, which a package
+        // test cannot make; `ChatSendScrollTests` covers it on a real finger).
+        if held == .drag, move == .composerGrows { return }
+        let quiet = move == .typingEnds
+        if quiet { UIView.setAnimationsEnabled(false) }
+        defer { if quiet { UIView.setAnimationsEnabled(true) } }
+        var messages = history(60)
+        var pile: ChatMessage?
+        if move == .gridReveal {
+            var photos = messages[56]
+            photos.text = ""
+            photos.media = (0..<10).map { ChatMedia(id: "hold-pile/\($0)", index: $0, kind: .photo, aspect: 1) }
+            messages[56] = photos
+            pile = photos
+        }
+        let screen = try await open(messages)
         let controller = screen.controller, list = screen.list
-        scroll(screen, toDistanceFromEnd: 300)
+        if move == .typingEnds {
+            screen.model.setTypingForTests([sam], in: conversation)
+            try await settle(screen) { $0.controller.layout.footer > 0 && abs($0.distanceFromEnd) < 0.5 }
+        }
+        switch move {
+        case .arrival, .ownArrival, .jump: scroll(screen, toDistanceFromEnd: 300)
+        case .composerGrows, .typingEnds, .gridReveal: break
+        }
+        if let pile {
+            // The pile's top just above the view, its bottom in it.
+            let index = try #require(controller.indexByMessage[pile.id])
+            let frame = try #require(controller.layout.frame(at: index))
+            scroll(screen, toDistanceFromEnd: controller.layout.contentHeight - frame.minY - 40 - list.bounds.height)
+        }
+        // The grid opens before the hold; its reveal is the screen's move under the hold.
+        if let pile { controller.openStackForTests(pile.id) }
         switch held {
         case .stillFinger:
             controller.fingerDown()
@@ -755,7 +777,7 @@ import UIKit
             controller.jumpButton.sendActions(for: .touchUpInside)
             controller.fingerDown()
         }
-        let (under, top) = try rowUnderTheEye(screen)
+        let eye = try rowUnderTheEye(screen)
         let window = screen.model.messages(in: conversation)
         let target = window[20].id
         switch move {
@@ -771,13 +793,25 @@ import UIKit
             try await settle(screen, until: lastRowIs(mine.id))
         case .jump:
             controller.jumpForTests(to: target)
+        case .composerGrows:
+            screen.window.frame.size.height -= 22
+            controller.view.frame = screen.window.bounds
+            controller.view.layoutIfNeeded()
+        case .typingEnds:
+            screen.model.setTypingForTests([], in: conversation)
+            try await settle(screen) { $0.controller.layout.footer == 0 }
+        case .gridReveal:
+            try await settle(screen) { !$0.controller.measureInFlight }
         }
         let takesOver = held == .coastingThrow && move == .jump
         if takesOver {
             #expect(controller.scrollAnimates, "a jump asked for during a throw did not take it over")
         } else {
             #expect(!controller.scrollAnimates, "a move of the screen's own runs while the person holds the history")
-            #expect(abs(try position(screen, under) - top) < 0.5, "the history moved under the person's hold: \(describe(screen))")
+            // An animation of the offset outside the glide (a model value already at its end, the
+            // view still on its way) moves the history all the same.
+            #expect((list.layer.animationKeys() ?? []).isEmpty, "the offset animates under the hold: \(list.layer.animationKeys() ?? [])")
+            #expect(abs(try moved(screen, eye)) < 0.5, "the history moved under the person's hold: \(describe(screen))")
         }
         // The release.
         switch held {
@@ -792,8 +826,6 @@ import UIKit
             // The jump waited for the release (or took the throw over): it runs.
             landGlide(screen)
             #expect(shows(screen, target), "the jump asked for under the hold never ran: \(describe(screen))")
-        } else {
-            #expect(!controller.scrollAnimates && abs(try position(screen, under) - top) < 0.5, "the release moved the history: \(describe(screen))")
         }
     }
 
@@ -1033,6 +1065,8 @@ import UIKit
         case quoteHiddenElsewhere
         /// A Retry's send failed again: "Couldn't send" stays.
         case retryFailsAgain
+        /// "Hide Edits" tapped: a message's earlier versions close (Codex review on 9819fc7a6).
+        case editsClosed
         var testDescription: String { rawValue }
     }
 
@@ -1089,6 +1123,9 @@ import UIKit
             // Message 101 is the user's own.
             target = 101
             messages[target].delivery = .failed
+        case .editsClosed:
+            messages[target].isEdited = true
+            messages[target].editHistory = ["Running late"]
         }
         if [.hideAgain, .visitEndsAsItsMessageLeaves, .hideHere, .hideElsewhere].contains(change) {
             messages[target].text = "Running late, start without me"
@@ -1108,6 +1145,8 @@ import UIKit
                 return !HiddenMessages.isCoveredQuote(quote)
             case .retryFailsAgain:
                 return !footers(screen, id).contains { $0.contains(MessagesWording.couldNotSend) }
+            case .editsClosed:
+                return !(row()?.edits.isEmpty ?? true)
             }
         }
         // Before: what the change takes away shows.
@@ -1119,6 +1158,8 @@ import UIKit
         case .retryFailsAgain:
             controller.retry(messages[target])
             try await settle(screen) { self.delivery($0, id) == .sending }
+        case .editsClosed:
+            controller.toggleEditsForTests(id)
         default:
             break
         }
@@ -1163,6 +1204,8 @@ import UIKit
             window[index].delivery = .failed
             screen.model.replaceHistory(window, in: conversation)
             controller.retrySettleWaitEnded(id)
+        case .editsClosed:
+            controller.toggleEditsForTests(id)
         }
         var exposedAfter = exposed()
         controller.onRowsShownForTests = { _ in if exposed() { exposedAfter = true } }
@@ -1172,6 +1215,39 @@ import UIKit
         #expect(!exposed(), "the rows shown now show what the change took away (\(change.rawValue))")
         controller.onRowsShownForTests = nil
         controller.measureBarrierForTests = nil
+    }
+
+    /// Under Hide Media, a photo that comes in covers as it arrives (`revoke`). A measure under
+    /// way never showed it, uncovered or at all: its rows still show (Codex review on 9819fc7a6:
+    /// voiding every measure for each covered arrival kept a busy chat's rows from showing).
+    @Test(.timeLimit(.minutes(1))) func aPhotoComingInCoveredLetsTheMeasureUnderWayShow() async throws {
+        let screen = try await open(history(260))
+        let controller = screen.controller
+        screen.model.setHidesMedia(true, for: conversation)
+        try await settle(screen) { !$0.controller.measureInFlight }
+        let gate = MeasureGate()
+        controller.measureBarrierForTests = { await gate.hold() }
+        defer { controller.measureBarrierForTests = nil }
+        var window = screen.model.messages(in: conversation)
+        let first = incoming(52)
+        window = Array(window.dropFirst()) + [first]
+        screen.model.replaceHistory(window, in: conversation)
+        await gate.untilReached()
+        var photo = incoming(53, text: "")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-media-\(UUID()).jpg")
+        photo.media = [ChatMedia(id: "pin-arrival/0", index: 0, kind: .photo, aspect: 1, file: file)]
+        window = Array(window.dropFirst()) + [photo]
+        screen.model.replaceHistory(window, in: conversation)
+        var shownFirst = false
+        controller.onRowsShownForTests = { controller in
+            if controller.indexByMessage[first.id] != nil, controller.indexByMessage[photo.id] == nil { shownFirst = true }
+        }
+        defer { controller.onRowsShownForTests = nil }
+        gate.release()
+        try await settle(screen, until: lastRowIs(photo.id))
+        #expect(shownFirst, "the measure under way was voided by a photo that came in covered")
+        let index = try #require(controller.indexByMessage[photo.id])
+        #expect(controller.rows[index].cover != nil, "the photo that came in under Hide Media shows uncovered")
     }
 
     // MARK: What the screen watches

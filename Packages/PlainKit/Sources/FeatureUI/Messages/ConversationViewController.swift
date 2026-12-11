@@ -68,8 +68,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// messages whose earlier versions show.
     private let mediaPictures = ChatMediaPictures()
     private var stackTops: [UUID: Int] = [:]
-    private var expandedStacks: Set<UUID> = []
-    private var editsShown: Set<UUID> = []
+    private var expandedStacks: Set<UUID> = [] {
+        didSet { if expandedStacks != oldValue { inputsVersion &+= 1 } }
+    }
+    private var editsShown: Set<UUID> = [] {
+        didSet { if editsShown != oldValue { inputsVersion &+= 1 } }
+    }
     /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
     var animateNextLayout = false
     private let picking = ChatAttachmentPicking()
@@ -100,22 +104,33 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Counts changes of what rows are laid out for (the width, the text size): a measure made for
     /// another never shows.
     private var layoutEpoch = 0
-    /// Counts changes of what a measure was told may show and how: the hidden visit (a show, Hide
-    /// Again, the visit's end), a cover put on (a Hide here or elsewhere, Hide Media, a quote's
-    /// message hidden), a Retry's state. A measure takes the version as it begins with the history
-    /// it measures, and its rows show only while the version is still that one: any change to
-    /// those inputs, wherever it is made, voids every measure under way, and a new one is made
-    /// from the history as it shows now (Codex reviews on 3ed2fb811, aa347c39c, a73b766ea: each
-    /// input had its own check, and each new one was a new hole).
+    /// Counts changes of the state a measure was told how to show the history with: the hidden
+    /// visit (a show, Hide Again, the visit's end), a quote's message covered, a Retry's state,
+    /// the piles opened as grids, the edits shown. A measure takes the version as it begins with
+    /// the history it measures, and its rows show only while the version is still that one: any
+    /// change to that state, wherever it is made, voids every measure under way, and a new one is
+    /// made from the history as it shows now (Codex reviews on 3ed2fb811, aa347c39c, a73b766ea:
+    /// each input had its own check, and each new one was a new hole).
     private(set) var inputsVersion = 0
+    /// The messages covered since the measure under way began (a Hide here or elsewhere, Hide
+    /// Media): its rows show only if none of them shows uncovered there. Judged by id through the
+    /// answer's own index, not by a version: a photo that comes in covered under Hide Media was
+    /// never measured uncovered, and voiding every measure for it starved a busy chat of rows
+    /// (Codex review on 9819fc7a6).
+    private var coveredUnderWay: Set<UUID> = []
     #if DEBUG
     /// Holds a measure's answer before it is judged (tests: a change lands while it is under way).
     var measureBarrierForTests: (@MainActor () async -> Void)?
     #endif
 
-    /// A measure under way was made before something it must not show was covered (Hide, Hide
-    /// Again, the visit's end): it never shows, and a new one follows.
-    func invalidateMeasuresUnderWay() { inputsVersion &+= 1 }
+    /// Messages covered now (`revoke`), and messages whose quotes cover: a measure under way
+    /// that shows one of them uncovered, or a reply quoting one, never shows, and a new one
+    /// follows.
+    func coveredWhileMeasuring(_ ids: Set<UUID>, quoting: Set<UUID>) {
+        guard measureInFlight else { return }
+        coveredUnderWay.formUnion(ids)
+        coveredUnderWay.formUnion(quoting)
+    }
     private var hasShownFirstRows = false
     /// The messages whose rings move, as the last rows shown have them: `updateTransfers` watches
     /// these only, so a message that comes in does not make it look at the whole history.
@@ -609,16 +624,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let maxOffset = max(0, layout.contentHeight - height)
             // Each is set where it belongs, not moved by the change: UIKit may already have pulled
             // the offset in as the room grew.
-            if hold != nil, lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance) {
-                // Under the finger near the end (the keyboard dragged down with it, springing
-                // back): the newest message rides the composer as far under it as it was.
+            if hold != nil, collectionView.isDragging, lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance) {
+                // The keyboard dragged down with the finger near the end, springing back: the
+                // newest message rides the composer as far under it as it was.
                 setOffset(min(maxOffset, max(0, layout.contentHeight - height - lastSeenDistance)))
+            } else if hold != nil {
+                // Under a finger (still, or dragging further up): what is under it stays put, the
+                // room comes and goes at the bottom. UIKit may have pulled the offset in as the
+                // room grew: it goes back, past the end if need be, and the release brings the
+                // history back as any rubber band (Codex review on 9819fc7a6: a still finger near
+                // the end rode the composer as it grew with typing).
+                setOffset(layout.contentHeight - lastBoundsHeight - lastSeenDistance)
             } else if mayMove, followsNewest {
                 // Following: the newest message stays over the composer.
                 setOffset(followOffset())
-            } else if hold != nil {
-                // Under the finger further up: what is under it stays put; the room comes and goes
-                // at the bottom.
             } else if taken > 0 {
                 // Reading further up, or a jump to a message on its way: room taken from below
                 // leaves what was at the bottom of the view there. Room given back leaves the view
@@ -859,13 +878,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         measureInFlight = true
+        coveredUnderWay = []
         let epoch = layoutEpoch, inputs = inputsVersion
         let cache = measureCache
         // The rows shown now: the plan for showing the new ones is worked out against them, off
         // the main thread with the measure (`ChatRowsPlan`).
         let shown = rows, basis = rowsVersion
         Task { [weak self] in
-            let (plan, cache, found) = await Task.detached(priority: .userInitiated) {
+            let (plan, cache, found, quoted) = await Task.detached(priority: .userInitiated) {
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
@@ -875,7 +895,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 )
                 var plan = ChatRowsPlan.make(old: shown, new: rows, basis: basis)
                 plan.expanded = expanded
-                return (plan, cache, ConversationViewController.watched(watchedIDs, in: messages))
+                // The messages its replies quote, for a cover put on meanwhile.
+                let quoted = Set(messages.lazy.compactMap { $0.quote?.messageID })
+                return (plan, cache, ConversationViewController.watched(watchedIDs, in: messages), quoted)
             }.value
             #if DEBUG
             if let barrier = self?.measureBarrierForTests { await barrier() }
@@ -884,7 +906,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.measureInFlight = false
             // Made before what may show changed: never shown, and made again below from the
             // history as it shows now.
-            let inputsChanged = inputs != self.inputsVersion
+            let covered = self.coveredUnderWay
+            self.coveredUnderWay = []
+            let inputsChanged = inputs != self.inputsVersion || covered.contains { id in
+                quoted.contains(id) || plan.indexByMessage[id].map { plan.rows[$0].cover == nil } ?? false
+            }
             if generation > self.shownGeneration, epoch == self.layoutEpoch, !inputsChanged {
                 #if DEBUG
                 let resumed = ContinuousClock.now
@@ -1362,6 +1388,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if self.userScrolls || self.glidesToMessage {
                 self.layout.footer = 0
                 self.collectionView.layoutIfNeeded()
+                // UIKit pulls the offset into the shorter content: under the person's hold it goes
+                // back, past the end if need be (Codex review on 9819fc7a6).
+                if self.userScrolls { self.setOffset(before) }
                 self.lastSeenDistance = self.distanceFromEnd
                 self.updateJump()
                 self.updateEdges()
@@ -1595,8 +1624,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // A Jump to Latest caught on its way, still away from the end, did not follow yet.
         let followed = glide == nil ? followsNewest : followsNewest && isNearEnd
+        // Whatever of this screen's own animates the offset stops where it is: a glide, the
+        // spring back of the last release.
+        stopScrollAnimation()
         if let glide {
-            stopScrollAnimation()
             self.glide = nil
             if case .message = glide { place = isNearEnd ? .newest(shown: nil) : .reading }
         }
@@ -1633,6 +1664,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The finger takes the history, also from a move of this screen's own still running.
             // A Jump to Latest caught on its way, still away from the end, did not follow yet.
             let followed = glide == nil ? followsNewest : followsNewest && isNearEnd
+            // UIKit's drag stops its own animation of the offset; this screen's stops here too.
+            stopScrollAnimation()
             glide = nil
             hold = Hold(drag: newDrag(followed: followed), dragging: true)
         }
@@ -2872,6 +2905,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func openStackForTests(_ id: UUID) { openStack(id) }
     func openViewerForTests(message: ChatMessage, index: Int) { openViewer(message: message, index: index) }
     func jumpForTests(to message: UUID) { scroll(to: message, flash: false) }
+    func toggleEditsForTests(_ id: UUID) {
+        guard let message = shownMessages().first(where: { $0.id == id }) else { return }
+        toggleEdits(of: message)
+    }
     #endif
 
     /// The grid that just opened in full view, when its top went under the header.
@@ -2879,14 +2916,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard let index = indexByMessage[message], let frame = layout.frame(at: index) else { return }
         let top = collectionView.contentOffset.y
         guard frame.minY < top + Spacing.s else { return }
-        let target = offset(for: .message(message, top: true))
+        // This screen's own glide, as a quote's jump: a finger that comes down stops it, a change
+        // on the way sends it on to the grid's top, and where it ends decides the place (the view
+        // follows the newest message only if it is still at the end). An animation of its own
+        // ran outside that, under the finger (Codex review on 9819fc7a6).
         pauseGlide()
         glide = nil
-        Motion.animate(Motion.content, crossfading: collectionView) { self.collectionView.contentOffset.y = target }
-        // The grid is what the person looks at now: the view follows the newest message only if
-        // it is still at the end.
-        place = isNearEnd ? .newest(shown: nil) : .reading
-        updateJump()
+        startGlide(.message(message, top: true))
     }
 
     // MARK: The viewer

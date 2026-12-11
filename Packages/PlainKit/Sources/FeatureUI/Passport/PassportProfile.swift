@@ -153,7 +153,7 @@ struct ProfileEditView: View {
             Signposts.signposter.emitEvent(Signposts.passportPhotoMenu, "choose")
             choosesPhoto = true
         } label: {
-            Label("Choose Photo", glyph: .photo)
+            Label(String(localized: "Choose Photo"), glyph: .photo)
         }
         .accessibilityIdentifier("profileChoosePhoto")
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -161,7 +161,7 @@ struct ProfileEditView: View {
                 Signposts.signposter.emitEvent(Signposts.passportPhotoMenu, "take")
                 takePhoto()
             } label: {
-                Label("Take Photo", glyph: .camera)
+                Label(String(localized: "Take Photo"), glyph: .camera)
             }
             .accessibilityIdentifier("profileTakePhoto")
         }
@@ -170,7 +170,7 @@ struct ProfileEditView: View {
                 Signposts.signposter.emitEvent(Signposts.passportPhotoMenu, "remove")
                 removePhoto()
             } label: {
-                Label("Remove Photo", glyph: .delete)
+                Label(String(localized: "Remove Photo"), glyph: .delete)
             }
             .accessibilityIdentifier("profileRemovePhoto")
         }

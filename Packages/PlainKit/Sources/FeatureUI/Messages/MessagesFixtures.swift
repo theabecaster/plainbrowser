@@ -658,7 +658,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         } else {
             ProfilePhotos.shared.put(nil, forGroup: conversation.uuidString)
         }
-        let line = jpeg == nil ? "You removed the group photo." : "You changed the group photo."
+        let line = jpeg == nil ? String(localized: "You removed the group photo.") : String(localized: "You changed the group photo.")
         // Several changes in a row are one line, the last.
         if let last = history[conversation]?.last, last.kind == .notice, last.isOwn, last.text.hasSuffix("the group photo.") {
             history[conversation]?.removeLast()

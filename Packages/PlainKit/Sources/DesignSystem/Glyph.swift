@@ -246,7 +246,8 @@ extension Image {
 }
 
 extension Label where Title == Text, Icon == Image {
-    /// A label with the glyph for its action, for menus and buttons.
+    /// A label with the glyph for its action, for menus and buttons. `title` is shown as given:
+    /// pass the words already localized (`String(localized:)`); a literal here stays English.
     public init(_ title: String, glyph: Glyph) {
         self.init { Text(title) } icon: { Image(glyph: glyph) }
     }

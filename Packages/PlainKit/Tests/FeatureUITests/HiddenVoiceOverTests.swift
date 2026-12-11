@@ -125,11 +125,9 @@ struct HiddenVoiceOverTests {
 
     @Test func aDoubleTapOnACoverReadsTheMessageThenHideAgainReadsShowAll() async throws {
         let heard = Heard()
-        let saved = ConversationViewController.voiceOver
-        ConversationViewController.voiceOver = .init(isRunning: { true }, focused: { heard.focus }, post: { heard.posts.append(($0, $1.map { $0 as AnyObject })) })
-        defer { ConversationViewController.voiceOver = saved }
         let (controller, window, model) = try await open()
         defer { withExtendedLifetime(window) {} }
+        controller.voiceOver = .init(isRunning: { true }, focused: { heard.focus }, post: { heard.posts.append(($0, $1.map { $0 as AnyObject })) })
         // The simulator has no passcode to ask with; confirmed, as after Face ID.
         controller.hiddenVisit.confirm()
 
@@ -202,11 +200,9 @@ struct HiddenVoiceOverTests {
 
     @Test func voiceOverOffAnnouncesNothing() async throws {
         let heard = Heard()
-        let saved = ConversationViewController.voiceOver
-        ConversationViewController.voiceOver = .init(isRunning: { false }, focused: { heard.focus }, post: { heard.posts.append(($0, $1.map { $0 as AnyObject })) })
-        defer { ConversationViewController.voiceOver = saved }
         let (controller, window, _) = try await open()
         defer { withExtendedLifetime(window) {} }
+        controller.voiceOver = .init(isRunning: { false }, focused: { heard.focus }, post: { heard.posts.append(($0, $1.map { $0 as AnyObject })) })
         controller.hiddenVisit.confirm()
         let cover = try #require(covered(controller).first)
         let id = try #require(cover.message?.id)

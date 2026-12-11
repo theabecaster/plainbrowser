@@ -180,7 +180,9 @@ nonisolated struct HiddenVisit: Equatable {
         let ownMarks = marks
         let markedNow = Set(items.filter { ownMarks[$0.id] ?? $0.marked }.map(\.id))
         let mediaNow = Set(items.filter(\.byChat).map(\.id))
-        let newlyHidden = markedNow.union(mediaNow).subtracting(hiddenElsewhere)
+        // Newly hidden by either cause: a mark now on one known only as media (Hide Media may be
+        // off since) covers it anew (Codex round 58).
+        let newlyHidden = markedNow.subtracting(markedElsewhere).union(mediaNow.subtracting(mediaElsewhere))
         markedElsewhere = markedElsewhere.subtracting(told).union(markedNow)
         mediaElsewhere = mediaElsewhere.subtracting(told).union(mediaNow)
         // Every grant from there no longer among them goes, hidden or not as last told (Codex

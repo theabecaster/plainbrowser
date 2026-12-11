@@ -157,6 +157,8 @@ import Testing
         visit.noteElsewhere([])
         #expect(visit.apply([reply], hidesMedia: true).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
         #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+        // Then marked: newly hidden by its mark, so its quotes cover at once (Codex round 58).
+        #expect(visit.noteElsewhere([(photo, true, false)]) == [photo])
     }
 
     /// The chat closing the visit itself (nothing hidden left in it) says `.closed`, not that the

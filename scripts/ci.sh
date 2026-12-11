@@ -105,7 +105,8 @@ find_run() {
   local i id
   for i in {1..${1:-60}}; do
     # The push's own run of CI: a run dispatched by hand on the branch has the same commit.
-    id=$(gh run list -R $repo --branch $branch --event push --workflow ci.yml --json databaseId,headSha \
+    # Filtered by commit on GitHub's side: a list cut at its first 20 runs could miss it.
+    id=$(gh run list -R $repo --branch $branch --event push --workflow ci.yml --commit $commit --json databaseId,headSha \
       -q "[.[] | select(.headSha == \"$commit\")][0].databaseId // empty" 2>/dev/null) || id=""
     [[ -n $id ]] && { run=$id; return 0; }
     zselect -t 500 || true
@@ -279,7 +280,16 @@ cleanup_remote() {
     print -u2 "ci: kept run $run: it could not be recorded in plain-check.log (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
-  if (( flaky )) && ! save_run; then
+  # A job uploads results only when it failed, had a flaky test or a warm-up retry (ci.yml), so
+  # any upload but a matrix row's means there is evidence: it is saved here before the run goes,
+  # whatever the log said (gh skips a step's log it can't fetch, which could hide a flaky-id line).
+  local uploads
+  if ! uploads=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
+      -q '.artifacts[] | select(.name | startswith("matrix-") | not) | .name' 2>/dev/null); then
+    print -u2 "ci: kept run $run: its artifacts could not be listed (https://github.com/$repo/actions/runs/$run)"
+    return 0
+  fi
+  if { (( flaky )) || [[ -n $uploads ]]; } && ! save_run; then
     print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi

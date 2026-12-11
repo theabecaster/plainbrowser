@@ -46,8 +46,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A lane's newer ci/** push replaces its older one: only first attempts of push runs on ci/**
-  # share the lane's group. Every other run (each push to dev, the nightly, a dispatch, a rerun
+  # A lane's newer ci/** push replaces its older one (best effort: GitHub does not promise that
+  # two close pushes enter the group in push order; scripts/ci.sh then reports its run cancelled,
+  # and it is kept): only first attempts of push runs on ci/** share the lane's group. Every other run (each push to dev, the nightly, a dispatch, a rerun
   # from a run's page) has a group of its own, so nothing cancels it, and GitHub, which keeps
   # only one pending run per group, never drops it.
   group: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/') && github.run_attempt == 1) && format('lane-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}

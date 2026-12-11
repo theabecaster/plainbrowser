@@ -279,8 +279,9 @@ extension ConversationViewController {
 
     #if DEBUG
     /// `-PlainHiddenState`, isolated test runs only: how many of the history's messages the visit
-    /// shows and how many it covers, and how many message menus have landed (`releaseRows`), as
-    /// the value of this conversation's own hidden accessibility element (`plainHiddenState`),
+    /// shows and how many it covers, and how many message menus have landed (their close reported
+    /// over, not the rows' fallback), as the value of this conversation's own hidden accessibility
+    /// element (`plainHiddenState`),
     /// gone when the conversation leaves the screen. A UI test proves a tap opened exactly one
     /// message wherever the rows moved, and reads the screen only once the lifted message has
     /// landed (Codex rounds 24 to 26).

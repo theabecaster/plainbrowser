@@ -115,7 +115,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var loadingEarlier = false
     private var isVisible = false
     #if DEBUG
-    /// This conversation's `plainHiddenState` element and its count of landed menus (`publishHiddenState`).
+    /// This conversation's `plainHiddenState` element and its count of menus whose close the
+    /// system reported over (`publishHiddenState`).
     var hiddenStateMark: UIView?
     var menuLandings = 0
     #endif
@@ -1773,6 +1774,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let self, hold == self.menuHold else { return }
             self.endMenuDrop()
             self.releaseRows(heldBy: hold)
+            // The rows' fallback below may have released them before the message was back: what
+            // it applied meanwhile reaches the landed cell now.
+            self.reconcileLandedCells()
+            #if DEBUG
+            self.menuLandings += 1
+            self.publishHiddenState()
+            #endif
         }
         if let animator {
             animator.addCompletion(landed)
@@ -1810,12 +1818,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
-        #if DEBUG
-        defer {
-            menuLandings += 1
-            publishHiddenState()
-        }
-        #endif
         guard let held = rowsAfterMenu else {
             // A change in place applied under the menu (Show All from a cover's menu, the visit
             // already open) may have missed the lifted message's cell: it takes its row now.

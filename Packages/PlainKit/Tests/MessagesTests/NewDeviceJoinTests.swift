@@ -2120,6 +2120,35 @@ struct NewDeviceJoinTests {
         }
     }
 
+    /// The key arrives while the disk is full (review adv26): its checkpoint cannot be written, so
+    /// the key is not kept and nothing enrolls; the answer stays, and once there is room the
+    /// next look sets the phone up with it.
+    @Test func aJoinWhoseCheckpointCannotBeSavedWaitsForRoom() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-nospace-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        let blob = "GET /v1/account/joins/mine/blob"
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the answer sent") { await server.count("PUT /v1/account/joins/") > 0 }
+        // Two looks after the answer: each found it and could not keep it.
+        let looked = await server.count(blob)
+        try await eventually("looked again") { await server.count(blob) >= looked + 2 }
+        #expect(try new.secrets.localAccountKey(account) == nil, "a key kept without its checkpoint on disk")
+        #expect(await !new.probe.account.isReady, "set up without the checkpoint on disk")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        try await eventually("ready with the key the scan brought") { await new.probe.account.isReady }
+        #expect(try new.secrets.localAccountKey(account)?.provenance == .joined)
+    }
+
     /// A session found at the start without its token and without a recorded end (an erase that
     /// could not delete the session's file): the scan's checkpoint goes with it, so the next
     /// sign-in never takes the joined key up again; it asks for the key.

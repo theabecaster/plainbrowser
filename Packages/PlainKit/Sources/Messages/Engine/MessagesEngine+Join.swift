@@ -318,7 +318,10 @@ extension MessagesEngine {
             session?.joinCheckpointVersion = payload.checkpoint.version
             session?.joinCheckpointHash = payload.checkpoint.listHash.hex
             session?.joinCheckpointKey = key.publicKey.hex
-            saveSession()
+            // On disk before the key lands, or not at all: a key kept while its checkpoint is only
+            // in memory goes as an orphan after a restart, with this device already enrolled
+            // (review adv26). The answer stays on the server and is tried again.
+            guard saveSession() else { return nil }
             try keepAsideBeforeReplacing(account, with: key)
             try config.secrets.storeJoined(key, account: account)
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {

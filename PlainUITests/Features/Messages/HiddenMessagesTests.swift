@@ -62,8 +62,10 @@ final class HiddenMessagesTests: XCTestCase {
     /// keeps its top; rows below make room, so a cover lower down may leave the screen too).
     /// Only that one shows: the visit shows exactly one more hidden message and covers one fewer,
     /// and still does a second later (independent Codex review, rounds 24 and 25). `counted`:
-    /// launched with the visit's counts (`launch(state:)`).
-    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4, counted: Bool = true) -> Bool {
+    /// launched with the visit's counts (`launch(state:)`). `inWindow`: the tap lands at the
+    /// cover's middle measured in the window (`windowPoint`), as on the Duo's inner screen, where
+    /// XCTest finds no hit point for an element (duo-inner, 2026-12-11).
+    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4, counted: Bool = true, inWindow: Bool = false) -> Bool {
         // Read before the tap: the element is bound by index and means another cover after.
         let y = cover.frame.minY, count = visibleCovers(app).count
         let before = counted ? hiddenState(app) : nil
@@ -71,7 +73,12 @@ final class HiddenMessagesTests: XCTestCase {
             XCTFail("the hidden state is published")
             return false
         }
-        cover.tap()
+        if inWindow {
+            let frame = cover.frame
+            windowPoint(app, CGPoint(x: frame.midX, y: frame.midY)).tap()
+        } else {
+            cover.tap()
+        }
         let end = Date().addingTimeInterval(timeout)
         repeat {
             let now = visibleCovers(app)
@@ -87,6 +94,14 @@ final class HiddenMessagesTests: XCTestCase {
             pause(0.2)
         } while Date() < end
         return false
+    }
+
+    /// The point at `point`, given in the elements' frames (the window's axes), for a tap or press.
+    /// Measured from the window, never from `app.coordinate`, which lands off the Duo's inner
+    /// screen (`windowPoint(_:)` in IsolatedApplication.swift).
+    private func windowPoint(_ app: XCUIApplication, _ point: CGPoint) -> XCUICoordinate {
+        let window = app.windowFrame
+        return app.windowPoint(.zero).withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
     }
 
     /// The visit's first show asks and shows that one; the next tap shows without asking. After
@@ -213,27 +228,36 @@ final class HiddenMessagesTests: XCTestCase {
     // MARK: A cover cut by the edge (hidden-rework, 2026-12-11)
 
     /// A cover cut by the history's top edge, only a sliver of it drawn below the header: a long
-    /// press on that sliver opens its menu or does nothing; it never shows the message. The visit
-    /// is open (two shown), so a press taken for a tap would show it with no ask. On the Duo's
-    /// inner screen the stills' press on such a cover showed it (duo-inner, 2 of 2).
+    /// press on that sliver opens its menu or does nothing; it never shows the message. A press
+    /// taken for a tap would show it: with no ask once two are shown, or after the first ask, which
+    /// answers yes. On the Duo's inner screen a cover is cut at the launch already, and the stills'
+    /// press on it showed it (duo-inner, 2 of 2, 2026-12-11).
     func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
         executionTimeAllowance = 300
         let app = launch(answer: "unlock,fail")
-        // The lowest two shown (the first asks, the second shows at once): the history grows
-        // below the covers at its top, so scrolling on takes them past the top edge (shown at the
-        // top, the history ended before any cover got there on an iPhone 17).
-        func lowest() -> XCUIElement? { visibleCovers(app).max { $0.frame.minY < $1.frame.minY } }
-        XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest())), "the first show asks and shows")
-        XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest())), "the second shows at once")
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch
         func cut() -> XCUIElement? {
             let top = history.frame.minY
             return covers(app).allElementsBoundByIndex.first { $0.exists && $0.frame.minY < top - 6 && $0.frame.maxY > top + 12 }
         }
-        // Up a little at a time, held before letting go so nothing flings, until a cover is cut.
         var cover = cut()
+        if cover == nil {
+            // The lowest two shown (the first asks, the second shows at once): the history grows
+            // below the covers at its top, so scrolling on takes them past the top edge (shown at
+            // the top, the history ended before any cover got there on an iPhone 17).
+            // Only covers drawn whole in the history: one under the composer takes no tap.
+            func lowest() -> XCUIElement? {
+                let frame = history.frame
+                return visibleCovers(app).filter { frame.contains($0.frame) }.max { $0.frame.minY < $1.frame.minY }
+            }
+            XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest()), inWindow: true), "the first show asks and shows")
+            XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest()), inWindow: true), "the second shows at once")
+            cover = cut()
+        }
+        // Up a little at a time, held before letting go so nothing flings, until a cover is cut.
         for _ in 0..<40 where cover == nil {
-            let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let area = history.frame
+            let from = windowPoint(app, CGPoint(x: area.midX, y: area.minY + area.height * 0.7))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -26)), withVelocity: .slow, thenHoldForDuration: 0.3)
             pause(0.5)
             cover = cut()
@@ -245,7 +269,7 @@ final class HiddenMessagesTests: XCTestCase {
         let own = cover.label.hasPrefix("Hidden message, You")
         let x = own ? frame.maxX - 46 : frame.minX + 46
         let y = (top + frame.maxY) / 2
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).press(forDuration: 0.8)
+        windowPoint(app, CGPoint(x: x, y: y)).press(forDuration: 0.8)
         pause(1.5)
         let menu = app.buttons["chat.menu.showAll"].firstMatch.exists
         let after = try XCTUnwrap(hiddenState(app), "the hidden state is published")

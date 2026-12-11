@@ -198,26 +198,15 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         return app
     }
 
-    /// Escape, then a touch outside it as a person makes, then Command-period, then a swipe down:
-    /// what `element` belongs to closes. Each step's outcome, and which element has the keys,
-    /// go to the log (`CLOSE-DIAG`): on the Duo's inner screen the message menu once stayed open
-    /// through the keys and the swipe (duo-inner, 2026-12-11).
+    /// A touch outside it, as a person closes it, then Command-period, then a swipe down: what
+    /// `element` belongs to closes. Escape is not sent: it closed no menu in any run, because while
+    /// a menu is up nothing in the app holds the keys, while a touch outside closed it on every
+    /// row (17, duo-inner, duo-inner-portrait; 48f13f17f, 2026-12-11,
+    /// build/hidden-rework-proof/final3/matrix-duo-final).
     private func close(_ element: XCUIElement, in app: XCUIApplication, what: String) {
-        func keyHolder() -> String {
-            let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).allElementsBoundByIndex
-            return focused.map { "\($0.elementType.rawValue):\($0.identifier)" }.joined(separator: ",")
-        }
-        print("CLOSE-DIAG \(what): open=\(element.exists) keys=[\(keyHolder())] keyboards=\(app.keyboards.count)")
-        if element.exists { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
-        let afterEscape = element.waitForNonExistence(timeout: 2)
-        print("CLOSE-DIAG \(what): escape closed=\(afterEscape) keys=[\(keyHolder())]")
         if element.exists {
-            // A person's way out: a touch outside the menu, here on the chat's name under the dim.
-            let title = app.descendants(matching: .any)["chat.title"].firstMatch
-            title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let afterTouch = element.waitForNonExistence(timeout: 2)
-            let info = app.descendants(matching: .any)["chat.info.hideMedia"].firstMatch.exists
-            print("CLOSE-DIAG \(what): touch outside closed=\(afterTouch) infoOpened=\(info)")
+            // On the chat's name under the dim: a touch outside the menu.
+            app.descendants(matching: .any)["chat.title"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         if element.exists, !element.waitForNonExistence(timeout: 2) { app.typeKey(".", modifierFlags: .command) }
         if element.exists, !element.waitForNonExistence(timeout: 2) { app.swipeDown(velocity: .fast) }

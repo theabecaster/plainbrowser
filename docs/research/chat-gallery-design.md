@@ -1,12 +1,30 @@
 # Chat gallery: Media, Links and Files in a chat's Info (design, 2026-12-10)
 
-Lane `chat-gallery`. Status: design for the lead's review; nothing built beyond a query spike.
+Lane `chat-gallery`. Status: approved by the lead 2026-12-10 with changes (§0); building.
 
 Owner, 2026-12-10 (very important): "a gallery of all photos in a thread details all media should
 be accessible and links and documents or files in three tabs when a groups photo or name is tapped
 same for dm chats and allow pinning in each gallery. design the ui to match our app feel and
 style". Later the same day: pins are "Only me"; and "look at iMessages implementation of this with
 our own tweaks I've asked for and fitting it to the apps current feel and architecture".
+
+## 0. The lead's review (2026-12-10), folded in below
+
+1. The gallery comes above the fold: header, then Mute and Hide Media, then the tabs and items.
+   Report, Block and Leave Group or Delete Conversation move into one ellipsis menu in the sheet's
+   bar, opposite Done, destructive last and red, with today's confirmations. A group's members
+   become one row that opens the full list. On an iPhone 17 and the SE the tabs and one full row of
+   tiles show at the first height.
+2. No line under Hide Media (owner, 2026-12-09: no explanatory hints under settings rows).
+3. Info as one UIKit collection view: approved.
+4. Links match the chat: a post card opens Post View exactly as its tap in the chat does (one code
+   path), any other link opens in a tab.
+5. No Delete in this lane: the menu mirrors the chat's. "Delete for me in chat and gallery" is a
+   question for the owner.
+6. The pin glyph reads on any photo (a scrim), checked against the video badge at SE width.
+   "Pinned" stays; month labels take the style of Plain's other list headers.
+7. The cover and the absence of marked items as designed, plus a test that nothing is decoded or
+   prefetched while covered.
 
 ## 1. The answer
 
@@ -38,29 +56,31 @@ we rely on them, not copied.
 | Square thumbnails, tight gaps, video length on the tile\* | Yes: square, aspect-fill, 2 pt gaps, the length bottom-trailing in the chat's own badge | Columns follow the width (§5.3): 3 on the SE, 4 on most phones, more on the Duo's inner screen and iPad |
 | Newest first\* | Yes | Month labels between groups ("December 2026"), the Photos app's way of finding things by time |
 | Pin from the bubble's hold; photos can't be pinned; pins show in details, search and Shared with You | Pin from a hold | Pin from the item's hold in its tab, and in the chat's menu; photos and videos can be pinned too (owner: "pinning in each gallery"); pins show first in their tab only. Personal pins (owner: "Only me") |
-| Hold menu: Save, Copy, Share, Delete\* | Save, Share, Copy Link | Plus Pin and Show in Chat. Delete follows Plain's chat menu, which today offers Delete only for a message that failed or never left, and Undo Send in its window (§6.4: a lead decision) |
+| Hold menu: Save, Copy, Share, Delete\* | Save, Share, Copy Link | Plus Pin and Show in Chat; Undo Send in its window. No Delete: Plain's chat menu has none for a delivered message (§6.4) |
 | Select several\* | — | Left out of this lane: a select mode needs a toolbar, batch confirmations and rules with hidden items. Owed if the owner asks |
 | Apple's glyphs, type and Liquid Glass chrome | — | Plain's paper sheet, New York title, `Glyph`, `Motion` tokens and haptics (docs/ui-motion.md) |
 
 ## 3. Screen structure
 
-Info stays one sheet, the same detents (opens at the end of Mute's section, `InfoFold`; large by a
-drag or a scroll, `prefersScrollingExpandsWhenScrolledToEdge`). Top to bottom:
+Info stays one sheet. Its first height ends one row of tiles under the tabs (`InfoFold`, now
+measured to there), large by a drag or a scroll (`prefersScrollingExpandsWhenScrolledToEdge`).
+Top to bottom:
 
-1. The header: picture, name in New York, "@username" or the member count (unchanged).
-2. Group Name (groups, any member; unchanged).
-3. Mute, Hide Media, their footer (unchanged).
-4. Members, Add People (groups; unchanged).
-5. Report, Block (safety's rows; unchanged).
-6. Leave Group or Delete Conversation (unchanged; it moves no further down than today: the
-   gallery comes after it).
-7. **The tabs**: Media | Links | Files, a segmented control in the paper, pinned under the sheet's
-   header once the list scrolls past it (it never leaves the screen while a tab's items show).
-8. **The tab's items**: pinned first, then month groups, newest first; pages load as the list
+1. The sheet's bar: **•••** (leading) with Report…, Block (a DM), then Leave Group or Delete
+   Conversation, red, last; the title "Info"; Done (trailing).
+2. The header: picture, name in New York, "@username" or the member count (unchanged).
+3. A group's card: Group Name (the field, any member) and **Members** (the first faces and a
+   chevron), which opens the members screen: every member, Add People (admins), swipe or hold to
+   Remove (admins), as Info's list does today.
+4. Mute and Hide Media (no line under them).
+5. **The tabs**: Media | Links | Files, a segmented control on the paper; once the list scrolls
+   past them they stay under the sheet's bar.
+6. **The tab's items**: pinned first, then month groups, newest first; pages load as the list
    nears the end.
 
-Why the destructive row stays above the gallery: under 3,000 items it could not be reached. Leave
-and Delete are rows on the chat's own screen, as today; the gallery is the screen's long tail.
+Today (before this lane) the group's every member is its own row (up to 32), Add People under
+them for admins, then Report and Block, then Leave Group: on an iPhone 17 a group of 6 put the
+first tile about 900 pt down.
 
 ### 3.1 The code argues against one part of the lead's decision: Info becomes UIKit
 
@@ -72,7 +92,9 @@ compositional layout (`ChatInfoViewController`): sections 1 to 6 are list sectio
 keep their SwiftUI views through `UIHostingConfiguration` (the header, the photo control, the name
 field, Mute's menu, the Hide Media switch and its ask, member rows), with member removal on the
 list configuration's trailing swipe; the tabs are a pinned boundary header; the items are UIKit
-cells. The sheet header (`sheetTitle`: "Info", Done) stays SwiftUI, around the controller.
+cells. The sheet's bar (`sheetTitle`: •••, "Info", Done), the alerts, Add People and the pushed
+members screen stay SwiftUI, around the controller; one `@Observable` state object holds what
+they share with the rows (the name being typed, Hide Media's pending answer).
 Every accessibility identifier stays (`chat.info.*`), so the existing UI tests keep working, and
 `InfoFold` reads Mute's footer from the layout instead of `onGeometryChange`. Cost: a rewrite of
 about 340 lines of a tested screen; the matrix rows of Info are recaptured and compared with
@@ -225,7 +247,9 @@ hairline under it while something runs beneath (`setSeparated`, as the chat's he
 
 - **Media tile:** square, aspect fill, 2 pt gaps, no rounding inside the grid (the grid's outer
   corners follow the sheet's). Video: the chat's length badge bottom-trailing. Pinned: `pin.fill`
-  (`Glyph.pinned`) at 11 pt on a 20 pt dark veil plate, top-trailing. Not here yet: the stand-in
+  (`Glyph.pinned`) at 10 pt, white, on a 20 pt round scrim plate (black at 45%, so it reads on
+  white and on black photos, light and dark), top-trailing; the video badge keeps the
+  bottom-trailing corner, so at SE width (124 pt) the two never meet. Not here yet: the stand-in
   blur (`attachment.thumb`) with `arrow.down` on a plate; loading: the chat's progress ring;
   gone ("No longer available"): the stand-in faded to 35% with `exclamationmark.circle`.
 - **Link row:** a 44 pt square picture (the card's, rounded 8 pt) or the site's glyph on a tile
@@ -235,7 +259,8 @@ hairline under it while something runs beneath (`setSeparated`, as the chat's he
   truncation, one line; two from the accessibility sizes), then "2.4 MB · PDF · Dec 3". Not here
   yet: the row's trailing `arrow.down.circle`; loading: its ring; gone: the line says "No longer
   available".
-- **Month label:** footnote, semibold, secondary ink, the cards' leading inset; "This Month" is
+- **Month label:** the style of Plain's list headers (the inset-grouped header: footnote,
+  secondary ink, as Members' and History's), at the cards' leading inset; "This Month" is
   not used, every month is named ("December 2026", localized by `DateFormatter` template `MMMMy`).
 - **Pinned group:** first, under the label "Pinned" (the month labels need it: without it the pins
   read as the newest month). No label when nothing is pinned.
@@ -265,7 +290,7 @@ first accessibility size.
 | Save | Media, once the file is here | Links, Files (Share has Save to Files) |
 | Copy Link | Links | |
 | Share | Media and Files once here; Links always | |
-| Undo Send, Delete | Exactly as the chat's menu offers them for that message (§6.4) | |
+| Undo Send | While the chat's menu offers it for that message (own, in its 2 minutes) | Delete (§6.4) |
 | Download (a tap) | A video or file not here yet; a photo not here starts by itself when its tile shows | A download of a whole page in the background |
 
 ### 6.1 Taps
@@ -274,8 +299,10 @@ first accessibility size.
   gallery's order (pinned, then newest first), loading pages as it nears either end; swipe down
   shrinks back into the tile. Videos play as in the chat. A tile not here: the tap downloads it
   and the viewer opens when it is.
-- **Link:** opens in a tab through the chat's own path (`conversation(_:openLink:)`): Info and
-  Messages close as for a link in a bubble; app links stay iOS's default.
+- **Link:** the chat's own tap: Info closes, and the conversation runs the same handler as a tap
+  in its bubble. A post card opens Post View out of its card (the chat shows the card first,
+  loading earlier messages if it must); any other address opens in a tab (`openLink`), app links
+  staying iOS's default.
 - **File:** Quick Look over the sheet, as the chat's file bubble; not here yet: downloads, then opens
   if the row is still on screen.
 - **Show in Chat:** Info closes and the chat scrolls to the message and flashes it
@@ -292,18 +319,10 @@ A pin whose message is unsent, deleted or cleared is dropped from the record by 
 applies the removal (one unpin op). A pin whose message has not arrived yet (a new phone still
 reading the history log) is kept and simply shows nothing until it does, as a hidden mark does.
 
-### 6.4 For the lead: Delete for me
+### 6.4 Delete
 
-The chat's menu offers Delete only for a message that failed or waits for an accept, and Undo Send
-in its two minutes; delete for me of a delivered message exists in the engine (`deleteLocally`)
-but not in the menu. The gallery's menu follows the chat's, so the same message has the same
-actions in both places. Adding "Delete" (for me) to both is one decision; I have not built it.
-
-### 6.5 For the lead: a card link
-
-In the chat a card's tap opens the post viewer over the chat; the brief says a link from the
-gallery opens in a tab. I follow the brief (a tab, the address list's plain meaning); the post
-viewer stays the chat's.
+Not in this lane (lead, 2026-12-10): the chat's menu offers no Delete for a delivered message, and
+the gallery's mirrors it. "Delete for me in chat and gallery" is a question for the owner.
 
 ## 7. Pins: the model and how they sync
 
@@ -391,7 +410,9 @@ Pin, Unpin, Save, Share, Copy Link, Open, Show All, Undo Send, Delete, "No longe
   writer; pins: the op, merge with a conflicting device, the 200 cap and `local_only`, restore from
   the record, a pin before its message, unpin on unsend and delete; the record size bound.
 - FeatureUI unit: the column rule; month grouping; pinned first and no repeats; the cover rule
-  (Hide Media, visit) as a pure function; the menu's actions per item and state.
+  (Hide Media, visit) as a pure function; the menu's actions per item and state; while covered,
+  the gallery asks the model for no page and its picture loader decodes and prefetches nothing
+  (a counting loader in the test).
 - UI tests (fixtures): header tap opens Info for a DM and a group; tabs switch; hold → Pin → the
   item shows first with the glyph, and still after relaunch; Show in Chat; a link opens a tab; a
   file opens Quick Look; the Hide Media cover and Show All; existing Info tests unchanged.
@@ -402,32 +423,31 @@ Pin, Unpin, Save, Share, Copy Link, Open, Show All, Undo Send, Delete, "No longe
 ## 12. Mock sheets (iPhone 17, 402 pt; Duo inner and SE after)
 
 ```
-A. Info at its fold (unchanged top)          B. Scrolled: Media, tabs pinned
+A. Info at its first height (a group)       B. Scrolled: Media, tabs under the bar
 ┌────────────────────────────────────┐       ┌────────────────────────────────────┐
-│            Info              Done  │       │            Info              Done  │
-│                                    │       │ ┌────────┬────────┬────────┐       │
-│               ( A )                │       │ │▌Media ▐│ Links  │ Files  │       │
-│               Ana Ruiz             │       │ └────────┴────────┴────────┘       │
-│               @ana                 │       │──────────────────────────────────  │
-│ ┌────────────────────────────────┐ │       │ Pinned                             │
-│ │ 🔕 Mute                     ›  │ │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
-│ │ 👁 Hide Media              (  ) │ │       │ │    📌││ ▶ 📌 ││      ││      │  │
-│ └────────────────────────────────┘ │       │ │      ││ 0:42 ││      ││      │  │
-│  Photos, videos, files and links … │       │ └──────┘└──────┘└──────┘└──────┘  │
-│~~~~~~~~~~~~~ fold ~~~~~~~~~~~~~~~~~│       │ December 2026                      │
+│ •••           Info             Done │       │ •••           Info             Done │
+│               ( A )                │       │ ┌────────┬────────┬────────┐       │
+│            Change Photo            │       │ │▌Media ▐│ Links  │ Files  │       │
+│            Trail Crew              │       │ └────────┴────────┴────────┘       │
+│            6 members               │       │ PINNED                             │
 │ ┌────────────────────────────────┐ │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
-│ │ ⚑ Report                       │ │       │ │      ││      ││  ▶   ││      │  │
-│ │ ⊘ Block                        │ │       │ │      ││      ││ 1:05 ││      │  │
+│ │ Trail Crew  (name field)       │ │       │ │    📌││    📌││      ││      │  │
+│ │ Members           (a)(b)(c) +3 ›│ │       │ │      ││ ▶0:42││      ││      │  │
 │ └────────────────────────────────┘ │       │ └──────┘└──────┘└──────┘└──────┘  │
-│ ┌────────────────────────────────┐ │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
-│ │ Delete Conversation (red)      │ │       │ │ ░░░⇣ ││      ││      ││ ░░ ! │  │
-│ └────────────────────────────────┘ │       │ │ blur ││      ││      ││faded │  │
-│ ┌────────┬────────┬────────┐       │       │ └──────┘└──────┘└──────┘└──────┘  │
-│ │▌Media ▐│ Links  │ Files  │       │       │ November 2026                      │
-│ └────────┴────────┴────────┘       │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
-│ Pinned                             │       │ │      ││      ││      ││      │  │
-│ ┌──────┐┌──────┐┌──────┐┌──────┐  │       │ └──────┘└──────┘└──────┘└──────┘  │
-└────────────────────────────────────┘       └────────────────────────────────────┘
+│ ┌────────────────────────────────┐ │       │ DECEMBER 2026                      │
+│ │ 🔕 Mute                     ›  │ │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
+│ │ 👁 Hide Media              (  ) │ │       │ │      ││      ││ ▶1:05││ ░░ ⇣ │  │
+│ └────────────────────────────────┘ │       │ └──────┘└──────┘└──────┘└──────┘  │
+│ ┌────────┬────────┬────────┐       │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
+│ │▌Media ▐│ Links  │ Files  │       │       │ │      ││      ││      ││ ░░ ! │  │
+│ └────────┴────────┴────────┘       │       │ └──────┘└──────┘└──────┘└──────┘  │
+│ PINNED                             │       │ NOVEMBER 2026                      │
+│ ┌──────┐┌──────┐┌──────┐┌──────┐  │       │ ┌──────┐┌──────┐┌──────┐┌──────┐  │
+│ │    📌││    📌││      ││      │  │       │ │      ││      ││      ││      │  │
+│ └──────┘└──────┘└──────┘└──────┘  │       │ └──────┘└──────┘└──────┘└──────┘  │
+│~~~~~~~~~~~~~ fold ~~~~~~~~~~~~~~~~~│       └────────────────────────────────────┘
+└────────────────────────────────────┘
+  ••• menu: Report…, Leave Group (red, last). A DM: Report…, Block, Delete Conversation.
 
 C. Links                                     D. Files
 ┌────────────────────────────────────┐       ┌────────────────────────────────────┐

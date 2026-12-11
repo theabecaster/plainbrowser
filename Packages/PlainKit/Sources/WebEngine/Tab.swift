@@ -68,6 +68,15 @@ public final class Tab: Identifiable {
     public let profileID: ProfileID
 
     public internal(set) var url: URL?
+    /// The address of a load asked for in a tab with no address that has not reached its web view:
+    /// it waits for the saved session cookies (`WebViewPool.holdForCookies`, at most
+    /// `EngineChoices.sessionCookiesWait`) or a restore. The tab is not empty and is loading
+    /// meanwhile (`EngineTabs.isEmpty`), so nothing takes it for an untouched tab and drops it.
+    /// Nil once the load went out (the web view has its address from there) or was dropped (Stop,
+    /// a discard, a close), whatever address the tab showed meanwhile (a warm web view's own).
+    public internal(set) var askedURL: URL?
+    /// The token of the asked load still waiting to go out (`WebViewPool.performAskedLoad`).
+    @ObservationIgnored var askedLoad: UUID?
     /// Set while a main-frame navigation has not committed: the address of the page the tab still
     /// shows (`.some(nil)` for none). `url` is already the destination.
     var uncommittedFrom: URL??
@@ -319,6 +328,7 @@ public final class Tab: Identifiable {
         // The frame's embed is not the tab's load to stop: the bar stops waiting on it.
         if showsPostFrame { return postFrame?.stopWaiting() ?? () }
         pool?.endAppLinkWait(of: self)
+        pool?.dropAskedLoad(in: self)
         pool?.existingWebView(for: self)?.stopLoading()
     }
 

@@ -116,6 +116,11 @@ final class EngineTabs {
         app.release(windowID)
     }
 
+    /// Whether a load asked for in this window's engine tab `id` still waits to start.
+    func isLoadWaiting(_ id: TabID) -> Bool {
+        engineTabs[id]?.askedURL != nil
+    }
+
     /// Whether this window's engine tab `id` must stay open (media, a download).
     func isBusy(_ id: TabID) -> Bool {
         engineTabs[id]?.isBusy ?? false
@@ -286,7 +291,8 @@ final class EngineTabs {
     /// screen (the rules' `start`), and it is a tab like any other: a card, a row, a neighbour and
     /// one of the "others" (owner, 2026-11-29).
     func isEmpty(_ id: TabID) -> Bool {
-        if let tab = engineTabs[id] { return tab.url == nil && !tab.isLoading && tab.loadError == nil }
+        // A load asked for and still waiting (the saved cookies, a restore) is not nothing.
+        if let tab = engineTabs[id] { return tab.url == nil && tab.askedURL == nil && !tab.isLoading && tab.loadError == nil }
         return store.tabs[id]?.url == nil
     }
 
@@ -821,7 +827,7 @@ private final class TabWatch {
     private weak var tab: Tab?
     private let changed: (Tab) -> Void
     private var isCancelled = false
-    private var last: (URL?, String, Int)?
+    private var last: (URL?, String, Int, URL?)?
 
     init(_ tab: Tab, changed: @escaping (Tab) -> Void) {
         self.tab = tab
@@ -836,7 +842,7 @@ private final class TabWatch {
     private func track() {
         guard !isCancelled, let tab else { return }
         let value = withObservationTracking {
-            (tab.savedURL, tab.title, tab.thumbnailRevision)
+            (tab.savedURL, tab.title, tab.thumbnailRevision, tab.askedURL)
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }

@@ -67,6 +67,10 @@ func (t *Team) file(ctx context.Context, f *Friend, r Report) error {
 	if seen > 0 {
 		return nil // a repeat of the same id
 	}
+	// The flag log (team_flags.go): Send to Abe soon after an AI answer flags it.
+	if err := t.flagAbe(tx, r.Account.String()); err != nil {
+		return t.fail(f, "report", err)
+	}
 	var mine, today, open int
 	if err := tx.QueryRow(`SELECT
 		(SELECT count(*) FROM reports WHERE account = ? AND day = ?),
@@ -473,6 +477,7 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 		}
 	}
 	a := account.String()
+	t.recent.forget(a) // the flag log's memory of its last AI answer
 	tx, err := t.db.Begin()
 	if err != nil {
 		return err

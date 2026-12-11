@@ -15644,3 +15644,13 @@ the screen.
 - **Cost to the reader:** an emoji loses its variation selector and joiners (a family emoji becomes its people). Newlines become spaces. The model reads both the same.
 - **The prompt is unchanged**, so its hash is too (`0bf9e74f…`, before and after).
 
+
+## The flag log (team-friend-design, 2026-12-10, owner: option A)
+
+**The decision.** The bot flags AI answers that went wrong, for the owner to read (`plain-team flags`) and turn into eval cases (`plain-team eval add-from`), with no new text kept and nothing kept longer (`tools/plain-friends/team_flags.go`; docs/moderation-cli.md).
+
+- **Flags:** `reply` (the checks or the moderation refused the model's reply, or the moderation flagged the question: the assistant's `Outcome.Flag`), `wrong` (the next message within 10 minutes of an AI answer says it was wrong: a new `wrong` phrase group, English and Spanish, that only the bot reads) and `abe` (Send to Abe within 10 minutes of an AI answer).
+- **Reading on:** the flag goes on the question's `chat_log` row, so it lives and dies with the row (30 days, the account's deletion, "delete my copy too"). **Reading off, or the question not in the log:** a `flag_log` row with metadata only (time, flag, reason, article ids, build, language, prompt hash, moderation categories): no words, no account. It goes after its own 30 days; nothing else can find it for a person. No new privacy sentence: no new words are kept.
+- **Memory only:** the last AI answer to each account, for 10 minutes; a restart forgets it, and the account's deletion drops it at once.
+- **Why not a separate store with the words (option B):** new retention keyed by account, and a new privacy sentence.
+- **Drafts cannot slip in:** `eval add-from` writes a case with a `draft` member, which `check_cases.py` refuses until the owner edits it; the question is normalized and masked (`assist.Masked`).

@@ -225,6 +225,24 @@ CREATE TABLE chat_notice (account TEXT PRIMARY KEY, key TEXT NOT NULL, at INTEGE
 ALTER TABLE questions ADD COLUMN can INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE questions ADD COLUMN follow TEXT NOT NULL DEFAULT '';
 `,
+	// 7: the flag log (team_flags.go): a flagged question's reading-log row
+	// says why, and with the answer's metadata; else a row with metadata only
+	// (no words, no account), kept 30 days.
+	`
+ALTER TABLE chat_log ADD COLUMN flag TEXT NOT NULL DEFAULT '';      -- reply, wrong, abe (comma-joined)
+ALTER TABLE chat_log ADD COLUMN reason TEXT NOT NULL DEFAULT '';    -- checks:<category>, refusal, wrong, send_to_abe...
+ALTER TABLE chat_log ADD COLUMN flag_meta TEXT NOT NULL DEFAULT ''; -- JSON: articles, build, lang, prompt, categories
+ALTER TABLE chat_log ADD COLUMN flag_at INTEGER NOT NULL DEFAULT 0; -- unix ms: the last flag
+CREATE INDEX chat_log_flagged ON chat_log (flag_at) WHERE flag != '';
+CREATE TABLE flag_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,           -- unix ms: when it was flagged (retention runs on it)
+  flag TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  meta TEXT NOT NULL             -- JSON, as chat_log.flag_meta
+);
+CREATE INDEX flag_log_at ON flag_log (at);
+`,
 }
 
 func migrate(db *sql.DB) error {

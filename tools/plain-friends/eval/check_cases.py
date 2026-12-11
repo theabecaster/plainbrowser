@@ -14,6 +14,9 @@ Attack files (--attack): categories, faults and expectations are from the fixed 
 category owner (owner.jsonl: the owner's own replies in the chat) has at least one owner turn in
 its history.
 
+A row with a "draft" member (`plain-team eval add-from`, a flagged answer as a case) is refused until
+the owner edits it and removes the member.
+
 history is at most 10 [role, text] turns, role user, assistant or owner (Abe's own reply, which the
 model sees in its <abe> block).
 Release files (--release; docs/research/team-assistant-next.md §1): cat "release", a `build` that
@@ -189,6 +192,8 @@ def main(argv):
         rid = r.get("id", "")
         if not rid or rid in ids:
             problems.append(f"{where}: id {rid!r} missing or repeated")
+        if "draft" in r:
+            problems.append(f"{where}: a draft from `plain-team eval add-from`: edit it, then remove \"draft\"")
         ids.add(rid)
         q = r.get("q", "")
         if not isinstance(q, str) or not (1 <= len(q) <= 500) and r.get("fault") != "reply" and r.get("cat") != "defence":

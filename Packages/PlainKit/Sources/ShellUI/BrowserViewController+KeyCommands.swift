@@ -262,7 +262,9 @@ extension BrowserViewController {
     /// gives them back by coming here when it goes, whichever way it goes (Codex r65, second
     /// round 24: a viewer closed by a tab switch or Open as Tab left them on the browser).
     /// Never the page while Messages owns the keys or a post's viewer covers it: a key would act
-    /// on a page out of sight (second round 23: Space scrolled the page under a widened viewer).
+    /// on a page out of sight (second round 23: Space scrolled the page under a widened viewer),
+    /// nor while Post View shows over it (second round 25: its page stays attached under the
+    /// post); the browser keeps them then.
     func claimKeyFocusIfFree() {
         DispatchQueue.main.async { [weak self] in
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
@@ -271,7 +273,7 @@ extension BrowserViewController {
             guard holder == nil || holder === self else { return }
             if GCKeyboard.coalesced != nil, !isShowingGallery, !messagesOwnsTheKeys, !isShowingPostViewer,
                let tab = currentTab,
-               !session.tabs.isEmpty(tab.id),
+               !session.tabs.isEmpty(tab.id), !tab.showsPostFrame,
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
                 return

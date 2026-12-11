@@ -379,10 +379,14 @@ comment id includes that person again.
    never added twice, and the recipient's replay record drops a repeat. The card goes in without
    touching the DM's saved draft. The reservations are written before the post is sent: if that
    write fails, the post is not sent and fails with today's line (a name is never published
-   without its notification work).
+   without its notification work). The same write marks the rows as possibly sent, before the
+   request leaves, so an answer that is lost is never forgotten even when nothing can be written
+   after it. The post goes only as the account that tapped Post: a draft that reaches Messages
+   once another account (or none) is signed in is refused before anything is written, and its
+   request is signed only as that account (code rounds 5 and 6).
 3. **A refusal** (any `4xx` the post's failure lines name) of a post whose id never had an unknown
-   outcome: the rows go `idle`. After an unknown outcome, a refusal of the retry leaves them
-   `waiting` and step 4 decides.
+   outcome, with no other post of that id on its way: the rows go `idle`. After an unknown
+   outcome, a refusal of the retry leaves them `waiting` and step 4 decides.
 4. **An unknown outcome** (killed, answer lost, offline, sheet closed): the rows stay `waiting`.
    When the engine next runs online with no post of that id in flight, it asks `one(comment_id,
    host)`: found and written by this account → step 2 with the returned comment; `not_found` once

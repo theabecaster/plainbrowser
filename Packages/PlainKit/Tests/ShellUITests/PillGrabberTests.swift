@@ -85,7 +85,8 @@ struct PillGrabberTests {
         pill.layoutIfNeeded()
         pill.grabber.setFade(0.4)
         #expect(pill.grabber.frame == rest, "alpha only")
-        #expect(pill.grabber.alpha == 0.4)
+        // The layer keeps opacity as a Float: 0.4 reads back as 0.4000000059604645.
+        #expect(abs(pill.grabber.alpha - 0.4) < 0.001)
         pill.setCollapse(0)
         pill.layoutIfNeeded()
         pill.grabber.setFade(1)

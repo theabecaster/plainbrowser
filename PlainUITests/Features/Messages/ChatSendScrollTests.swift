@@ -1,4 +1,5 @@
 #if DEBUG
+import PerfSignposts
 import XCTest
 
 /// A message just sent shows above the composer in a long, busy group (owner, 2026-12-10, the
@@ -107,6 +108,47 @@ final class ChatSendScrollTests: XCTestCase {
             attachment.name = String(format: "send-strip-%02d", index)
             attachment.lifetime = .keepAlways
             add(attachment)
+        }
+    }
+
+    /// The send's own intervals in the long, busy group, keyboard up (`PLAIN_CAPTURE=1` only, so
+    /// the matrix's rows run it): up the history until an earlier page comes (`messages.loadEarlier`),
+    /// then a send (`messages.send`, Send to the bubble on screen) and the rows it brings
+    /// (`messages.apply`). A simulator reports no hitch data; a device does.
+    func testSendSignposts() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "measured on request only")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0"]
+        app.launch()
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        tap(field, in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard comes up")
+        pause(1)
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        func signpost(_ name: StaticString) -> XCTOSSignpostMetric {
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(name))
+        }
+        let metrics: [any XCTMetric] = [
+            signpost(Signposts.messagesLoadEarlier), signpost(Signposts.messagesSend), signpost(Signposts.messagesApply),
+            XCTHitchMetric(application: app),
+        ]
+        var number = 0
+        measure(metrics: metrics, options: options) {
+            number += 1
+            // Up past the top of the page of 60: the next page is asked for.
+            for _ in 0..<3 { history.swipeDown(velocity: .fast) }
+            pause(0.8)
+            if !app.keyboards.firstMatch.exists { tap(field, in: app) }
+            let text = "Signposts \(number)"
+            field.typeText(text)
+            app.buttons["chat.composer.send"].firstMatch.tap()
+            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
+            pause(0.8)
         }
     }
 

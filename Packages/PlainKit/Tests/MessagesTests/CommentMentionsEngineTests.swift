@@ -1684,7 +1684,7 @@ import Testing
     /// because the account it acts as was read from a state that names no account while banned.
     /// The session's account stays published through the ban (design §1.4: the card's menu still
     /// works for a banned account), and the removal it is bound to goes through.
-    @Test func test51l_i14_1_aBannedAccountRemovesItsName() async throws {
+    @MainActor @Test func test51l_i14_1_aBannedAccountRemovesItsName() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
         let benRemote = Remote()

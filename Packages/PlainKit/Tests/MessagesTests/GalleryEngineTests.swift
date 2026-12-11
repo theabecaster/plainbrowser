@@ -22,6 +22,11 @@ import Testing
             store = try MessagesStore.inMemory()
         }
 
+        /// On disk, as the app keeps it (the migration, the pragmas, a reopen).
+        init(directory: URL) throws {
+            store = try MessagesStore.open(directory: directory)
+        }
+
         func setUp() async throws {
             let chat = chat, other = other, me = me, ana = ana
             try await store.write { db in
@@ -474,6 +479,30 @@ import Testing
         // Drained: nothing left to note.
         let again = try await world.store.write { db in try MessagesEngine.gonePins(in: db) }
         #expect(again.isEmpty)
+    }
+
+    /// On disk: a pin and a page survive closing and opening the store again (a relaunch).
+    @Test func pinsAndPagesSurviveAReopenOnDisk() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-gallery-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var world = try World(directory: directory)
+        try await world.setUp()
+        let m = try await world.message(kind: .media)
+        try await world.attach(m.row, kind: .photo, position: 0)
+        let key = MessagesEngine.galleryKey(message: m.client, attachment: 0)
+        try await world.pin(key)
+        world.store.close()
+        let reopened = try MessagesStore.open(directory: directory)
+        let chat = world.chat, me = world.me
+        let pinned = try await reopened.read { db in
+            try MessagesEngine.galleryPinned(.media, conversation: chat, includeHidden: true, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db)
+        }
+        #expect(pinned.items.map(\.key) == [key])
+        let page = try await reopened.read { db in
+            try MessagesEngine.galleryPage(.media, conversation: chat, after: nil, includeHidden: true, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db)
+        }
+        #expect(page.items.count == 1)
+        reopened.close()
     }
 
     // MARK: A large chat

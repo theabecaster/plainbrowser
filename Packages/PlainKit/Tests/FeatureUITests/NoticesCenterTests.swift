@@ -836,7 +836,7 @@ import Testing
         await server.operatorChanges("a") { $0.rule = 3 }
         await lost.start()
         await center.refresh(force: true)
-        for _ in 0..<1_000 where center.notice("a")?.rev != 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await Self.until { center.notice("a")?.rev == 2 }, "the entry's own read came")
         let entry = try #require(center.notice("a"))
         #expect(entry.rev == 2 && !center.isDrawable(entry), "the newer revision waits for its acknowledgment")
         // The row leaves before its placeholder comes.

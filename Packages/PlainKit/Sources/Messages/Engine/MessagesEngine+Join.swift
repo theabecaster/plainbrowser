@@ -664,18 +664,19 @@ extension MessagesEngine {
             accounts.insert(account.hex)
             try writeJoinedKeysToForget(accounts)
         }
-        forgetNotedJoinedKeys(keeping: nil)
+        forgetNotedJoinedKeys()
     }
 
     /// Deletes the noted joined keys it can, and drops a note only once its key is gone (or was no
-    /// joined key). `keeping`: the account of a live session here, whose key is its own.
-    func forgetNotedJoinedKeys(keeping: String?) {
+    /// joined key). A session of the same account never drops one: none can start while its
+    /// account's note stands (`adopt`, review final26). Returns the accounts still noted.
+    @discardableResult
+    func forgetNotedJoinedKeys() -> Set<ID16> {
         let noted = joinedKeysToForget()
-        guard !noted.isEmpty else { return }
+        guard !noted.isEmpty else { return [] }
         var left = noted
         for hex in noted {
             guard let account = Hex.decode(hex).flatMap(ID16.init) else { left.remove(hex); continue }
-            if account.uuidString == keeping { left.remove(hex); continue }
             // Locked (or a read or delete that failed): the note stays for the next try.
             let local: LocalAccountKey?
             do { local = try config.secrets.localAccountKey(account) } catch { continue }
@@ -685,6 +686,7 @@ extension MessagesEngine {
             left.remove(hex)
         }
         if left != noted { try? writeJoinedKeysToForget(left) }
+        return Set(left.compactMap { Hex.decode($0).flatMap(ID16.init) })
     }
 
     /// Before this device's own copy (`localAccountKey`) takes another key: a key made here that

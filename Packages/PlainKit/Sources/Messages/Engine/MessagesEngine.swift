@@ -528,8 +528,8 @@ actor MessagesEngine: MessagesBackend {
         let raw = (try? config.secrets.read(.session)).flatMap { $0 }
         let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { pendingSignOutIDs().contains($0) } ?? false
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
-        // phone) goes now, unless a live session here is its account's.
-        forgetNotedJoinedKeys(keeping: raw != nil && !signingOut && session?.invalid != true ? session?.accountID : nil)
+        // phone) goes now.
+        forgetNotedJoinedKeys()
         guard session != nil else { return }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.

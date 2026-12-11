@@ -212,8 +212,12 @@ extension MessagesEngine {
             await eraseLocal(deleteAccountKey: false)
         }
         pendingSwitch = nil
-        // A joined key an earlier sign-out here could not delete goes before a new session starts.
-        forgetNotedJoinedKeys(keeping: nil)
+        // A joined key an earlier sign-out or removal here could not delete goes before a new
+        // session starts; while it cannot (a locked phone), no session of its account starts,
+        // which could use it again (review final26). The sign-in can be tried again.
+        if let account = ID16(uuidString: accountID), forgetNotedJoinedKeys().contains(account) {
+            throw MessagesError.server(code: "keychain")
+        }
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Signed in again: the old session's check credential (review N15) has done its work.
         try? config.secrets.delete(.endedSession)

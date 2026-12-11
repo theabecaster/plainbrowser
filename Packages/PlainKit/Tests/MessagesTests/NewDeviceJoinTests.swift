@@ -1940,6 +1940,32 @@ struct NewDeviceJoinTests {
         await again.probe.stop()
     }
 
+    /// The same removal while locked, then a sign-in to the same account before the key could go
+    /// (review final26): no session starts that could use the key again. Unlocked, the sign-in
+    /// works and the key is gone first.
+    @Test func aSignInWaitsUntilANotedJoinedKeyIsGone() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-removed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let item = SecretItem.localAccountKey(account)
+        new.secrets.refusesRead = { $0 == item }
+        new.secrets.refusesDelete = { $0 == item }
+        let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        await #expect(throws: (any Error).self) { try await new.engine.signInForDevelopment(name: "ana") }
+        new.secrets.refusesRead = nil
+        new.secrets.refusesDelete = nil
+        #expect(try new.secrets.read(item) != nil)
+        try await new.engine.signInForDevelopment(name: "ana")
+        #expect(try new.secrets.read(item) == nil, "a session started beside the removed phone's key")
+    }
+
     /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement
     /// elsewhere makes this device's own copy worthless, so it goes too.
     @Test func aRemovalOrAReplacementElsewhereForgetsTheJoinedKey() async throws {

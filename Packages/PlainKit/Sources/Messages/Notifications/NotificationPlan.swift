@@ -4,6 +4,11 @@ import MessagesCore
 /// The fixed values of Messages' notifications on the device (docs/research/messages-notifications.md).
 /// The server's gates and counts are its own (`server/internal/devices/push.go`).
 public enum NotificationChoices {
+    /// How long a notification's tap waits on a cold launch for the window, the account and the
+    /// conversation (seconds). Launch and the queue's first page take a second or two; past this
+    /// Messages opens on its list rather than keep the person waiting on nothing. Here, outside
+    /// the iOS-only notifications code, as Notices (built on every platform) counts with it too.
+    public static let openWait = 10
     /// The one category every message push carries (wire §13).
     public static let category = "msg"
     /// The inline reply action. One action only: a notification is for reading and answering.

@@ -246,7 +246,8 @@ import Testing
         await server.add(Self.removed(), toast: true)
         await center.becameActive()
         #expect(await center.claimToast(eligible: { false }) == nil)
-        #expect(await server.acknowledged.isEmpty && server.entry("r1")?.seen == false)
+        #expect(await server.acknowledged.isEmpty)
+        #expect(await server.entry("r1")?.seen == false)
         #expect(await center.claimToast()?.id == "r1")
     }
 

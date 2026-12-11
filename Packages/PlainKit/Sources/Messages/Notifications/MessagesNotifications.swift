@@ -643,9 +643,5 @@ extension NotificationChoices {
     /// How long an inline reply keeps the app awake for its send (seconds). iOS gives a
     /// notification action about 30 s; a send normally takes well under one.
     public static let replyWait = 15
-    /// How long a notification's tap waits on a cold launch for the window, the account and the
-    /// conversation (seconds). Launch and the queue's first page take a second or two; past this
-    /// Messages opens on its list rather than keep the person waiting on nothing.
-    public static let openWait = 10
 }
 #endif

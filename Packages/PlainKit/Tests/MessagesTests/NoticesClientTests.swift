@@ -7,6 +7,14 @@ import Testing
 private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
 /// The entry asked about, with no appeal.
 private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+/// Answers about entry r1 that the contract never gives: by status, the body.
+private let mismatchedAnswers: [(Int, String)] = [
+    (200, "{\"notice\":" + otherEntry + "}"),
+    (409, "{\"error\":\"changed\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
+    (409, "{\"error\":\"appeal_exists\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
+    (409, "{\"error\":\"appeal_closed\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
+    (409, "{\"error\":\"appeal_exists\",\"message\":\"x\",\"notice\":" + sameEntry + "}"),
+]
 
 /// The Notices routes of docs/messages-api.md §12b through `NoticesClient`, against the fixture
 /// server (`NoticesFixtureServer`), which keeps the contract's rules: revisions, the window that
@@ -245,13 +253,7 @@ private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed",
     /// An answer about one entry that names another, a conflict that names another, and an
     /// `appeal_exists` without its appeal (never the server's contract) are not used: `.server`,
     /// which keeps the words and says "Couldn't send. Try again." (review 103).
-    @Test(arguments: [
-        (200, #"{"notice":"# + otherEntry + "}"),
-        (409, #"{"error":"changed","message":"x","notice":"# + otherEntry + "}"),
-        (409, #"{"error":"appeal_exists","message":"x","notice":"# + otherEntry + "}"),
-        (409, #"{"error":"appeal_closed","message":"x","notice":"# + otherEntry + "}"),
-        (409, #"{"error":"appeal_exists","message":"x","notice":"# + sameEntry + "}"),
-    ])
+    @Test(arguments: mismatchedAnswers)
     func anAnswerAboutAnotherEntryIsNotUsed(status: Int, body: String) async {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!

@@ -218,6 +218,24 @@ actor FakeServer: MessagesTransport {
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
+    /// Bundles with an envelope for one of these accounts (by name) wait, unanswered, until
+    /// released: holds one message to someone while everything else goes.
+    private var heldRecipients: Set<String> = []
+    func holdBundles(to name: String) { heldRecipients.insert(name) }
+    func releaseBundles(to name: String) {
+        heldRecipients.remove(name)
+        for c in waiting.removeValue(forKey: "to:" + name) ?? [] { c.resume() }
+    }
+    func waitingBundles(to name: String) -> Int { waiting["to:" + name]?.count ?? 0 }
+    /// With this on, envelopes between blocked accounts are dropped when posted, and a block voids
+    /// those still queued between them, as the real server does (devices/delivery.go,
+    /// requests.go). Off by default: the tests of a phone's own block filtering need them to arrive.
+    private(set) var modelsBlocks = false
+    func modelBlocks(_ on: Bool) { modelsBlocks = on }
+    /// With `modelsBlocks`: each account's envelopes, by name, as (device, q, client id), the voided
+    /// ones removed. What reached it, read or not.
+    private var envelopesTo: [String: [(device: ID16, q: UInt64, client: String)]] = [:]
+    func deliveredClients(to name: String) -> [String] { envelopesTo[name, default: []].map(\.client) }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
     func queuedEnvelopes(_ account: String) -> Int {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
@@ -499,6 +517,10 @@ actor FakeServer: MessagesTransport {
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
+        if path == "/v1/bundles", !heldRecipients.isEmpty, let data = request.httpBody, let b = try? Wire.decode(Wire.BundleRequest.self, from: data),
+           let name = heldRecipients.first(where: { n in accounts[n].map { a in b.envelopes.contains { a.devices[$0.deviceID] != nil } } ?? false }) {
+            await withCheckedContinuation { waiting["to:" + name, default: []].append($0) }
+        }
         // The bucket's own URLs: no session, the signed URL is the permission.
         if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {
             // A failure's key may name the method too ("GET /bucket/").
@@ -611,6 +633,18 @@ actor FakeServer: MessagesTransport {
         var row: [String: Any] = ["kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString]
         if let proof, !stripsProofs { row["proof"] = proof }
         for device in a.devices.keys.sorted() { enqueue(row, to: device) }
+    }
+
+    /// The envelopes from `sender` still queued for `name`'s devices become `void` rows.
+    private func voidEnvelopes(to name: String, from sender: ID16) {
+        for device in accounts[name]?.devices.keys.map({ $0 }) ?? [] {
+            queues[device] = queues[device]?.map { row -> [String: Any] in
+                guard row["kind"] as? String == "envelope", row["sender_account"] as? String == sender.uuidString, let q = row["q"] as? UInt64
+                else { return row }
+                envelopesTo[name]?.removeAll { $0.device == device && $0.q == q }
+                return ["kind": "void", "q": q, "at": row["at"] ?? nowMs() as Any]
+            }
+        }
     }
 
     private func enqueue(_ row: [String: Any], to device: ID16) {
@@ -862,6 +896,11 @@ actor FakeServer: MessagesTransport {
             guard let other = ID16(uuidString: parts[2]), byID[other] != nil else { return error(404, "not_found") }
             let blocked = method == "PUT"
             let changed = blocked ? blocks[session.name, default: []].insert(other).inserted : blocks[session.name]?.remove(other) != nil
+            // A block voids the envelopes still queued between the two accounts.
+            if changed, blocked, modelsBlocks, let otherName = byID[other] {
+                voidEnvelopes(to: session.name, from: other)
+                if let mine = accounts[session.name]?.id { voidEnvelopes(to: otherName, from: mine) }
+            }
             // Mirrored to the account's other devices as a `block` row (api §8).
             if changed {
                 for d in otherDevices(of: session.name, except: session.device).sorted() {
@@ -977,6 +1016,11 @@ actor FakeServer: MessagesTransport {
             if !notifies.isEmpty { messageNotifies.append(notifies) }
             let at = nowMs()
             for e in bundle.envelopes {
+                let to = accounts.first { $0.value.devices[e.deviceID] != nil }
+                if modelsBlocks, let to, blocks[to.key]?.contains(me.id) == true || blocks[session.name]?.contains(to.value.id) == true {
+                    continue // dropped between blocked accounts; the sender is told nothing
+                }
+                if modelsBlocks, let to { envelopesTo[to.key, default: []].append((e.deviceID, (heads[e.deviceID] ?? 0) + 1, bundle.clientID.uuidString)) }
                 ciphertexts.append(e.ct.data)
                 enqueue([
                     "kind": "envelope", "seq": conversation.seq, "at": at, "conversation_id": bundle.conversationID.uuidString,

@@ -216,4 +216,140 @@ import Testing
         try await eventually("the server took it") { await teamSend(p.ana, client) == 1 }
         await stop(p, p.ana)
     }
+
+    /// Review r20: Plain Team is blocked while the notice's post is on its way. The server drops
+    /// it and says it took it. After the unblock the notice goes again, under a new id (the server
+    /// would take the old one as sent), and this time it reaches Plain Team.
+    @Test func aBlockWhileTheNoticeIsOnItsWaySendsItAgainAfterTheUnblock() async throws {
+        let p = try await phones()
+        await p.server.modelBlocks(true)
+        let team = await p.team.accountID
+        await p.server.holdBundles(to: "team")
+        try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        let first = try #require(await p.ana.engine.pendingTeamForget())
+        try await eventually("the notice is on its way") { await p.server.waitingBundles(to: "team") == 1 }
+        try await p.ana.engine.setBlocked(true, accountID: team)
+        await p.server.releaseBundles(to: "team")
+        try await eventually("the server answered it") { await teamSend(p.ana, first) == 1 }
+        #expect(await p.server.deliveredClients(to: "team").isEmpty, "the block let it through")
+        try await p.ana.engine.setBlocked(false, accountID: team)
+        try await eventually("Plain Team got the notice", seconds: 15) { await !p.server.deliveredClients(to: "team").isEmpty }
+        let delivered = await p.server.deliveredClients(to: "team")
+        #expect(delivered.count == 1 && delivered.first != first)
+        try await eventually("it is settled") { await p.ana.engine.pendingTeamForget() == nil }
+        await stop(p, p.ana)
+    }
+
+    /// The server took the notice, and Plain Team is blocked soon after: the block voids it if
+    /// Plain Team had not read it yet, which the phone cannot see. It goes again after the unblock.
+    @Test func aBlockSoonAfterTheNoticeWasTakenSendsItAgain() async throws {
+        let p = try await phones()
+        await p.server.modelBlocks(true)
+        let team = await p.team.accountID
+        try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        let first = try #require(await p.ana.engine.pendingTeamForget())
+        try await eventually("the server took it") { await teamSend(p.ana, first) == 1 }
+        #expect(await p.server.deliveredClients(to: "team") == [first])
+        p.clock.advance(60 * 60)
+        try await p.ana.engine.setBlocked(true, accountID: team)
+        #expect(await p.server.deliveredClients(to: "team").isEmpty, "the block did not void it")
+        try await p.ana.engine.setBlocked(false, accountID: team)
+        try await eventually("Plain Team got the notice again", seconds: 15) { await !p.server.deliveredClients(to: "team").isEmpty }
+        let delivered = await p.server.deliveredClients(to: "team")
+        #expect(delivered.count == 1 && delivered.first != first)
+        await stop(p, p.ana)
+    }
+
+    /// Taken longer ago than `teamForgetUnsureAfter`: a block then sends nothing more (a second
+    /// notice would delete a newer chat).
+    @Test func aBlockLongAfterTheNoticeWasTakenSendsNothingMore() async throws {
+        let p = try await phones()
+        await p.server.modelBlocks(true)
+        let team = await p.team.accountID
+        try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        let first = try #require(await p.ana.engine.pendingTeamForget())
+        try await eventually("the server took it") { await teamSend(p.ana, first) == 1 }
+        p.clock.advance(2 * 24 * 60 * 60) // past `FixedChoices.teamForgetUnsureAfter` (a day)
+        try await p.ana.engine.setBlocked(true, accountID: team)
+        try await p.ana.engine.setBlocked(false, accountID: team)
+        #expect(await p.ana.engine.pendingTeamForget() == nil)
+        #expect(await notices(p.ana).isEmpty)
+        // The block voided the one it took; nothing new reached Plain Team.
+        #expect(await p.server.deliveredClients(to: "team").isEmpty)
+        await stop(p, p.ana)
+    }
+
+    // MARK: The help log on Ana's other phone (review r20)
+
+    /// Ana's second phone, signed in to her account and connected.
+    private func secondPhone(_ p: Phones) async throws -> TestDevice {
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await p.ana.accountID))
+        try secrets.store(try #require(try p.anaSecrets.accountKey(account)), account: account)
+        let ana2 = await TestDevice.make(
+            transport: p.server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: p.sleep, now: { p.clock.now }, configure: p.anchor
+        )
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("Ana's second phone is ready") { await ana2.probe.account.isReady }
+        await ana2.engine.setActive(true)
+        try await eventually("it is connected") { await ana2.probe.connection == .connected }
+        return ana2
+    }
+
+    /// Ana's help log on her first phone, as the app keeps it (inside Messages' folder).
+    private func helpLog(_ p: Phones) async throws -> (folder: URL, file: URL) {
+        let folder = p.directory.appending(path: "PlainTeam-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "\(await p.ana.accountID.lowercased()).json")
+        try Data(#"{"entries":[],"reports":[]}"#.utf8).write(to: file)
+        return (folder, file)
+    }
+
+    /// The chat is deleted on Ana's second phone while her first runs Plain: the first phone's
+    /// help log is erased too ("Deleting it removes it from all your devices"). Deleting another
+    /// chat there leaves it.
+    @MainActor @Test func aDeleteOnAnotherPhoneErasesThisPhonesHelpLog() async throws {
+        let p = try await phones()
+        let ana2 = try await secondPhone(p)
+        let (folder, file) = try await helpLog(p)
+        var service: MessagesService? = MessagesService(backend: p.ana.engine)
+        service?.teamHelpDirectory = folder
+        _ = await p.ana.send("hello", in: p.teamChat)
+        _ = await p.ana.send("hi", in: p.benChat)
+        try await eventually("the second phone has both chats") {
+            let ids = await ana2.probe.conversations.map(\.id)
+            return ids.contains(p.teamChat) && ids.contains(p.benChat)
+        }
+        try await ana2.engine.deleteConversation(conversationID: p.benChat)
+        try await eventually("Ben's chat is gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.benChat } == false }
+        #expect(FileManager.default.fileExists(atPath: file.path), "another chat's delete erased the help log")
+
+        try await ana2.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("Plain Team's chat is gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
+        try await eventually("the help log is erased", seconds: 15) { !FileManager.default.fileExists(atPath: file.path) }
+        service = nil
+        await stop(p, p.ana, ana2)
+    }
+
+    /// The delete reaches the first phone while nothing there erases (Plain is closed before it
+    /// does): the next launch still erases the help log.
+    @MainActor @Test func aDeleteOnAnotherPhoneErasesTheHelpLogAfterARelaunch() async throws {
+        let p = try await phones()
+        let ana2 = try await secondPhone(p)
+        let (folder, file) = try await helpLog(p)
+        _ = await p.ana.send("hello", in: p.teamChat)
+        try await eventually("the second phone has the chat") { await ana2.probe.conversations.contains { $0.id == p.teamChat } }
+        try await ana2.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        try await p.ana.engine.closeForTest()
+        await p.ana.probe.stop()
+
+        let back = try await launch(p.server, p.anaSecrets, p.directory, p.sleep, p.clock, p.anchor)
+        var service: MessagesService? = MessagesService(backend: back.engine)
+        service?.teamHelpDirectory = folder
+        try await eventually("the help log is erased", seconds: 15) { !FileManager.default.fileExists(atPath: file.path) }
+        service = nil
+        await stop(p, back, ana2)
+    }
 }

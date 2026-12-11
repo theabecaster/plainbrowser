@@ -434,9 +434,11 @@ extension MessagesEngine {
         let recordData = Self.settingsData(record)
         let wasOn = await readReceiptsOn()
         let keys = accountDataKeys()
+        let team = config.plainTeam
+        let now = nowMs
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
-        let applied = await store.attempt("messages.applySettings") { db -> (forgot: Bool, hidden: Set<String>, receipts: Bool, cleared: Bool, trust: Data) in
+        let applied = await store.attempt("messages.applySettings") { db -> (forgot: Bool, hidden: Set<String>, receipts: Bool, cleared: Bool, trust: Data, teamHelp: Bool) in
             // The operations still pending go on top here, in the same transaction. The callers
             // put them on top too, but read them earlier: a change noted since (Hide Media turned
             // on while a sync or an arriving conversation applied the record) was written over,
@@ -469,15 +471,19 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
             let hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
+            var teamHelp = false
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
+                if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, in: db) { teamHelp = true }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
             try Self.noteForget(forget, keys: keys, in: db)
-            return (!forget.isEmpty, hiddenChanged, receipts, !cleared.isEmpty, Self.settingsData(["trust": record["trust"] ?? [String: Any]()]))
+            return (!forget.isEmpty, hiddenChanged, receipts, !cleared.isEmpty, Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp)
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
         if applied?.forgot == true { Task { await self.flushHistory() } }
+        // Deleted on another phone: this phone's help log goes too.
+        if applied?.teamHelp == true { emit(.teamChatCleared) }
         // A chat whose Hide Media or marks changed: its open thread reads its messages again.
         for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if applied?.cleared ?? !((record["cleared"] as? [String: Any]) ?? [:]).isEmpty {

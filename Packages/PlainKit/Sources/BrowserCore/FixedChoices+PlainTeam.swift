@@ -55,6 +55,13 @@ extension FixedChoices {
     /// How often the chat reads `team_assist` from the account status (§8.6): the kill switch
     /// needs no release, and an hour is quick enough for a switch nobody expects to flip daily.
     public static let teamAssistCheckInterval: TimeInterval = 3600
+    /// A deletion notice the server took this long before Plain Team is blocked goes again, under
+    /// a new id, after the unblock (docs/decisions.md, "Deleting the Plain Team chat deletes Plain
+    /// Team's copy"). A block drops what is on its way and voids what still waits in Plain Team's
+    /// queue, and the phone cannot see whether the bot read it first. Plain Team reads its queue
+    /// in seconds; a day also covers a bot that was down for hours. The cost of a second notice
+    /// is small: it deletes what Plain Team kept of the chat since the first, up to a day of it.
+    public static let teamForgetUnsureAfter: TimeInterval = 24 * 60 * 60
 
     // MARK: Layer 1's decision (§4.3, §18); mirrored in scripts/help-eval.py.
 

@@ -40,4 +40,36 @@ extension MessagesService {
 
     /// The cloud provider while the server lets cloud answers run (§8.6), else nil.
     public func teamAssistProvider() async -> String? { await backend.teamAssistProvider() }
+
+    /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
+    public func teamHelpLogURL(account: String) -> URL? {
+        teamHelpDirectory?.appending(path: "\(account.lowercased()).json")
+    }
+
+    /// The chat with Plain Team was deleted on another phone (the engine's `teamHelpEraseOwed`):
+    /// the help chats held here end, and this account's help log is erased, off the main thread;
+    /// then it is owed no more. "Deleting it removes it from all your devices" (docs/privacy.md).
+    func eraseTeamHelpIfOwed() {
+        // One at a time; a request that comes meanwhile runs once more after it.
+        if teamHelpErasing {
+            teamHelpEraseAgain = true
+            return
+        }
+        teamHelpErasing = true
+        Task {
+            repeat {
+                teamHelpEraseAgain = false
+                await eraseOwedTeamHelp()
+            } while teamHelpEraseAgain
+            teamHelpErasing = false
+        }
+    }
+
+    private func eraseOwedTeamHelp() async {
+        // Not ready (signing in): the account's next ready asks again.
+        guard let token = await backend.teamHelpEraseOwed(), let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
+        onTeamChatCleared?()
+        await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }.value
+        await backend.teamHelpErased(token)
+    }
 }

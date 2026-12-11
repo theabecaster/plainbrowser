@@ -200,12 +200,14 @@ extension MessagesEngine {
             }
         } catch { throw surfaced(error) }
         let now = nowMs
+        let team = config.plainTeam
         // Not stored: the person is told it did not work (the server call repeats harmlessly), so
         // a block never looks made while messages from that person still show.
         do { try await store.write("messages.setBlocked") { db -> Void in
             if blocked {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
                 try Self.dropOwedAccepts(of: account.uuidString, in: db)
+                if account == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
             } else {
                 try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
             }

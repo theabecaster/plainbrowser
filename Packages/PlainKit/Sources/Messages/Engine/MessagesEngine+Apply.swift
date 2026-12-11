@@ -741,6 +741,7 @@ extension MessagesEngine {
                     }
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
+                        if try Self.oweTeamHelpErase(id, through: throughSeq, team: plainTeam, nowMs: now, in: db) { result.teamHelpErase = true }
                         result.forget += try Self.applyClear(id, server: target, through: throughSeq, in: db)
                         result.erased = true
                     }
@@ -763,6 +764,7 @@ extension MessagesEngine {
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let answer = result.teamAnswer { emit(.teamAnswer(answer)) }
+        if result.teamHelpErase { emit(.teamChatCleared) }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
@@ -956,6 +958,9 @@ extension MessagesEngine {
         var parked: [ParkedEffect] = []
         var wake = false
         var erased = false
+        /// The DM with Plain Team was deleted on another phone: this phone's help log is owed an
+        /// erase (`oweTeamHelpErase`).
+        var teamHelpErase = false
         /// A received card's picture, its pending row written (`recordCardImage`): fetched after the batch.
         var image: Int64?
         /// Attachment rows to load after the batch: photos and small videos load by themselves.

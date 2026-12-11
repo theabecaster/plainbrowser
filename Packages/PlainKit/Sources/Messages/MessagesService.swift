@@ -67,6 +67,12 @@ public final class MessagesService {
     /// Every change of the account's state (sign-in, sign-out, a deleted account): Plain Team's
     /// help chats end with the account they belong to.
     @ObservationIgnored public var onAccountChange: (@MainActor (MessagesAccountState) -> Void)?
+    /// The chat with Plain Team was deleted on another phone: help chats held open end here
+    /// (their log is erased by the service, `eraseTeamHelpIfOwed`).
+    @ObservationIgnored public var onTeamChatCleared: (@MainActor () -> Void)?
+    /// An erase of the help log under way, and another asked for meanwhile (`eraseTeamHelpIfOwed`).
+    @ObservationIgnored var teamHelpErasing = false
+    @ObservationIgnored var teamHelpEraseAgain = false
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
@@ -95,6 +101,9 @@ public final class MessagesService {
             if account != state {
                 account = state
                 onAccountChange?(state)
+                // A delete from another phone applied while nothing listened (a relaunch) is
+                // still owed its erase.
+                if state.isReady { eraseTeamHelpIfOwed() }
             }
         case .connection(let state):
             if connection != state { connection = state }
@@ -140,6 +149,8 @@ public final class MessagesService {
             if typing[id] != value { typing[id] = value }
         case .teamAnswer(let answer):
             onTeamAnswer?(answer)
+        case .teamChatCleared:
+            eraseTeamHelpIfOwed()
         }
     }
 

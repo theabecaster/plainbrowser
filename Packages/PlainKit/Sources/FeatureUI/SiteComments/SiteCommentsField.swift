@@ -24,6 +24,10 @@ import UIKit
     /// The friends a name may still stand for (eligible: an active DM, not blocked), by the
     /// person id the tokens carry.
     private(set) var friends: [UUID: CommentFriend] = [:]
+    /// Each friend's latest handle, kept after they leave `friends` (the daily limit at Post, a
+    /// block, an unfriend): a name that becomes plain words shows the handle they have now, not
+    /// the one they had when picked.
+    private var latestHandles: [UUID: String] = [:]
     /// Each named person's token as picked: the words it shows and the name a post sends with
     /// them (nil when it shows `@handle` or the name fails the sendable rules). A profile change
     /// while composing never changes what the token sends (design §1.6); the handle is the
@@ -113,7 +117,9 @@ import UIKit
             self?.picked[person.id] = (shown, friend?.name, friend?.name == nil ? nil : friend?.sentName)
             return shown
         }
-        controller.plainWords = { [weak self] person in "@" + (self?.friends[person.id]?.handle ?? person.handle) }
+        controller.plainWords = { [weak self] person in
+            "@" + (self?.friends[person.id]?.handle ?? self?.latestHandles[person.id] ?? person.handle)
+        }
         controller.onChangedByHand = { [weak self] in self?.changed() }
         // The model counts and checks the draft by its tokens (the counter, the page capsule).
         controller.onPicked = { [weak self] in
@@ -167,6 +173,7 @@ import UIKit
         var byID: [UUID: CommentFriend] = [:]
         for friend in eligible { if let id = UUID(uuidString: friend.accountID) { byID[id] = friend } }
         friends = byID
+        for (id, friend) in byID { latestHandles[id] = friend.handle }
         mentions.peopleKnown = true
         mentions.people = offered.compactMap(Self.person)
         mentions.reconcile()

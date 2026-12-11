@@ -571,6 +571,26 @@ import UIKit
         #expect(field.tokens.isEmpty)
     }
 
+    /// Independent round 15 (minor): a friend who changed their handle after the pick, then
+    /// reached the daily limit at Post, went out as the handle they had at the pick. Plain words
+    /// show the handle they have now.
+    @Test func i15_1_aNameUnnamedAtPostShowsTheCurrentHandle() async {
+        var friends = Self.friends
+        let (model, field, window) = await sheet(friends: friends)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        friends[0].handle = "robin_g"
+        let renamed = friends
+        model.mentionFriends = { renamed }
+        model.friendsChanged()
+        await until { field.friends[UUID(uuidString: Self.robinID)!]?.handle == "robin_g" }
+        #expect(field.tokens.count == 1, "still her name")
+        field.unname([Self.robinID])
+        #expect(field.tokens.isEmpty)
+        #expect(field.text == "hi @robin_g ", "her handle now, not the one at the pick")
+    }
+
     // MARK: Post
 
     @Test func row7_row11_postSendsHandlesRangesNamesAndTheFrozenRecipients() async {

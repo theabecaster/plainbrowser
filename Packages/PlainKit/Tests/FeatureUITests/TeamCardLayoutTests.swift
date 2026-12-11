@@ -102,9 +102,8 @@ import UIKit
             let fonts = ChatFonts(category: category)
             for width in widths {
                 let where_ = "\(category.rawValue), \(width)"
-                let card = TeamCardView()
-                card.configure(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
-                               width: width, fonts: fonts, places: nil)
+                let card = Self.sized(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
+                                      width: width, fonts: fonts)
                 let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
                 let body = try #require(card.controls.first as? UILabel)
                 #expect(card.controls.firstIndex { $0 === link } == 1, "after the words, before the buttons: \(where_)")
@@ -123,6 +122,19 @@ import UIKit
         }
     }
 
+    /// A card view as a message cell places it: as wide as the text, as tall as
+    /// `TeamCardMetrics.height` says (ChatMeasurer's `teamCard` frame). A bare `TeamCardView()` is
+    /// zero by zero: `configure` places the parts and never sizes the view, so nothing is "inside"
+    /// it. Every card it holds ends inside that height.
+    static func sized(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts) -> TeamCardView {
+        let card = TeamCardView(frame: CGRect(x: 0, y: 0, width: width, height: TeamCardMetrics.height(mark, width: width, fonts: fonts)))
+        card.configure(mark, width: width, fonts: fonts, places: nil)
+        for part in card.subviews where !part.isHidden {
+            #expect(part.frame.maxY <= card.bounds.maxY + 0.5, "a card ends below the measured height: \(part.frame) in \(card.bounds)")
+        }
+        return card
+    }
+
     /// A made-up company as long as the server allows (64 characters): the line wraps, never cuts.
     static let longProcessor = "Example Processing Company of the Northern Hemisphere Holding Co"
 
@@ -136,10 +148,9 @@ import UIKit
             for width in widths {
                 let where_ = "\(category.rawValue), \(width)"
                 for answer in [nil, TeamConsentCard.Answer.yes] {
-                    let card = TeamCardView()
-                    card.configure(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q", answer: answer,
-                                                                                             processor: Self.longProcessor), isLocal: true),
-                                   width: width, fonts: fonts, places: nil)
+                    let card = Self.sized(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q", answer: answer,
+                                                                                                    processor: Self.longProcessor), isLocal: true),
+                                          width: width, fonts: fonts)
                     let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
                     let line = try #require(card.controls.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "team.consent.processor" },
                                             "the line: \(where_)")

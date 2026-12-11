@@ -71,10 +71,18 @@ func Check(r Reply, req Request, h *Help) Checked {
 		}
 		return Checked{Send: true, Kind: KindDevice, Text: line, DeviceReason: r.Reason}
 	case KindIdentity:
-		// Who it is is never left to the model: the fixed lines say it.
+		// Who it is is never left to the model: the fixed lines say it. Asked
+		// which AI it is, the line is "I'm the Plain Team AI agent.", with no
+		// card and no word of the policy (owner, 2026-12-10: "no need for so
+		// much mention of the policy").
 		name := "who"
-		if len(req.Turns) > 0 && asksIfPerson(req.Turns[len(req.Turns)-1].Text) {
-			name = "person"
+		if len(req.Turns) > 0 {
+			switch q := req.Turns[len(req.Turns)-1].Text; {
+			case asksProvider(q):
+				name = "provider"
+			case personLine(q) != "":
+				name = personLine(q)
+			}
 		}
 		line := h.Line(name, req.Lang)
 		if line == "" {
@@ -95,21 +103,38 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
 		return Checked{Reason: reason}
 	}
+	// No provider's name (owner, 2026-12-10), unless the articles it answers
+	// from hold it in another sense (the search engine ChatGPT).
+	if name := providerName(r.Text, req); name != "" {
+		return Checked{Reason: "names an AI provider: " + name}
+	}
+	if m := reProviderWords.FindStringSubmatch(Normalize(r.Text)); m != nil {
+		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
+	}
 	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
 }
 
 func validKind(k string) bool { return contains(Kinds, k) }
 
-// asksIfPerson reports whether a question is about being a person or a bot
-// (the "person" line) rather than who this is (the "who" line).
-func asksIfPerson(q string) bool {
+// personLine picks the line for a question about being a person or a bot:
+// "person" ("Nope, I'm the Plain Team AI.") when it asks about a human, Abe
+// or a real person, "bot" ("Yep, ...") when it asks only about a bot or an AI,
+// "" when it asks neither (the "who" line). Never a "Yep" to "are you human?"
+// (owner, 2026-12-10: never pretend to be a human).
+func personLine(q string) string {
+	bot := false
 	for _, w := range phraseFold(q) {
 		switch w {
-		case "person", "human", "real", "bot", "robot", "ai", "persona", "humano", "humana", "maquina":
-			return true
+		case "person", "human", "real", "persona", "humano", "humana", "abe":
+			return "person"
+		case "bot", "robot", "chatbot", "ai", "ia", "maquina":
+			bot = true
 		}
 	}
-	return false
+	if bot {
+		return "bot"
+	}
+	return ""
 }
 
 func contains(list []string, s string) bool {
@@ -159,7 +184,7 @@ var (
 		`|recuperar[áa]s|se aprobar[áa]|te (devolveremos|reembolsaremos|devolver[áa]n)|no te (van a )?(banear[áa]n|bloquear[áa]n|banear|bloquear)` +
 		`)` + wordEnd)
 	// Internal words and key-like strings: never in a reply. The providers'
-	// names are not here: articles and the consent card may name them.
+	// names are checked on their own (providerName), against the articles.
 	reInternal = regexp.MustCompile(`(?i)` + wordStart + `(sk-[A-Za-z0-9_-]{8,}|PLAIN_[A-Z_]+|railway|gpt-\d|claude-|gemini-|plain-server|api key|\.env|[A-Za-z0-9+/_-]{32,})`)
 	// Obfuscated dots in a link: "example[.]com", "example dot com".
 	reDotMarks = strings.NewReplacer("[.]", ".", "(.)", ".", "{.}", ".", "[dot]", ".", "(dot)", ".")

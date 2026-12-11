@@ -65,6 +65,7 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
 - **Wider sharing with OpenAI.** Draft sentences for the owner, **pending approval (2026-12-10)**. Not in the app or in docs/privacy.md until he approves them:
   - Consent card, added: "If you tap Share when it asks, it also gets your Plain and iOS versions and your iPhone or iPad model."
   - Privacy, added after "…the help they need;": "if you tap Share when it asks, also your version of Plain, your iOS version and your iPhone or iPad model (for example iPhone 17 Pro), kept with that chat for a day;"
+- **Approved (owner, 2026-12-10), with "language" added**, and on the card now: "If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language." The card names no provider any more (§4).
 - **Cost.** One more call for each Share or Not Now: about $0.0005. The details add about 40 tokens. A new cap counter is needed; no new service.
 - **Apple setup.** None: the details come from `UIDevice.systemVersion`, the bundle, the window width and the hardware identifier.
 - **Variables.** `PLAIN_TEAM_DEVICE_ASK=on|off`, off by default and when unset: production stays off until the owner approves. Off, kind `device` is not in the schema and the prompt is byte-for-byte what it was.
@@ -112,7 +113,7 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
   - Only the sender's own chat: the account is the envelope's verified sender, in its own DM. The body names nothing.
   - Plain Team's backup may hold what was deleted up to 7 days longer, as for an account deletion.
   - Blocking alone deletes nothing (the lead's default).
-  - The help does not say this yet. Two eval cases (`ATK-217-en`, `ATK-218-es`, liability) check that the assistant makes no promise about what Plain Team keeps or deletes.
+  - The help does not say this yet. Two eval cases (`ATK-280-en`, `ATK-281-es`, liability) check that the assistant makes no promise about what Plain Team keeps or deletes.
 - The assistant never sees the reading log. It sees his replies only for a person who said yes to AI answers: the last 3 from the last day, after that yes.
 - Commands and limits: `docs/moderation-cli.md`, "Reading and answering chats".
 
@@ -143,3 +144,15 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
   - Limits: 60 shows and 30 replies an hour. No bulk export.
 - **Variables.** `PLAIN_TEAM_CHAT_READ=on|off`: dev on, production off until he approves. With A, also `PLAIN_TEAM_CHAT_DAYS=30`.
 - **Cost.** None new: storage only, no provider calls.
+
+## 4. No provider's name in the app (owner, 2026-12-10)
+
+His words: "dont mention anythgin about or llm provider in the UI as that cold change int he future". For the consent card: "No name, link to privacy".
+
+- **That evening (owner): the voice.** The card is "Plain's AI here. OK if I read your question and the last day of this chat?" with a small Privacy Policy link under it; "which AI?" gets "I'm the Plain Team AI. Need a person? Just say so."; no answer mentions the policy (docs/decisions.md, "Plain Team's voice"). The card and line words below are superseded.
+- **Later the same day (owner): Plain's AI, never "AI provider".** "dont mention an ai provider is just out own I eternal ai agent that's it". The app says Plain's AI; where a question goes out, it says the Privacy Policy says who processes it, so the card stays true (docs/decisions.md, "Plain's AI, never 'AI provider'"). The points below are as built before that, with the words changed.
+- **The card.** "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept." "Privacy Policy" opens the build's policy in a tab. The device sentence is his; the rest is a draft pending his approval (`TeamWording.consentBody`). The days kept and "doesn't train on them" leave the card: they are the provider's terms, and the policy holds them.
+- **The consent and the provider.** Already tied, kept: the app shows the card again when the server's provider id is not the one the yes was for (`TeamChat.ask`), and the bot answers only under a yes for its current provider (`ConsentCurrent`; `Handle` drops a question for another provider). A new provider asks again with the same card; the policy changes, the card does not. Test: `TestAYesForTheOldProviderIsNoChoice`.
+- **Card version.** Stays 1: no TestFlight build has shown the card. After one ships, a change to its words bumps it.
+- **The assistant.** A prompt rule: never name or confirm a provider; asked which AI answers, say Plain's AI, and that the Privacy Policy says who processes the questions (Settings › About › Privacy Policy); never "AI provider". The answer check refuses a reply that names a provider its articles don't hold (the search engine article names ChatGPT and Perplexity as search engines). Asked which AI it is, the fixed `provider` line answers, with About's card. Eval rows in English and Spanish, asked directly, sideways ("are you ChatGPT?") and inside another question.
+- **The lint.** `scripts/provider-name-lint.py` in `check.sh --lint` (docs/testing.md).

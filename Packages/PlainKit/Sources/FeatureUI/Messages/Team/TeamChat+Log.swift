@@ -4,7 +4,7 @@ import MessagesCore
 
 // Abe reads every Plain Team chat (owner, 2026-12-10; docs/research/team-assistant-next.md §3).
 // The notice comes first: nothing of this chat goes to Plain Team for him to read until the
-// welcome that says so ("I can read this chat and may answer myself", its mark's notice 2) has
+// welcome that says so ("I read this chat too, and I might jump in", its mark's notice 2) has
 // been on screen on this device. From then on, each question asked here, and the answer the chat
 // showed, go to Plain Team, encrypted like any message: a question answered on the phone as a
 // `team_log`; a question for the cloud with `"log": true` on its `team_q` (Plain Team keeps it

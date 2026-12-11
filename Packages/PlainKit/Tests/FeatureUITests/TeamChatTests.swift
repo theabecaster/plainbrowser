@@ -915,10 +915,12 @@ import Testing
         #expect(!recorder.kinds().contains("team_device"))
     }
 
-    @Test func theConsentCardNamesTheProviderAndItsDays() {
-        let body = TeamWording.consentBody(provider: "openai")
-        #expect(body.hasPrefix("OpenAI's AI can answer here from Plain's help."))
-        #expect(body.contains("30 days"))
-        #expect(TeamProviders.info("someone") == nil)
+    /// The card's words are the owner's (2026-12-10): Plain's AI, no provider's name and not "AI
+    /// provider", no policy in the words; the small Privacy Policy link sits under them.
+    @Test func theConsentCardSaysPlainsAIAndLinksThePolicy() {
+        #expect(TeamWording.consentBody == "Plain's AI here. OK if I read your question and the last day of this chat?")
+        #expect(TeamWording.consentLink == "Privacy Policy" && TeamWording.consentYes == "Sure" && TeamWording.noThanks == "No Thanks")
+        #expect(!TeamWording.consentBody.localizedCaseInsensitiveContains("provider"))
+        #expect(!TeamWording.consentBody.contains("Privacy Policy"))
     }
 }

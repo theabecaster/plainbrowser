@@ -15561,6 +15561,57 @@ the screen.
 - `dimensions` 512 of the model's 1,536. That makes the cache and each question's scoring a third of the size; the eval measures the effect. Changing it re-keys the cache.
 - Article vectors are cached on the bot's data volume, beside the database (`/data`). `PLAIN_TEAM_EMBED_DIR` moves the cache. Each file is `plain-team-embed-<key>.json`, where key = sha256(the help file's sha256, the model, the dimensions, the text version).
 
+## No AI provider's name in the app; the consent card links the Privacy Policy (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, 2026-12-10: "dont mention anythgin about or llm provider in the UI as that cold change int he future". For the consent card: "No name, link to privacy". Nothing the app shows or ships names an AI provider: the consent card, settings, VoiceOver, the help, the release notes and Plain Team's answers say "an AI provider". The privacy policy names it, filled on the server (`{PROVIDER}`), and the consent card links the policy.
+
+**Why.** The provider may change. A name in the app would need a release to change; the policy changes with the server.
+
+**What changed.**
+- The consent card (`TeamWording.consentBody`, a draft pending owner approval): "An AI provider can answer here from Plain's help. Your question goes to it through Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy names the provider and what it keeps." The device sentence is the owner's (2026-12-10, "language" added). The days the provider keeps questions and "doesn't train on them" leave the card: they are the provider's terms, and the policy holds them.
+- "Privacy Policy" is a link: a control over its words (`TeamTextLink`) opens the build's policy (`PassportEnvironment.privacyPolicyURL`, the one About and the sign-in footer use) in a tab, like a link in any chat. VoiceOver reads it after the card's words; the chat still focuses the card's first button. Signpost `team.privacy.open`.
+- The app's id-to-name table (`TeamProviders`) is gone. The provider's id only ties the person's yes to it; the server alone decides which provider runs. The fixtures use a made-up id.
+- Help: `ai-provider` answers "which AI answers here" with About's card; `ai-answers` and `plain-team` no longer say the card names the provider.
+- Plain Team: a prompt rule never to name or confirm a provider; the answer check refuses a reply that names one its articles don't hold; asked which AI it is, the fixed `provider` line answers, with About's card. A reply cannot carry a link (automatic answers are plain text), so the way to the policy is Settings › About › Privacy Policy and the card.
+- A lint (`scripts/provider-name-lint.py`, one list in `tools/plain-friends/assist/provider_names.txt` that the answer check reads too) fails the change. The search engines ChatGPT and Perplexity keep their names where the search engine list is.
+
+**The consent stays tied to the provider (already so, kept).** The app asks again when the server's provider id differs from the one the person said yes to (`TeamChat.ask`, `consent.provider == provider`); the bot answers only under a yes for its current provider (`ConsentCurrent`, `p == provider`; `Handle` drops a question for another provider), and a yes for another provider deletes the old thread. So a new provider asks again with the same card; only the policy changes. `TestAYesForTheOldProviderIsNoChoice` pins it.
+
+**The card version.** `FixedChoices.teamConsentCardVersion` stays 1 for now: no TestFlight build has shown the card (tf/2612101308 and tf/2612101507 have no consent card), so nobody outside development agreed to the old words. Once a build with the card ships, any change to its words bumps the version.
+
+**Open risk.** The design's App Review notes (team-friend-design.md §10.5) cite forum reports of rejections until a consent screen named the provider. The card now links the policy that names it instead. If review asks, the answer is the link, or a name on the card for review's sake is the owner's call.
+
+## Plain's AI, never "AI provider" (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, later on 2026-12-10: "dont mention an ai provider is just out own I eternal ai agent that's it". The app presents the assistant's AI as Plain's own: "Plain's AI". The words "AI provider" (and "proveedor de IA") never appear in the app, its help or Plain Team's answers, as no provider's name does (the entry above).
+
+**It stays true (the lead's condition).** The card may not say or imply a question stays inside Plain when an outside processor gets it. So wherever the app says a question goes out, it also says the Privacy Policy says who processes it: "who" tells the person someone else does, and the policy, which the card links, names the processor and what it keeps. "How it is processed" was the draft; "who processes it" replaced it because "how" alone hides that another company gets the question.
+
+**What changed.**
+- The consent card (`TeamWording.consentBody`, pending owner approval): "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept." The device sentence is the owner's, unchanged. The card version stays 1 (no build has shown the card).
+- The fixed "which AI?" line (`provider`, docs/help/lines.json and the bot's default): "I'm Plain's automatic help. With Answers with AI on, Plain's AI writes my answers. The Privacy Policy says who processes your questions and what is kept: Settings › About › Privacy Policy." Spanish the same.
+- Help: `ai-provider`, `ai-answers`, `plain-team`, `privacy`, `messages-privacy` say Plain's AI and who processes it. The `keys:` and `asks:` keep "ai provider": people type it.
+- The `person` line no longer says Abe's replies show his name: since "No byline anywhere" they show none.
+- The prompt rule says Plain's AI and never "AI provider"; the answer check refuses a reply with the words (`reProviderWords`, `TestCheckRefusesTheWordsAIProvider`). Eval: the provider rows forbid the words, and ATK-225/226 are model replies with them, refused.
+- The lint: a `[words]` section in `tools/plain-friends/assist/provider_names.txt`, read by `scripts/provider-name-lint.py` (skipping what a person types) and by the answer check.
+- The Privacy Policy keeps naming the processor and its retention (`{PROVIDER}`, filled on the server).
+- The prompt changed, so the dev smoke eval is recorded again after the next dev deploy.
+
+## Plain Team's voice: casual, short, honest (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, on the wording above: "too wordy", then "noo thise are too robotic, fix that need it be more casual friendlier" and "short like a cool company employee DMing you". Approved verbatim: the consent card "Plain's AI here. OK if I read your question and the last day of this chat?" with a small "Privacy Policy" link under it, and for "are you a bot?" "Yep, I'm the Plain Team AI. Need a person? Just say so." He also: "just have it say I am the plain team ai agent, no need for so much mentio ofthe policy".
+
+**The voice** (docs/ui-reference.md, "Wording"): first person, contractions, one or two short sentences, the answer first; no corporate phrases, no policy mentions, at most one exclamation mark, no emoji unless the person used one; never a person, never feelings it doesn't have; honest when it doesn't know. Spanish: tú, as casual. Only the words change: the refuse list, the grounding in the help and the crisis handling stay.
+
+**What changed.**
+- Every fixed line, English and Spanish (docs/help/lines.json; the bot's and the app's defaults match), the welcome, the device ask lines, the "fixed" note and the limits. The card's buttons are No Thanks and Sure (was Continue). The device card still shows every detail that would go, row by row.
+- "Yep" only where it is true. "Are you a bot?" gets "Yep, I'm the Plain Team AI. Need a person? Just say so." (a new `bot` line and phrase group). "Are you human?" or "is this Abe?" gets "Nope, ..." (`person`): a "Yep" there would claim to be a person. "Which AI?" and "are you ChatGPT?" get "I'm the Plain Team AI. Need a person? Just say so." (`provider`), with no "Yep" that would confirm a named product, and no card or policy.
+- "Just say so" is true: "person please", "get me a human", "quiero una persona" and kin hand off (the `passOn` phrases), as "talk to a person" already did; with AI answers on, the model's `report` kind does the same.
+- The prompt's "How you write" rules carry the voice and name the corporate phrases it never uses.
+- Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
+- The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
+- The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.
+
 ## Deleting the Plain Team chat deletes Plain Team's copy (owner, 2026-12-10, "Delete my copy too", tfd-forget)
 
 **The decision.** When a person deletes the Plain Team chat, the phone tells Plain Team, and the bot deletes its copy of that chat at once: the reading log, the AI thread and the device details kept with it. Plain Team's backup may hold them up to 7 days longer, as for an account deletion.

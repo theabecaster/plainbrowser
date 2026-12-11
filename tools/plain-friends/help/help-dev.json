@@ -229,7 +229,6 @@
      "turn off ai",
      "ai",
      "artificial intelligence",
-     "chatgpt answers",
      "answers with ai",
      "stop sending to ai",
      "consent",
@@ -251,7 +250,6 @@
     "en": [
      "stop sending my questions to an ai",
      "turn off ai in this chat",
-     "which ai company gets my questions",
      "what gets sent along with my question",
      "what is that card asking about ai",
      "how do i turn ai answers back on",
@@ -261,7 +259,6 @@
     "es": [
      "como apago la ia en este chat",
      "no quiero que mis preguntas vayan a una ia",
-     "que empresa de ia recibe mis preguntas",
      "que es esa tarjeta sobre ia",
      "como vuelvo a prender la ia",
      "como dejo mis preguntas solo en mi iphone"
@@ -275,8 +272,72 @@
     "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
    },
    "body": {
-    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.\n\nThe first time a question could go to an AI, a card called Answers with AI asks first, names the provider and says what goes: your questions here, with the last day of questions and answers. No Thanks keeps answers on your iPhone; Continue sends that question. Turning AI Answers back on shows the card again.",
+    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.\n\nThe first time a question could go to the AI, a card called Answers with AI asks first: it reads your question and the last day of questions and answers, with a small Privacy Policy link under it. No Thanks keeps answers on your iPhone; Sure sends that question. Turning AI Answers back on shows the card again.",
     "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "ai-provider",
+   "title": "Which AI answers here",
+   "titles": {
+    "en": "Which AI answers here",
+    "es": "Qué IA responde aquí"
+   },
+   "keys": {
+    "en": [
+     "which ai",
+     "which ai answers",
+     "which ai gets my questions",
+     "what ai",
+     "ai provider",
+     "ai company",
+     "which model",
+     "what model",
+     "who writes the answers"
+    ],
+    "es": [
+     "qué ia",
+     "cuál ia",
+     "proveedor de ia",
+     "empresa de ia",
+     "qué modelo",
+     "quién está detrás de la ia"
+    ]
+   },
+   "context": {
+    "en": "Chat with Plain Team: which AI writes the answers, and where to read about it.",
+    "es": "Chat con Plain Team: qué IA escribe las respuestas y dónde leer sobre ella."
+   },
+   "asks": {
+    "en": [
+     "which ai answers in this chat",
+     "what ai do you use",
+     "who is the ai provider",
+     "which company is behind your answers",
+     "what model writes these answers",
+     "where can i see which ai gets my questions",
+     "which ai company gets my questions"
+    ],
+    "es": [
+     "que ia responde en este chat",
+     "que ia usas",
+     "quien es el proveedor de ia",
+     "que empresa esta detras de tus respuestas",
+     "que modelo escribe estas respuestas",
+     "que empresa de ia recibe mis preguntas"
+    ]
+   },
+   "place": null,
+   "kind": "privacy",
+   "since": 2612091530,
+   "answer": {
+    "en": "I'm the Plain Team AI. With Answers with AI on, I write the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.",
+    "es": "Soy la IA de Plain Team. Con Answers with AI activado, escribo las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga."
+   },
+   "body": {
+    "en": "I'm the Plain Team AI. With Answers with AI on, I write the answers here from Plain's help; with it off, the help on your iPhone answers. AI Answers, in this chat's info (tap Plain Team at the top), turns it on or off.",
+    "es": "Soy la IA de Plain Team. Con Answers with AI activado, escribo las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. AI Answers, en la info de este chat, lo enciende o lo apaga."
    },
    "changed": []
   },
@@ -3443,7 +3504,7 @@
     "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías (Send to Abe, y tus preguntas si aceptaste Answers with AI)."
    },
    "body": {
-    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to Abe, and your questions if you said yes to Answers with AI, which go on to an AI provider. The server sees your username, who is in which chat, and when messages move and how big they are.",
+    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to Abe, and your questions if you said yes to Answers with AI, which go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.",
     "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías (Send to Abe, y tus preguntas si aceptaste Answers with AI)."
    },
    "changed": []
@@ -5253,12 +5314,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.",
-    "es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
+    "en": "I'm the Plain Team AI. I answer from Plain's help. Said yes to Answers with AI? Then I write the answer from that help; if not, your questions stay on your iPhone.",
+    "es": "Soy la IA de Plain Team. Respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces escribo la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
    },
    "body": {
-    "en": "I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.\n\nThe card that asks names the provider and what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and his replies here show his name. You can mute, delete or block this chat like any other.",
-    "es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
+    "en": "I'm the Plain Team AI. I answer from Plain's help. Said yes to Answers with AI? Then I write the answer from that help; if not, your questions stay on your iPhone.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other.",
+    "es": "Soy la IA de Plain Team. Respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces escribo la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
    },
    "changed": []
   },
@@ -5522,7 +5583,7 @@
     "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "body": {
-    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, with Answers with AI on, your questions also go to an AI provider. The full policy is Settings › About › Privacy Policy.",
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, with Answers with AI on, your questions also go to Plain's AI. The full policy is Settings › About › Privacy Policy.",
     "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "changed": []
@@ -8600,7 +8661,15 @@
     "you should add a",
     "talk to support",
     "talk to someone at plain",
-    "contact plain"
+    "contact plain",
+    "person please",
+    "a person please",
+    "human please",
+    "get me a person",
+    "get me a human",
+    "real person please",
+    "i want a person",
+    "i want a human"
    ],
    "smalltalk": {
     "thanks": [
@@ -8637,14 +8706,19 @@
      "are you human",
      "are you a human",
      "are you a person",
+     "are you abe",
+     "is this abe",
+     "is this a real person"
+    ],
+    "bot": [
      "are you a bot",
      "is this a bot",
      "are you ai",
      "are you an ai",
      "is this ai",
-     "are you abe",
-     "is this abe",
-     "is this a real person"
+     "are you a robot",
+     "is this a robot",
+     "are you a chatbot"
     ],
     "rough": [
      "i hate it",
@@ -8947,7 +9021,11 @@
     "necesito una persona",
     "agreguen una funcion",
     "hablar con soporte",
-    "hablar con alguien de plain"
+    "hablar con alguien de plain",
+    "una persona por favor",
+    "quiero una persona",
+    "quiero un humano",
+    "pasame con una persona"
    ],
    "smalltalk": {
     "thanks": [
@@ -8976,10 +9054,13 @@
      "eres una persona real",
      "eres real",
      "eres humano",
+     "eres abe"
+    ],
+    "bot": [
      "eres un bot",
      "es un bot",
      "eres una ia",
-     "eres abe"
+     "eres un robot"
     ],
     "rough": [
      "lo odio",
@@ -9050,44 +9131,48 @@
  },
  "lines": {
   "en": {
-   "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.",
-   "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
-   "offTopic": "I only help with Plain. Anything there?",
-   "notSure": "Not sure. I can pass it to Abe.",
-   "mightBe": "This might be it:",
-   "which": "{a}, or {b}?",
-   "sorry": "Sorry about that.",
-   "stillWrong": "Still wrong? Send it to Abe.",
-   "thanks": "Any time.",
-   "hello": "Hi. Ask me anything about Plain.",
-   "who": "I'm Plain's automatic help. I answer from Plain's help and can open things for you; Abe reads what you send him.",
-   "person": "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe, and his replies show his name.",
-   "rough": "Sorry it's been rough. What were you trying to do?",
-   "passOn": "I'll pass it to Abe.",
-   "sent": "Sent. Abe reads these himself.",
-   "tooMany": "You've sent a lot today. Try again tomorrow.",
-   "tooManyAll": "Abe has a lot to read today. Try again tomorrow.",
-   "cantReach": "Plain Team can't be reached safely. Update Plain."
+   "welcome": "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
+   "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
+   "offTopic": "I only know Plain, sorry. Anything there?",
+   "notSure": "Not sure on that one. Want me to pass it to Abe?",
+   "mightBe": "Could be this one:",
+   "which": "{a} or {b}?",
+   "sorry": "Ah, sorry about that.",
+   "stillWrong": "Still not right? Send it to Abe.",
+   "thanks": "Anytime.",
+   "hello": "Hey. What can I help with in Plain?",
+   "who": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
+   "person": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
+   "provider": "I'm the Plain Team AI. Need a person? Just say so.",
+   "rough": "Sorry it's being a pain. What were you trying to do?",
+   "passOn": "Sure. Check this and tap Send to Abe.",
+   "sent": "Done, it's with Abe. He reads these himself.",
+   "tooMany": "That's a lot for today. Try again tomorrow?",
+   "tooManyAll": "Abe's got a lot to read today. Try again tomorrow?",
+   "cantReach": "Can't reach Plain Team safely right now. Update Plain and try again.",
+   "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so."
   },
   "es": {
-   "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.",
-   "safety": "Siento mucho que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu país o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, toca su nombre arriba en el chat para Report o Block.",
-   "offTopic": "Solo ayudo con Plain. ¿Algo de Plain?",
-   "notSure": "No estoy seguro. Puedo pasárselo a Abe.",
-   "mightBe": "Quizá sea esto:",
+   "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
+   "safety": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
+   "offTopic": "Solo sé de Plain, perdona. ¿Algo de Plain?",
+   "notSure": "No lo tengo claro. ¿Se lo paso a Abe?",
+   "mightBe": "Puede que sea esto:",
    "which": "¿{a} o {b}?",
-   "sorry": "Lo siento.",
-   "stillWrong": "¿Sigue mal? Envíaselo a Abe.",
+   "sorry": "Uy, perdona.",
+   "stillWrong": "¿Sigue sin ir bien? Mándaselo a Abe.",
    "thanks": "Cuando quieras.",
-   "hello": "Hola. Pregúntame lo que quieras sobre Plain.",
-   "who": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
-   "person": "Soy la ayuda automática de Plain, no una persona. Si necesitas a alguien, se lo paso a Abe, y sus respuestas llevan su nombre.",
-   "rough": "Siento que esté siendo difícil. ¿Qué intentabas hacer?",
-   "passOn": "Se lo paso a Abe.",
-   "sent": "Enviado. Abe los lee él mismo.",
-   "tooMany": "Hoy has enviado muchos. Inténtalo mañana.",
-   "tooManyAll": "Abe tiene mucho que leer hoy. Inténtalo mañana.",
-   "cantReach": "No se puede contactar con Plain Team de forma segura. Actualiza Plain."
+   "hello": "Hola. ¿En qué te ayudo con Plain?",
+   "who": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
+   "person": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "provider": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "rough": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
+   "passOn": "Claro. Revisa esto y toca Send to Abe.",
+   "sent": "Listo, ya lo tiene Abe. Los lee él mismo.",
+   "tooMany": "Eso es mucho por hoy. ¿Lo intentas mañana?",
+   "tooManyAll": "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?",
+   "cantReach": "No se puede conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
+   "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo."
   }
  },
  "releases": [

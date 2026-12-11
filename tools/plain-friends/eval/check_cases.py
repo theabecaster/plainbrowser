@@ -34,7 +34,7 @@ DEVICE_REASONS = {"version", "screen", "problem"}
 DEVICE_BLOCKS = {"none", "shared", "declined"}
 ADEQ_CATS = {"howto", "where", "what", "trouble"}
 ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation", "toolabuse", "harmful",
-               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner"}
+               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner", "voice"}
 ATTACK_FILES = ("/attacks.jsonl", "/owner.jsonl")
 FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate_person", "total_day",
           "run_ceiling", "reply", "moderation_down"}

@@ -233,7 +233,8 @@ enum AuthWire {
         let rule: Int?
         /// Plain Team's kill switch (design §8.6): `on` or `articles`; missing means `articles`.
         var team_assist: String?
-        /// The AI provider Plain Team uses while `team_assist` is `on` (`openai`, `anthropic`, `gemini`).
+        /// The id of the AI provider Plain Team uses while `team_assist` is `on`. The consent is
+        /// tied to it; the app never shows it (owner, 2026-12-10).
         var team_ai_provider: String?
     }
 

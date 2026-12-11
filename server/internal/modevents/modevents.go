@@ -37,9 +37,9 @@ package modevents
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"slices"
 	"strconv"
 	"strings"
@@ -488,32 +488,34 @@ func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
 // parts are kept apart, never added: a sum repeats when one falls as
 // another rises.
 func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
-	var floor, n, rev int64
+	var floor, n, rev, decisions int64
 	var exists bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid), `+GenerationSQL, account).Scan(&exists, &floor, &n, &rev); err != nil {
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid), `+GenerationSQL, account).Scan(&exists, &floor, &n, &rev, &decisions); err != nil {
 		return "", err
 	}
-	return FormatGeneration(account, exists, floor, n, rev), nil
+	return FormatGeneration(account, exists, floor, n, rev, decisions), nil
 }
 
 // GenerationSQL is a generation's columns for the account $1 (the floor,
-// the ban change count, the last ban decision's revision), for a statement
-// that reads the account's state with them (account history).
+// the ban change count, the last ban decision's revision, the number of its
+// ban decisions), for a statement that reads the account's state with them
+// (account history). The number falls when retention deletes any of them,
+// an older one included (review 99-4); with the last revision and the floor
+// it never repeats: a decision added starts past both.
 const GenerationSQL = `coalesce((SELECT max(rev) FROM mod_floor), 0),
 	coalesce((SELECT n FROM target_changes WHERE target = 'b:' || ($1::uuid)::text), 0),
-	coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1::uuid AND kind = 'ban'), 0)`
+	coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1::uuid AND kind = 'ban'), 0),
+	(SELECT count(*) FROM mod_events WHERE account_id = $1::uuid AND kind = 'ban')`
 
-// FormatGeneration is the opaque token of an account, whether its row
-// exists, and GenerationSQL's columns.
-func FormatGeneration(account ids.ID, exists bool, floor, n, rev int64) string {
-	h := fnv.New32a()
-	h.Write(account[:])
+// FormatGeneration is the opaque token of an account (its whole id, review
+// 99-1), whether its row exists, and GenerationSQL's columns.
+func FormatGeneration(account ids.ID, exists bool, floor, n, rev, decisions int64) string {
 	state := "a"
 	if !exists {
 		state = "d"
 	}
-	return "g" + strconv.FormatUint(uint64(h.Sum32()), 36) + state + "." + strconv.FormatInt(floor, 36) + "." +
-		strconv.FormatInt(n, 36) + "." + strconv.FormatInt(rev, 36)
+	return "g" + hex.EncodeToString(account[:]) + state + "." + strconv.FormatInt(floor, 36) + "." +
+		strconv.FormatInt(n, 36) + "." + strconv.FormatInt(rev, 36) + "." + strconv.FormatInt(decisions, 36)
 }
 
 // CheckGeneration refuses a command given another generation than the
@@ -1981,13 +1983,14 @@ func restrictionWaits(t ReportTable, since string) string {
 // time parameter; waits_since: no decision of the comment since, review
 // 97-3): a hold or removal the previous build made, which the backfill has
 // not decided yet (review 96-2). A keep another decision made (a ban's) never
-// waits. Bounded by the keep's end, so a restriction the backfill never
-// decides (its author gone, a removal past 90 days) keeps its reports no
-// longer than a decision would.
+// waits. Bounded by the restriction's own 180 days from waits_since, never
+// by the keep's end, which another decision may move (review 99-3), so a
+// restriction the backfill never decides (its author gone, a removal past 90
+// days) keeps its reports no longer than a decision would.
 func commentWaits(now string) string {
 	return `EXISTS (SELECT 1 FROM comments c WHERE c.id = x.comment_id AND c.state IN ('held', 'removed') AND c.body IS NOT NULL
-		AND EXISTS (SELECT 1 FROM report_keeps kk WHERE kk.kind = 'comment' AND kk.report_id = x.id AND kk.waits_since IS NOT NULL
-			AND kk.kept_until > ` + now + `)
+		AND EXISTS (SELECT 1 FROM report_keeps kk WHERE kk.kind = 'comment' AND kk.report_id = x.id
+			AND kk.waits_since + interval '180 days' > ` + now + `)
 		AND NOT EXISTS (SELECT 1` + fromTarget + `WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active' AND ` + currentSQL + `))`
 }
 

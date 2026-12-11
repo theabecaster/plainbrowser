@@ -666,13 +666,13 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 	// token stale, so a command given it is refused, never one that agrees
 	// with a state this output does not show.
 	var deleted, banned bool
-	var floor, changes, banRevAt int64
+	var floor, changes, banRevAt, banDecisions int64
 	if err := e.Pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1),
 		EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND banned_at IS NOT NULL) OR EXISTS (SELECT 1 FROM tombstones WHERE account_id = $1),
-		`+modevents.GenerationSQL, id).Scan(&deleted, &banned, &floor, &changes, &banRevAt); err != nil {
+		`+modevents.GenerationSQL, id).Scan(&deleted, &banned, &floor, &changes, &banRevAt, &banDecisions); err != nil {
 		return err
 	}
-	gen := modevents.FormatGeneration(id, !deleted, floor, changes, banRevAt)
+	gen := modevents.FormatGeneration(id, !deleted, floor, changes, banRevAt, banDecisions)
 	e.afterRead("account")
 	hist, list, err := e.history(ctx, id)
 	if err != nil {

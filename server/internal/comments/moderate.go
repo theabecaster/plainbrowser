@@ -84,18 +84,22 @@ func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id),
 	coalesce((SELECT t.n FROM target_changes t WHERE t.target = 'c:' || c.id), 0),
 	coalesce((SELECT max(e.rev) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment'), 0),
-	coalesce((SELECT max(f.rev) FROM mod_floor f), 0)`
+	coalesce((SELECT max(f.rev) FROM mod_floor f), 0),
+	(SELECT count(*) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment')`
 
 // IncarnationParts are IncarnationSQL's columns: the incarnation number
 // (nil: a comment from before 0031), the change count, the last revision,
-// the floor.
+// the floor, and the number of the comment's decisions (it falls when
+// retention deletes any, an older one included: review 99-4).
 type IncarnationParts struct {
-	N                   *int64
-	Changes, Rev, Floor int64
+	N                              *int64
+	Changes, Rev, Floor, Decisions int64
 }
 
 // Dest is the parts' scan destinations, in IncarnationSQL's order.
-func (p *IncarnationParts) Dest() []any { return []any{&p.N, &p.Changes, &p.Rev, &p.Floor} }
+func (p *IncarnationParts) Dest() []any {
+	return []any{&p.N, &p.Changes, &p.Rev, &p.Floor, &p.Decisions}
+}
 
 // Token is the parts' opaque token, with the comment's time of posting.
 func (p IncarnationParts) Token(created time.Time) string {
@@ -103,7 +107,7 @@ func (p IncarnationParts) Token(created time.Time) string {
 	if p.N != nil {
 		head = "n" + strconv.FormatInt(*p.N, 36)
 	}
-	return head + "." + strconv.FormatInt(p.Changes, 36) + "." + strconv.FormatInt(p.Rev, 36) + "." + strconv.FormatInt(p.Floor, 36)
+	return head + "." + strconv.FormatInt(p.Changes, 36) + "." + strconv.FormatInt(p.Rev, 36) + "." + strconv.FormatInt(p.Floor, 36) + "." + strconv.FormatInt(p.Decisions, 36)
 }
 
 // checkIncarnation refuses a move given the token of another comment than

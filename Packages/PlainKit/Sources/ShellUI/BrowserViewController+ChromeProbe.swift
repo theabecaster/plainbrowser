@@ -163,7 +163,7 @@ extension BrowserViewController {
         let bar = buttonBar.layer.presentation() ?? buttonBar.layer
         let barTop = buttonBar.superview == nil ? 0 : bar.convert(bar.bounds, to: root.presentation() ?? root).minY
         // UIKit animations on the bar's moving parts: the frame-driven collapse must have none.
-        let layers = [pill.layer, glass.layer, hostLabel.layer, buttonBar.layer] + (wideHost.map { [$0.layer] } ?? [])
+        let layers = [pill.layer, glass.layer, hostLabel.layer, buttonBar.layer, grabber.body.layer] + (wideHost.map { [$0.layer] } ?? [])
         let keys = layers.flatMap { layer in layer.animationKeys() ?? [] }
         let inset = (scrollView.superview as? WKWebView)?.obscuredContentInsets.bottom ?? 0
         return ChromeProbe.Sample(

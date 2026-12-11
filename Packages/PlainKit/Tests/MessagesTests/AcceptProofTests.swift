@@ -76,7 +76,9 @@ extension MessagesEngine {
         await d.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept
     }
 
-    /// Ana ("Ana Lopez") has added Ben ("Ben Ortiz"): a request he has not answered.
+    /// Ana ("Ana Lopez") has added Ben ("Ben Ortiz"): a request he has not answered. Both phones
+    /// are settled: nothing their sign-up and connect started (a request recheck that would read
+    /// an accept Ben makes next) is still under way when the test acts.
     private typealias Asked = (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String, cloud: InMemorySecretStore)
 
     private func asked(proofsFrom: UInt64 = 0) async throws -> Asked {
@@ -90,6 +92,8 @@ extension MessagesEngine {
         let conversation = try await ana.engine.add(check, n: nil)
         try await eventually("Ben's request") { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
         try await eventually("Ana waits") { await waits(ana, conversation) == true }
+        try await settled(ana)
+        try await settled(ben)
         return (ana, ben, conversation, await ana.accountID, await ben.accountID, cloud)
     }
 
@@ -180,9 +184,6 @@ extension MessagesEngine {
     /// wait on it.
     @Test func aLostNoticeIsHealedByTheStatementAtTheConnect() async throws {
         let t = try await asked()
-        // Ana's connect's own request recheck is over before Ben accepts: it would read his
-        // statement with the conversation and end the wait the way the reconnect below must.
-        try await settled(t.ana)
         await server.loseRequestAccepted(true)
         try await t.ben.acceptRequest(t.conversation)
         // Ben's phone posted all it would (his Accept's own name among it) and Ana's handled it.
@@ -437,8 +438,9 @@ extension MessagesEngine {
     @Test(arguments: [Int64(1), 2, 0, 3, -1]) func aQueuedNameCrossesTheCutOverInNoOutboxState(_ state: Int64) async throws {
         let t = try await asked(proofsFrom: .max)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
-        // Offline, with the forged accept taken and the profile in the queue.
-        await t.ana.engine.setActive(false)
+        // Offline, with the forged accept taken and the profile in the queue. Closed, not only
+        // offline: an outbox still running could post the item while it is put in place.
+        try await t.ana.engine.closeForTest()
         let store = try #require(await t.ana.engine.store)
         let now = await t.ana.engine.nowMs
         let client = Identifiers.makeClientID(nowMs: now)

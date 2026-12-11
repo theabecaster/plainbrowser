@@ -419,6 +419,11 @@ actor MessagesEngine: MessagesBackend {
     var commentUpkeepEvery: TimeInterval? = FixedChoices.commentMentionUnknownAfter
     func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
     var commentUpkeepTask: Task<Void, Never>?
+    /// Which armed upkeep is the current one: one that was cancelled never clears its successor.
+    var commentUpkeepRun = 0
+    /// A step asked for the upkeep while one was armed: an armed check that read before that
+    /// step's write looks again once it is done.
+    var commentUpkeepRecheck = false
     var commentUpkeepRunning = false
     /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
     var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?

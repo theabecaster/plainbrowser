@@ -110,8 +110,10 @@ extension MessagesEngine {
     }
 
     /// Nothing started off a path is under way: the loops' own work, the side work
-    /// (`sideWorkRunning`) and every upload and download, read in one step.
-    var workEnded: Bool { loopsWorkEnded && sideWorkRunning == 0 && uploadTasks.isEmpty && loadTasks.isEmpty }
+    /// (`sideWorkRunning`), every upload and download, and the publish rounds, read in one step.
+    var workEnded: Bool {
+        loopsWorkEnded && sideWorkRunning == 0 && uploadTasks.isEmpty && loadTasks.isEmpty && publishPump == nil
+    }
 
     /// Plain closed, in one step: the loops and transfers stopped. Returns their tasks (the
     /// stream, the outbox, every upload and download), taken in the same step, since stopping
@@ -129,6 +131,14 @@ extension MessagesEngine {
     /// Shut down: no loop runs again (a `setActive(true)` that waited for the boot starts them
     /// anew) and nothing started off a path is under way.
     var shutDownEnded: Bool { streamTask == nil && outboxTask == nil && workEnded }
+
+    /// In one step: when nothing is under way, the transfers' wake for a later retry is taken
+    /// away too, so nothing can start after it. False while something still runs.
+    func disarmIfShutDown() -> Bool {
+        guard shutDownEnded else { return false }
+        stopTransfers()
+        return true
+    }
 }
 
 /// A thread-safe one-way switch.
@@ -239,9 +249,9 @@ struct TestDevice: Sendable {
             joined.set()
         }
         await step("the loops and transfers to end") { joined.isSet }
-        await step("the work under way to end") { await engine.shutDownEnded }
-        // A due-transfers pass that ran meanwhile may have set a wake for a later retry.
-        await engine.stopTransfers()
+        // A due-transfers pass that ran meanwhile may have set a wake for a later retry: it is
+        // taken away in the same step that finds nothing under way.
+        await step("the work under way to end") { await engine.disarmIfShutDown() }
         return clean
     }
 

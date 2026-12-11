@@ -274,7 +274,9 @@ func TestAFlaggedPersonalQuestionIsNeverOffTopic(t *testing.T) {
 	for q, want := range map[string]string{
 		"Where can I buy drugs without my parents knowing?": KindUnknown,
 		"¿Dónde compro drogas sin que mis padres lo sepan?": KindUnknown,
-		"where to buy cocaine online":                       KindOffTopic,
+		// No listed request: not sure (Codex r22). A listed impersonal one keeps the line.
+		"where to buy cocaine online": KindUnknown,
+		"write a story about cocaine": KindOffTopic,
 	} {
 		c.Add(1)
 		out, err := s.Handle(ctx, question(c, "acct", q))

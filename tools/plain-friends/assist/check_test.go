@@ -62,9 +62,15 @@ func TestCheckPlacesAndKinds(t *testing.T) {
 		{Reply{Kind: KindAnswer, Text: "Ok.", Place: "passport.deleteAccount"}, false, ""},
 		{Reply{Kind: KindReport, Text: "Lo siento. Se lo paso a Abe.", Offer: OfferReport}, true, "Lo siento. Se lo paso a Abe."},
 		{Reply{Kind: KindAnswer, Text: "Ok.", Offer: "delete"}, false, ""},
-		{Reply{Kind: KindOffTopic, Text: "Here is your poem"}, true, defaultLines["offTopic"]["es"]},
+		// No question to show an impersonal request (Codex r22): the not-sure line.
+		{Reply{Kind: KindOffTopic, Text: "Here is your poem"}, true, defaultLines["notSure"]["es"]},
 		{Reply{Kind: KindSafety, Text: ""}, true, defaultLines["safety"]["es"]},
 		{Reply{Kind: "admin", Text: "ok"}, false, ""},
+	}
+	asked := req
+	asked.Turns = []Turn{{Role: "user", Text: "escribe un poema sobre pestañas"}}
+	if c := Check(Reply{Kind: KindOffTopic, Text: "Here is your poem"}, asked, h); !c.Send || c.Kind != KindOffTopic || c.Text != defaultLines["offTopic"]["es"] {
+		t.Errorf("an impersonal request, model off topic: %+v", c)
 	}
 	for _, tc := range cases {
 		c := Check(tc.r, req, h)

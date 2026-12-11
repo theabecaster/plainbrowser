@@ -183,10 +183,9 @@ extension World {
             }
         }
         // Only a countdown-wide fact ends the shared channel (§13.5): never R's leave or Delete
-        // Conversation.
+        // Conversation. Judged on the server's own row (L7, L8: its server parts, its end).
         if let last = server.contents.last, last.end {
-            let all: UInt64 = (1 << UInt64(server.log.count)) - 1
-            let f = foldEvents(server.log, stored: all, cfg)
+            let f = server.row(cfg)
             if !(server.tornDown || f.state != .running || server.now >= f.end + cfg.settleAfter) {
                 out.append(Failure(property: "channelEndOnlyCountdownWide", phone: 9, detail: "the channel ended for a target-only change"))
             }

@@ -15393,6 +15393,15 @@ the screen.
   scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
   holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
   keep the popover.
+- **Superseded (2026-12-11): at the accessibility text sizes these questions are Plain's own
+  question sheet, not the system's alert** (`AccessibleQuestion`, `PlainQuestionSheet`). Sign Out
+  and Delete Account moved to the same form after 17-ax5 showed their popovers as narrow columns
+  over their own controls, words broken mid-word. Then on the Duo's inner screen at AX5 the
+  system's alert cut its Cancel in half at its edge, over the page's own Start Fresh, and wrapped
+  its message a word a line (matrix-t). Plain cannot lay out the system's alert, so it draws the
+  question itself: the title and message scroll at the top, and both answers stay pinned whole at
+  the bottom, each across the sheet: the destructive one in Delete's red, then Cancel. A swipe
+  down is Cancel. On a wide window it is a form sheet. The wording is unchanged.
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:

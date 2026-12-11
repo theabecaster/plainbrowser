@@ -269,11 +269,11 @@ struct PassportHomeView: View {
     /// Start Fresh was asked from outside while its button was off the screen: asked when it
     /// comes on.
     @State private var startFreshPending = false
-    /// The form Start Fresh's question came up in (the alert at the accessibility text sizes),
-    /// held while it is up; nil when it is not (`startFreshQuestion(asAlert:)`).
+    /// The form Start Fresh's question came up in (Plain's own question at the accessibility
+    /// text sizes), held while it is up; nil when it is not (`AccessibleQuestion`).
     @State private var startFreshAsAlert: Bool?
-    /// Sign Out's and Delete Account's questions, while up: alerts at the accessibility sizes
-    /// (`AccessibleQuestion`).
+    /// Sign Out's and Delete Account's questions, while up: Plain's own question at the
+    /// accessibility sizes (`AccessibleQuestion`).
     @State private var signOutAsAlert: Bool?
     @State private var deleteAsAlert: Bool?
     @State private var cardWidth: CGFloat = 354
@@ -495,7 +495,7 @@ struct PassportHomeView: View {
             }
         }
         .tint(Style.ink)
-        // The Start Fresh alert at the accessibility sizes: nothing bright under it.
+        // A question at the accessibility sizes (Plain's own): nothing bright beside it.
         .environment(\.passportQuiet, startFreshAsAlert == true || signOutAsAlert == true || deleteAsAlert == true)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
@@ -626,7 +626,7 @@ struct PassportHomeView: View {
                 .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
             }
             .buttonStyle(.plain)
-            // Under its alert, no color, as the main buttons (`passportQuiet`).
+            // While its question is up, no color, as the main buttons (`passportQuiet`).
             .foregroundStyle(startFreshAsAlert == true ? Style.inkSecondary : Style.accent)
             .animation(Motion.crossfadeAnimation, value: startFreshAsAlert == true)
             .opacity(home.isSettingUpAgain || home.leaving != nil || stalled ? 0.4 : 1)
@@ -642,26 +642,15 @@ struct PassportHomeView: View {
     private func startFreshAsking(_ button: some View) -> some View {
         button
             .id(Self.startFreshID)
-            .confirmationDialog(
-                MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: false), titleVisibility: .visible
-            ) {
-                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(MessagesWording.startFreshWarning(isPad: isPad))
-            }
             // At the accessibility text sizes the question is taller than the room above or below
             // the button, and the system laid the popover over it, its arrow at the card: there it
-            // is an alert, centered, its text scrolling.
-            .alert(MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: true)) {
+            // is Plain's own question (`AccessibleQuestion`). The form is fixed when the question
+            // comes up and let go when it goes.
+            .accessibleQuestion(
+                MessagesWording.startFreshTitle(isPad: isPad), message: MessagesWording.startFreshWarning(isPad: isPad),
+                isPresented: Binding(get: { home.asksStartFresh }, set: { home.asksStartFresh = $0 }), asAlert: $startFreshAsAlert
+            ) {
                 Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(MessagesWording.startFreshWarning(isPad: isPad))
-            }
-            // The form is fixed when the question comes up and let go when it goes.
-            .onChange(of: home.asksStartFresh, initial: true) { _, asked in
-                startFreshAsAlert = asked ? typeSize.isAccessibilitySize : nil
             }
             .onAppear {
                 startFreshShown = true
@@ -683,19 +672,6 @@ struct PassportHomeView: View {
                 startFreshAsAlert = nil
             }
     }
-    /// Start Fresh's question in one form: the popover from its button, or at the accessibility
-    /// text sizes the alert. One state asks either way (`asksStartFresh`). The form is the one the
-    /// question came up in (`startFreshAsAlert`) until it is answered, so a text size changed while
-    /// it is up never swaps it, and only the form that is up can close it.
-    private func startFreshQuestion(asAlert: Bool) -> Binding<Bool> {
-        Binding(
-            get: { home.asksStartFresh && (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert },
-            set: { asked in
-                if asked { home.asksStartFresh = true } else if (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert { home.asksStartFresh = false }
-            }
-        )
-    }
-
     /// Start Fresh's row, for scrolling to it when it is asked from outside.
     private static let startFreshID = "passportStartFresh"
 

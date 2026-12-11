@@ -131,34 +131,41 @@ extension XCTestCase {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
         // At the accessibility text sizes every question (Start Fresh, Sign Out, Delete Account)
-        // is a centered alert: a popover there is a narrow column over its own control
-        // (`AccessibleQuestion`). At other sizes an alert is the bug (the title's height says which).
+        // is Plain's own question sheet: a popover there is a narrow column over its own control,
+        // and the system's alert cut its Cancel at the largest size on the Duo's inner screen
+        // (`AccessibleQuestion`). At other sizes that sheet is the bug (the title's height says
+        // which). The system's alert is never the form for these questions.
+        let question = app.descendants(matching: .any)["plainQuestion"].firstMatch
         let alert = app.alerts.firstMatch
-        if alert.exists, alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
-            XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "an alert where the text is small enough for the popover", file: file, line: line)
-            let answerButton = alert.buttons[confirm].firstMatch
-            let cancelButton = alert.buttons["Cancel"].firstMatch
-            // Settled: read and shot once the alert has stopped growing in (duo-inner-ax5 once
-            // caught it part way, its Cancel cut by its edge).
+        XCTAssertFalse(alert.exists && alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists,
+                       "the system's alert, not Plain's question", file: file, line: line)
+        if question.exists, question.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
+            XCTAssertTrue(alertAtLargeText, "Plain's question sheet, not a question from its control", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "Plain's question sheet where the text is small enough for the popover", file: file, line: line)
+            let answerButton = question.buttons[confirm].firstMatch
+            let cancelButton = question.buttons["Cancel"].firstMatch
+            // Settled: read and shot once the sheet has stopped sliding in (duo-inner-ax5 once
+            // caught an alert part way).
             var last = CGRect.null
             for _ in 0..<20 {
-                let now = alert.frame.union(answerButton.frame).union(cancelButton.frame)
+                let now = question.frame.union(answerButton.frame).union(cancelButton.frame)
                 if now == last { break }
                 last = now
                 pause(0.15)
             }
             if let name { attachScreens(name) }
-            // Both answers whole inside the alert, on the screen: the message may scroll, never them.
+            // Both answers whole inside the question, on the screen: the words may scroll, never them.
             let window = app.windows.firstMatch.frame
             for button in [answerButton, cancelButton] {
-                let report = "\(button.label) \(button.frame), alert \(alert.frame), window \(window)"
-                XCTAssertTrue(alert.frame.insetBy(dx: -1, dy: -1).contains(button.frame), "an answer cut by the alert's edge: \(report)", file: file, line: line)
+                let report = "\(button.label) \(button.frame), question \(question.frame), window \(window)"
+                XCTAssertTrue(question.frame.insetBy(dx: -1, dy: -1).contains(button.frame), "an answer cut by the question's edge: \(report)", file: file, line: line)
                 XCTAssertTrue(window.contains(button.frame), "an answer off the screen: \(report)", file: file, line: line)
+                XCTAssertTrue(button.exists && button.isEnabled && button.isHittable, "the question's \(button.label) is dead: \(report)", file: file, line: line)
             }
-            XCTAssertTrue(answerButton.exists && answerButton.isEnabled && answerButton.isHittable, "the alert's \(confirm) is dead", file: file, line: line)
-            alert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
-            XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)
+            // The answers apart: neither lies over the other.
+            XCTAssertFalse(answerButton.frame.intersects(cancelButton.frame), "the answers overlap", file: file, line: line)
+            (answer ? answerButton : cancelButton).tap()
+            XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the question stayed after its answer", file: file, line: line)
             if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
             return
         }

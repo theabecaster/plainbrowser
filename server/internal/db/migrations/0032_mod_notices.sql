@@ -207,6 +207,13 @@ FOR NO KEY UPDATE OF a;
 -- the decision is made (it is in the count the decision notes, and in the
 -- state read) or waits for this migration and is counted after.
 SELECT 1 FROM comments WHERE state IN ('held', 'removed') ORDER BY id FOR UPDATE;
+-- Then their reports, in id order, before any decision is made (review
+-- 99-2): a decision's trigger ends the wait of its comment's reports' keeps
+-- (report_keeps.waits_since), and the previous build's release of a report
+-- takes the report's row, then its keep (0031's report_kept); with the
+-- reports held first, neither waits for the other in a cycle.
+SELECT 1 FROM comment_reports r JOIN comments c ON c.id = r.comment_id
+WHERE c.state IN ('held', 'removed') ORDER BY r.id FOR UPDATE OF r;
 
 -- A hidden event for every held comment whose author exists. Each
 -- comment's last hold in the log is found in one pass over the log (a

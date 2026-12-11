@@ -282,14 +282,16 @@ cleanup_remote() {
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
 }
-trap '[[ -n ${sleeper:-} ]] && kill $sleeper 2>/dev/null; cleanup_remote; rm -rf $tmp' EXIT
+trap '{ [[ -n ${sleeper:-} ]] && kill $sleeper; } 2>/dev/null || true; cleanup_remote; rm -rf $tmp' EXIT
 trap 'exit 130' INT TERM
 
 run=""
 pushed=1
 git push -q -f origin "${commit}:refs/heads/${branch}"
 print "ci: pushed $branch (${commit:0:10}); waiting for the run"
-run=$(find_run 60) || { print -u2 "ci: no run started for $branch"; exit 1; }
+# No run found may mean the lookups failed, not that none started: the branch stays, so a run that
+# did start is not left without its branch, and a later ci.sh for the lane replaces it.
+run=$(find_run 60) || { keep=1; print -u2 "ci: no run found for $branch (${commit:0:10}); branch kept: gh run list -R $repo --branch $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
 # Polled until GitHub says it is completed, one status call every PLAIN_CI_POLL seconds (default
 # 600). Every lane shares the account's 5,000 API calls an hour, and `gh run watch --interval 30`
@@ -313,6 +315,7 @@ done
 if [[ $run_status != completed ]]; then
   keep=1
   print -u2 "ci: run $run not completed after 7 h; kept with its branch $branch: https://github.com/$repo/actions/runs/$run"
+  exit 1
 fi
 conclusion=""
 if [[ $run_status == completed ]]; then

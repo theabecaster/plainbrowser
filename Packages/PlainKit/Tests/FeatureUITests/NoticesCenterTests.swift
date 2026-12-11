@@ -709,7 +709,11 @@ import Testing
             #expect(try await Self.held(server, 1), "the claim's acknowledgment was answered, the answer held")
             for i in 0..<50 { await server.add(Self.removed(id: "n\(i)")) }
             await center.refresh(force: true)
-            #expect(!center.notices.prefix(50).contains { $0.id == "a" }, "past the first page now")
+            // The server's first page no longer holds it; the claim keeps it on the list while
+            // the server is asked (convergence.md, App 2: a toast being claimed is pinned).
+            let first = await server.exchanges.last { $0.route == "list" && !$0.later }
+            #expect(first.map { !$0.complete && !$0.present.contains { $0.id == "a" } } == true, "past the first page now")
+            #expect(center.notice("a") != nil, "the claim's entry left the list while the server was asked")
         } catch {
             await server.holdSeenAnswers(false)
             await server.releaseSeen()

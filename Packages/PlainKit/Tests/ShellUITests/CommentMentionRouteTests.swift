@@ -838,6 +838,50 @@ import UIKit
         #expect(script.log.isEmpty)
     }
 
+    // MARK: The live window
+
+    /// Codex code round 7, item 3, and independent round 4, item 1: with the address field already
+    /// focused at the tap, a key or a keystroke during the catch-up counted as nothing, and the route
+    /// closed the field and opened the comment. Both reach the browser's window and its watcher.
+    @Test func test31e_c7_3_aKeyOrTypingInAFocusedFieldDuringTheCatchUpWins() async throws {
+        for input in ["a key", "typing"] {
+            let live = LiveActivityWindow()
+            defer { live.close() }
+            try #require(live.field.isFirstResponder, "\(input): the address field has the keys")
+            let script = Script()
+            let window = try #require(script.window)
+            window.isReadyForCommentMention = true
+            // The browser's count (`notePersonAction`), fed only by the window's watcher.
+            live.onAction = { [unowned window] in window.actions += 1 }
+            script.onCatchUp = {
+                if input == "a key" { live.press(.began) } else { live.field.insertText("a") }
+            }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await settled(route)
+            #expect(live.count > 0, "\(input): counted")
+            #expect(window.opened.isEmpty, "\(input)")
+            #expect(script.chats.isEmpty, "\(input): cancelled, not the chat path")
+        }
+    }
+
+    /// Plain setting the focused field's text meanwhile is not the person: the route opens.
+    @Test func test31e_c7_3_plainChangingAFocusedFieldDuringTheCatchUpDoesNotCancel() async throws {
+        let live = LiveActivityWindow()
+        defer { live.close() }
+        try #require(live.field.isFirstResponder, "the address field has the keys")
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        live.onAction = { [unowned window] in window.actions += 1 }
+        script.onCatchUp = { live.field.text = "nytimes.com" }
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await settled(route)
+        #expect(live.count == 0)
+        #expect(window.opened.count == 1)
+    }
+
     // MARK: The live checks
 
     @Test func theAccountStatesMapAsTheDesignSays() {

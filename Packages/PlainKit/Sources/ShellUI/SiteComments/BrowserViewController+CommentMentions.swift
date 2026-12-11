@@ -37,9 +37,9 @@ extension BrowserViewController: CommentMentionWindow {
     }
 
     /// What the person started in this window (design §3, "the person starts something else
-    /// first"): a tap or a press anywhere in the window (`PersonActivityWatcher`), a key, Back or
-    /// Forward, the address field or the switcher opened, and a link or form followed, or Back or
-    /// Forward in a page (the pool's counts). Each only grows, so the sum changes with any of them.
+    /// first"): a tap, a key or an edit in any field anywhere in the window
+    /// (`PersonActivityWatcher`), a shortcut, Back or Forward, the address field or the switcher
+    /// opened, and a link or form followed, or Back or Forward in a page (the pool's counts). Each only grows, so the sum changes with any of them.
     public var commentMentionActions: Int {
         siteCommentsUI.personActions &+ session.pool.tappedNavigations &+ session.pool.historyNavigations
     }
@@ -49,12 +49,12 @@ extension BrowserViewController: CommentMentionWindow {
         siteCommentsUI.personActions &+= 1
     }
 
-    /// Watches the window for the person's taps and presses, once it has one.
+    /// Watches the window for the person's taps, keys and typing, once it has one.
     func watchPersonActivity() {
         guard siteCommentsUI.activityWatcher == nil, let window = view.window else { return }
         let watcher = PersonActivityWatcher()
         watcher.onAction = { [weak self] in self?.notePersonAction() }
-        window.addGestureRecognizer(watcher)
+        watcher.watch(window)
         siteCommentsUI.activityWatcher = watcher
     }
 

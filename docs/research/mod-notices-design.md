@@ -978,7 +978,10 @@ Where the build differs from the text above, and why:
   counts, the last revision and the decision count are gone from both. The class tests:
   `TestATokenMovesWithEveryWrite` (every kind of write, the token never repeats) and
   `TestAReportIsKeptOnlyForItsOwnRestrictions` (each restriction keeps the report only within
-  its own bound).
+  its own bound). A stamp is a row every writer of its target locks, so retention deletes
+  decisions one target per transaction, under that target's writers' locks (the account's row
+  for a ban, the author's guard for a comment, then the floors' lock, then the comment's row),
+  and forgets a count before its stamp (reviews 101-1 and 108-3).
 
 ## 16. Sources
 

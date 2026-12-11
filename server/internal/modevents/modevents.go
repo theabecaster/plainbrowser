@@ -517,9 +517,8 @@ func FormatGeneration(account ids.ID, exists bool, stamp string) string {
 // account's now; nil (no --generation) passes. The caller holds the
 // account's row lock (every ban and unban takes it before its stamp moves,
 // and ForgetBanCounts before it forgets one), so no change of the ban moves
-// the token before the command commits. Retention's deletion of an ended
-// ban decision takes no account lock: it may commit meanwhile, and is then
-// ordered after the command, which never reads an ended decision to act.
+// the token before the command commits; retention deletes a ban decision
+// under that lock too (deleteDecisions).
 func CheckGeneration(ctx context.Context, q db.Querier, account ids.ID, gen *string) error {
 	if gen == nil {
 		return nil
@@ -1508,13 +1507,104 @@ func collectIDs(rows pgx.Rows, err error) ([]ids.ID, error) {
 // DeleteOrphans removes the decisions of accounts that no longer exist (a
 // previous build's Delete Account). Nobody else writes them.
 func DeleteOrphans(ctx context.Context, q db.Querier) (int64, error) {
+	return deleteDecisions(ctx, q, `NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`, time.Time{})
+}
+
+// decisionsWhere is the prefix of a retention statement deleteDecisions runs.
+const decisionsWhere = `DELETE FROM mod_events e WHERE `
+
+// deleteDecisions deletes the decisions cond names (a condition on
+// mod_events e; $1 is now), one target at a time (review 108-3). A comment's
+// or a ban's decision going moves its target's stamp (0032's
+// mod_events_stamped), so each target's go in a transaction of its own,
+// under the locks every writer of that target takes, in the package's
+// order: the account's row (a ban) or its author's guard (a comment, as
+// every comment move takes it), then the floors' lock (the deletion writes
+// the revision floor), then the comment's row, then its decisions and their
+// stamp. So it never holds one target's stamp while it waits for another's
+// (comment expiry and Delete Account stamp several), nor waits for a
+// target's lock while it holds its decision. Reporters' entries change no
+// target: they go together, under the floors' lock. In a caller's
+// transaction (the restore step, alone) every step runs in it.
+func deleteDecisions(ctx context.Context, q db.Querier, cond string, now time.Time) (int64, error) {
+	where := `$1::timestamptz IS NOT NULL AND (` + cond + `)`
 	var n int64
-	err := floorTx(ctx, q, func(q db.Querier) error {
-		tag, err := q.Exec(ctx, `DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`)
-		n = tag.RowsAffected()
+	inTx := func(fn func(tx pgx.Tx) error) error {
+		if tx, ok := q.(pgx.Tx); ok {
+			return fn(tx)
+		}
+		pool, ok := q.(db.Beginner)
+		if !ok {
+			return errors.New("modevents: deleting decisions needs a pool or a transaction")
+		}
+		return db.Tx(ctx, pool, pgx.TxOptions{}, fn)
+	}
+	if err := inTx(func(tx pgx.Tx) error {
+		if err := LockFloor(ctx, tx); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, decisionsWhere+`e.kind NOT IN ('comment', 'ban') AND `+where, now)
+		n += tag.RowsAffected()
 		return err
+	}); err != nil {
+		return n, err
+	}
+	type target struct {
+		ban     bool
+		account ids.ID
+		comment *ids.ID
+	}
+	rows, err := q.Query(ctx, `SELECT DISTINCT e.kind = 'ban', e.account_id, CASE WHEN e.kind = 'comment' THEN e.comment_id END
+		FROM mod_events e WHERE e.kind IN ('comment', 'ban') AND `+where+` ORDER BY 1, 2, 3`, now)
+	if err != nil {
+		return n, err
+	}
+	targets, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (target, error) {
+		var t target
+		return t, r.Scan(&t.ban, &t.account, &t.comment)
 	})
-	return n, err
+	if err != nil {
+		return n, err
+	}
+	for _, t := range targets {
+		if !t.ban && t.comment == nil {
+			continue
+		}
+		if err := inTx(func(tx pgx.Tx) error {
+			match, arg := `e.kind = 'ban' AND e.account_id = $2`, any(t.account)
+			if t.ban {
+				// As ban and unban take it.
+				if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, t.account); err != nil {
+					return err
+				}
+			} else {
+				// The author's guard (comments' guard), while the account is there.
+				if _, err := tx.Exec(ctx, `INSERT INTO account_guard (account_id) SELECT $1 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $1)
+					ON CONFLICT DO NOTHING`, t.account); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE`, t.account); err != nil {
+					return err
+				}
+			}
+			if err := LockFloor(ctx, tx); err != nil {
+				return err
+			}
+			if !t.ban {
+				if _, err := tx.Exec(ctx, `SELECT 1 FROM comments WHERE id = $1 FOR UPDATE`, *t.comment); err != nil {
+					return err
+				}
+				match, arg = `e.kind = 'comment' AND e.comment_id = $2`, any(*t.comment)
+			}
+			// A statement after the locks: the condition read again.
+			tag, err := tx.Exec(ctx, decisionsWhere+match+` AND `+where, now, arg)
+			n += tag.RowsAffected()
+			return err
+		}); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // BackfillBan decides one account's ban decision again. It takes the
@@ -1926,14 +2016,17 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		compactStampFloor,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
-		// A statement that deletes decisions or forgets a ban count writes
-		// the floor: under its lock, in a transaction of its own.
+		// Decisions go one target at a time, under its writers' locks
+		// (deleteDecisions). A statement that forgets a stamp writes the
+		// stamp floor: under the floors' lock, in a transaction of its own.
 		run := func(q db.Querier) error {
 			_, err := q.Exec(ctx, s, args(s, now)...)
 			return err
 		}
 		var err error
-		if strings.Contains(s, "DELETE FROM mod_events") || strings.Contains(s, "INSERT INTO stamp_floor") {
+		if cond, ok := strings.CutPrefix(s, decisionsWhere); ok {
+			_, err = deleteDecisions(ctx, q, cond, now)
+		} else if strings.Contains(s, "INSERT INTO stamp_floor") {
 			err = floorTx(ctx, q, run)
 		} else {
 			err = run(q)

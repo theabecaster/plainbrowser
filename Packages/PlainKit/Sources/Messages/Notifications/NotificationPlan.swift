@@ -39,17 +39,23 @@ public enum NotificationChoices {
         if let name = ShownName.given(name) { return "\(name) wants to add you" }
         return "@\(handle) wants to add you"
     }
-    /// The one moderation push (docs/messages-api.md §12b): a plain alert with exactly these
-    /// words, no category and no `p`, collapse id `plain.account`. No rule, site or handle on the
-    /// lock screen; a tap opens Notices.
-    public static let accountUpdateBody = "An update about your account"
+    /// The one moderation push (docs/messages-api.md §12b): a plain alert whose `loc-key` is these
+    /// words, no category and no `p`, collapse id `plain.account`. iOS shows the key's entry in
+    /// Localizable.strings for the phone's language; the key is the English words themselves, so a
+    /// build without the entry still shows them. No rule, site or handle on the lock screen; a tap
+    /// opens Notices.
+    public static let accountUpdateKey = "An update about your account"
     public static let accountUpdateCollapseID = "plain.account"
     /// A push that is not a message's or a request's (no `p`, no category): the account update.
     /// Anything else of Plain's carries `p` and a category.
-    /// Only the server's exact words count: a local row of Plain's own ("Reply not sent") or the
-    /// owner's report push has no category either.
-    public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any], body: String) -> Bool {
-        category.isEmpty && userInfo["p"] == nil && body == accountUpdateBody
+    /// Only the server's key counts, never the shown words (they are in the phone's language): a
+    /// local row of Plain's own ("Reply not sent") or the owner's report push has no category
+    /// either, and no key.
+    public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any]) -> Bool {
+        guard category.isEmpty, userInfo["p"] == nil,
+              let aps = userInfo["aps"] as? [AnyHashable: Any], let alert = aps["alert"] as? [AnyHashable: Any]
+        else { return false }
+        return alert["loc-key"] as? String == accountUpdateKey
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.

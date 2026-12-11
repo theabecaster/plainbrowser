@@ -421,9 +421,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         let content = notification.request.content
-        let isAccountUpdate = NotificationChoices.isAccountUpdate(
-            category: content.categoryIdentifier, userInfo: content.userInfo, body: content.body
-        )
+        let isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
         nonisolated(unsafe) let done = completionHandler
         Task { @MainActor in
             self.presented(isAccountUpdate: isAccountUpdate)
@@ -462,21 +460,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
         /// For the delegate tests.
         init(
-            category: String, userInfo: [AnyHashable: Any] = [:], body: String = "", thread: String = "", action: String, text: String? = nil
+            category: String, userInfo: [AnyHashable: Any] = [:], thread: String = "", action: String, text: String? = nil
         ) {
             self.category = category
             conversation = userInfo[NotificationChoices.conversationKey] as? String
             self.thread = thread
             self.action = action
             self.text = text
-            isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo, body: body)
+            isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
         }
 
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
-            isAccountUpdate = NotificationChoices.isAccountUpdate(
-                category: content.categoryIdentifier, userInfo: content.userInfo, body: content.body
-            )
+            isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
             category = content.categoryIdentifier
             conversation = content.userInfo[NotificationChoices.conversationKey] as? String
             thread = content.threadIdentifier

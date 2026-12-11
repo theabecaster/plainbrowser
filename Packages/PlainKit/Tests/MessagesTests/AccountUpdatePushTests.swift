@@ -5,16 +5,21 @@ import Testing
 import UserNotifications
 
 /// The one moderation push (docs/messages-api.md §12b): a plain alert with no category and no
-/// `p`. The extension shows only Plain's generic words; a tap opens Notices.
+/// `p`, whose `loc-key` is its English words. The extension shows only Plain's generic words; a
+/// tap opens Notices.
 @MainActor
 @Suite struct AccountUpdatePushTests {
+    /// What the server sends (server/internal/notices/outbox.go): the key, never a body.
+    static let userInfo: [AnyHashable: Any] = ["aps": ["alert": ["loc-key": NotificationChoices.accountUpdateKey]]]
+
     @Test func theExtensionShowsOnlyTheGenericWords() async {
         let content = UNMutableNotificationContent()
         content.title = "@ana"
         content.subtitle = "example.com"
-        content.body = NotificationChoices.accountUpdateBody
+        content.body = "anything the payload carried"
+        content.userInfo = Self.userInfo
         let shown = await NotificationPresenter.process(content)
-        #expect(shown.body == NotificationChoices.accountUpdateBody)
+        #expect(shown.body == NotificationChoices.accountUpdateKey)
         #expect(shown.title.isEmpty && shown.subtitle.isEmpty && shown.attachments.isEmpty)
         // Another push without a category (the owner's report alert) is left as sent.
         let report = UNMutableNotificationContent()
@@ -23,13 +28,18 @@ import UserNotifications
     }
 
     @Test func aMessagesPushIsNeverTakenForTheAccountUpdate() {
-        let body = NotificationChoices.accountUpdateBody
-        #expect(!NotificationChoices.isAccountUpdate(category: NotificationChoices.category, userInfo: [:], body: body))
-        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: ["p": ["k": "m"]], body: body))
-        // Plain's own local rows ("Reply not sent") and the owner's report push have no category either.
-        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: [:], body: NotificationChoices.replyKeptAsDraft))
-        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: [:], body: "New report"))
-        #expect(NotificationChoices.isAccountUpdate(category: "", userInfo: ["aps": ["alert": ["body": body]]], body: body))
+        let key = Self.userInfo
+        #expect(!NotificationChoices.isAccountUpdate(category: NotificationChoices.category, userInfo: key))
+        var withP = key
+        withP["p"] = ["k": "m"]
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: withP))
+        // Plain's own local rows ("Reply not sent") and the owner's report push have no category
+        // either, and no key; the same words as a body are not the key.
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: [:]))
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: ["aps": ["alert": ["body": "New report"]]]))
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: ["aps": ["alert": ["body": NotificationChoices.accountUpdateKey]]]))
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: ["aps": ["alert": ["loc-key": "NEW_MESSAGE"]]]))
+        #expect(NotificationChoices.isAccountUpdate(category: "", userInfo: key))
     }
 
     @Test func aTapOnTheAccountUpdateOpensNotices() async {
@@ -39,11 +49,10 @@ import UserNotifications
             service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
             open: { opened.append($0) }, openNotices: { notices += 1 }
         )
-        let body = NotificationChoices.accountUpdateBody
-        await delegate.respond(to: .init(category: "", body: body, action: UNNotificationDefaultActionIdentifier))
+        await delegate.respond(to: .init(category: "", userInfo: Self.userInfo, action: UNNotificationDefaultActionIdentifier))
         #expect(notices == 1 && opened.isEmpty)
         // A dismissal opens nothing.
-        await delegate.respond(to: .init(category: "", body: body, action: UNNotificationDismissActionIdentifier))
+        await delegate.respond(to: .init(category: "", userInfo: Self.userInfo, action: UNNotificationDismissActionIdentifier))
         #expect(notices == 1)
         // A message's tap still opens its chat, never Notices.
         await delegate.respond(to: .init(

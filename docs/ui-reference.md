@@ -686,4 +686,4 @@ Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contr
 | The screen | Couldn't load. · You're offline. · Try Again |
 | Banned Passport | Reason: Harassment in messages you sent. (the rule and where it was broken, one line; "…in comments you posted.", "…on this account.", or "Reason: Harassment." without Notices) · Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
 | Toasts (Show) | Plain closed your account · Plain removed your comment on example.com · Plain restored your comment on example.com · Plain reversed its decision on your comment · Your account is open again · Plain answered your appeal |
-| Push (server's, shown as is) | An update about your account |
+| Push (server's `loc-key`, shown in the phone's language) | An update about your account |

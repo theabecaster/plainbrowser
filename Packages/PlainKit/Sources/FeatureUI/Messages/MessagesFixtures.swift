@@ -742,6 +742,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     // MARK: Internals
 
+    /// Tests: a conversation's whole history, as the store would hand it.
+    func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
+        history[conversation] = messages
+        refreshSummary(conversation)
+    }
+
     private func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
         guard let index = conversations.firstIndex(where: { $0.id == conversation }) else { return }
         change(&conversations[index])

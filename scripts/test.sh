@@ -136,7 +136,8 @@ swift_complete() {
 # worked, so a failed one never counts; a .part left by an interrupted copy is removed after 1 h.
 # The newest PLAIN_KEEP_FAILED (default 5) in <root> are kept (bundles are large), and any other
 # job's folder older than 24 h is removed: its check.sh died before bringing it back (a queued job
-# ends within 6 h, so none older is still running or being fetched). Best effort: nothing here can
+# ends within 6 h, so none older is still running or being fetched), with any leftover .complete
+# marker (check.sh). Best effort: nothing here can
 # change a verdict or stop the script.
 keep_failed() {
   setopt localoptions extendedglob
@@ -161,7 +162,7 @@ keep_failed() {
     { rm -rf ${kept[$((n + 1)),-1]}; } 2>/dev/null || true
   fi
   (( ${#stale} )) && { rm -rf $stale; } 2>/dev/null || true
-  { find build/test-kept -mindepth 1 -maxdepth 1 -type d -mmin +1440 ! -path "$root" -exec rm -rf {} + ; } 2>/dev/null || true
+  { find build/test-kept -mindepth 1 -maxdepth 1 -mmin +1440 ! -path "$root" ! -path "$root.complete" -exec rm -rf {} + ; } 2>/dev/null || true
   return 0
 }
 

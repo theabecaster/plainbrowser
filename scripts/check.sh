@@ -185,22 +185,28 @@ rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
 # This job's kept evidence of failing and FLAKY runs (scripts/test.sh keep_failed): brought back,
 # then removed there only once the copy is whole. Best effort: never changes the verdict.
-# Removed there only when the job marked it complete (a job the queue lost track of may still be
-# adding to it) and the copy is whole.
+# Removed there only when the job had marked it complete BEFORE the copy started (a job the queue
+# lost track of may still be adding to it) and the copy is whole; any doubt (an ssh error, no
+# marker) leaves it on the host and says so. ssh: 0 = there, 1 = not there, other = unknown.
 kept_dir=plain-lanes/$lane/build/test-kept/$keep_id
-if ssh "$ssh_host" "test -d $kept_dir" 2>/dev/null; then
+done_rc=0; ssh "$ssh_host" "test -e $kept_dir.complete" 2>/dev/null || done_rc=$?
+dir_rc=0; ssh "$ssh_host" "test -d $kept_dir" 2>/dev/null || dir_rc=$?
+if (( dir_rc == 0 )); then
   if rsync -az "$ssh_host:$kept_dir/" "$out/kept/" 2>/dev/null; then
     print "check.sh: failure evidence in $out/kept/"
-    if ssh "$ssh_host" "test -e $kept_dir.complete" 2>/dev/null; then
-      ssh "$ssh_host" "rm -rf $kept_dir $kept_dir.complete" 2>/dev/null || true
+    if (( done_rc == 0 )); then
+      ssh "$ssh_host" "rm -rf $kept_dir $kept_dir.complete" 2>/dev/null \
+        || print -u2 "check.sh: could not remove the copied evidence on $host ($kept_dir)"
     else
-      print -u2 "check.sh: the job did not mark its evidence complete; left on $host in $kept_dir"
+      print -u2 "check.sh: the job had not marked its evidence complete; also left on $host in $kept_dir"
     fi
   else
     print -u2 "check.sh: could not bring back the failure evidence; it stays on $host in $kept_dir"
   fi
-else
+elif (( dir_rc == 1 && done_rc == 0 )); then
   ssh "$ssh_host" "rm -f $kept_dir.complete" 2>/dev/null || true
+elif (( dir_rc != 1 )); then
+  print -u2 "check.sh: could not check $host for failure evidence (ssh failed); look in $kept_dir"
 fi
 ln -sfn ${out:t} build/check/latest
 if [[ -s $out/flaky.txt ]]; then

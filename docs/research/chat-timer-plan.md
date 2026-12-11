@@ -1151,7 +1151,7 @@ written; (7) re-time local cards (row 5) and redraw by the redraw rule (row 4).
 | 6 | live (push) | the server's +5 or zero | the server | live, re-timed |
 | 7 | live | `CardKept` stops holding (§13.6) | Plain (background allowed) | **none** again (Plain's own end, immediate dismissal, never gone): a local card may start later while `CardStartable` (Can't then In, unmute then In, room again) |
 | 8a | live (any) | its `a` is missing or is not the signed-in account's `accountTag`, no account is signed in, or its `(a, c)` has a stop mark (§13.7; a stop on a countdown not read yet included) | Plain | ended at once, before any matching, online or not (Plain's own end, none; P11) |
-| 8 | live (push) | its `a` is the signed-in account's and its key matches no countdown this phone holds for that account | Plain | kept, until a queue read that **started after Plain first saw the card** has finished by reaching the queue's head (a read that fails, times out or stops early does not count, so an offline phone keeps the card); then ended by Plain if still unmatched (none, L9) |
+| 8 | live (push) | its `a` is the signed-in account's and its key matches no countdown this phone holds for that account | Plain | kept, until a queue read that **started after Plain first saw the card** has finished by reaching the queue's head (a read that fails, times out or stops early does not count, so an offline phone keeps the card); then ended by Plain if still unmatched (none, L9). Such a card owes that read: Plain starts one for it even when it already holds every event and no tap waits (model round 11) |
 | 9 | live | more than 2 cards are live on this phone | Plain | Plain ends **its own local** cards, latest end first (ties: the greater key first), until 2 are live or none of its own is left (each back to none); a pushed card is never ended for room (L2) |
 | 10 | live (push) | the server's end (cancel, replace, unsend, settle, the sender's ban or deletion) | the server | gone (row 11) |
 | 11 | live | a card Plain saw live in this boot session is no longer live and Plain did not end it: the server's end, a swipe, Live Activities off, Don't Allow, the system | — | **gone**: no card for this countdown and account in this boot session; a newer card for it (a late push-to-start) is ended by Plain (§13.6) |
@@ -1521,8 +1521,11 @@ In, Late and Can't answer the countdown **as it is now**. A button in the backgr
 the queue to its end, bounded by `replyWait` as Reply does (§5.2), so a late extension already
 accepted is in the fold. When the read does not reach the head in that time (offline), the tap is
 validated against what this phone holds: so In, Can't, In offline ends with the stop lifted and the
-reminder armed again at once, not when the network returns (model round 4). A read that timed out
-never counts for an unmatched card (§13.4 row 8). Then:
+reminder armed again at once, not when the network returns (model round 4). A timeout belongs to
+its read: it ends that read and covers only the taps made before that read started; a tap made
+while it was in flight waits for a read of its own, bounded by `replyWait` in turn (model round 11:
+an older read's timeout judged a newer In against an end a +5 had already moved). A read that timed
+out never counts for an unmatched card (§13.4 row 8). Then:
 
 - **Without a sample** (after a reboot, G2), "running" cannot be read from a clock: a tap is
   validated by the fold alone (held, not cancelled, replaced or unsent, `Answerable`) and counts at
@@ -1696,6 +1699,10 @@ disagree, the model says what Plain does, and the prose is fixed.
   - Push tokens: rotation, null and environment (`GO.tokenLifecycle`, `GO.rotatedTokenRetargeted`,
     `GO.nullTokenClears`, `GO.tokenFollowsEnvironment`).
   - The widget's render timing on screen wake (C15, device-dependent; the model assumes no redraw).
+  - Per phone, by the plan (round 11): the signed-in account (a device's session), notification and
+    Live Activity permission (iOS settings, §13.6 `Armable`, `CardStartable`), a history gap (that
+    phone's own data, §5.3), and a refused card start, which is tried again at that phone's next
+    foreground (§13.6 `CardStartable`: a person's action, so no property can require it).
 - **The search.** `ExplorerTests`: every interleaving to the stated depth, depth-first with
   states deduplicated by the whole state (equality, not a hash, so no two states merge) and
   deepened one level at a time until a state cap; every state is checked against the always and
@@ -1778,7 +1785,24 @@ disagree, the model says what Plain does, and the prose is fixed.
   result, the read-back), S's too. Order is by `lc` only: a tap is validated once a read whose
   start `lc` is above its own has finished, and an unmatched card qualifies once a read reached
   the head from at least its `seenLc`. The properties read a ghost trace the events append to,
-  never the reducer's own fields.
+  never the reducer's own fields. Round 11 (Codex round 10, fixed by class, lead 2026-12-11): every
+  "kept until" rule has an event the model must enable and a property that fails if it never
+  comes: an unmatched pushed card owes a queue read of its own (`readOwed`; `unmatchedCardEnds`,
+  quiescent and after completion), and a sign-out finishes (`signOutFinishes`); the taps, the
+  stop's intents, the records and rows were already queue work that `progress` requires. A read's
+  timeout belongs to its attempt: enabled only while that read is in flight, it covers only the
+  taps below its start `lc`, and the trace keeps that start on its own (regression test
+  `timeoutBelongsToItsRead`); the NSE's and the stop's deadlines act only on what was owed when
+  they began (an NSE mark and a stop mark fence every add after them). The account's settings
+  follow the account (§13.6 and G11 for blocks; Messages keeps the Hide marks in the account's
+  sealed settings record, `docs/decisions.md`, and a mute is the account's conversation state,
+  `docs/messages-api.md` §7): a block, an unblock, a Hide, an unhide and a mute made on one phone are
+  account events in the server's log, stored there at once and reaching each other phone like
+  any stored event; a stored block takes that phone's sender cut with its own `lc` (G11), a stored
+  Hide acts at once there as on the phone that made it, and `blockReachesEveryPhone` requires a
+  phone that stored a block to keep no reminder, row or card of the sender's countdown. Answers,
+  leaves and Delete Conversation already went through the log; sign-out, notification and Live
+  Activity permission and a history gap are per phone (outside list).
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -2015,12 +2039,15 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   before an end this phone had stored included.
 - **R1b.** A Can't killed right after its first removal, before its journal append: the tap is
   lost, so the person still shows In to everyone, and the Can't button stays on the card until
-  Plain's next pass redraws it. The reminder follows the In that is shown: a request that was
-  armed is recorded consumed when found missing (G8, never twice), so no ring, except R1 (1) when
-  the first removal had not reached iOS at the fire moment. If Plain runs again before that removal
-  reaches iOS, its pass still finds the request and keeps or re-adds it for the In that is shown,
-  so it rings at zero, as for any In (model round 8). One whose add was still unfinished is added
-  again at the next pass, so it rings at zero too.
+  Plain's next pass redraws it. The reminder then depends on how far it had come. **A confirmed
+  armed request** (its add returned, the record `armed`): the first removal is iOS's once made, so
+  a Plain that runs again before iOS applies it neither keeps nor re-adds it (the removal is still
+  outstanding and the record still says armed, so nothing is added), and once iOS applies it the
+  read-back records it consumed (G8, never twice): no ring, except R1 (1) when the removal had not
+  reached iOS at the fire moment (model round 11; the round 8 text said it rang at zero). **An add
+  not yet made, or not finished** (no request yet, or the record `arming`): the removal takes what
+  the add brings, the read-back finds nothing fired, and the next pass adds it again for the In
+  that is shown, so it rings at zero, as for any In.
 - **No card after a Can't (owner, 2026-12-11: R5 is not acceptable).** The property
   `noCardAfterCant` (always): no card of the countdown appears on the phone while a Can't's stop
   holds, and every card live when the Can't was taken is already being ended. Design (b), in the

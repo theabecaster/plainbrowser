@@ -350,6 +350,10 @@ struct SEvent: Hashable, Sendable {
         /// R's membership (account-level, synced through the log): leave, rejoin, and a Delete
         /// Conversation whose `through_seq` covers the countdown.
         case leave, rejoin, deleteThrough
+        /// Round 11: R's account settings that follow the account (§13.6, G11; Messages: a block
+        /// list, the Hide marks and a chat's mute sync to every device of the account). Made on
+        /// one phone, stored there at once, and reaching each other phone like any stored event.
+        case block, unblock, hide, unhide, mute
         /// S's own membership: a leave (or removal) is a chat cut on S's devices that nothing
         /// lifts (R40); the countdown keeps running for the others (P16).
         case senderLeave, senderRejoin
@@ -454,6 +458,8 @@ func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config, endDelta: Int = 
         case .deleteThrough: f.deleted = true
         case .senderLeave: f.senderLeft = true
         case .senderRejoin: break
+        // The account's settings are the phone's, from the same stored events (`World.store`).
+        case .block, .unblock, .hide, .unhide, .mute: break
         case .answer(let v, let p, let lc):
             if f.state == .running, e.at < f.end, f.member, !f.deleted {
                 f.answer = v
@@ -641,7 +647,6 @@ struct WaitingTap: Hashable, Sendable {
 struct Judge: Hashable, Sendable {
     var stored: UInt64
     var signedIn: Bool
-    var blocked: Bool
     var gap: Bool
 }
 
@@ -725,6 +730,8 @@ struct Phone: Hashable, Sendable {
     var record: Record?
     /// The record's revision counter: never reused, even after the record is deleted.
     var revCounter = 0
+    /// Round 11: the account's Hide of this message, mute of the chat and block of the sender, as
+    /// this phone knows them: the latest of each among its stored events, written only by `store`.
     var hidden = false
     var muted = false
     var blocked = false
@@ -793,8 +800,8 @@ struct Phone: Hashable, Sendable {
     /// One at a time; a crash or a timeout ends it.
     var readInFlight: ReadInFlight?
     /// Round 10, order by lc only (§13.2, §13.7): the highest start lc of a queue read that
-    /// finished, or a read timeout's marker (the next lc then). A journal tap is validated only
-    /// when this is above its lc. And the highest start lc of a read that reached its head: an
+    /// finished or timed out (round 11: a timeout covers only what its own read began after). A
+    /// journal tap is validated only when this is above its lc. And the highest start lc of a read that reached its head: an
     /// unmatched pushed card goes once this is at least its `seenLc` (§13.4 row 8).
     var readLc = -1
     var fullReadLc = -1
@@ -842,10 +849,10 @@ struct TapRecord: Hashable, Sendable {
     var value: Ans
     var moment: Int?
     /// Ghosts for the answer oracle, recorded by the event, not by the reducer: server time at the
-    /// tap, the account signed in, the sender blocked, the history known incomplete.
+    /// tap, the account signed in, the history known incomplete (round 11: a block is the oracle's
+    /// own, from the stored events).
     var at = 0
     var acct = Acct.r
-    var blocked = false
     var gap = false
     /// What the drain read (`nil` until drained); `unreadAtDrain`: the countdown was not held then,
     /// so the action waits to be promoted, which reads `promoted`.
@@ -873,8 +880,9 @@ struct TapRecord: Hashable, Sendable {
 struct Trace: Hashable, Sendable {
     /// The lc the queue read in flight took at its start.
     var readStart: Int?
-    /// The highest lc a finished read (its start lc) or a read timeout (the next lc then) covers:
-    /// a tap with a lower lc may be validated.
+    /// The highest start lc of a read attempt that finished or timed out (round 11: the trace's
+    /// own copy of the attempt's start, never the lc current at the timeout): a tap with a lower
+    /// lc may be validated.
     var readDone = -1
     /// The highest start lc of a read that reached its head (row 8).
     var fullReadDone = -1

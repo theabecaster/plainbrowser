@@ -187,7 +187,7 @@ extension World {
             }
             // Hide acts at once (§13.9): no card draws the words of a hidden message once the Hide's
             // redraws ran, except R4 (Plain died before them; counted by `hideResidual`).
-            if ph.hidden, !ph.hideResidual {
+            if replay(ph.stored, cfg).hidden, !ph.hideResidual {
                 let redrawing = runs(p) && (ph.fastRedraw || ph.fastOp != nil || ph.lock != nil || !ph.redrawPending.isEmpty
                                             || queueWork(p, cfg) != nil || ph.op != nil)
                 for c in mine where c.drawn.words == .full && !redrawing {
@@ -235,6 +235,22 @@ extension World {
             return out
         }
         let f = fold(p, cfg)
+        // Round 11: the account's settings this phone stored, from the oracle's own replay.
+        let acct = replay(ph.stored, cfg)
+        // A block this phone stored, made here or on another phone of the account, ends its
+        // reminder, row and cards for the sender's countdown (§13.6, G11).
+        if acct.blocked {
+            if ph.request != nil { fail("blockReachesEveryPhone", "a reminder is pending after this phone stored the account's block") }
+            if ph.deliveredRow != nil { fail("blockReachesEveryPhone", "a delivered reminder stays after this phone stored the account's block") }
+            for c in cardsOfR(p) { fail("blockReachesEveryPhone", "card \(c.id) is live after this phone stored the account's block") }
+        }
+        // Round 11 (§13.4 row 8): an unmatched pushed card that no qualifying read has reached
+        // owes a read, so one can always come.
+        if server.accepted, ph.readInFlight == nil, !readOwed(p, cfg),
+           let c = ph.cards.first(where: { $0.pushed && $0.a == .r && ($0.stray || !f.held) && ph.trace.fullReadDone < ($0.traceSeenLc ?? Int.max) }),
+           c.traceSeenLc != nil {
+            fail("unmatchedCardEnds", "card \(c.id) waits for a qualifying read and none is owed")
+        }
         // Row 8: an unmatched pushed card goes once a qualifying read has reached the head (from
         // the trace: a read that began at or after the lc Plain first saw it).
         for c in ph.cards where c.pushed && (c.stray || !f.held) && ph.trace.fullReadDone >= (c.traceSeenLc ?? Int.max) {
@@ -245,7 +261,7 @@ extension World {
         if let r = ph.request {
             if !wants(p, cfg) { fail("reminderOnlyWhileWanted", "a request is pending while Wants fails (cancelled, Can't, stop, cut, signed out)") }
             if ph.nseMark { fail("reminderOnlyWhileWanted", "a request is pending under an NSE mark") }
-            if ph.hidden && !r.redacted { fail("hiddenWordsNeverShown", "an unredacted request is pending for a hidden message") }
+            if acct.hidden && !r.redacted { fail("hiddenWordsNeverShown", "an unredacted request is pending for a hidden message") }
             if n >= f.end + cfg.grace { fail("endedShowsEnded", "a request is pending past the late grace") }
             if ph.rem != .armed { fail("recordsMatchSystem", "a pending request is recorded \(ph.rem)") }
             if n < f.end, let fv = fireView(p), fv != f.end, !due(p) {
@@ -276,7 +292,7 @@ extension World {
         // the end it fired for, until the chat is opened, and never with the words of a hidden message.
         if let row = ph.deliveredRow {
             if ph.chatOpened { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after the chat was opened") }
-            if ph.hidden && row == .full { fail("hiddenWordsNeverShown", "a delivered reminder shows the words of a hidden message") }
+            if acct.hidden && row == .full { fail("hiddenWordsNeverShown", "a delivered reminder shows the words of a hidden message") }
             if !wants(p, cfg) { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after Wants failed") }
             if n >= f.end + cfg.settleAfter { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after settle") }
             if f.end > ph.deliveredEnd { fail("deliveredRowOnlyWhileWanted", "a delivered \"Now\" stays after a late extension") }
@@ -306,7 +322,7 @@ extension World {
                 fail("cardDrawsRecord", "card \(c.id) draws \(c.drawn), the record is \(String(describing: ph.record))")
             }
         }
-        if ph.hidden {
+        if acct.hidden {
             for c in mine where c.drawn.words == .full { fail("hiddenWordsNeverShown", "card \(c.id) shows words for a hidden message") }
         }
         if !running(p, cfg) {
@@ -457,10 +473,24 @@ extension World {
         var deleted = false
         var answer: (v: Ans, phone: Int, at: Int, lc: Int)?
         var counted = Set<Int>()
+        /// Round 11: the account's settings these stored events give (the latest of each).
+        var blocked = false
+        var hidden = false
+        var muted = false
     }
 
     func replay(_ mask: UInt64, _ cfg: Config) -> Replay {
         var r = Replay()
+        for i in server.log.indices where mask & (1 << UInt64(i)) != 0 {
+            switch server.log[i].kind {
+            case .block: r.blocked = true
+            case .unblock: r.blocked = false
+            case .hide: r.hidden = true
+            case .unhide: r.hidden = false
+            case .mute: r.muted = true
+            default: break
+            }
+        }
         guard mask & 1 != 0 else { return r }
         r.held = true
         r.running = true
@@ -469,7 +499,7 @@ extension World {
         for i in server.log.indices.dropFirst() where mask & (1 << UInt64(i)) != 0 {
             let e = server.log[i]
             switch e.kind {
-            case .countdown, .senderLeave, .senderRejoin: break
+            case .countdown, .senderLeave, .senderRejoin, .block, .unblock, .hide, .unhide, .mute: break
             case .extend:
                 if r.running, e.at < r.end, ext < cfg.maxExtensions { r.end += cfg.extendBy; ext += 1 }
             case .cancel, .replace:
@@ -493,7 +523,7 @@ extension World {
     /// `Answerable` (§13.6), recomputed from the facts a drain or promotion read.
     func answerableFrom(_ j: Judge, _ cfg: Config) -> Bool {
         let r = replay(j.stored, cfg)
-        return j.signedIn && r.held && r.running && !j.blocked && r.member && !r.deleted && !cfg.voidCountdown && !j.gap
+        return j.signedIn && r.held && r.running && !r.blocked && r.member && !r.deleted && !cfg.voidCountdown && !j.gap
     }
 
     enum Fate: Equatable { case waiting, unread, notMade, made(postEnd: Bool) }
@@ -625,7 +655,7 @@ extension World {
     func historyWants(_ p: Int, _ cfg: Config) -> Bool? {
         guard let a = expectedAnswer(p, cfg) else { return nil }
         let ph = phones[p]
-        let facts = Judge(stored: ph.stored, signedIn: ph.account == .r && !ph.signOutOpen, blocked: ph.blocked, gap: ph.historyIncomplete)
+        let facts = Judge(stored: ph.stored, signedIn: ph.account == .r && !ph.signOutOpen, gap: ph.historyIncomplete)
         return answerableFrom(facts, cfg) && a.lifted && a.eff.isInOrLate && !expectedStop(p, cfg)
     }
 
@@ -666,6 +696,18 @@ extension World {
         for p in w.phones.indices where !w.phones[p].signOutOpen {
             if !w.quiescent(p, cfg) { out.append(Failure(property: "progress", phone: p, detail: "not quiescent after completion")) }
             out += w.quiescentFailures(p, cfg)
+        }
+        for p in w.phones.indices {
+            let ph = w.phones[p]
+            // Round 11: every obligation has its event. A sign-out finishes (§13.3 Sign-out).
+            if ph.signOutOpen { out.append(Failure(property: "signOutFinishes", phone: p, detail: "the sign-out never finished")) }
+            // An unmatched pushed card goes once Plain runs signed in and online (§13.4 row 8).
+            if ph.account == .r, w.server.accepted {
+                let held = w.fold(p, cfg).held
+                for c in ph.cards where c.pushed && c.a == .r && (c.stray || !held) {
+                    out.append(Failure(property: "unmatchedCardEnds", phone: p, detail: "card \(c.id) of a countdown not held stays live"))
+                }
+            }
         }
         out += w.senderQuiescentFailures(cfg)
         let rPhones = w.phones.indices.filter { w.phones[$0].account == .r && !w.phones[$0].signOutOpen }

@@ -258,9 +258,48 @@ struct ExplorerTests {
         // Round 8: the orderings Codex round 7 found unreachable are reached.
         let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero",
                                              "13.3.dueWindow", "13.7.rowActionAnsweredNothing", "13.4.startRetriedAtForeground",
-                                             "13.7.readOlderThanTap", "R5.tapWaitsForStart", "R5.waitingTapTaken"])
+                                             "13.7.readOlderThanTap", "R5.tapWaitsForStart", "R5.waitingTapTaken",
+                                             // Round 11: the obligations, the timeout's attempt, the account's settings.
+                                             "13.4.unmatchedOwesRead", "13.7.timeoutLeavesNewerTap", "G11.blockCutAtStore",
+                                             "account.blockSynced", "account.hideSynced", "account.muteSynced"])
             .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
+    }
+
+    /// Round 11 (Codex round 10): a read's timeout covers only the taps its own read began after.
+    /// The end is 3. At 2 a Can't starts a read; S extends the end to 5 and this phone has not
+    /// stored it; at 3 the person taps In; the older read times out. The In must wait for a read
+    /// of its own, which brings the +5, so it counts: never judged against the end of 3.
+    @Test("a timed-out read never validates a tap made after it began")
+    func timeoutBelongsToItsRead() {
+        var cfg = Self.scenarios()[0].1
+        cfg.budget = Self.walkBudget
+        var (_, w, _) = Explorer.seeds(cfg)[1]
+        var cov = Coverage()
+        func go(_ e: Ev) {
+            #expect(w.enabled(cfg).contains(e), "\(e) is not enabled")
+            w.apply(e, cfg, &cov)
+        }
+        // The instant work a running Plain does before time moves (no read, no timeout).
+        func settle() {
+            while let e = w.enabled(cfg).first(where: { e in
+                switch e { case .appStep, .fastStep, .nApply, .aApply: true; default: false }
+            }) { w.apply(e, cfg, &cov) }
+        }
+        settle(); go(.tick); settle(); go(.tick); settle()
+        go(.tap(0, .cant)); settle()
+        go(.readStart(0)); settle()
+        go(.extend); settle()
+        go(.tick); settle()
+        let lc = w.phones[0].nextLc
+        go(.tap(0, .inn)); settle()
+        go(.readTimeout(0)); settle()
+        #expect(w.phones[0].journal.contains { $0.lc == lc }, "the In was validated by the older read's timeout")
+        let (done, finished) = w.completed(cfg)
+        #expect(finished)
+        #expect(done.phones[0].actions.first { $0.lc == lc }?.sent != .ignored, "the In was judged against the old end")
+        #expect(done.selection(0, cfg).0 == .inn)
+        #expect(done.alwaysFailures(cfg).isEmpty && done.eventualFailures(cfg).isEmpty)
     }
 
     @Test("the plan's tables list exactly the model's rows")

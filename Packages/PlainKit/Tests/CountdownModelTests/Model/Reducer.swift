@@ -215,6 +215,24 @@ extension World {
         return false
     }
 
+    /// A queue read is owed (§13.7, §13.4 row 8, round 11): an event this phone lacks, a tap no
+    /// read has validated, or an unmatched card no read has qualified.
+    func readOwed(_ p: Int, _ cfg: Config) -> Bool {
+        let all: UInt64 = (1 << UInt64(server.log.count)) - 1
+        return phones[p].stored & all != all || tapOwesRead(p) || cardOwesRead(p, cfg)
+    }
+
+    /// Round 11: an unmatched pushed card (another countdown's, or one this phone does not hold)
+    /// that no read to the head begun after Plain first saw it has qualified (§13.4 row 8): a read
+    /// is owed for it, whether or not the phone already holds every event.
+    func cardOwesRead(_ p: Int, _ cfg: Config) -> Bool {
+        let ph = phones[p]
+        let held = fold(p, cfg).held
+        return ph.cards.contains { c in
+            c.pushed && c.a == ph.account && (c.stray || !held) && (c.seenLc.map { $0 > ph.fullReadLc } ?? false)
+        }
+    }
+
     /// A journal tap no finished read has validated yet: a new read is owed.
     func tapOwesRead(_ p: Int) -> Bool {
         let ph = phones[p]
@@ -305,17 +323,17 @@ extension World {
                 add(.serverTake(p, accepted: false, replyLost: true))
             }
             if running, ph.account == .r, server.accepted {
-                let all: UInt64 = (1 << UInt64(server.log.count)) - 1
                 if ph.readInFlight != nil {
                     add(.queueRead(p))
-                } else if ph.stored & all != all || tapOwesRead(p) {
+                } else if readOwed(p, cfg) {
                     add(.readStart(p))
                     if cfg.individualDelivery && full {
                         for i in server.log.indices where ph.stored & (1 << UInt64(i)) == 0 { add(.deliver(p, i)) }
                     }
                 }
             }
-            if waitsForRead(p) { add(.readTimeout(p)) }
+            // Round 11: a timeout ends a read in flight (its own attempt), never one not started.
+            if ph.readInFlight != nil, waitsForRead(p) { add(.readTimeout(p)) }
             if running, !ph.waiting.isEmpty, !startInFlight(p) { add(.takeTap(p)) }
             if queueWork(p, cfg) != nil || (running && ph.lock == .queue && ph.op.map { $0.phase != 1 } == true) {
                 add(.appStep(p))
@@ -387,11 +405,15 @@ extension World {
             add(.notifications(p, !ph.notifAuth))
             add(.liveActivities(p, !ph.laAuth))
             if ph.unlocked {
-                add(ph.hidden ? .unhide(p) : .hide(p))
                 if ph.account == .r && !ph.signOutOpen { add(.signOut(p)) }
                 if ph.account == .none && !ph.signOutOpen { add(.signIn(p, .r)); add(.signIn(p, .other)) }
-                add(ph.blocked ? .unblock(p) : .block(p))
-                if !ph.muted { add(.mute(p)) }
+                // Round 11: Hide, block and mute are the account's (they follow it to every phone),
+                // made while signed in as R.
+                if signedInR(p), server.accepted {
+                    add(ph.hidden ? .unhide(p) : .hide(p))
+                    add(ph.blocked ? .unblock(p) : .block(p))
+                    if !ph.muted { add(.mute(p)) }
+                }
             }
         }
         return out
@@ -442,15 +464,20 @@ extension World {
             // Round 6: this phone's own leave, rejoin or Delete Conversation is stored here at once
             // (its own log entry, like S's own leave), so its pass never re-arms what it removed.
             if m != .historyGap, signedInR(p) {
-                store(p, 1 << UInt64(server.log.count - 1), &cov)
+                store(p, 1 << UInt64(server.log.count - 1), cfg, &cov, own: true)
                 cov.hit("member.ownChangeStored")
             }
             // The person's own leave or Delete Conversation ends Wants: its removals go first (§13.9).
             if m == .leave || m == .deleteConversation { removeFirst(p, cfg, &cov) }
             server.publish(cfg)
         case .deliver(let p, let i):
-            store(p, 1 << UInt64(i), &cov)
+            store(p, 1 << UInt64(i), cfg, &cov)
         case .readStart(let p):
+            // Round 11: a read owed only by an unmatched pushed card (row 8), on a phone that
+            // holds every event and has no tap waiting.
+            if phones[p].stored == (1 << UInt64(server.log.count)) - 1, !tapOwesRead(p), cardOwesRead(p, cfg) {
+                cov.hit("13.4.unmatchedOwesRead")
+            }
             phones[p].readInFlight = ReadInFlight(lc: phones[p].nextLc, head: server.log.count)
             phones[p].trace.readStart = phones[p].nextLc
             phones[p].nextLc += 1
@@ -460,7 +487,7 @@ extension World {
             // Round 10: by lc only: taps below its start lc, cards first seen at or below it.
             guard let r = phones[p].readInFlight else { return }
             phones[p].readInFlight = nil
-            store(p, (1 << UInt64(r.head)) - 1, &cov)
+            store(p, (1 << UInt64(r.head)) - 1, cfg, &cov)
             let laterTap = phones[p].journal.contains { e in
                 if case .tap = e.kind { e.lc > r.lc } else { false }
             }
@@ -476,13 +503,21 @@ extension World {
             }
             phones[p].trace.readStart = nil
         case .readTimeout(let p):
-            // The read did not reach the head within `replyWait` (offline): the tap is validated
-            // against what this phone holds (§13.7). It never qualifies an unmatched card.
-            phones[p].readLc = max(phones[p].readLc, phones[p].nextLc)
+            // The read did not reach the head within `replyWait` (offline): the taps it began after
+            // are validated against what this phone holds (§13.7). It never qualifies an unmatched
+            // card. Round 11: a timeout belongs to its attempt: it ends that read and covers only
+            // the taps below its start lc; a tap made while it was in flight waits for a read of
+            // its own (which times out on its own too).
+            guard let r = phones[p].readInFlight else { return }
             phones[p].readInFlight = nil
-            // Ghost: every lc handed out so far is covered by the timeout.
-            phones[p].trace.readDone = max(phones[p].trace.readDone, phones[p].nextLc)
+            phones[p].readLc = max(phones[p].readLc, r.lc)
+            // Ghost: the trace's own copy of the attempt's start.
+            if let s = phones[p].trace.readStart { phones[p].trace.readDone = max(phones[p].trace.readDone, s) }
             phones[p].trace.readStart = nil
+            let newerTap = phones[p].journal.contains { e in
+                if case .tap = e.kind { e.lc > r.lc } else { false }
+            }
+            if newerTap { cov.hit("13.7.timeoutLeavesNewerTap") }
             cov.hit("13.7.readTimeout")
             if let n = now(p), fold(p, cfg).held, n >= fold(p, cfg).end { cov.hit("13.7.readCrossesZero") }
         case .deliverStart(let p):
@@ -576,7 +611,7 @@ extension World {
         case .readThenCrash(let p):
             // R1 ordering (3): the read stored a change that ends Wants; the process died before
             // its lock-free removal.
-            store(p, (1 << UInt64(server.log.count)) - 1, &cov)
+            store(p, (1 << UInt64(server.log.count)) - 1, cfg, &cov)
             // A change that ends Wants, or a +5 that makes the pending request ring early.
             if fold(p, cfg).held, !wants(p, cfg) || (phones[p].request.map { earlyFor(p, $0, cfg) } ?? false) {
                 phones[p].orphaned = true
@@ -627,14 +662,12 @@ extension World {
             // record is rewritten redacted before anything else, and the cards are redrawn.
             // The diff's words rule, reached as far as an add with words still on its way to iOS
             // (the removal follows it and takes it: calls land in order, whatever happens to Plain).
-            phones[p].hidden = true
-            removeFirst(p, cfg, &cov, reach: .hide)
-            if phones[p].record != nil { writeRecord(p, cfg) }
-            if !cardsOfR(p).isEmpty { phones[p].fastRedraw = true }
+            // Round 11: the Hide is the account's; this phone stores its own at once (`hideActs`).
+            accountChange(p, .hide, cfg, &cov)
             open(p)
             cov.hit("hide.atOnce")
         case .unhide(let p):
-            phones[p].hidden = false; open(p)
+            accountChange(p, .unhide, cfg, &cov); open(p)
         case .signOut(let p):
             phones[p].signOutOpen = true; open(p)
             // The intent is open: the diff wants nothing of R's; its removals go first (§13.9).
@@ -652,17 +685,15 @@ extension World {
         case .signIn(let p, let a):
             phones[p].account = a; open(p)
         case .block(let p):
-            phones[p].blocked = true
+            // Round 11: the block is the account's; this phone stores its own at once, which takes
+            // its sender cut (G11), and its removals go first (§13.9).
             open(p)
-            phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
-            phones[p].cutLcs.append(phones[p].nextLc)
-            phones[p].cutLc = phones[p].nextLc
-            phones[p].nextLc += 1
+            accountChange(p, .block, cfg, &cov)
             removeFirst(p, cfg, &cov)
         case .unblock(let p):
-            phones[p].blocked = false; open(p)
+            accountChange(p, .unblock, cfg, &cov); open(p)
         case .mute(let p):
-            phones[p].muted = true; open(p)
+            accountChange(p, .mute, cfg, &cov); open(p)
         case .sStep: senderStep(cfg, &cov)
         case .sFire: senderFire(cfg, &cov)
         case .sCrash: sender.app = .dead; sender.op = nil
@@ -795,21 +826,66 @@ extension World {
         return phones[p].aCalls.removeFirst()
     }
 
-    /// Stores events on phone p (a delivery, a queue read, its own change). Round 7: each leave of
-    /// the account it learns is a chat cut journaled at once, in the order learned (G11), so a tap
-    /// made after it is newer than the cut and lifts it; never a cut ordered later by the queue.
-    mutating func store(_ p: Int, _ mask: UInt64, _ cov: inout Coverage) {
+    /// Stores events on phone p (a delivery, a queue read, its own change: `own`). Round 7: each
+    /// leave of the account it learns is a chat cut journaled at once, in the order learned (G11),
+    /// so a tap made after it is newer than the cut and lifts it; never a cut ordered later by the
+    /// queue. Round 11: the same for each block of the sender it learns (a sender cut, G11, made
+    /// here or synced from another phone of the account), and the account's settings (block,
+    /// Hide, mute) are the latest of each it stored; a Hide it learns acts at once, as on the
+    /// phone that made it.
+    mutating func store(_ p: Int, _ mask: UInt64, _ cfg: Config, _ cov: inout Coverage, own: Bool = false) {
         let new = mask & ~phones[p].stored
         phones[p].stored |= mask
         guard phones[p].account == .r else { return }
-        for i in server.log.indices where new & (1 << UInt64(i)) != 0 && server.log[i].kind == .leave {
-            phones[p].leavesCut += 1
-            phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
-            phones[p].cutLcs.append(phones[p].nextLc)
-            phones[p].cutLc = phones[p].nextLc
-            phones[p].nextLc += 1
-            cov.hit("G11.leaveCutAtStore")
+        for i in server.log.indices where new & (1 << UInt64(i)) != 0 {
+            switch server.log[i].kind {
+            case .leave, .block:
+                if server.log[i].kind == .leave { phones[p].leavesCut += 1 }
+                phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
+                phones[p].cutLcs.append(phones[p].nextLc)
+                phones[p].cutLc = phones[p].nextLc
+                phones[p].nextLc += 1
+                if server.log[i].kind == .leave { cov.hit("G11.leaveCutAtStore") } else {
+                    cov.hit("G11.blockCutAtStore")
+                    if !own { cov.hit("account.blockSynced") }
+                }
+            case .hide: if !own { cov.hit("account.hideSynced") }
+            case .mute: if !own { cov.hit("account.muteSynced") }
+            default: break
+            }
         }
+        var blocked = false, hidden = false, muted = false
+        for i in server.log.indices where phones[p].stored & (1 << UInt64(i)) != 0 {
+            switch server.log[i].kind {
+            case .block: blocked = true
+            case .unblock: blocked = false
+            case .hide: hidden = true
+            case .unhide: hidden = false
+            case .mute: muted = true
+            default: break
+            }
+        }
+        let hides = hidden && !phones[p].hidden
+        phones[p].blocked = blocked
+        phones[p].hidden = hidden
+        phones[p].muted = muted
+        if hides { hideActs(p, cfg, &cov) }
+    }
+
+    /// Round 11: an account change made on this phone: in the server's log (the account's, so it
+    /// reaches the account's other phones like any stored event), stored here at once.
+    mutating func accountChange(_ p: Int, _ k: SEvent.Kind, _ cfg: Config, _ cov: inout Coverage) {
+        server.log.append(SEvent(kind: k, at: server.now))
+        store(p, 1 << UInt64(server.log.count - 1), cfg, &cov, own: true)
+    }
+
+    /// Hide acts at once (§13.9), on the phone that made it and on each phone that learns it: the
+    /// request with words is removed without the lock (the pass adds it again redacted), a
+    /// delivered row with words goes, the record is rewritten redacted, and the cards are redrawn.
+    mutating func hideActs(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
+        removeFirst(p, cfg, &cov, reach: .hide)
+        if phones[p].record != nil { writeRecord(p, cfg) }
+        if !cardsOfR(p).isEmpty { phones[p].fastRedraw = true }
     }
 
     /// The NSE's removal: its own process, so its own queue (applied independently of Plain's).
@@ -1012,7 +1088,7 @@ extension World {
         let f = fold(p, cfg)
         let postEnd = v == .none && f.held && f.state == .running && n.map { $0 >= f.end } == true
         phones[p].tapLog.append(TapRecord(lc: lc, value: v, moment: n, at: at, acct: phones[p].account,
-                                          blocked: phones[p].blocked, gap: phones[p].historyIncomplete, fromRow: fromRow))
+                                          gap: phones[p].historyIncomplete, fromRow: fromRow))
         var firedNow = false
         if v == .cant {
             // The stop's first removal comes before anything else, without the lock (§13.7): a
@@ -1337,7 +1413,7 @@ extension World {
 
     /// The durable facts `Answerable` reads, as a ghost for the answer oracle.
     func judgeNow(_ p: Int) -> Judge {
-        Judge(stored: phones[p].stored, signedIn: signedInR(p), blocked: phones[p].blocked, gap: phones[p].historyIncomplete)
+        Judge(stored: phones[p].stored, signedIn: signedInR(p), gap: phones[p].historyIncomplete)
     }
 
     mutating func drain(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {

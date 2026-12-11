@@ -117,7 +117,10 @@ import Testing
         _ = await ana.send("three", in: group)
         try await eventually("all three") { await ben.said(in: group).count == 3 }
 
-        await server.holdBundles(of: "ben", true)
+        // Held on its way, not failed: a refused bundle waits out the outbox's retry ladder on
+        // the real clock (0.5 s to 30 s), and a hold that spanned a few tries under load left the
+        // next one past the 30 s wait below (CI, 2026-12-10, three times).
+        await server.hold("/v1/bundles", of: "ben")
         await ben.engine.markRead(conversationID: group)
         try await eventually("one read waits") { await waitingReads(ben) == 1 }
         // The same position again sends nothing new.
@@ -128,8 +131,7 @@ import Testing
             try MessagesEngine.enqueueGroupRead(conversationRow, read: [(client: Identifiers.makeClientID(nowMs: 1), seq: top)], nowMs: 1, in: db)
         }
         #expect(await waitingReads(ben) == 1)
-        await server.holdBundles(of: "ben", false)
-        await ben.engine.wakeOutbox()
+        await server.release("/v1/bundles")
         try await eventually("Ana sees Ben under three") { await faces(ana, group) == ["three: ben"] }
         try await eventually("Cy sees Ben under three") { await faces(cy, group) == ["three: ben"] }
         await stop([ana, ben, cy])

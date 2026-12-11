@@ -131,11 +131,12 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   job was killed) and the next job removes it. A job removes its tickets when it starts or ends,
   on a signal too (a caller's time limit, SIGALRM: exit 142). The slot locks still decide who
   runs, so a job never runs twice. A go is used only while the job's ticket is live (checked
-  inside the slot): a job held up after the answer (more than 90 s) asks again. Each host's line
-  is kept under a short lock (`/tmp/plain-queue.lock`); a job suspended while it holds it loses it
-  after 10 s, so it never stops the line. Copies of the queue from before 2026-12-10 that
+  inside the slot): a job held up after the answer (more than 90 s) asks again. There is no lock
+  around a line, so a suspended job holds nothing but its ticket, which runs out. Copies of the queue from before 2026-12-10 that
   are still waiting have no ticket and take any free slot, as they did: they can go ahead of newer
-  jobs until each has run or hit its caller's time limit (not every caller sets one).
+  jobs until each has run or hit its caller's time limit (not every caller sets one), and an old
+  both-slot waiter (perf A/B) can wait as long as one-slot jobs keep a slot busy, as before. Arrival
+  order holds fully once those have drained.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with

@@ -60,7 +60,7 @@ if [[ -e $T/age-ticket && "\$*" == "stale="* ]]; then
   rm -f $T/age-ticket; touch -t \$(date -v-1M +%Y%m%d%H%M.%S) \$root/tmp/plain-queue/*
 fi
 # While eat-ran exists, the host's tmp folder loses the job's records before that question.
-if [[ -e $T/eat-ran && "\$*" == *"echo ran"* ]]; then rm -f \$root/tmp/plain-remote-ran.*; fi
+if [[ -e $T/eat-ran && "\$*" == *"echo ran"* ]]; then rm -f \$root/tmp/plain-remote-ran.*(N) \$root/tmp/plain-queue-rec.*(N); fi
 if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
   rm -f $T/drop-ack
   env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*" >/dev/null 2>&1
@@ -97,7 +97,9 @@ job() {
     case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; esac; shift
   done
   local cmd="echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
-  ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & print $! >$T/pid.$name; wait $!; print $? >$T/rc.$name ) &
+  # wait also returns (145, SIGSTOP) when the job is stopped (stopped_waiter): then its status at its end.
+  ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & local p=$! r; print $p >$T/pid.$name
+    wait $p; r=$?; while kill -0 $p 2>/dev/null; do sleep 0.1; done; (( r == 145 )) && { wait $p; r=$?; }; print $r >$T/rc.$name ) &
   pids+=($!)
   wait_for "[[ -s $T/pid.$name ]]" 5
 }
@@ -185,27 +187,29 @@ test_priority() {
 test_lost_record() {
   print 75 >$T/exit.lr
   go lr
-  job lr mac1 'PRE=rm -f "$PLAIN_REMOTE_TMP"/plain-remote-ran.*(N); chmod 555 "$PLAIN_REMOTE_TMP"'
+  job lr mac1 'PRE=rm -f "$PLAIN_REMOTE_TMP"/plain-remote-ran.*(N) "$PLAIN_REMOTE_TMP"/plain-queue-rec.*(N); chmod 555 "$PLAIN_REMOTE_TMP"'
   check "the job ends" wait_for "finished lr" 30
   chmod 755 $T/hosts/fake1/tmp
   check "it ran exactly once" eval "[[ \$(ran_count lr) == 1 ]]"
   check "it ends with 76 (its 75, with the record lost), not run again" eval "[[ \$(rc_of lr) == 76 ]]"
 }
 
-# A job stopped (suspended) while it held a host's queue lock does not stop the line there: the
-# next job takes the lock from it and runs.
-test_stopped_gate() {
-  local tq=$T/hosts/fake1/tmp
-  /usr/bin/lockf -k $tq/plain-queue.lock /bin/sh -c "echo \"\$PPID \$(date +%s)\" >$tq/plain-queue.holder; while [ ! -e $T/stop ]; do sleep 0.1; done" &
-  local lp=$! child
-  wait_for "[[ -s $tq/plain-queue.holder ]]" 5
-  child=$(pgrep -P $lp)
-  kill -STOP $lp $child
-  go sg2
-  job sg2 mac1
-  check "the next job runs" wait_for "finished sg2 && [[ \$(rc_of sg2) == 0 ]]" 60
-  check "the stopped holder's lock was taken from it" eval "! kill -0 $lp 2>/dev/null"
-  kill -9 $child $lp 2>/dev/null
+# A waiter stopped (suspended) holds nothing but its ticket: when that runs out the next job runs,
+# and once resumed the stopped one runs too, each once.
+test_stopped_waiter() {
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  go sw1 sw2
+  job sw1 mac1
+  sleep 2
+  local qp=$(<$T/pid.sw1)
+  kill -STOP $qp $(pgrep -P $qp)
+  job sw2 mac1
+  free fake1 plain-sim-1.lock
+  check "the next job runs once the stopped one's ticket runs out" wait_for "finished sw2" 30
+  check "the stopped one has not run" eval '! started sw1'
+  kill -CONT $(pgrep -P $qp) $qp
+  check "resumed, it runs" wait_for "finished sw1" 30
+  check "each ran once, with exit 0" eval "[[ \$(ran_count sw1)\$(ran_count sw2)\$(rc_of sw1)\$(rc_of sw2) == 1100 ]]"
 }
 
 # Records of jobs killed outright are removed in time: a mark of this version nobody wrote again,
@@ -215,13 +219,13 @@ test_debris() {
   local tq=$T/hosts/fake1/tmp old=$(date -v-190M +%Y%m%d%H%M.%S) older=$(date -v-2d +%Y%m%d%H%M.%S)
   print 1.1.1.1.dead >$tq/plain-priority.dead; touch -t $old $tq/plain-priority.dead
   : >$tq/plain-priority.oldcopy; touch -t $(date -v-10M +%Y%m%d%H%M.%S) $tq/plain-priority.oldcopy
-  : >$tq/plain-remote-ran.x.1.1.busy; : >$tq/plain-remote-ran.x.1.1.rc; : >$tq/plain-remote-ran.y.1.1
-  touch -t $older $tq/plain-remote-ran.x.1.1.busy $tq/plain-remote-ran.x.1.1.rc $tq/plain-remote-ran.y.1.1
+  : >$tq/plain-queue-rec.x.1.1.1.busy; : >$tq/plain-queue-rec.x.1.1.2; : >$tq/plain-remote-ran.y.1.1
+  touch -t $older $tq/plain-queue-rec.x.1.1.1.busy $tq/plain-queue-rec.x.1.1.2 $tq/plain-remote-ran.y.1.1
   go db
   job db mac1 PLAIN_PRIORITY=1
   check "the job runs" wait_for "finished db" 20
   check "the dead mark is gone" eval "[[ ! -e $tq/plain-priority.dead ]]"
-  check "old records are gone" eval "[[ ! -e $tq/plain-remote-ran.x.1.1.busy && ! -e $tq/plain-remote-ran.x.1.1.rc ]]"
+  check "old records are gone" eval "[[ ! -e $tq/plain-queue-rec.x.1.1.1.busy && ! -e $tq/plain-queue-rec.x.1.1.2 ]]"
   check "the older copy's mark and job record stay" eval "[[ -e $tq/plain-priority.oldcopy && -e $tq/plain-remote-ran.y.1.1 ]]"
 }
 
@@ -413,7 +417,7 @@ test_first_ticket() {
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock; hold fake2 plain-sim-1.lock; hold fake2 plain-sim-2.lock
   job f auto:mac1
   check "it asks every test Mac" wait_for "grep -qs '^fake2 ' $T/ssh.log && grep -qs '^fake1 ' $T/ssh.log" 10
-  check "its first word to test Mac 2 is its ticket" eval "grep -m1 '^fake2 ' $T/ssh.log | grep -q 'plain-queue/\$1'"
+  check "its first word to test Mac 2 is its ticket" eval "grep -m1 '^fake2 ' $T/ssh.log | grep -q 'plain-queue\$2'"
   check "it has a ticket on all three hosts" wait_for "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 111 ]]" 5
 }
 
@@ -480,7 +484,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go stopped_gate debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

@@ -64,7 +64,7 @@ func TestAnAcknowledgmentWhoseSessionEndsWhileItWaitsRecordsNothing(t *testing.T
 		done <- e.call("POST", "/v1/account/notices/seen", ana.token, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": ev.Rev}}})
 	}()
 	e.waitBlocked(1, "the acknowledgment behind the send")
-	e.clock.Advance(800 * 24 * time.Hour) // past any session's end
+	e.clock.Advance(4000 * 24 * time.Hour) // past the session's end (the harness gives 3650 days)
 	if err := send.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

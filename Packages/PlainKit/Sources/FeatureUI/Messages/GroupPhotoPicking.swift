@@ -24,6 +24,12 @@ struct GroupPhotoControl: View {
     /// Info's picture: one step under the Passport's 84, so the gallery's first row shows at
     /// Info's first height (lead, chat-gallery captures-1).
     static let side: CGFloat = 72
+    /// Beside the name, in a short container (Info's compact header).
+    static let compactSide: CGFloat = 52
+    /// A short container: the picture is smaller and its menu is the picture alone (its
+    /// "Change Photo" line would take the height the gallery needs).
+    var compact = false
+    private var side: CGFloat { compact ? Self.compactSide : Self.side }
 
     @State private var picked: PhotosPickerItem?
     @State private var choosesPhoto = false
@@ -58,13 +64,15 @@ struct GroupPhotoControl: View {
                     .accessibilityLabel(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
                     .accessibilityIdentifier("chat.info.photo")
                     .disabled(busy)
-                Menu { menu } label: {
-                    Text(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Style.accent)
+                if !compact {
+                    Menu { menu } label: {
+                        Text(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Style.accent)
+                    }
+                    .accessibilityIdentifier("chat.info.photoMenu")
+                    .disabled(busy)
                 }
-                .accessibilityIdentifier("chat.info.photoMenu")
-                .disabled(busy)
                 if let line = failed.map(MessagesWording.groupPhotoFailed) ?? (pending ? MessagesWording.groupPhotoPending : cameraNote) {
                     Text(line)
                         .font(.footnote)
@@ -114,14 +122,14 @@ struct GroupPhotoControl: View {
             .onDisappear { work?.cancel() }
         } else {
             ChatAvatar(summary: summary)
-                .frame(width: Self.side, height: Self.side)
+                .frame(width: side, height: side)
                 .accessibilityHidden(true)
         }
     }
 
     private var picture: some View {
         ChatAvatar(summary: summary)
-            .frame(width: Self.side, height: Self.side)
+            .frame(width: side, height: side)
             .overlay {
                 if busy {
                     // The picked photo (or, for a removal, the one that goes), dimmed while the

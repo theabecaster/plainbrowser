@@ -28,6 +28,10 @@ final class ChatInfoState {
     var confirmsDelete = false
     var removing: ChatMember?
     var showsMembers = false
+    /// Info's list is short (a landscape form sheet, a small phone): the header sits in one row,
+    /// picture beside the name, so the tabs and a row of tiles show at the first height. From
+    /// the list's height, never the device (lead, captures-3).
+    var compactHeader = false
 
     init(model: any MessagesUIModel, conversation: UUID) {
         self.model = model
@@ -79,7 +83,27 @@ struct ChatInfoHeaderRow: View {
     let state: ChatInfoState
 
     var body: some View {
-        if let summary = state.summary {
+        if let summary = state.summary, state.compactHeader {
+            HStack(spacing: Spacing.m) {
+                GroupPhotoControl(model: state.model, summary: summary, canEdit: state.canEdit, compact: true)
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(summary.title)
+                        .font(.system(.title2, design: .serif).weight(.semibold))
+                        .foregroundStyle(Style.ink)
+                        .lineLimit(2)
+                        .contentTransition(.opacity)
+                        .animation(.linear(duration: Motion.crossfadeDuration), value: summary.title)
+                    if summary.isGroup {
+                        Text(MessagesWording.memberCount(summary.memberCount)).font(.subheadline).foregroundStyle(Style.inkSecondary)
+                    } else if let line = summary.people.first?.handleLine {
+                        Text(line).font(.subheadline).foregroundStyle(Style.inkSecondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Spacing.xs)
+            .accessibilityElement(children: state.canEdit ? .contain : .combine)
+        } else if let summary = state.summary {
             VStack(spacing: Spacing.s) {
                 // A group's picture is its photo's control (`GroupPhotoControl`).
                 GroupPhotoControl(model: state.model, summary: summary, canEdit: state.canEdit)

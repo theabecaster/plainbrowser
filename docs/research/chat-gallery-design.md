@@ -78,6 +78,11 @@ Top to bottom:
 6. **The tab's items**: pinned first, then month groups, newest first; pages load as the list
    nears the end.
 
+In a short window (under 700 pt: the Duo's screens in landscape or closed, the SE) the header is
+one row, the picture (52 pt, its menu on the picture) beside the name and the member count or
+username, so the tabs and a full row of tiles show at the first height (lead, 2026-12-11). From
+the window's height, never the device; the sheet's own height changes with its detent.
+
 Today (before this lane) the group's every member is its own row (up to 32), Add People under
 them for admins, then Report and Block, then Leave Group: on an iPhone 17 a group of 6 put the
 first tile about 900 pt down.

@@ -32,4 +32,8 @@ extension FixedChoices {
     /// Show in Chat or a card's tap while the chat is already reading an earlier page: it waits
     /// for that page, checking every 100 ms, at most this many times (5 s), then gives up.
     public static let messagesGalleryRevealWaits = 50
+    /// A window shorter than this (the Duo's inner screen in landscape, its outer screen, the SE)
+    /// puts its header in one row, picture beside the name, so the tabs
+    /// and a full row of tiles show at the first height (lead, 2026-12-11).
+    public static let messagesInfoCompactHeaderBelowHeight: Double = 700
 }

@@ -149,6 +149,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // The window's height, never the device: the sheet's own changes with its detent, and the
+        // header would change shape while the sheet is dragged.
+        let height = view.window?.bounds.height ?? 0
+        let compact = height > 0 && height < FixedChoices.messagesInfoCompactHeaderBelowHeight
+        if state.compactHeader != compact { state.compactHeader = compact }
         placeTabs()
         reportFold()
     }

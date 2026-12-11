@@ -95,7 +95,7 @@ func BackfillDecisions(ctx context.Context, pool interface {
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1)`, comment).Scan(&exists); err != nil || exists {
 				return err
 			}
-			k, err = modevents.BackfillAlone(ctx, tx, id)
+			k, err = modevents.BackfillAlone(ctx, tx, id, now)
 			return err
 		}); err != nil {
 			return total, err

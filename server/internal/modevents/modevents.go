@@ -34,6 +34,8 @@ package modevents
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -264,18 +266,58 @@ const (
 	activeBan     = `e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active'`
 )
 
-// adopt makes a decision its target's again without a new revision: the
-// backfill's word for one whose comment is gone, or whose change it cannot
-// name, so the operator can answer it. A toast of its revision that an
-// acknowledgment saw while it was not its target's was never claimed (no
-// seen_by, notices' HandleSeen): it is owed again, so the revision is
-// unseen once more, and the next acknowledgment claims it.
-func adopt(ctx context.Context, tx pgx.Tx, e *Event) error {
-	_, err := tx.Exec(ctx, `UPDATE mod_events e SET changes_seen = coalesce((SELECT t.n FROM target_changes t
-		WHERE t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END), 0),
-		seen_rev = CASE WHEN e.toast_rev = e.rev AND e.seen_rev >= e.rev AND e.seen_by IS NULL THEN e.rev - 1 ELSE e.seen_rev END
-		WHERE e.id = $1`, e.ID)
-	return err
+// adopt makes a decision its target's again: the backfill's word for one
+// whose comment is gone, or whose change it cannot name, so the operator
+// can answer it. Without a new revision, unless the time it was not its
+// target's withheld something (review 67): an acknowledgment then claimed
+// no toast and started no window (notices' HandleSeen), or the outbox
+// dropped its push or email (moved_on). Then it is a new revision, which
+// every app takes over the facts it kept of the old one: unseen, with its
+// toast when the old revision's was owed and never claimed (one claimed
+// before stays seen and quiet), its window starting at the next claimed
+// acknowledgment, and the dropped notices queued again for it (a dropped
+// row reached nobody: one a device took ends as sent).
+func adopt(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
+	dropped, err := collectStrings(tx.Query(ctx, `SELECT channel FROM mod_outbox WHERE event_id = $1 AND rev = $2
+		AND state = 'cancelled' AND outcome = 'moved_on' ORDER BY channel`, e.ID, e.Rev))
+	if err != nil {
+		return err
+	}
+	unclaimed := e.SeenRev >= e.Rev && e.SeenBy == nil
+	if !unclaimed && len(dropped) == 0 {
+		_, err := tx.Exec(ctx, `UPDATE mod_events e SET changes_seen = coalesce((SELECT t.n FROM target_changes t
+			WHERE t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END), 0) WHERE e.id = $1`, e.ID)
+		return err
+	}
+	owed := e.ToastRev == e.Rev && (e.SeenRev < e.Rev || e.SeenBy == nil)
+	claimed := e.SeenRev >= e.Rev && e.SeenBy != nil
+	rev := e.Rev + 1
+	if owed {
+		e.ToastRev = rev
+	}
+	if claimed {
+		e.SeenRev = rev
+	}
+	e.Rev, e.ChangedAt = rev, now
+	// The new revision notes the target's count (mod_events_changes_seen).
+	if _, err := tx.Exec(ctx, `UPDATE mod_events SET rev = $2, toast_rev = $3, seen_rev = $4, changed_at = $5 WHERE id = $1`,
+		e.ID, e.Rev, e.ToastRev, e.SeenRev, now); err != nil {
+		return err
+	}
+	for _, ch := range dropped {
+		if _, err := tx.Exec(ctx, `INSERT INTO mod_outbox (event_id, account_id, rev, channel, not_before, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, e.ID, e.Account, e.Rev, ch, now.Add(OutboxHold), now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func collectStrings(rows pgx.Rows, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // CheckRev compares the operator's revision with the active decision's.
@@ -455,14 +497,25 @@ func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error)
 }
 
 func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, error) {
-	target := "b:"
+	target := "b:" + fmt.Sprint(arg)
 	if strings.HasPrefix(where, "comment_id") {
-		target = "c:"
+		id, ok := arg.(ids.ID)
+		if !ok {
+			return 0, fmt.Errorf("modevents: a comment id, not %T", arg)
+		}
+		target = CommentKey(id)
 	}
 	var n int
 	err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
-		coalesce((SELECT rev FROM mod_targets WHERE target = $2), 0)) + 1`, arg, target+fmt.Sprint(arg)).Scan(&n)
+		coalesce((SELECT rev FROM mod_targets WHERE target = $2), 0)) + 1`, arg, target).Scan(&n)
 	return n, err
+}
+
+// CommentKey is a comment's row in mod_targets (0032): a hash of its id,
+// kept for good, so the id's revisions go on if it is used again.
+func CommentKey(id ids.ID) string {
+	h := sha256.Sum256(id[:])
+	return "h:" + hex.EncodeToString(h[:])
 }
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
@@ -618,8 +671,16 @@ func KeepReports(ctx context.Context, tx pgx.Tx, kind string, reports []ids.ID, 
 			t.Kind, f.id, f.was, until); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE `+t.Table+` SET hold_released_at = $2 WHERE `+t.ID+` = $1
-			AND (hold_released_at IS NULL OR hold_released_at < $2)`, f.id, until); err != nil {
+		// The keep's own write: report_kept (0031) passes it unchanged.
+		if _, err := tx.Exec(ctx, `SELECT set_config('plain.keep_write', 'on', true)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE `+t.Table+` SET hold_released_at = $2 WHERE `+t.ID+` = $1
+			AND (hold_released_at IS NULL OR hold_released_at < $2)`, f.id, until)
+		if _, err2 := tx.Exec(ctx, `SELECT set_config('plain.keep_write', 'off', true)`); err == nil {
+			err = err2
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -1413,7 +1474,7 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 				if current {
 					return c, nil
 				}
-				return c, adopt(ctx, tx, ev)
+				return c, adopt(ctx, tx, ev, now)
 			}
 			// The removal is decided when that build made it, not now: its
 			// evidence and its 180 days count from then, even a time a little
@@ -1459,7 +1520,7 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 		default:
 			// Changed in a way no state shows: the decision is the comment's
 			// again.
-			return c, adopt(ctx, tx, ev)
+			return c, adopt(ctx, tx, ev, now)
 		}
 	}
 	if ev != nil {
@@ -1536,14 +1597,14 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 // decision stands alone, as it is, for the operator to answer. The caller
 // holds the account's guard and saw the comment row absent (a gone id is
 // never taken again while a decision names it).
-func BackfillAlone(ctx context.Context, tx pgx.Tx, event ids.ID) (Counts, error) {
+func BackfillAlone(ctx context.Context, tx pgx.Tx, event ids.ID, now time.Time) (Counts, error) {
 	var c Counts
 	ev, current, err := lock(ctx, tx, `e.id = $1`, event)
 	if err != nil || ev == nil || current || ev.State != StateActive {
 		return c, err
 	}
 	c.Alone++
-	return c, adopt(ctx, tx, ev)
+	return c, adopt(ctx, tx, ev, now)
 }
 
 // lastRemoval is the rule and time of a comment's last removal in ops_log.
@@ -1615,7 +1676,7 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 		c.Add(k)
 	}
 	for _, id := range t.Alone {
-		k, err := BackfillAlone(ctx, tx, id)
+		k, err := BackfillAlone(ctx, tx, id, now)
 		if err != nil {
 			return c, err
 		}
@@ -1664,8 +1725,8 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid))`,
-		`DELETE FROM mod_targets t WHERE (t.target LIKE 'c:%' AND NOT EXISTS (SELECT 1 FROM comments c WHERE 'c:' || c.id = t.target))
-			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target))`,
+		// A comment's last revision stays for good (0032: keyed by a hash).
+		`DELETE FROM mod_targets t WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target)`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
 		if _, err := q.Exec(ctx, s, args(s, now)...); err != nil {
@@ -1793,13 +1854,6 @@ func PurgeReports(ctx context.Context, pool interface {
 		}
 	}
 	return nil
-}
-
-// revOf is the SQL of a backfilled decision's first revision: past every
-// earlier one on the target, kept or deleted.
-func revOf(target, where string) string {
-	return `greatest(coalesce((SELECT max(x.rev) FROM mod_events x WHERE x.` + where + `), 0),
-		coalesce((SELECT t.rev FROM mod_targets t WHERE t.target = ` + target + `), 0)) + 1`
 }
 
 // args passes now to a statement that uses $1.

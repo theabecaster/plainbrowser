@@ -142,15 +142,17 @@ CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
 -- A kept report's release time (review 64): while a decision rests on a
 -- report, report_keeps holds its hold_released_at at kept_until, so the
 -- previous build's retention (which skips a report released less than 7
--- days ago) keeps it too. Any other release time written while the keep
--- row exists, by either build (the previous build's `reports hold <id> off`
--- writes now), is remembered as the report's own release
--- (prev_released_at, review 65: a release later than kept_until too), and
--- the report keeps the later of the two, so neither the keep nor the
--- release's own 7 days is cut short. The retention job puts it back once
--- nothing rests on the report (modevents.releaseKeeps deletes the keep row
--- first, so its write goes through). A write of kept_until itself is the
--- keep's own (KeepReports, 0032's backfill) and changes nothing here. Under the report row's lock, then the keep row's:
+-- days ago) keeps it too. Every release time written while the keep row
+-- exists, by either build (the previous build's `reports hold <id> off`
+-- writes now), whatever its value, is remembered as the report's own
+-- release (prev_released_at; reviews 65 and 67), and the report keeps the
+-- later of it and kept_until, so neither the keep nor the release's own 7
+-- days is cut short. The keep's own writes (modevents.KeepReports, 0032's
+-- backfill) mark their transaction (plain.keep_write, set_config local)
+-- and pass unchanged; the previous build never sets it. The retention job
+-- puts the release back once nothing rests on the report
+-- (modevents.releaseKeeps deletes the keep row first, so its write goes
+-- through). Under the report row's lock, then the keep row's:
 -- the package's order. Here beside the id triggers, on the lock this
 -- migration takes anyway; until mod_notices has made report_keeps it lets
 -- every write through.
@@ -159,7 +161,7 @@ DECLARE
     rid uuid;
     kept timestamptz;
 BEGIN
-    IF to_regclass('report_keeps') IS NULL THEN
+    IF to_regclass('report_keeps') IS NULL OR current_setting('plain.keep_write', true) = 'on' THEN
         RETURN NEW;
     END IF;
     -- Each table names its report id its own way (a field read only on its own table).
@@ -170,14 +172,14 @@ BEGIN
     END IF;
     UPDATE report_keeps k SET prev_released_at = NEW.hold_released_at
     WHERE k.kind = TG_ARGV[0] AND k.report_id = rid
-      AND NEW.hold_released_at IS DISTINCT FROM k.kept_until
     RETURNING k.kept_until INTO kept;
     IF FOUND THEN
         NEW.hold_released_at := greatest(NEW.hold_released_at, kept);
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
+-- Every write that names the column, even of the value it has.
 CREATE TRIGGER comment_reports_kept BEFORE UPDATE OF hold_released_at ON comment_reports FOR EACH ROW
-    WHEN (OLD.hold_released_at IS DISTINCT FROM NEW.hold_released_at) EXECUTE FUNCTION report_kept('comment');
+    EXECUTE FUNCTION report_kept('comment');
 CREATE TRIGGER reports_kept BEFORE UPDATE OF hold_released_at ON reports FOR EACH ROW
-    WHEN (OLD.hold_released_at IS DISTINCT FROM NEW.hold_released_at) EXECUTE FUNCTION report_kept('message');
+    EXECUTE FUNCTION report_kept('message');

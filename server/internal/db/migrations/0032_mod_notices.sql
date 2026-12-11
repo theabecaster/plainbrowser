@@ -59,11 +59,16 @@ CREATE UNIQUE INDEX mod_events_report ON mod_events (report_kind, report_id, acc
 CREATE INDEX mod_events_account ON mod_events (account_id, changed_at);
 CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS NOT NULL;
 
--- The last revision a target's decisions reached ('c:<comment id>' or
--- 'b:<account id>'), kept when a decision row goes, so a new decision's
--- revisions always start past every earlier one and a command retried with
--- an old --rev never matches it. Rows of targets that no longer exist go
--- in the retention job.
+-- The last revision a target's decisions reached, kept when a decision row
+-- goes, so a new decision's revisions always start past every earlier one
+-- and a command retried with an old --rev never matches it. An account's
+-- ('b:<account id>') goes with the account, whose id is never given again.
+-- A comment's is kept for good (review 68): a client picks a comment's id,
+-- and its author can post again under it once everything about the old
+-- comment is gone, so its revisions must go on from where they ended. It is
+-- keyed by a hash of the id ('h:<sha-256 of the id>'), so it keeps no
+-- comment's number, account, text or date: only that some comment's
+-- decisions reached that revision.
 CREATE TABLE mod_targets (
     target text PRIMARY KEY,
     rev    integer NOT NULL
@@ -72,7 +77,7 @@ CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
 BEGIN
     IF OLD.kind IN ('comment', 'ban') THEN
         INSERT INTO mod_targets (target, rev)
-        VALUES (CASE WHEN OLD.kind = 'comment' THEN 'c:' || OLD.comment_id ELSE 'b:' || OLD.account_id END, OLD.rev)
+        VALUES (CASE WHEN OLD.kind = 'comment' THEN 'h:' || encode(sha256(uuid_send(OLD.comment_id)), 'hex') ELSE 'b:' || OLD.account_id END, OLD.rev)
         ON CONFLICT (target) DO UPDATE SET rev = greatest(mod_targets.rev, EXCLUDED.rev);
     END IF;
     RETURN OLD;
@@ -290,7 +295,10 @@ FROM report_holds h JOIN reports r ON h.kind = 'message' AND r.report_id = h.rep
 UNION ALL
 SELECT 'comment', r.id, r.hold_released_at, max(h.at) + interval '173 days'
 FROM report_holds h JOIN comment_reports r ON h.kind = 'comment' AND r.id = h.report_id GROUP BY r.id, r.hold_released_at;
+-- The keep's own writes (0031's report_kept passes them unchanged).
+SELECT set_config('plain.keep_write', 'on', true);
 UPDATE reports r SET hold_released_at = k.kept_until FROM report_keeps k
 WHERE k.kind = 'message' AND r.report_id = k.report_id AND (r.hold_released_at IS NULL OR r.hold_released_at < k.kept_until);
 UPDATE comment_reports r SET hold_released_at = k.kept_until FROM report_keeps k
 WHERE k.kind = 'comment' AND r.id = k.report_id AND (r.hold_released_at IS NULL OR r.hold_released_at < k.kept_until);
+SELECT set_config('plain.keep_write', 'off', true);

@@ -52,6 +52,7 @@ const (
 	bodyLimit       = 16 << 10
 	pushesPerDay    = 2
 	sendTimeout     = 10 * time.Second
+	batchTimeout    = 20 * time.Second
 	sendBatch       = 50
 	retryFor        = 24 * time.Hour
 	staleAfter      = 24 * time.Hour
@@ -96,6 +97,13 @@ func (s *Service) sendTimeout() time.Duration {
 		return s.sendLimit
 	}
 	return sendTimeout
+}
+
+func (s *Service) batchTimeout() time.Duration {
+	if s.batchLimit > 0 {
+		return s.batchLimit
+	}
+	return batchTimeout
 }
 
 func (s *Service) routesOn() bool { return s.Mode == ModeRoutes || s.Mode == ModeAll }
@@ -513,7 +521,11 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 					ev.SeenBy = &sess.ID
 				}
 			}
-			if ev.ShownAt == nil && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
+			// The window starts at the first acknowledgment of the decision
+			// as its target's: one that claims nothing starts none (if the
+			// backfill takes the decision as it stands, it is a new
+			// revision, shown and acknowledged again).
+			if ev.ShownAt == nil && current[ev.ID] && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
 				until := now.Add(modevents.AppealWindow)
 				ev.ShownAt, ev.AppealUntil = &now, &until
 			}

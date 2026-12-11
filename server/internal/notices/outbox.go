@@ -76,8 +76,17 @@ func (s *Service) Send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The run's time budget (review 68): the job runner runs every minute
+	// job in turn, so a provider that takes connections and never answers
+	// holds them only this long. A row not reached stays pending, untried,
+	// for the next run. Each send keeps its own limit, so a run ends at most
+	// one row's sends past the budget.
+	start := time.Now()
 	var firstErr error
 	for _, o := range due {
+		if time.Since(start) >= s.batchTimeout() {
+			break
+		}
 		if err := s.sendOne(ctx, o); err != nil && firstErr == nil {
 			firstErr = err
 		}

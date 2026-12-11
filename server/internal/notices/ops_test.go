@@ -491,8 +491,9 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	// The previous build restores and holds a third comment again, and its
 	// thread expires before any backfill: an answer is refused until the
 	// daily job's backfill takes the decision as it stands, alone (nothing
-	// is left to restore); then it applies. The count outlives the comment
-	// while the decision names it.
+	// is left to restore), as a new revision (review 69): then an answer at
+	// that revision applies, and one at the old revision is still refused.
+	// The count outlives the comment while the decision names it.
 	f := e.post(ana, "third words")
 	e.mustOps("comments", "hold", f.String(), "--account", "@ana")
 	fev := e.commentEvent(f)
@@ -506,7 +507,8 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	if e.str(`SELECT n || ':' || last FROM target_changes WHERE target = 'c:' || $1::text`, f) != "4:delete" {
 		t.Fatal("the count of a gone comment a decision names is not kept")
 	}
-	e.mustOps("appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "1")
+	e.refused("not 1", "appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "1")
+	e.mustOps("appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "2")
 	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, fev.ID) != "reversed" {
 		t.Fatal("the answer to a decision whose comment is gone did not apply")
 	}

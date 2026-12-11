@@ -133,6 +133,50 @@ struct ExplorerTests {
         }
     }
 
+    /// Owner, 2026-12-11: "after a Can't, no countdown card may appear on that person's Lock
+    /// Screen". The property `noCardAfterCant` on three designs, from every seed, the bounded
+    /// search and random walks: 0, round 4 as it was (it must fail); 1, design (b) with local
+    /// cards only (tier A: it must hold); 2, design (b) with the server's push-to-start (tier B:
+    /// it fails, and only through a push-to-start, since 1 differs from 2 only by tier B's pushes).
+    @Test("R5: no card after Can't, three designs", arguments: 0..<3)
+    func noCardAfterCant(_ variant: Int) {
+        var cfg = Config()
+        cfg.cantWaitsForStarts = variant != 0
+        cfg.tierB = variant == 2
+        cfg.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .crash, .launch, .background,
+                        .suspend, .reboot, .unlock, .fail]
+        cfg.senderEvents = [.extend, .cancel]
+        cfg.tapValues = [.inn, .cant]
+        cfg.individualDelivery = false
+        cfg.phoneOneFull = false
+        cfg.budget = Budget(taps: 2, senderChanges: 1, crashes: 1, reboots: 1, failures: 1, suspends: 1)
+        var traces: [String] = []
+        var others: [String] = []
+        for (seedName, seed, prefix) in Explorer.seeds(cfg) {
+            let d = Explorer.deepen("R5 design \(variant) from \(seedName)", cfg, from: seed, prefix: prefix,
+                                    maxDepth: Self.maxDepth, maxStates: Self.maxStates)
+            var walkCfg = cfg
+            walkCfg.budget = Self.walkBudget
+            let w = Explorer.walks("R5 design \(variant) walks from \(seedName)", walkCfg, from: seed, prefix: prefix,
+                                   walks: SlowTests.enabled ? 20_000 : 4_000, length: 60, seed: 0xCA27 &+ UInt64(seedName.count))
+            for r in [d, w] {
+                print(r)
+                for (name, (_, trace)) in r.failures {
+                    let line = trace.map(\.description).joined(separator: " | ")
+                    if name == "noCardAfterCant" { traces.append(line) } else { others.append("\(name): \(line)") }
+                }
+            }
+        }
+        #expect(others.isEmpty, "other properties failed: \(others)")
+        switch variant {
+        case 0: #expect(!traces.isEmpty, "round 4 should fail noCardAfterCant")
+        case 1: #expect(traces.isEmpty, "design (b), local cards only: \(traces)")
+        default:
+            #expect(!traces.isEmpty)
+            #expect(traces.allSatisfy { $0.contains("push-to-start arrives") }, "\(traces)")
+        }
+    }
+
     @Test("every modeled row of §13.3 and §13.4 is reached")
     func coverage() {
         var hits = Set<String>()

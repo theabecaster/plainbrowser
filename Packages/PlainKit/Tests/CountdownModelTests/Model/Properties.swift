@@ -44,6 +44,18 @@ extension World {
             for c in ph.cards where (c.stray || !held) && c.drawn.buttons {
                 out.append(Failure(property: "unmatchedCardSendsNothing", phone: p, detail: "card \(c.id) of a countdown not held draws buttons"))
             }
+            // Owner, 2026-12-11: after a Can't, no countdown card on that phone. No card appears
+            // while the stop holds, and every card live when it was taken is already being ended
+            // (its end call made, which the system applies whatever happens to Plain).
+            if let how = ph.cardAfterCant {
+                out.append(Failure(property: "noCardAfterCant", phone: p, detail: how))
+            }
+            if ph.stopLc != nil {
+                let ending = Set(ph.aCalls.compactMap { if case .end(let id, _) = $0 { id } else { nil } })
+                for c in cardsOfR(p) where !ending.contains(c.id) {
+                    out.append(Failure(property: "noCardAfterCant", phone: p, detail: "card \(c.id) is live, not being ended, after the Can't"))
+                }
+            }
             if ph.unmatchedEndedEarly {
                 out.append(Failure(property: "unmatchedKeptUntilRead", phone: p, detail: "an unmatched pushed card was ended before a qualifying read (row 8)"))
             }

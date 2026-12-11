@@ -283,10 +283,21 @@ extension World {
             // A button's queue read is bounded by `replyWait` (15 s, under a tick): it reaches the
             // head or times out before time moves (§13.7).
             if waitsForRead(p) { return true }
+            // R5 design (b): `Activity.request` is synchronous (the card exists when it returns),
+            // so a start in flight lands, or fails, before time moves.
+            if cfg.cantWaitsForStarts, ph.aCalls.contains(where: { if case .start = $0 { true } else { false } }) { return true }
         }
         if cfg.senderPhone, senderHasWork(cfg) { return true }
         if cfg.senderPhone, let r = sender.request, server.now >= r.fire { return true }
         return false
+    }
+
+    /// A local card start is requested and has not landed (its intent before the call included).
+    func startInFlight(_ p: Int) -> Bool {
+        let ph = phones[p]
+        if case .cardStart = ph.op?.kind { return true }
+        if case .cardStart = ph.fastOp?.kind { return true }
+        return ph.aCalls.contains { if case .start = $0 { true } else { false } }
     }
 
     /// A tap at the journal's head waits for a queue read to the head that began after it.
@@ -357,8 +368,10 @@ extension World {
             let running = runs(p)
             // Answering (both phones).
             if ph.unlocked {
-                for v in cfg.tapValues { add(.tap(p, v)) }
-                if ph.request != nil, cfg.tapValues.contains(.cant) { add(.crashAfterFirstRemoval(p)) }
+                // R5 design (b): a Can't waits until no local start is in flight.
+                let cantWaits = cfg.cantWaitsForStarts && startInFlight(p)
+                for v in cfg.tapValues where !(v == .cant && cantWaits) { add(.tap(p, v)) }
+                if ph.request != nil, cfg.tapValues.contains(.cant), !cantWaits { add(.crashAfterFirstRemoval(p)) }
             }
             if running, ph.sampled, ph.account == .r, ph.actions.contains(where: { $0.sent == .queued }) {
                 add(.dispatch(p, true)); add(.dispatch(p, false))
@@ -381,7 +394,8 @@ extension World {
             if !ph.aCalls.isEmpty { add(.aApply(p)) }
             if ph.nseRemovalAt != nil { add(.nseApply(p)) }
             // A call in flight may fail (an add, a card start, update or end; never a removal).
-            if !ph.aCalls.isEmpty { add(.callFails(p, true)) }
+            // `Activity.end` and `update` do not throw: only a start can fail.
+            if case .start? = ph.aCalls.first { add(.callFails(p, true)) }
             if ph.nCalls.first?.isAdd == true { add(.callFails(p, false)) }
             // A server-time sample is taken by Plain's own process.
             if !ph.sampled, running { add(.sample(p, 0)) }
@@ -828,6 +842,7 @@ extension World {
                                 staleWall: stale, wallAtWrite: wall, checked: false)
                 phones[p].cards.append(card)
                 if by == nil { cov.hit("R5.startAfterDeath") }
+                if phones[p].stopLc != nil { phones[p].cardAfterCant = phones[p].cardAfterCant ?? "a local card started after the Can't" }
             }
         case .end(let id, _):
             phones[p].cards.removeAll { $0.id == id }
@@ -870,6 +885,7 @@ extension World {
         // The server's stale date is the end itself (absolute time).
         phones[p].cards.append(Card(id: id, pushed: true, a: .r, content: content, stamp: content.w, drawn: render(p),
                                     staleWall: content.e, wallAtWrite: 0, missedContent: missed, checked: false))
+        if phones[p].stopLc != nil { phones[p].cardAfterCant = phones[p].cardAfterCant ?? "a push-to-start card appeared after the Can't" }
         // A push-to-start wakes Plain in the background for a moment (§9.1 prototype).
         wake(p)
         cov.hit("13.4#1")
@@ -926,6 +942,14 @@ extension World {
             phones[p].stopMark = true
             phones[p].stopRemoveOpen = true
             phones[p].stopEndOpen = cardsOfR(p).map(\.id)
+            if cfg.cantWaitsForStarts {
+                // R5 design (b): the first step ends every card of the countdown too, without the
+                // lock: the end is the system's once made, so a process killed after it has ended them.
+                for c in cardsOfR(p) where !phones[p].aCalls.contains(.end(id: c.id, by: nil)) {
+                    phones[p].aCalls.append(.end(id: c.id, by: nil))
+                }
+                cov.hit("R5.cantEndsCardsFirst")
+            }
             cov.hit("13.7.stop")
         }
         phones[p].journal.append(Entry(lc: lc, kind: .tap(v, moment: n, postEnd: postEnd, unread: !f.held)))

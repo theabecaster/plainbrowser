@@ -67,6 +67,11 @@ struct Config: Hashable, Sendable {
     var memberEvents: Set<MemberEvent> = Set(MemberEvent.allCases)
     /// A push-to-start for a countdown this phone never holds reaches each phone (§13.4 row 8, L9).
     var strayStart = false
+    /// R5 design (b), owner 2026-12-11 ("after a Can't, no card may appear"): a Can't is taken only
+    /// once no local card start is in flight (it waits for the start to land: `request` returns
+    /// with the card), and its first step ends every card of the countdown, like its first removal.
+    /// False is the round-4 design, kept to show the property failing on it.
+    var cantWaitsForStarts = true
 }
 
 enum MemberEvent: Int, CaseIterable, Hashable, Sendable { case leave, rejoin, deleteConversation, historyGap }
@@ -688,6 +693,9 @@ struct Phone: Hashable, Sendable {
     var refused: [Int] = []
     /// Ghost: Plain ended an unmatched pushed card before a qualifying read (row 8).
     var unmatchedEndedEarly = false
+    /// Ghost: a card of the countdown appeared while a Can't's stop held (how), for
+    /// `noCardAfterCant`; and the cards live when the stop was taken.
+    var cardAfterCant: String?
     /// The person opened the chat since the delivered row appeared (§13.3 "Delivered rows").
     var chatOpened = false
     /// Ghosts for the stated residuals: rings with a witness of R1 ordering (1), a removal that

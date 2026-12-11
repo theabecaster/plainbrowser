@@ -545,8 +545,11 @@ extension MessagesEngine {
                 // face goes to the newest of them (storage D4), here only.
                 var named: UInt64 = 0
                 for client in targets {
-                    // From the log, a receipt can come before its message: it waits for it.
-                    if history != nil, heldID != -1, !positioned, try db.int(
+                    // A receipt can come before its message: from the log, or from the queue on a
+                    // phone that has the message only in the log it has not read yet (a new
+                    // phone, one back past the queue's 30 days). It waits for it either way:
+                    // applied to nothing it is lost, since its log copy is then skipped as seen.
+                    if heldID != -1, !positioned, try db.int(
                         "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
                     ) == nil {
                         try park(client, author: own.account)

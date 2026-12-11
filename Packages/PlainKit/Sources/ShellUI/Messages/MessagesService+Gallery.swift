@@ -71,7 +71,8 @@ extension MessagesServiceModel {
             content = .link(ChatGalleryLink(url: l.url, title: l.title, isCard: l.isCard, thumb: l.thumb, imageFile: l.imageFile))
         }
         return ChatGalleryItem(
-            id: item.key, message: message, index: index, sender: person(item.sender), isOwn: item.sender.isMe, date: item.sentAt, content: content,
+            id: item.key, message: message, index: index, sender: person(item.sender), isOwn: item.sender.isMe, date: item.sentAt,
+            sortKey: item.sortKey, content: content,
             isPinned: item.isPinned, isHidden: item.isMarkedHidden, canUnsend: item.canUnsend
         )
     }

@@ -1701,6 +1701,38 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
     }
 
+    /// A phone that made the account's second key signs out offline with a setting still to go
+    /// up; the server then shows the account's older list, signed by the first key (review
+    /// adv14). That replay proves nothing: the setting waits, and goes once the real list shows.
+    @Test func anOlderListKeepsASignedOutPhonesSettingsWaiting() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (first, starter) = try await phoneWithoutTheKey(
+            server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore(), directory: directory
+        )
+        await server.rememberList(of: "ana")
+        try await starter.engine.replaceAccountKey()
+        try await eventually("the second key") { await starter.probe.account.isReady }
+        await first.engine.setActive(false)
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        let benAccount = try await starter.engine.lookUp(handle: "ben")
+        let chat = try await starter.engine.openConversation(withAccount: benAccount.id)
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
+        await starter.engine.setPinned(true, conversationID: chat)
+        await starter.engine.signOut()
+        await starter.engine.leavingTask?.value
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        // The first key's list, shown again.
+        await server.restoreList(of: "ana", shown: true)
+        await starter.engine.retryPendingSignOut()
+        #expect(await starter.engine.pendingSignOutIDs().isEmpty == false, "a replayed list ended the sign-out, its setting dropped")
+        await server.showRealList(of: "ana")
+        await starter.engine.retryPendingSignOut()
+        #expect(await starter.engine.pendingSignOutIDs().isEmpty)
+    }
+
     /// Records a phone accepted and has not sent up yet.
     static func unsent(_ d: TestDevice) async -> Int {
         let store = await d.engine.store

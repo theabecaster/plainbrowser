@@ -135,8 +135,8 @@ final class PrivateTabsKeeper {
     /// Writes now (the app is going to the background, or the delay passed). While the file's
     /// first read is still going (the app left during launch), waits for it, then writes, so a
     /// private tab opened meanwhile is in the file before the app is suspended. A caller whose
-    /// task is cancelled (its background time ran out) stops waiting; the read then schedules
-    /// the write itself.
+    /// task is cancelled (its background time ran out) stops waiting, for the read or the write;
+    /// after a read the read schedules the write itself.
     func saveNow() async {
         // A read that found the file locked starts another once protected data is available: the
         // save waits for that one too.
@@ -167,7 +167,8 @@ final class PrivateTabsKeeper {
             await store.write(windows)
         }
         lastWrite = write
-        await write.value
+        // A save whose background time runs out stops waiting; the write goes on.
+        await waitUnlessCancelled { await write.value }
     }
 }
 #endif

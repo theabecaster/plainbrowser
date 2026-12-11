@@ -211,6 +211,13 @@ public final class BrowserSession {
         await save.value
     }
 
+    /// Back in the foreground: a saved session whose first read failed is read again, and the
+    /// tabs opened since launch join it and are written (`AppTabs.retryLoad`). The read runs off
+    /// the main thread; nothing waits for it.
+    public func retrySessionRead() {
+        Task { await tabs.app.retryLoad() }
+    }
+
     /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).
     func isBlockingEnabled(for url: URL?, isPrivate: Bool = false) -> Bool {
         stores.blocker.isBlockingEnabled(for: url, isPrivate: isPrivate)

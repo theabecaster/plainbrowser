@@ -12,7 +12,9 @@ import WebKit
 /// first database open) are written once the session is in, with no further change needed, and a
 /// save on leaving waits for that read: ending the app right after leaving never loses them. After
 /// a read that failed nothing is written: a write would replace a saved session the store never got;
-/// private tabs, kept apart, still come back, and a save on leaving waits for their read too.
+/// the session is read again in the foreground or on leaving, and the tabs opened meanwhile join it
+/// and are written. Private tabs, kept apart, still come back, and a save on leaving waits for their
+/// read too. A save whose background time ran out stops waiting, for a read or a slow write.
 @MainActor @Suite struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
         let database = try AppDatabase.inMemory()
@@ -173,6 +175,100 @@ import WebKit
         #expect(!engine.isSessionLoaded)
     }
 
+    @Test func aFailedReadIsReadAgainInTheForegroundAndTheLaunchsTabsAreWritten() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        let early = app.store.open(URL(string: "https://example.com/launch"), in: window)
+        await app.load()
+        #expect(!app.isLoaded)
+        // Tabs opened and closed while the session is unread.
+        let later = app.store.open(URL(string: "https://example.com/after"), in: window)
+        let closed = app.store.open(URL(string: "https://example.com/closed"), in: window)
+        app.store.close(closed)
+        try await makeSessionReadable(database)
+        // Back in the foreground (`BrowserSession.retrySessionRead`).
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        // Written with no further change: the store's own flush only waits for what is queued.
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(Set(saved.tabs.map(\.id)) == [kept, early, later])
+        #expect(Set(saved.windows.flatMap(\.tabIDs)) == [kept, early, later])
+        #expect(saved.recentlyClosed.flatMap { $0.tabs.map(\.entry.id) } == [closed], "a tab closed meanwhile stays reopenable")
+    }
+
+    @Test func leavingAfterAFailedReadReadsAgainAndWrites() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        #expect(!app.isLoaded)
+        let later = app.store.open(URL(string: "https://example.com/after"), in: window)
+        try await makeSessionReadable(database)
+        // What leaving the app does (`BrowserSession.saveTabs`).
+        await app.flush()
+        #expect(app.isLoaded)
+        let saved = try await database.loadTabSession()
+        #expect(Set(saved.tabs.map(\.id)) == [kept, later])
+    }
+
+    @Test func aSessionReadLateReachesTheWindowWhoseRestoreEnded() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let engine = EngineTabs(
+            pool: WebViewPool(dataStore: .nonPersistent(), sessionCookies: { _ in nil }), app: app,
+            database: { database }, tabStates: nil
+        )
+        #expect(await engine.restoreSession() == nil)
+        #expect(!engine.isSessionLoaded)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(engine.isSessionLoaded)
+        #expect(engine.store.tabs[kept] != nil)
+    }
+
+    @Test func aSaveWhoseTimeRanOutStopsWaitingForASlowWrite() async throws {
+        let database = try AppDatabase.inMemory()
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        #expect(app.isLoaded)
+        // Another write holds the database until `release` (a slow disk).
+        let release = DispatchSemaphore(value: 0)
+        await withCheckedContinuation { (arrived: CheckedContinuation<Void, Never>) in
+            Task.detached {
+                _ = try? await database.writer.write { _ in
+                    arrived.resume()
+                    release.wait()
+                }
+            }
+        }
+        let tab = app.store.open(URL(string: "https://example.com/slow"), in: window)
+        let ended = Flag()
+        let save = Task {
+            await app.flush()
+            ended.isSet = true
+        }
+        for _ in 0..<1_000 { await Task.yield() }
+        #expect(!ended.isSet, "the save waits for the write while there is time")
+        // The system's background time ran out (`BrowserSession.saveTabs` cancels its save).
+        save.cancel()
+        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        #expect(ended.isSet, "the save stops waiting")
+        release.signal()
+        // The write still goes.
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(saved.tabs.map(\.id) == [tab])
+    }
+
     @Test func leavingWhileThePrivateReadIsGoingWritesOnceItIsIn() async throws {
         let database = try AppDatabase.inMemory()
         let gate = Gate()
@@ -235,6 +331,14 @@ import WebKit
             try db.execute(sql: #"INSERT INTO "\#(Schema.profile)" (id, name, position) VALUES ('unreadable', 'X', 99)"#)
         }
         await #expect(throws: (any Error).self) { try await database.loadTabSession() }
+    }
+
+    /// The read works again (the row it could not decode is gone).
+    private func makeSessionReadable(_ database: AppDatabase) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: #"DELETE FROM "\#(Schema.profile)" WHERE id = 'unreadable'"#)
+        }
+        _ = try await database.loadTabSession()
     }
 
     /// A session saved by an earlier launch, with one tab.

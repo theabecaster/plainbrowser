@@ -24,7 +24,7 @@ public final class AppTabs {
     public private(set) var store: TabStore
     private let database: DatabaseProvider
     private var loading: Task<Void, Never>?
-    /// `loading` has ended (with the session in, or without: no database, or a read that failed).
+    /// A read has ended (with the session in, or without: no database, or a read that failed).
     private var isLoadDone = false
     /// The write that follows `loading`, which every save on leaving before it ends waits for
     /// (`flush`).
@@ -164,12 +164,13 @@ public final class AppTabs {
     /// Writes what is waiting, once the saved session is in: until then the store has no writer,
     /// and tabs opened before it are written by the load. Call when the app moves to the
     /// background. The read starts here when nothing has started it yet (the app left before the
-    /// session's start). Before it is in, every call waits for one shared write that follows it
-    /// (each caller in its own background task), so leaving again adds no second write. A caller
-    /// whose task is cancelled (its background time ran out: `BrowserSession.saveTabs`) stops
-    /// waiting at once; the write still goes once the read is in.
+    /// session's start), or starts again when the last one failed. Before the session is in, every
+    /// call waits for one shared write that follows the read (each caller in its own background
+    /// task), so leaving again adds no second write. A caller whose task is cancelled (its
+    /// background time ran out: `BrowserSession.saveTabs`) stops waiting at once, before or after
+    /// the read; the write still goes.
     func flush() async {
-        guard isLoadDone else {
+        guard isLoaded else {
             if flushAfterLoad == nil {
                 flushAfterLoad = Task {
                     await load()
@@ -190,27 +191,44 @@ public final class AppTabs {
             writeWaiters.removeAll { $0 === waiter }
             return
         }
-        await store.flush()
+        await waitUnlessCancelled { [store] in await store.flush() }
     }
 
-    /// Reads the saved session once, off the main thread, and puts it in the store with every tab
-    /// opened meanwhile. Later calls wait for the first.
+    /// Reads the saved session, off the main thread, and puts it in the store with every tab
+    /// opened meanwhile. Calls during a read wait for it; calls once the session is in return at
+    /// once. After a read that failed (or a database that did not open) the next call reads again:
+    /// the app coming back to the foreground (`retryLoad`) or leaving (`flush`).
     func load() async {
         if let loading { return await loading.value }
+        guard !isLoaded else { return }
+        let isRetry = isLoadDone
         let task = Task {
             await performLoad()
             isLoadDone = true
+            loading = nil
+            // The windows whose restore ended without the session take it now.
+            if isRetry, isLoaded {
+                for engine in engines.compactMap(\.engine) { engine.sessionLoadedLate() }
+            }
         }
         loading = task
         await task.value
     }
 
+    /// Reads the saved session again when the last read failed. Call when the app comes back to
+    /// the foreground: the tabs opened since launch join the session and are written, so none
+    /// lives in memory only for longer than a trip to the background.
+    func retryLoad() async {
+        guard isLoadDone, !isLoaded else { return }
+        await load()
+    }
+
     private func performLoad() async {
         guard let database = await database() else { return }
         // A read that failed leaves the saved session alone: a write would replace it with what
-        // the store holds, losing every saved tab it never got. The store then keeps this
-        // launch's tabs in memory only, as when the database can't open, and the next launch
-        // reads the session again. Private tabs are kept apart and still come back.
+        // the store holds, losing every saved tab it never got. The store keeps this launch's tabs
+        // until the session is read again (`retryLoad`, `flush`): they join it then and are
+        // written. Private tabs are kept apart and still come back.
         guard let saved = try? await database.loadTabSession() else {
             if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
             return
@@ -253,6 +271,11 @@ public final class AppTabs {
             }
         }
         session.tabs += current.session.tabs
+        // Tabs closed before the read (after a failed one, a whole stretch of use) stay reopenable,
+        // and a profile made meanwhile keeps its tabs.
+        let before = current.session
+        session.recentlyClosed += before.recentlyClosed
+        session.profiles += before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
         self.remapped = remapped
         claimed = Set(claimed.map { remapped[$0] ?? $0 })
         let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
@@ -416,6 +439,22 @@ public final class AppTabs {
         weak var engine: EngineTabs?
     }
 }
+/// Runs `work` in a task of its own and waits for it, unless the caller's task is cancelled
+/// first: then the wait ends at once and `work` goes on (a save whose background time ran out,
+/// `BrowserSession.saveTabs`, while a write is slow).
+func waitUnlessCancelled(_ work: @escaping @MainActor () async -> Void) async {
+    let waiter = WaitOnce()
+    Task {
+        await work()
+        waiter.resume()
+    }
+    await withTaskCancellationHandler {
+        await withCheckedContinuation { waiter.set($0) }
+    } onCancel: {
+        waiter.resume()
+    }
+}
+
 /// Resumes a wait once: the first of the write ending and the waiter's cancellation (`flush`).
 nonisolated final class WaitOnce: Sendable {
     private let state = Mutex<(continuation: CheckedContinuation<Void, Never>?, isDone: Bool)>((nil, false))

@@ -380,6 +380,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Back from the background: idle tabs move to the archive.
     @objc private func willEnterForeground() {
+        // A saved session whose read failed at launch is read again; the tabs opened since join it.
+        session.retrySessionRead()
         archiveIdleTabs()
         // Another app may have copied a link (checked without reading it).
         refreshCopiedLink()

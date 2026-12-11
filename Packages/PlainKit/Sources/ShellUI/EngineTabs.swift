@@ -719,6 +719,18 @@ final class EngineTabs {
         return tab(id)
     }
 
+    /// The saved session came in after this window's restore ended without it (the first read
+    /// failed; `AppTabs.load` read it again): the window's tabs joined it, the tab on screen stays,
+    /// and the lists, the archive and the profile follow.
+    func sessionLoadedLate() {
+        guard app.isLoaded, isRestoreDone, !isSessionLoaded else { return }
+        windowID = app.resolved(windowID)
+        isSessionLoaded = true
+        checkProfile()
+        refreshArchiveState()
+        scheduleChange()
+    }
+
     /// Deletes files no tab row names any more: state files left by a crash between two writes,
     /// and thumbnails of tabs gone for good. Off the main thread, after launch.
     func pruneFiles() async {

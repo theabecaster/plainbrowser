@@ -20,8 +20,18 @@ final class HiddenMessagesTests: XCTestCase {
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", answer,
         ] + (state ? ["-PlainHiddenState"] : []) + (trace ? ["-PlainHiddenTrace"] : [])
         app.launch()
+        // Beside the page (a wide window) the launch opens the address field's search over the
+        // chat: its Cancel, else Command-period, as the captures close it. On the Duo's inner
+        // screen Cancel takes no tap, and the search left open took the sliver test's taps
+        // (duo-inner, 2026-12-11).
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 3) {
+            if cancel.isHittable { cancel.tap() }
+            for _ in 0..<4 where cancel.exists && !cancel.waitForNonExistence(timeout: 4) {
+                app.typeKey(".", modifierFlags: .command)
+            }
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), "the launch's search is closed")
+        }
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30), "the conversation opens")
         XCTAssertTrue(covers(app).firstMatch.waitFor(timeout: 10), "the conversation shows covers")
         pause(1)
@@ -62,8 +72,10 @@ final class HiddenMessagesTests: XCTestCase {
     /// keeps its top; rows below make room, so a cover lower down may leave the screen too).
     /// Only that one shows: the visit shows exactly one more hidden message and covers one fewer,
     /// and still does a second later (independent Codex review, rounds 24 and 25). `counted`:
-    /// launched with the visit's counts (`launch(state:)`).
-    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4, counted: Bool = true) -> Bool {
+    /// launched with the visit's counts (`launch(state:)`). `inWindow`: the tap lands at the
+    /// cover's middle measured in the window (`windowPoint`), as on the Duo's inner screen, where
+    /// XCTest finds no hit point for an element (duo-inner, 2026-12-11).
+    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4, counted: Bool = true, inWindow: Bool = false) -> Bool {
         // Read before the tap: the element is bound by index and means another cover after.
         let y = cover.frame.minY, count = visibleCovers(app).count
         let before = counted ? hiddenState(app) : nil
@@ -71,7 +83,13 @@ final class HiddenMessagesTests: XCTestCase {
             XCTFail("the hidden state is published")
             return false
         }
-        cover.tap()
+        if inWindow {
+            // On the bubble, not the row's middle, which is empty space beside it (17, cc77880f0).
+            let frame = cover.frame, own = cover.label.hasPrefix("Hidden message, You")
+            windowPoint(app, CGPoint(x: own ? frame.maxX - 46 : frame.minX + 46, y: frame.midY)).tap()
+        } else {
+            cover.tap()
+        }
         let end = Date().addingTimeInterval(timeout)
         repeat {
             let now = visibleCovers(app)
@@ -87,6 +105,14 @@ final class HiddenMessagesTests: XCTestCase {
             pause(0.2)
         } while Date() < end
         return false
+    }
+
+    /// The point at `point`, given in the elements' frames (the window's axes), for a tap or press.
+    /// Measured from the window, never from `app.coordinate`, which lands off the Duo's inner
+    /// screen (`windowPoint(_:)` in IsolatedApplication.swift).
+    private func windowPoint(_ app: XCUIApplication, _ point: CGPoint) -> XCUICoordinate {
+        let window = app.windowFrame
+        return app.windowPoint(.zero).withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
     }
 
     /// The visit's first show asks and shows that one; the next tap shows without asking. After
@@ -208,6 +234,76 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(hide.waitFor(timeout: 3), "Hide is in the menu")
         hide.tap()
         XCTAssertTrue(waitForCoverCount(app, before + 1), "the message is covered")
+    }
+
+    // MARK: A cover cut by the edge (hidden-rework, 2026-12-11)
+
+    /// A cover cut by the history's top edge, only a sliver of it drawn below the header: a long
+    /// press on that sliver opens its menu or does nothing; it never shows the message. A press
+    /// taken for a tap would show it: with no ask once two are shown, or after the first ask, which
+    /// answers yes. On the Duo's inner screen a cover can be cut at launch, and the stills' press on
+    /// one showed it (duo-inner, 2 of 2, 2026-12-11).
+    func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
+        executionTimeAllowance = 420
+        let app = launch(answer: "unlock,fail")
+        let history = app.descendants(matching: .any)["chat.messages"].firstMatch
+        func cut() -> XCUIElement? {
+            let top = history.frame.minY
+            return covers(app).allElementsBoundByIndex.first { $0.exists && $0.frame.minY < top - 6 && $0.frame.maxY > top + 12 }
+        }
+        var cover = cut()
+        // Up a little at a time, held before letting go so nothing flings.
+        func scrollUntilCut(_ tries: Int) {
+            for _ in 0..<tries where cover == nil {
+                let area = history.frame
+                let from = windowPoint(app, CGPoint(x: area.midX, y: area.minY + area.height * 0.7))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -26)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                pause(0.5)
+                cover = cut()
+            }
+        }
+        // None cut at launch: the lowest covers shown, one at a time (the first asks, the rest show
+        // at once), so the history grows below the covers at its top and scrolling on takes them
+        // past the top edge. Two at least (shown at the top, the history ended before any cover got
+        // there on an iPhone 17), more where the history is short (the Duo's inner screen in
+        // landscape: 40 drags after two cut none, 2026-12-11). Two covers always stay. Only covers
+        // drawn whole in the history: one under the composer takes no tap.
+        func lowest() -> XCUIElement? {
+            let frame = history.frame
+            return visibleCovers(app).filter { frame.contains($0.frame) }.max { $0.frame.minY < $1.frame.minY }
+        }
+        var shows = 0
+        while cover == nil, shows < 5, covers(app).count > 2 {
+            guard let next = lowest() else { break }
+            XCTAssertTrue(tapAndWaitForShown(app, next, inWindow: true), shows == 0 ? "the first show asks and shows" : "the next shows at once")
+            shows += 1
+            cover = cut()
+            if shows >= 2 { scrollUntilCut(20) }
+        }
+        if cover == nil {
+            let frames = covers(app).allElementsBoundByIndex.filter(\.exists).map { "\($0.frame)" }.joined(separator: " ")
+            print("SLIVER-NONE history=\(history.frame) shows=\(shows) covers=\(frames)")
+        }
+        guard let cover else { return XCTFail("a cover cut by the history's top edge") }
+        let frame = cover.frame, top = history.frame.minY
+        let before = try XCTUnwrap(hiddenState(app), "the hidden state is published")
+        // The middle of the drawn sliver, on the cover's bubble (leading for theirs, trailing for own).
+        let own = cover.label.hasPrefix("Hidden message, You")
+        let x = own ? frame.maxX - 46 : frame.minX + 46
+        let y = (top + frame.maxY) / 2
+        windowPoint(app, CGPoint(x: x, y: y)).press(forDuration: 0.8)
+        pause(1.5)
+        let menu = app.buttons["chat.menu.showAll"].firstMatch.exists
+        let after = try XCTUnwrap(hiddenState(app), "the hidden state is published")
+        print("SLIVER menu=\(menu) shown \(before.shown)->\(after.shown) cover=\(frame) top=\(top) press=\(x),\(y)")
+        XCTAssertEqual(after.shown, before.shown, "a press on a cover's sliver shows nothing (menu: \(menu), cover \(frame), history top \(top), pressed \(x),\(y))")
+        if menu {
+            // Closed as a person closes it: a touch outside, on the chat's name under the dim
+            // (Escape never closed a message menu in these runs, on any simulator).
+            app.descendants(matching: .any)["chat.title"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the cover's menu closes")
+            XCTAssertEqual(hiddenState(app)?.shown, before.shown, "closing the menu shows nothing")
+        }
     }
 
     // MARK: VoiceOver (hidden-rework; docs/research/hidden-rework.md, "What VoiceOver hears")

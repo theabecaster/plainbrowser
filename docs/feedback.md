@@ -174,6 +174,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
   editors keep each field's name above a filled field. The rule is in
   docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
+  The same rule, 2026-12-11 (lead): the chat's Info sheet lost the line under Hide Media
+  ("Photos, videos, files and links in this chat stay covered until you show them."; it came
+  with the hidden-media lane on 2026-12-08, before the rule). "Until you leave" under Show All in
+  a cover's menu stays: it is the action's own scope, not a hint under a setting.
 - **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
   that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
   page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the

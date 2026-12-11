@@ -58,8 +58,9 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         // Info: Hide Media under Mute.
         let title = app.descendants(matching: .any)["chat.title"].firstMatch
         XCTAssertTrue(title.waitFor(timeout: 3), "the header shows the chat's name")
-        title.tap()
         let hideMedia = app.descendants(matching: .any)["chat.info.hideMedia"].firstMatch
+        // Already open when the menu's close touched the name through it (`close`'s log says so).
+        if !hideMedia.exists { title.tap() }
         XCTAssertTrue(hideMedia.waitFor(timeout: 5), "Info shows Hide Media")
         pause(1)
         shot("hidden-info")
@@ -197,9 +198,16 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         return app
     }
 
-    /// Escape, then Command-period, then a swipe down: what `element` belongs to closes.
+    /// A touch outside it, as a person closes it, then Command-period, then a swipe down: what
+    /// `element` belongs to closes. Escape is not sent: it closed no menu in any run, because while
+    /// a menu is up nothing in the app holds the keys, while a touch outside closed it on every
+    /// row (17, duo-inner, duo-inner-portrait; 48f13f17f, 2026-12-11,
+    /// build/hidden-rework-proof/final3/matrix-duo-final).
     private func close(_ element: XCUIElement, in app: XCUIApplication, what: String) {
-        if element.exists { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
+        if element.exists {
+            // On the chat's name under the dim: a touch outside the menu.
+            app.descendants(matching: .any)["chat.title"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         if element.exists, !element.waitForNonExistence(timeout: 2) { app.typeKey(".", modifierFlags: .command) }
         if element.exists, !element.waitForNonExistence(timeout: 2) { app.swipeDown(velocity: .fast) }
         XCTAssertTrue(element.waitForNonExistence(timeout: 5), "\(what) closed")

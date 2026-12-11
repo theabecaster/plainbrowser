@@ -150,6 +150,12 @@ func msp(t *time.Time) *int64 {
 // NoticeOf builds an event's Notice for the session that asks. q reads
 // its appeal.
 func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time) (*Notice, error) {
+	return noticeOf(ctx, q, ev, session, now, nil)
+}
+
+// noticeOf is NoticeOf with the decision's currency (modevents.Current)
+// already read, or nil to read it.
+func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time, current *bool) (*Notice, error) {
 	n := &Notice{ID: ev.ID, Rev: ev.Rev, Kind: ev.Kind, Phase: ev.Phase, Rule: ev.Rule, At: ev.At.UnixMilli(), ChangedAt: ev.ChangedAt.UnixMilli(),
 		Host: ev.Host, State: ev.State, AppealUntil: msp(ev.AppealUntil), Seen: ev.SeenRev >= ev.Rev,
 		Toast:   ev.ToastRev == ev.Rev && ev.SeenRev < ev.Rev,
@@ -175,14 +181,15 @@ func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 	// its target's (modevents.Lock's rule): no toast is asked for, and none
 	// is claimed, so no app says "open again" to a banned person. The
 	// outbox drops its push and email by the same rule.
-	if n.Toast || n.Claimed {
-		current, err := modevents.Current(ctx, q, ev.ID)
+	if (n.Toast || n.Claimed) && current == nil {
+		c, err := modevents.Current(ctx, q, ev.ID)
 		if err != nil {
 			return nil, err
 		}
-		if !current {
-			n.Toast, n.Claimed = false, false
-		}
+		current = &c
+	}
+	if current != nil && !*current {
+		n.Toast, n.Claimed = false, false
 	}
 	ap, err := modevents.AppealOf(ctx, q, ev.ID, ev.AppealPhase(), false)
 	if err != nil {
@@ -476,6 +483,16 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			}
 			byID[ev.ID] = ev
 		}
+		// Whether each decision is its target's, read once under its lock:
+		// the claim recorded below and the answer's claimed agree.
+		current := map[ids.ID]bool{}
+		for _, ev := range list {
+			c, err := modevents.Current(ctx, tx, ev.ID)
+			if err != nil {
+				return err
+			}
+			current[ev.ID] = c
+		}
 		for _, ev := range list {
 			if want[ev.ID] != ev.Rev {
 				continue
@@ -483,7 +500,14 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			firstAck := ev.SeenRev < ev.Rev
 			ev.SeenRev = max(ev.SeenRev, ev.Rev)
 			if firstAck {
-				ev.SeenBy = &sess.ID
+				// Only an acknowledgment of a decision that is its target's
+				// claims its toast. One that is not counts the entry seen and
+				// claims nothing (seen_by stays empty): if the backfill takes
+				// the decision as it stands (adopt), its toast is owed again.
+				ev.SeenBy = nil
+				if current[ev.ID] {
+					ev.SeenBy = &sess.ID
+				}
 			}
 			if ev.ShownAt == nil && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
 				until := now.Add(modevents.AppealWindow)
@@ -502,7 +526,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			if ev == nil {
 				continue
 			}
-			n, err := NoticeOf(ctx, tx, ev, sess.ID, now)
+			c := current[id]
+			n, err := noticeOf(ctx, tx, ev, sess.ID, now, &c)
 			if err != nil {
 				return err
 			}

@@ -266,10 +266,15 @@ const (
 
 // adopt makes a decision its target's again without a new revision: the
 // backfill's word for one whose comment is gone, or whose change it cannot
-// name, so the operator can answer it.
+// name, so the operator can answer it. A toast of its revision that an
+// acknowledgment saw while it was not its target's was never claimed (no
+// seen_by, notices' HandleSeen): it is owed again, so the revision is
+// unseen once more, and the next acknowledgment claims it.
 func adopt(ctx context.Context, tx pgx.Tx, e *Event) error {
 	_, err := tx.Exec(ctx, `UPDATE mod_events e SET changes_seen = coalesce((SELECT t.n FROM target_changes t
-		WHERE t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END), 0) WHERE e.id = $1`, e.ID)
+		WHERE t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END), 0),
+		seen_rev = CASE WHEN e.toast_rev = e.rev AND e.seen_rev >= e.rev AND e.seen_by IS NULL THEN e.rev - 1 ELSE e.seen_rev END
+		WHERE e.id = $1`, e.ID)
 	return err
 }
 

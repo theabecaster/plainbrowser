@@ -67,7 +67,9 @@ CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS N
 -- is gone and the target's id is used again (a client picks a comment's
 -- id). One number for all targets (reviews 68, 69, 86): it names no
 -- comment, account or date (docs/privacy.md promises none is kept past
--- retention). Rows are only added, never updated, so no deletion waits for
+-- retention). It also rises by one each time retention forgets an account's
+-- ban count (review 91-1), so an account's generation never repeats.
+-- Rows are only added, never updated, so no deletion waits for
 -- another's lock (review 71); one is added only above the highest so far,
 -- and the retention job deletes every row under the highest (review 73),
 -- which never lowers it.
@@ -129,21 +131,8 @@ CREATE TABLE report_holds (
 );
 CREATE INDEX report_holds_event ON report_holds (event_id);
 
--- A report a decision rests on is also kept from the previous build's
--- expire_reports, which knows nothing of report_holds but skips a report
--- released from a hold less than 7 days ago: its hold_released_at is moved
--- to 7 days before the hold's cap (180 days after the decision). This
--- remembers the value it had, put back by the retention job once no
--- decision rests on the report.
--- Keyed by kind as well: the two report tables' ids are unique only in
--- their own table.
-CREATE TABLE report_keeps (
-    kind             text NOT NULL CHECK (kind IN ('message', 'comment')),
-    report_id        uuid NOT NULL,
-    prev_released_at timestamptz,
-    kept_until       timestamptz NOT NULL,
-    PRIMARY KEY (kind, report_id)
-);
+-- report_keeps, the keep of a report from the previous build's retention,
+-- is 0031's (review 91-3).
 
 -- Pushes and emails still to send, each held 10 minutes so a mistake can
 -- be retracted before anything leaves.
@@ -288,13 +277,16 @@ SELECT 'comment', r.id, b.event_id, b.at FROM ban_reports b JOIN comment_reports
 ON CONFLICT DO NOTHING;
 
 -- The reports those decisions rest on are kept from the previous build's
--- retention too (report_keeps above).
+-- retention too (0031's report_keeps). A ban the previous build made after
+-- 0031 kept its report already (sanctions_kept): that keep stays, with the
+-- release time it remembered, and lasts to the later end.
 INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until)
 SELECT 'message', r.report_id, r.hold_released_at, max(h.at) + interval '173 days'
 FROM report_holds h JOIN reports r ON h.kind = 'message' AND r.report_id = h.report_id GROUP BY r.report_id, r.hold_released_at
 UNION ALL
 SELECT 'comment', r.id, r.hold_released_at, max(h.at) + interval '173 days'
-FROM report_holds h JOIN comment_reports r ON h.kind = 'comment' AND r.id = h.report_id GROUP BY r.id, r.hold_released_at;
+FROM report_holds h JOIN comment_reports r ON h.kind = 'comment' AND r.id = h.report_id GROUP BY r.id, r.hold_released_at
+ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until);
 -- The keep's own writes (0031's report_kept passes them unchanged).
 SELECT set_config('plain.keep_write', 'on', true);
 UPDATE reports r SET hold_released_at = k.kept_until FROM report_keeps k

@@ -62,10 +62,15 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER reports_rev_first BEFORE INSERT ON reports FOR EACH ROW EXECUTE FUNCTION report_rev();
 CREATE TRIGGER comment_reports_rev_first BEFORE INSERT ON comment_reports FOR EACH ROW EXECUTE FUNCTION report_rev();
 CREATE TRIGGER ai_reports_rev_first BEFORE INSERT ON ai_reports FOR EACH ROW EXECUTE FUNCTION report_rev();
+-- The operator's hold counts too (review 92-2: `reports hold --rev`): a
+-- release replayed after a new hold must not lift it. The keep's writes of
+-- hold_released_at alone do not.
 CREATE TRIGGER reports_rev BEFORE UPDATE ON reports FOR EACH ROW
-    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome
+          OR OLD.hold IS DISTINCT FROM NEW.hold OR OLD.hold_reason IS DISTINCT FROM NEW.hold_reason) EXECUTE FUNCTION report_rev();
 CREATE TRIGGER comment_reports_rev BEFORE UPDATE ON comment_reports FOR EACH ROW
-    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome
+          OR OLD.hold IS DISTINCT FROM NEW.hold OR OLD.hold_reason IS DISTINCT FROM NEW.hold_reason) EXECUTE FUNCTION report_rev();
 CREATE TRIGGER ai_reports_rev BEFORE UPDATE ON ai_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
 -- A row outlives its comment (a thread that expired), so a decision of a
@@ -203,6 +208,24 @@ CREATE TRIGGER comment_reports_id_unused BEFORE INSERT ON comment_reports FOR EA
 CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
     EXECUTE FUNCTION mod_id_unused('message', 'reports_id');
 
+-- A report a decision rests on is also kept from the previous build's
+-- expire_reports, which knows nothing of report_holds but skips a report
+-- released from a hold less than 7 days ago: its hold_released_at is moved
+-- to 7 days before the hold's cap (180 days after the decision). This
+-- remembers the value it had, put back by the retention job once no
+-- decision rests on the report. Keyed by kind: the two report tables' ids
+-- are unique only in their own table. Here, not in mod_notices (review
+-- 91-3): a ban the previous build makes while mod_notices runs (its tables
+-- not yet visible to other transactions) keeps its report all the same
+-- (sanctions_kept, below). It stays empty until a ban or a decision.
+CREATE TABLE report_keeps (
+    kind             text NOT NULL CHECK (kind IN ('message', 'comment')),
+    report_id        uuid NOT NULL,
+    prev_released_at timestamptz,
+    kept_until       timestamptz NOT NULL,
+    PRIMARY KEY (kind, report_id)
+);
+
 -- A kept report's release time (review 64): while a decision rests on a
 -- report, report_keeps holds its hold_released_at at kept_until, so the
 -- previous build's retention (which skips a report released less than 7
@@ -218,14 +241,13 @@ CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
 -- (modevents.releaseKeeps deletes the keep row first, so its write goes
 -- through). Under the report row's lock, then the keep row's:
 -- the package's order. Here beside the id triggers, on the lock this
--- migration takes anyway; until mod_notices has made report_keeps it lets
--- every write through.
+-- migration takes anyway; a report with no keep passes unchanged.
 CREATE FUNCTION report_kept() RETURNS trigger AS $$
 DECLARE
     rid uuid;
     kept timestamptz;
 BEGIN
-    IF to_regclass('report_keeps') IS NULL OR current_setting('plain.keep_write', true) = 'on' THEN
+    IF current_setting('plain.keep_write', true) = 'on' THEN
         RETURN NEW;
     END IF;
     -- Each table names its report id its own way (a field read only on its own table).
@@ -260,14 +282,14 @@ CREATE TRIGGER reports_kept BEFORE UPDATE OF hold_released_at ON reports FOR EAC
 -- (a client picks report ids). The retention job releases such a keep only
 -- once a ban decision made at or after the ban exists (modevents' banWaits).
 -- The report rows are locked in the package's order (reports, then
--- comment_reports, each by id), then the keep rows. Idle until mod_notices
--- has made report_keeps.
+-- comment_reports, each by id), then the keep rows. From this migration's
+-- commit on, so no ban of either build is missed while mod_notices runs.
 CREATE FUNCTION sanction_kept() RETURNS trigger AS $$
 DECLARE
     was text;
     kept timestamptz;
 BEGIN
-    IF to_regclass('report_keeps') IS NULL OR NEW.kind <> 'ban' OR NEW.report_id IS NULL
+    IF NEW.kind <> 'ban' OR NEW.report_id IS NULL
        OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = NEW.account_id AND a.banned_at IS NOT NULL) THEN
         RETURN NULL;
     END IF;

@@ -602,6 +602,50 @@ import UIKit
         return (screen, oldest)
     }
 
+    /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,
+    /// none of the old rows staying, the user's own (from their other phone) last: the view comes
+    /// back to it, as for any own message that comes in (Codex review on 7e097947e: a window with
+    /// no row in common counted nothing).
+    @Test func aWholeNewerWindowAtOnceStillCountsWhatCameIn() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 300)
+        #expect(!screen.controller.followsNewest, "reading above")
+        let start = MessagesFixtureModel.referenceNow.addingTimeInterval(3600)
+        var newer = (0..<64).map { index in
+            ChatMessage(
+                id: MessagesFixtureModel.id(71_000 + index), sender: sam, isOwn: false, text: "Back online \(index)",
+                date: start.addingTimeInterval(Double(index) * 10)
+            )
+        }
+        let own = ChatMessage(
+            id: MessagesFixtureModel.id(71_100), sender: me, isOwn: true, text: "From my other phone",
+            date: start.addingTimeInterval(700), delivery: .sent
+        )
+        newer.append(own)
+        screen.model.replaceHistory(newer, in: conversation)
+        try await settle(screen, until: lastRowIs(own.id))
+        #expect(screen.controller.followsNewest, "the user's own message did not bring the view back: \(describe(screen))")
+        #expect(shows(screen, own.id), "the user's own message is not in sight: \(describe(screen))")
+    }
+
+    /// Off screen (under a tab, behind another window), a screen at the newest message never
+    /// lets the earlier pages go: another screen on the same chat may be reading them (Codex
+    /// review on 7e097947e).
+    @Test func offScreenTheEarlierPagesStay() async throws {
+        let (screen, _) = try await openLongGroupReadFarUp(atDistance: 2000)
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        defer { screen.model.setVisible(false, conversation: conversation) }
+        screen.controller.viewDidDisappear(false)
+        scroll(screen, toDistanceFromEnd: 0)
+        // The scenario's next message (one every 1.5 s) comes in at the newest.
+        let last = screen.controller.rows.last?.id
+        try await settle(screen) { $0.controller.rows.last?.id != last }
+        #expect(
+            screen.model.messages(in: conversation).count > 2 * MessagesFixtureModel.windowPage,
+            "the earlier pages went while off screen: \(screen.model.messages(in: conversation).count)"
+        )
+    }
+
     /// Back at the newest message by a send: the earlier pages go, as for a scroll back down
     /// (Codex review, round 2: a send never let them go, and every change after cost the whole
     /// way up).

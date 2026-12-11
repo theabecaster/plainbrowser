@@ -1619,7 +1619,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Not while a quoted message is being looked for further up, or waits for its rows.
         // Not while the view stands above the end (a send kept in sight over what came after it):
         // the cut would take the message it shows.
-        guard followsNewest, hasShownFirstRows, case .none = mover, pending == nil, searching == 0, isNearEnd else { return }
+        // Not off screen (under a tab, another window in front): the thread is shared with any
+        // other screen on this chat, which may be reading those pages (Codex review on 7e097947e).
+        guard isVisible, followsNewest, hasShownFirstRows, case .none = mover, pending == nil, searching == 0, isNearEnd else { return }
         model.dropEarlier(in: conversationID)
     }
 

@@ -15523,7 +15523,9 @@ and performant bad message scrolling shows bad quality right off the bat."
   cells read their ring when filled in): a message coming in never looks at every photo still on
   its way (Codex review on 4e1ca7328). The earlier pages are let go only while one screen shows the
   conversation (two windows share its thread), and a Hide still on its way in one chat never
-  sends another chat's read through a copy of its history (Codex review on c18035c3d). What
+  sends another chat's read through a copy of its history (Codex review on c18035c3d). A screen
+  off view never lets the earlier pages go, and a window that a reconnect replaced whole with
+  newer messages counts them all as come in (Codex review on 7e097947e). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

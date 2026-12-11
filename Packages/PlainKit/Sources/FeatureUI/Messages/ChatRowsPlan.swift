@@ -94,14 +94,33 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         // Messages that came in below the first row that stayed (an earlier page comes in above
         // it, and is not counted).
         let kept = Set(old.lazy.map(\.id))
-        if let firstKept = new.firstIndex(where: { kept.contains($0.id) }) {
-            for i in (firstKept + 1)..<new.count where new[i].id.part == .message && !kept.contains(new[i].id) {
+        // Where the fresh rows begin: after the first row that stayed; or, when none stayed and
+        // the new window is newer than the old one (a reconnect brought a whole window's worth
+        // at once), all of it (Codex review on 7e097947e: none was counted, so an own message
+        // from another device never brought the view back, and Jump to Latest never showed).
+        let freshFrom: Int? = if let firstKept = new.firstIndex(where: { kept.contains($0.id) }) {
+            firstKept + 1
+        } else if let before = date(of: old.reversed()), let after = date(of: new), after >= before {
+            0
+        } else {
+            nil
+        }
+        if let freshFrom {
+            for i in freshFrom..<new.count where new[i].id.part == .message && !kept.contains(new[i].id) {
                 plan.freshCount += 1
                 plan.freshNewest = new[i].id.message
                 if case .bubble(_, let bubble) = new[i].row, bubble.message.isOwn { plan.freshOwn = new[i].id.message }
             }
         }
         return plan
+    }
+
+    /// The first message's date in `rows` (in their order).
+    private static func date(of rows: some Sequence<ChatRowLayout>) -> Date? {
+        for row in rows {
+            if case .bubble(_, let bubble) = row.row { return bubble.message.date }
+        }
+        return nil
     }
 }
 #endif

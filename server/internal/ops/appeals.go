@@ -31,12 +31,16 @@ const appealDeadline = 14 * 24 * time.Hour
 const noteChars = 280
 
 var (
-	// A link or a way to reach someone, in any script (review 82): a
-	// scheme, www., a domain (letters of any script, after the dots of
-	// other scripts are made plain ones), or an IP address.
-	linkLike = regexp.MustCompile(`(?i)(://|\bwww\.|[\p{L}\p{N}-]\.\p{L}{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:tel|mailto|sms|facetime|callto|skype|whatsapp|tg|javascript|data|file|ftp|https?):)`)
-	// The dots other scripts write in a domain.
-	otherDots  = strings.NewReplacer("\u3002", ".", "\uFF0E", ".", "\uFF61", ".")
+	// A link or a way to reach someone, in any script (reviews 82, 83):
+	// "://" or www.; a domain, its letters and marks in any script, with a
+	// plain, full-width or half-width dot; one written with the ideographic
+	// full stop when a short label follows it (2 to 4 letters, as 中国 or
+	// 公司: a sentence that goes on after 。 is prose); an IP address, v4 or
+	// v6; or a scheme that reaches someone, not inside a word.
+	linkLike = regexp.MustCompile(`(?i)(://|\bwww\.|[\p{L}\p{M}\p{N}-][.\x{FF0E}\x{FF61}][\p{L}\p{M}]{2,}|` +
+		`\p{L}\x{3002}[\p{L}\p{M}]{2,4}(?:$|[^\p{L}\p{M}])|` +
+		`\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9a-f:.]*:[0-9a-f:.]*\]|[0-9a-f]{1,4}::|::[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|` +
+		`(?:^|[^\p{L}\p{M}\p{N}])(?:tel|mailto|sms|facetime|callto|skype|whatsapp|javascript):|(?:^|[^\p{L}\p{M}\p{N}])data:[a-z]+/)`)
 	handleLike = regexp.MustCompile(`@([A-Za-z0-9._]+)`)
 )
 
@@ -52,7 +56,7 @@ func cleanNote(raw string, own string) (*string, error) {
 	if utf8.RuneCountInString(n) > noteChars {
 		return nil, fmt.Errorf("refused: the note is %d characters; at most %d. Nothing changed", utf8.RuneCountInString(n), noteChars)
 	}
-	if linkLike.MatchString(otherDots.Replace(n)) {
+	if linkLike.MatchString(n) {
 		return nil, errors.New("refused: the note holds a link or something that looks like one. Nothing changed")
 	}
 	for _, m := range handleLike.FindAllStringSubmatch(n, -1) {

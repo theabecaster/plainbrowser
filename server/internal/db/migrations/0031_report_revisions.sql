@@ -123,6 +123,21 @@ BEGIN
         -- a backfill holds it from its read of the log to its decision, so
         -- the count lands before the read or after the decision.
         PERFORM 1 FROM comments WHERE id = NEW.note::uuid FOR SHARE;
+        -- Only a decision the backfill inferred from the log can rest on a
+        -- row that was not there yet (review 84). A decision an operator of
+        -- this build made, or one the row agrees with, stands: the row
+        -- describes a change it already replaced or matched. The comment's
+        -- state writes are counted on their own.
+        -- (Its own statement, prepared only once mod_notices made the table.)
+        IF to_regclass('mod_events') IS NOT NULL THEN
+            IF EXISTS (SELECT 1 FROM mod_events e
+                WHERE e.kind = 'comment' AND e.comment_id = NEW.note::uuid AND e.state = 'active'
+                  AND (NOT e.backfilled OR e.decided_by IS NOT NULL
+                       OR (NEW.command = 'comments remove' AND e.phase = 'removed' AND e.rule IS NOT DISTINCT FROM NEW.rule)
+                       OR (NEW.command = 'comments hold' AND e.phase = 'hidden'))) THEN
+                RETURN NULL;
+            END IF;
+        END IF;
         INSERT INTO target_changes (target, n, last) VALUES ('c:' || NEW.note, 1, 'update')
         ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = 'update';
     END IF;

@@ -133,21 +133,46 @@ import UIKit
 
     /// The shape the owner asked for (lead, 2026-12-10): a message that comes in costs the main
     /// thread what it changed, not the history loaded. At 3,000 messages read, within twice the
-    /// cost at 60 (or 2 ms over it, for a fast machine's noise).
-    private static func expectFlat(_ name: String, _ medians: [Int: Double]) {
-        guard let small = medians[60], let large = medians[3000] else { return }
-        #expect(large <= max(2 * small, small + 2), "\(name): \(large) ms at 3,000 messages against \(small) ms at 60")
+    /// cost at 60 (or 2 ms over it, for a fast machine's noise), times how much slower the host
+    /// was while the 3,000 were timed: `references` are a fixed piece of main-thread work timed
+    /// beside each sample, so a loaded host (2-3x slower for a while) moves the bound with it
+    /// (lead, 2026-12-11: the bound is relative to a same-run reference, not wall time). Only a
+    /// slower host widens it; a faster one never narrows it.
+    private static func expectFlat(_ name: String, _ medians: [Int: Double], references: [Int: Double]) {
+        guard let small = medians[60], let large = medians[3000],
+              let calm = references[60], let busy = references[3000], calm > 0 else { return }
+        let load = max(1, busy / calm)
+        #expect(
+            large <= load * max(2 * small, small + 2),
+            "\(name): \(large) ms at 3,000 messages against \(small) ms at 60 (host \(load)x as slow: reference \(busy) ms against \(calm) ms)"
+        )
+    }
+
+    /// The same-run reference: a fixed piece of main-thread work (thirty rows of the long group,
+    /// built and measured with nothing cached), timed beside each sample. It never changes with
+    /// the code under test's history size, so how long it takes says only how fast the host is
+    /// at that moment.
+    private static let referenceRows = ChatTimeline(
+        messages: history(30), isGroup: true, now: MessagesFixtureModel.referenceNow
+    ).rows
+
+    private static func reference() -> Double {
+        let start = ContinuousClock.now
+        let rows = ChatMeasurer.measure(referenceRows, width: 390, isGroup: true, fonts: ChatFonts(category: .large))
+        withExtendedLifetime(rows) {}
+        return milliseconds(ContinuousClock.now - start)
     }
 
     /// One message comes in while the person reads: the store's window slides (its oldest leaves).
     @Test func aMessageComingIn() async throws {
-        var medians: [Int: Double] = [:]
+        var medians: [Int: Double] = [:], references: [Int: Double] = [:]
         for count in Self.sizes {
             let all = Self.history(count + 5)
             var shown = Array(all.prefix(count))
             let screen = try await open(shown)
-            var main: [Double] = [], wait: [Double] = [], change: [Double] = [], apply: [Double] = []
+            var main: [Double] = [], wait: [Double] = [], change: [Double] = [], apply: [Double] = [], reference: [Double] = []
             for step in 0..<5 {
+                reference.append(Self.reference())
                 shown = Array(shown.dropFirst()) + [all[count + step]]
                 let start = ContinuousClock.now
                 screen.model.replaceHistory(shown, in: conversation)
@@ -162,8 +187,10 @@ import UIKit
             Self.report("arrival.change", count, change)
             Self.report("arrival.apply", count, apply)
             Self.report("arrival.shown", count, wait)
+            Self.report("arrival.reference", count, reference)
+            references[count] = Self.median(reference)
         }
-        Self.expectFlat("a message coming in", medians)
+        Self.expectFlat("a message coming in", medians, references: references)
     }
 
     /// The same in a chat with something hidden (lead, 2026-12-11): every tenth message hidden,
@@ -171,7 +198,7 @@ import UIKit
     /// what covers on the main thread, so covers and revocations are immediate: its cost per
     /// message that comes in, at 60 and at 3,000, against the same flat shape.
     @Test func aMessageComingInWithHiddenContent() async throws {
-        var medians: [Int: Double] = [:]
+        var medians: [Int: Double] = [:], references: [Int: Double] = [:]
         for count in [60, 3000] {
             var all = Self.history(count + 5)
             for index in all.indices where index % 10 == 3 { all[index].isHidden = true }
@@ -183,8 +210,9 @@ import UIKit
             screen.controller.hiddenVisit.show(hiddenIDs.suffix(3), in: shown, hidesMedia: true)
             screen.controller.measure(screen.controller.shownMessages(), width: screen.controller.columnWidth)
             try await settle(screen, showing: shown)
-            var main: [Double] = [], change: [Double] = []
+            var main: [Double] = [], change: [Double] = [], reference: [Double] = []
             for step in 0..<5 {
+                reference.append(Self.reference())
                 shown = Array(shown.dropFirst()) + [all[count + step]]
                 screen.model.replaceHistory(shown, in: conversation)
                 try await settle(screen, showing: shown)
@@ -193,14 +221,16 @@ import UIKit
             }
             Self.report("hidden.arrival.main", count, main)
             Self.report("hidden.arrival.change", count, change)
+            Self.report("hidden.arrival.reference", count, reference)
             medians[count] = Self.median(main)
+            references[count] = Self.median(reference)
         }
         // Expected to fail until branch `hidden-visit-index` lands (lead, 2026-12-11): the visit
         // walks the whole history on the main thread for its covers (about 14 ms at 3,000 in Debug,
         // over the 1 ms line); the index makes it follow the change. Recorded, not hidden: when
         // the walk is gone this says the known issue did not happen, and the wrapper goes.
         withKnownIssue("Until hidden-visit-index: the hidden visit walks the history per change") {
-            Self.expectFlat("a message coming in, with hidden content", medians)
+            Self.expectFlat("a message coming in, with hidden content", medians, references: references)
         }
     }
 

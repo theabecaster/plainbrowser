@@ -43,9 +43,17 @@ func (e *env) world() string {
 // runOps runs one command on an Env of its own (safe beside another), with
 // an optional AfterWrite seam; it returns stdout and the error.
 func (e *env) runOps(after func(), args ...string) (string, error) {
+	return e.runEnv(func(env *ops.Env) { env.AfterWrite = after }, args...)
+}
+
+// runEnv is runOps with the Env's seams set by set.
+func (e *env) runEnv(set func(*ops.Env), args ...string) (string, error) {
 	var out bytes.Buffer
 	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: io.Discard,
-		Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test", AfterWrite: after}
+		Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+	if set != nil {
+		set(env)
+	}
 	err := env.Run(context.Background(), args)
 	return out.String(), err
 }

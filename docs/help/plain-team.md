@@ -9,8 +9,8 @@ kind: about
 since: 2612091530
 changed: {}
 ---
-I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your questions stay on your iPhone.
+I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.
 
 The card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other.
 <!-- es -->
-Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga.
+Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga.

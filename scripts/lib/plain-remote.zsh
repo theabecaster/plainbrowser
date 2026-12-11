@@ -247,6 +247,15 @@ fi
 if [ -n "$colock" ] && ! /usr/bin/lockf -s -t 0 -k "$colock" true; then rm -f "$q/$me"; echo busy; exit 0; fi
 mkdir -p "$q" 2>/dev/null; [ -e "$q/.used.$me" ] || touch "$q/$me" || exit 1
 find "$q" -maxdepth 1 -name ".used.*" -mmin +1440 -exec rm -f {} + 2>/dev/null
+# Free slots first, then the tickets ahead: a job that takes a slot in between is then counted
+# once (as a ticket ahead), never twice (as a ticket and a taken slot), which would idle a slot.
+case $kind in
+  local1) set -- "$t/plain-local.lock" ;;
+  local2) set -- "$t/plain-local.lock" "$t/plain-local-2.lock" ;;
+  *) set -- "$t/plain-sim-1.lock" "$t/plain-sim-2.lock" ;;
+esac
+free=0
+for k; do /usr/bin/lockf -s -t 0 -k "$k" true && free=$((free + 1)); done
 ahead=0
 for f in "$q"/*; do
   [ -e "$f" ] || continue
@@ -258,13 +267,6 @@ for f in "$q"/*; do
     ahead=$((ahead + n))
   fi
 done
-case $kind in
-  local1) set -- "$t/plain-local.lock" ;;
-  local2) set -- "$t/plain-local.lock" "$t/plain-local-2.lock" ;;
-  *) set -- "$t/plain-sim-1.lock" "$t/plain-sim-2.lock" ;;
-esac
-free=0
-for k; do /usr/bin/lockf -s -t 0 -k "$k" true && free=$((free + 1)); done
 if [ $((ahead + mn)) -le $free ]; then echo go; else echo wait; fi'
 # Writes this job's priority mark on a host: its ticket inside, and its time set 2 minutes short of
 # the 3 hours for which queue copies from before 2026-12-10 honor a mark. The job's gate writes it
@@ -398,18 +400,22 @@ backed_off() { (( ${backoff[$1]:--1} >= round )); }
 # waits for them (each at most sshq's 30 s), so no put is ever still on its way when the job starts
 # or removes its tickets. A test Mac that does not answer is marked down (see drop_tickets) until
 # a gate there answers.
+putpids=()
 put_tickets() {
-  local h i pids=() hs=()
+  local h i hs=() only=${1:-}
   [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }
+  putpids=()
   for h in $waiton; do
+    [[ -n $only && $h != $only ]] && continue
     backed_off $h && continue
     (( ${down[(Ie)$h]} )) && continue
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
     if [[ $h == local ]]; then on_host local "$put_sh" $ticket /local; continue; fi
-    on_host $h "$put_sh" $ticket "" & pids+=($!) hs+=($h)
+    on_host $h "$put_sh" $ticket "" & putpids+=($!) hs+=($h)
   done
-  (( ${#pids} )) || return 0
-  for i in {1..${#pids}}; do wait ${pids[i]} || { (( ${down[(Ie)${hs[i]}]} )) || down+=(${hs[i]}); }; done
+  (( ${#putpids} )) || return 0
+  for i in {1..${#putpids}}; do wait ${putpids[i]} || { (( ${down[(Ie)${hs[i]}]} )) || down+=(${hs[i]}); }; done
+  putpids=()
 }
 # This Mac's slots run in the checkout itself: one job per checkout at a time (two would share its
 # build/), under this lock, taken with the slot.
@@ -439,6 +445,9 @@ syncer=""
 cleanup() {
   [[ -n $napper ]] && kill $napper 2>/dev/null
   if [[ -n $syncer ]]; then pkill -TERM -P $syncer 2>/dev/null; kill $syncer 2>/dev/null; fi
+  # Puts still on their way (a signal came during put_tickets) end first (each at most 30 s), so
+  # none of them brings a ticket back after its removal.
+  local p; for p in $putpids; do wait $p 2>/dev/null; done
   drop_tickets; unmark
 }
 # While waiting, a signal (the caller's alarm too: SIGALRM, exit 142) ends the job and takes its
@@ -532,12 +541,17 @@ if (( sync )); then dir=plain-lanes/$lane; else dir=.; fi
 # every host's gate (one ssh each) and tries the first that says go; the slot locks (lockf -t 0)
 # still decide who runs, so a job never runs twice whatever the tickets say.
 waiting_traps
-put_tickets
+# This Mac's ticket first, and its gate asked first: a free slot here is used at once, whatever a
+# test Mac answers. The test Macs get theirs (with the same arrival time, so the same place) just
+# before their first gate, still before this job's first try there.
+put_tickets local
+remote_put=0
 quick=0
 while true; do
   gone
   (( round++ ))
   for h in $waiton; do
+    if [[ $h != local ]] && (( ! remote_put )); then put_tickets; remote_put=1; fi
     backed_off $h && continue
     # Back from a backoff: a priority job puts its mark there again.
     if (( prio && ${unmarked_off[(Ie)$h]} )); then
@@ -549,6 +563,8 @@ while true; do
       v=$(on_host $h "$gate" $ticket sim $stale)
       if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
     fi
+    # The gate of a priority job writes its mark there: it is cleaned up with the others.
+    (( prio )) && [[ -n $v ]] && ! (( ${marked[(Ie)$h]} )) && marked+=($h)
     [[ $v == go ]] || continue
     if [[ $h == local ]]; then
       drop_tickets_bg local

@@ -45,6 +45,8 @@ while [[ \$1 == -* ]]; do case \$1 in -o) shift 2 ;; *) shift ;; esac; done
 h=\$1; shift
 root=$T/hosts/\$h
 [[ -d \$root && \$h != local && ! -e $T/down.\$h ]] || { sleep 1; print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
+# While hang.<host> exists, that host takes every connection and never answers.
+[[ -e $T/hang.\$h ]] && { while [[ -e $T/hang.\$h && ! -e $T/stop ]]; do sleep 0.1; done; exit 255; }
 print -r -- "\$h \${\${*//\$'\\n'/ }[1,4000]}" >>$T/ssh.log
 cd \$root/home
 # While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life);
@@ -114,7 +116,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/stop $T/ssh.log $T/eat-ran $T/age-ticket $T/starts $T/stall-sync $T/stall.pid $T/drop-ack $T/down.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/stop $T/ssh.log $T/eat-ran $T/age-ticket $T/starts $T/stall-sync $T/stall.pid $T/drop-ack $T/down.* $T/hang.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -239,6 +241,15 @@ test_late_put() {
   check "its put was logged" eval "[[ -n \$put ]]"
   ssh fake1 "${put#fake1 }"
   check "sent again after the job, it puts no ticket back" eval "[[ \$(tickets fake1) == 0 ]]"
+}
+
+# A test Mac that takes connections but never answers does not hold up a job that can run here.
+test_hung_host() {
+  : >$T/hang.fake1
+  go hh
+  job hh auto:mac1
+  check "it runs here at once" wait_for "started hh" 4
+  check "on this Mac" wait_for "finished hh && grep -q 'ran on local' $T/out.hh" 10
 }
 
 # A go answered before the job was held up (its ticket ran out meanwhile) is not used: the job asks
@@ -496,7 +507,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go late_put stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go late_put hung_host stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

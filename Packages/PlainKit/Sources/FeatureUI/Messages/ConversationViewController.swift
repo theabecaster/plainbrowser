@@ -103,8 +103,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Where a hold stands: the press that lifts the message, its menu up, its menu closing.
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
-    /// The newest rows measured while a menu held them back: shown when the message has landed.
-    /// Hide covers them too (`revoke`), so they never bring back what was just covered.
+    /// The newest rows measured while a menu, or a cover's move, held them back: shown when the
+    /// message has landed and the move has ended. Hide covers them too (`revoke`), so they never
+    /// bring back what was just covered.
     var rowsAfterMenu: [ChatRowLayout]?
     /// Which press holds the rows: a menu opened before the last one's drop ended keeps its hold.
     private var menuHold = 0
@@ -176,9 +177,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The visit as the chat's gallery (or anything else over the conversation) reads it: what is
     /// covered, what shows, one signal for each change (docs/state-rules.md).
     let hiddenState = HiddenVisitState()
-        /// The hidden items the chat's gallery last told it has loaded (`noteGalleryItems`): what a
-    /// Show All from there may show when its ask is answered.
-    var galleryHidden: Set<UUID> = []
+        /// The hidden items the chat's gallery last told it has loaded (`noteGalleryItems`), and how
+    /// each was hidden: what a Show All from there may show when its ask is answered.
+    var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
     /// Why the visit is ending, while `endHiddenVisit` ends it.
     var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.
@@ -593,7 +594,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Under a message's menu no row comes or goes: those rows show when the message has
         // landed. A change in place (a reaction, an edit, who read it) shows at once: it fills
         // the rows that are there and reloads nothing.
-        if menuHoldsRows, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+        // While a cover moves no row comes or goes either: a reload would hand its cell to another
+        // row and snap the move to its end (Codex round 54); they come when it has ended.
+        if menuHoldsRows || coverMovesRunning > 0, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+            // Under a move, not a menu: the rows that stay take their change now, inside the
+            // move (an edit, Hide Again: carried, `carryMove`); only rows that come or go wait
+            // (Codex round 55).
+            if !menuHoldsRows {
+                var byID: [ChatTimeline.RowID: ChatRowLayout] = [:]
+                for row in new { byID[row.id] = byID[row.id] ?? row }
+                apply(rows.map { byID[$0.id] ?? $0 })
+            }
             rowsAfterMenu = new
             return
         }
@@ -772,6 +783,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     glide?.land()
                 } completion: {
                     self.coverMovesRunning -= 1
+                    // Rows that came or went during the move come now (a menu still up keeps them).
+                    // Measured again from the history as it is now, not the rows held back then.
+                    if self.coverMovesRunning == 0, !self.menuHoldsRows, self.rowsAfterMenu != nil {
+                        self.rowsAfterMenu = nil
+                        self.measure(self.shownMessages(), width: self.columnWidth)
+                    }
                     glide?.finish()
                     // This move's rows, on screen or scrolled off meanwhile (a reused one has
                     // left it); any other held cover takes its place at once.

@@ -428,13 +428,17 @@ final class ChatMessageCell: UICollectionViewCell {
             coverView.isHidden = false
             coverView.setStyle(own: own)
             if coverHeld, revealing {
-                // A reveal cut short (Hide Again while it opened, its row kept off screen): the
-                // cover is whole and opaque again now, not left fading or cut.
+                // A reveal cut short (Hide Again while it opened): the cover is opaque again now,
+                // and closes from the outline as drawn, never snapping out to the whole message
+                // first; the message's parts wait unseen (Codex round 50).
+                let moving = !(coverView.layer.animationKeys() ?? []).isEmpty
                 endRevealClip()
+                coverView.pinDrawn()
                 coverView.layer.removeAllAnimations()
                 coverView.alpha = 1
-                coverView.frame = placed(frame)
+                if !moving { coverView.frame = placed(frame) }
                 coverView.setGlyphShown(true)
+                holdContent()
             }
             if !coverHeld {
                 coverView.frame = placed(frame)
@@ -612,8 +616,12 @@ final class ChatMessageCell: UICollectionViewCell {
     func beginCover() {
         guard let layout, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
         let own = bubble.message.isOwn
-        // A reveal still opening: its content goes under the cover now, unclipped.
+        // A reveal still opening: the cover closes from its outline as drawn (Codex round 50); its
+        // content goes unseen now (`holdContent` below), unclipped.
+        // (Also when a reconfigure has already stopped it there: `configure`, a reveal cut short.)
+        let fromDrawn = coverHeld && (revealing || coverView.frame != placed(content))
         endRevealClip()
+        if fromDrawn { coverView.pinDrawn() }
         hasCoverView = true
         coverHeld = true
         holdChrome()
@@ -628,7 +636,8 @@ final class ChatMessageCell: UICollectionViewCell {
         coverView.setStyle(own: own)
         coverView.isHidden = false
         coverView.alpha = 1
-        coverView.frame = placed(content)
+        // Hide: over the whole message at once. Cut short mid-reveal: from where it is drawn.
+        if !fromDrawn { coverView.frame = placed(content) }
         coverView.setGlyphShown(false)
         liftView.bringSubviewToFront(coverView)
         // Nothing of the message shows around the cover either (its reactions, an edit's bubbles).
@@ -678,7 +687,10 @@ final class ChatMessageCell: UICollectionViewCell {
         for (bubble, label) in editBubbles { waiting += [bubble, label] }
         holdContent(waiting)
         clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
-        if captionView != nil, let target = layout?.contentFrame, !(carried && captionComingIn) {
+        // Carried: a caption already coming in keeps its fade when its words still lie inside the
+        // outline as drawn; one the change made longer waits for the outline again (Codex round 47).
+        if captionView != nil, let target = layout?.contentFrame,
+           !(carried && captionComingIn && coverView.frame.insetBy(dx: -1, dy: -1).contains(captionLines(in: textLabel.frame))) {
             holdCaptionWords(opening: coverView.frame, to: placed(target))
         }
         // It comes in where it stands once the outline has reached it (the spring's perceptual

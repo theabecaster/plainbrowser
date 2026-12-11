@@ -11,12 +11,14 @@ final class HiddenMessagesTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(answer: String, trace: Bool = false) -> XCUIApplication {
+    /// - Parameter state: the visit's counts as a hidden element (`plainHiddenState`). Off for the
+    /// VoiceOver order test: an element of its own in the window changes the order it reads.
+    private func launch(answer: String, trace: Bool = false, state: Bool = true) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainMessagesDesign", "hidden", "-PlainMessagesOpen", "conversation:0",
-            "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", answer, "-PlainHiddenState",
-        ] + (trace ? ["-PlainHiddenTrace"] : [])
+            "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", answer,
+        ] + (state ? ["-PlainHiddenState"] : []) + (trace ? ["-PlainHiddenTrace"] : [])
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
@@ -59,11 +61,13 @@ final class HiddenMessagesTests: XCTestCase {
     /// Taps `cover` and waits for its message to show: no cover is left where it was (the row
     /// keeps its top; rows below make room, so a cover lower down may leave the screen too).
     /// Only that one shows: the visit shows exactly one more hidden message and covers one fewer,
-    /// and still does a second later (independent Codex review, rounds 24 and 25).
-    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4) -> Bool {
+    /// and still does a second later (independent Codex review, rounds 24 and 25). `counted`:
+    /// launched with the visit's counts (`launch(state:)`).
+    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4, counted: Bool = true) -> Bool {
         // Read before the tap: the element is bound by index and means another cover after.
         let y = cover.frame.minY, count = visibleCovers(app).count
-        guard let before = hiddenState(app) else {
+        let before = counted ? hiddenState(app) : nil
+        if counted, before == nil {
             XCTFail("the hidden state is published")
             return false
         }
@@ -73,6 +77,7 @@ final class HiddenMessagesTests: XCTestCase {
             let now = visibleCovers(app)
             if now.count < count, !now.contains(where: { abs($0.frame.minY - y) < 2 }) {
                 pause(1)
+                guard let before else { return true }
                 guard let after = hiddenState(app), after.shown == before.shown + 1, after.covered == before.covered - 1 else {
                     XCTFail("only the tapped message shows: \(before) then \(String(describing: hiddenState(app)))")
                     return false
@@ -212,7 +217,7 @@ final class HiddenMessagesTests: XCTestCase {
     /// never what; a shown message says what it holds; Show All and Hide Again say themselves.
     /// The custom actions and where VoiceOver goes after a double tap: `HiddenVoiceOverTests`.
     func testVoiceOverHearsEachState() throws {
-        let app = launch(answer: "unlock")
+        let app = launch(answer: "unlock", state: false)
         let secrets = ["Send me the group shot?", "The view from the top"]
         func checkCovers(_ state: String) {
             let shown = visibleCovers(app)
@@ -255,7 +260,7 @@ final class HiddenMessagesTests: XCTestCase {
         // One shown: the message at the cover's place says who and what; the header says Hide Again.
         let cover = visibleCovers(app).sorted { $0.frame.minY < $1.frame.minY }[0]
         let y = cover.frame.minY
-        XCTAssertTrue(tapAndWaitForShown(app, cover), "the tapped message shows")
+        XCTAssertTrue(tapAndWaitForShown(app, cover, counted: false), "the tapped message shows")
         let message = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs'"
         )).allElementsBoundByIndex.first { abs($0.frame.minY - y) < 2 }

@@ -52,8 +52,7 @@ import Testing
         var visit = HiddenVisit()
         visit.confirm()
         let item = UUID()
-        visit.showElsewhere([item])
-        visit.noteElsewhere([(item, true, false)])
+        visit.showElsewhere([item: (true, false)])
         state.record(visit, hidesMedia: false)
         #expect(!state.isCovered(id: item, isHidden: true, carriesMedia: false))
         // Nothing hidden loaded here shows, but the gallery's item does: the chat stays open.
@@ -75,7 +74,7 @@ import Testing
         var visit = HiddenVisit()
         visit.confirm()
         let item = UUID(), other = UUID()
-        visit.showElsewhere([item])
+        visit.showElsewhere([item: (false, true)])
         visit.noteElsewhere([(item, false, true), (other, false, false)])
         #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .hideAgain)
         #expect(visit.noteElsewhere([(other, false, false)]) == [item])
@@ -91,12 +90,87 @@ import Testing
         var visit = HiddenVisit()
         visit.confirm()
         let item = UUID()
-        visit.showElsewhere([item])
-        visit.noteElsewhere([(item, true, false)])
+        visit.showElsewhere([item: (true, false)])
         visit.noteElsewhere([(item, false, false)])
         #expect(visit.shown.contains(item) && !visit.shownElsewhere.contains(item))
         #expect(visit.noteElsewhere([]) == [item])
         #expect(!visit.shown.contains(item) && visit.grantedElsewhere.isEmpty)
+    }
+
+    /// The grant starts from how the gallery last told the item was hidden: a change before the
+    /// next report (Hide Media turned on) is a new hiding and covers it (Codex rounds 45 and 46).
+    @Test func aGalleryGrantStartsFromTheReportItCameFrom() {
+        var visit = HiddenVisit()
+        visit.confirm()
+        let photo = UUID()
+        visit.showElsewhere([photo: (true, false)])
+        #expect(visit.noteElsewhere([(photo, true, true)]) == [photo])
+        #expect(!visit.shown.contains(photo))
+    }
+
+    /// A quote here of a message the gallery says is hidden reads "Hidden message" while this
+    /// visit does not show it, whatever the history's copy of the quote says yet (Codex round 48).
+    @Test func aQuoteOfAMessageTheGallerySaysIsHiddenIsCovered() {
+        let target = UUID()
+        var reply = Self.text("re", hidden: false)
+        reply.quote = ChatQuote(messageID: target, author: "Ana", text: "the words", isHidden: false)
+        var visit = HiddenVisit()
+        visit.noteElsewhere([(target, true, false)])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        visit.confirm()
+        visit.showElsewhere([target: (true, false)])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+    }
+
+    /// What the gallery once told is hidden stays known when the visit ends or the gallery
+    /// closes, so a quote of it here stays covered (Codex rounds 49 and 50); a newly hidden item is
+    /// returned so its quotes cover at once.
+    @Test func theGallerysHidingOutlivesTheVisitAndItsReport() {
+        let target = UUID()
+        var reply = Self.text("re", hidden: false)
+        reply.quote = ChatQuote(messageID: target, author: "Ana", text: "the words", isHidden: false)
+        var visit = HiddenVisit()
+        #expect(visit.noteElsewhere([(target, true, false)]) == [target])
+        visit.confirm()
+        visit.showElsewhere([target: (true, false)])
+        visit.end()
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        visit.noteElsewhere([])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        // Paged into the history and not hidden there: the history's word wins (Codex round 51).
+        var loaded = Self.text("the target", hidden: false)
+        loaded.id = target
+        #expect(visit.apply([loaded, reply], hidesMedia: false).last?.quote.map(HiddenMessages.isCoveredQuote) == false)
+        // Told unhidden: the quote reads again.
+        visit.noteElsewhere([(target, false, false)])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+    }
+
+    /// A photo the gallery told is hidden by Hide Media only: its quotes here read again once Hide
+    /// Media is off, though the gallery has closed (Codex round 53).
+    @Test func theGallerysMediaHidingFollowsHideMedia() {
+        let photo = UUID()
+        var reply = Self.text("re", hidden: false)
+        reply.quote = ChatQuote(messageID: photo, author: "Ana", text: "Photo", isHidden: false)
+        var visit = HiddenVisit()
+        visit.noteElsewhere([(photo, false, true)])
+        visit.noteElsewhere([])
+        #expect(visit.apply([reply], hidesMedia: true).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+    }
+
+    /// The chat closing the visit itself (nothing hidden left in it) says `.closed`, not that the
+    /// user left (Codex round 48).
+    @Test func theChatEndingItsOwnVisitSaysClosed() {
+        let state = HiddenVisitState()
+        var visit = HiddenVisit()
+        visit.confirm()
+        let gone = Self.text("gone")
+        visit.show([gone.id], in: [gone])
+        state.record(visit, hidesMedia: false)
+        visit.endIfNothingHidden([Self.text("plain", hidden: false)], hidesMedia: false)
+        state.record(visit, hidesMedia: false)
+        #expect(state.lastChange == .closed)
     }
 
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {

@@ -72,6 +72,14 @@ nonisolated struct HiddenVisit: Equatable {
     /// Of those, the ones still hidden as last told: they keep the chat open like a shown
     /// message here.
     private(set) var shownElsewhere: Set<UUID> = []
+    /// Every item the gallery told is marked, or carries media under Hide Media, shown or not,
+    /// until it tells otherwise (not when it closes, nor when the visit ends): a quote of one not
+    /// loaded here reads "Hidden message" unless this visit shows it, whatever the history's copy
+    /// of the quote says yet (Codex rounds 48-53). The media ones count only while the chat hides
+    /// media.
+    private(set) var markedElsewhere: Set<UUID> = []
+    private(set) var mediaElsewhere: Set<UUID> = []
+    var hiddenElsewhere: Set<UUID> { markedElsewhere.union(mediaElsewhere) }
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
@@ -104,12 +112,17 @@ nonisolated struct HiddenVisit: Equatable {
         // A quote's target that is here is judged as it is now, whatever the quote was told when
         // it was made (a reply sent before its target was hidden, Hide Media turned on since).
         let covered = Set(messages.lazy.filter { self.isCovered($0, hidesMedia: hidesMedia) }.map(\.id))
+        // A target loaded here is judged as it is here; the gallery's word counts only for one
+        // that is not (Codex round 51).
+        let here: Set<UUID> = markedElsewhere.isEmpty && mediaElsewhere.isEmpty ? [] : Set(messages.lazy.map(\.id))
         return messages.map { message in
             if covered.contains(message.id) { return HiddenMessages.covered(message) }
             var message = message
             if let mark = marks[message.id] { message.isHidden = mark }
             if let quote = message.quote, !shown.contains(quote.messageID),
-               quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID) {
+               quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID)
+                || (!here.contains(quote.messageID) && marks[quote.messageID] != false
+                    && (markedElsewhere.contains(quote.messageID) || (hidesMedia && mediaElsewhere.contains(quote.messageID)))) {
                 message.quote = HiddenMessages.coveredQuote(quote)
             }
             return message
@@ -119,7 +132,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// Whether anything of hiding applies to `messages` at all: one pass, no copy. False for
     /// most chats, which then skip every other step.
     func touches(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
-        hidesMedia || !marks.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
+        hidesMedia || !marks.isEmpty || !markedElsewhere.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
     }
 
     /// Something hidden is on show now.
@@ -141,12 +154,16 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
-    /// Show All found these hidden messages loaded outside this history (the chat's gallery):
-    /// they show. Their hiding as it stands is told by `noteElsewhere`.
-    mutating func showElsewhere(_ ids: Set<UUID>) {
-        shown.formUnion(ids)
-        grantedElsewhere.formUnion(ids)
-        shownElsewhere.formUnion(ids)
+    /// Show All found these hidden messages loaded outside this history (the chat's gallery),
+    /// hidden as the gallery last told (`marked`, `byChat`): they show, and that is what a later
+    /// report is judged against (`noteElsewhere`; Codex rounds 45 and 46).
+    mutating func showElsewhere(_ items: [UUID: (marked: Bool, byChat: Bool)]) {
+        for (id, hiding) in items {
+            shown.insert(id)
+            grantedElsewhere.insert(id)
+            shownElsewhere.insert(id)
+            shownWasHidden[id] = Seen(marked: marks[id] ?? hiding.marked, byChat: hiding.byChat)
+        }
     }
 
     /// What reads messages outside this history (the gallery) tells how every item it has
@@ -155,10 +172,17 @@ nonisolated struct HiddenVisit: Equatable {
     /// since it was first told (a Hide on another device after an Unhide, Hide Media turned on)
     /// covers again, as `coverRehidden` does here; one no longer hidden stops keeping the chat
     /// open; one shown from there and no longer among them (unsent, deleted, the gallery closed)
-    /// is shown no more. Returns those no longer shown (Codex rounds 39, 41, 42).
+    /// is shown no more. Returns those whose quotes here must cover now: no longer shown, or newly
+    /// known hidden (Codex rounds 39, 41, 42, 49, 50).
     @discardableResult
     mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)], loadedHere: Set<UUID> = []) -> Set<UUID> {
         let told = Set(items.map(\.id))
+        let ownMarks = marks
+        let markedNow = Set(items.filter { ownMarks[$0.id] ?? $0.marked }.map(\.id))
+        let mediaNow = Set(items.filter(\.byChat).map(\.id))
+        let newlyHidden = markedNow.union(mediaNow).subtracting(hiddenElsewhere)
+        markedElsewhere = markedElsewhere.subtracting(told).union(markedNow)
+        mediaElsewhere = mediaElsewhere.subtracting(told).union(mediaNow)
         // Every grant from there no longer among them goes, hidden or not as last told (Codex
         // rounds 43 and 44): a Hide of it while it is nowhere to be judged must not find it shown.
         var again = grantedElsewhere.subtracting(told).subtracting(loadedHere)
@@ -178,7 +202,7 @@ nonisolated struct HiddenVisit: Equatable {
         grantedElsewhere.subtract(loadedHere)
         shownElsewhere.subtract(loadedHere)
         for id in again { shownWasHidden[id] = nil }
-        return again
+        return again.union(newlyHidden.subtracting(shown))
     }
 
     /// The user's own messages sent in this visit stay shown here: they just chose them.
@@ -338,7 +362,9 @@ final class HiddenVisitState {
         hidesMedia = newHidesMedia
         revision += 1
         if new.generation != old.generation {
-            lastChange = .ended(end ?? .left)
+            // Ended with no reason given: the chat itself closed it (nothing hidden is left in
+            // it), not the user leaving (Codex round 48).
+            lastChange = end.map(Change.ended) ?? .closed
         } else if old.mayShow, !new.mayShow {
             lastChange = .closed
         } else if !old.shown.isSubset(of: new.shown)

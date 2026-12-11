@@ -180,16 +180,23 @@ extension ConversationViewController {
     /// stops keeping the chat open.
     func noteGalleryItems(_ items: [(id: UUID, isHidden: Bool, carriesMedia: Bool)]) {
         let hides = hidesMedia
-        galleryHidden = Set(items.lazy.filter { $0.isHidden || (hides && $0.carriesMedia) }.map(\.id))
+        galleryHidden = [:]
+        for item in items where item.isHidden || (hides && item.carriesMedia) {
+            galleryHidden[item.id] = (marked: item.isHidden, byChat: hides && item.carriesMedia)
+        }
         let raw = model.messages(in: conversationID)
         // Those loaded here are the history's own to judge (`coverRehidden`).
         let loaded = Set(raw.lazy.map(\.id))
-        let gone = hiddenVisit.noteElsewhere(
+        let knewHidden = hiddenVisit.hiddenElsewhere
+        let covering = hiddenVisit.noteElsewhere(
             items.filter { !loaded.contains($0.id) }.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) }, loadedHere: loaded
         )
-        if !gone.isEmpty {
-            // Quotes of them here read "Hidden message" again, and anything open of them closes.
-            revoke(gone, quoting: gone, animated: isShowing && view.window != nil)
+        if !covering.isEmpty {
+            // Quotes of them here read "Hidden message" now, and anything open of them closes.
+            revoke(covering, quoting: covering, animated: isShowing && view.window != nil)
+            measure(shownMessages(), width: columnWidth)
+        } else if hiddenVisit.hiddenElsewhere != knewHidden {
+            // One told unhidden: its quotes here read again (Codex round 51).
             measure(shownMessages(), width: columnWidth)
         }
         if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
@@ -252,7 +259,8 @@ extension ConversationViewController {
         // The gallery's, not loaded here and still there and hidden as it last told (one deleted
         // or unhidden during the ask is not: Codex rounds 43 and 44): shown as they are, the
         // history has nothing to move.
-        let others = elsewhere.intersection(galleryHidden).subtracting(raw.lazy.map(\.id)).subtracting(hiddenVisit.shown)
+        let othersIDs = elsewhere.intersection(galleryHidden.keys).subtracting(raw.lazy.map(\.id)).subtracting(hiddenVisit.shown)
+        let others = galleryHidden.filter { othersIDs.contains($0.key) }
         guard !covered.isEmpty || !others.isEmpty else {
             // What was asked for went during the ask (unsent, deleted): the answer opens nothing,
             // so the chat stays covered and the next show asks (Codex UX round 1).

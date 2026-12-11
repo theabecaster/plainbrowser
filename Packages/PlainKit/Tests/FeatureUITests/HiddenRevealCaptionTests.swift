@@ -188,11 +188,14 @@ struct HiddenRevealCaptionTests {
             return drawn.height > before.height / 3
         }
         try #require(controller.coverMovesRunning > 0, "sampled mid-reveal")
+        // The outline as drawn just before the edit: the first sample after it must follow on
+        // from here, not snap (Codex round 54).
+        let beforeEdit = cell(photo.id, controller)?.debugRevealOutline().outline
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
         let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
 
-        var last: CGRect?, jumps: [String] = [], ended = false
+        var last: CGRect? = beforeEdit, jumps: [String] = [], ended = false
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             let drawn = cell(photo.id, controller)?.debugRevealOutline()
@@ -213,6 +216,74 @@ struct HiddenRevealCaptionTests {
         #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target) (it was \(before))")
         #expect(jumps.isEmpty, "the outline jumped:\n\(jumps.joined(separator: "\n"))")
         #expect(cell(photo.id, controller)?.message?.isCovered == false, "the photo shows")
+    }
+
+    /// A new message and an edit during a reveal: the new row waits for the move, and the edited
+    /// row's outline still goes on to its new size in the same motion (Codex round 55).
+    @Test func aNewMessageAndAnEditDuringARevealStillOpenTheOutline() async throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
+        let (controller, model, window) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let photo = try #require(model.messages(in: conversation).first { !$0.text.isEmpty && !$0.media.isEmpty })
+        controller.hiddenVisit.confirm()
+        window.layer.speed = 0.1
+        controller.showHidden(photo.id)
+        let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
+        try await until("the outline is opening") {
+            guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
+            return drawn.height > before.height / 3
+        }
+        let rowsBefore = controller.collectionView.numberOfItems(inSection: 0)
+        _ = model.send(text: "on my way", mentions: [], card: nil, replyingTo: nil, in: conversation)
+        _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
+        try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
+        #expect(controller.collectionView.numberOfItems(inSection: 0) == rowsBefore, "the new row waits for the move")
+        let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
+        var last: CGRect?
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while clock.now < end {
+            guard let outline = cell(photo.id, controller)?.debugRevealOutline().outline else { break }
+            last = outline
+            try await tick()
+        }
+        let reached = try #require(last, "the outline was seen after the edit")
+        #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target)")
+        try await until("the new row comes once the move has ended") { controller.collectionView.numberOfItems(inSection: 0) > rowsBefore }
+    }
+
+    /// Hide Again while a reveal still opens: the cover closes from the outline as drawn, never
+    /// snapping out to the whole message first (Codex round 50).
+    @Test func hideAgainDuringARevealClosesFromWhereTheOutlineIs() async throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
+        let (controller, model, window) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let photo = try #require(model.messages(in: conversation).first { !$0.text.isEmpty && !$0.media.isEmpty })
+        controller.hiddenVisit.confirm()
+        window.layer.speed = 0.1
+        controller.showHidden(photo.id)
+        let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
+        try await until("the outline is a third open") {
+            guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
+            return drawn.height > open.height / 3 && drawn.height < open.height * 2 / 3
+        }
+        let opening = try #require(cell(photo.id, controller)?.debugRevealOutline().outline, "the outline is opening")
+        controller.endHiddenVisit("hideAgain")
+
+        var largest: CGFloat = 0, started = false
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while clock.now < end {
+            if let cover = cell(photo.id, controller)?.debugRevealOutline().cover { largest = max(largest, cover.height) }
+            started = started || controller.coverMovesRunning > 0
+            if started, controller.coverMovesRunning == 0 { break }
+            try await tick()
+        }
+        #expect(started, "the close was seen running")
+        #expect(controller.coverMovesRunning == 0, "the close never ended")
+        // Two points of room: frames between the last sample and Hide Again.
+        #expect(largest <= opening.height + 2, "the cover snapped out to \(largest) from an outline \(opening.height) high")
+        #expect(cell(photo.id, controller)?.message?.isCovered == true, "the photo is covered")
     }
 
     /// Ivy's conversation with its covers on screen, at the iPhone 17's size.

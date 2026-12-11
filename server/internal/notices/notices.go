@@ -68,12 +68,6 @@ var (
 
 var errBadRequest = httpx.E(http.StatusBadRequest, "bad_request", "malformed body")
 
-// errMoved refuses an appeal of a decision whose target changed since it
-// (modevents.ErrMoved). 503, not 409: the app keeps the words and offers
-// Try Again, and 409's codes mean an entry that changed or an appeal that
-// is closed or exists.
-var errMoved = httpx.E(http.StatusServiceUnavailable, "moved", "this decision is being brought up to date; try again later")
-
 // Service is the notices layer.
 type Service struct {
 	Pool    *pgxpool.Pool
@@ -647,12 +641,14 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		// The one rule of every action on a decision (modevents.Lock): an
 		// active decision whose target the previous build changed since (a
 		// ban it lifted and replaced during the deploy overlap) takes no
-		// appeal until the backfill decides again. The app keeps the words
-		// and offers Try Again. Checked last, so the answers above (a newer
+		// appeal until the backfill decides again: 409 moved with the entry,
+		// a code the app does not know, so it keeps the words and offers Try
+		// Again (not a 5xx: an expected refusal must not count toward the
+		// server's failure rate). Checked last, so the answers above (a newer
 		// revision, an appeal already sent, a closed window) stay as they
 		// are: a decision no longer active is never decided again.
 		if _, err := modevents.Lock(ctx, tx, ev.ID); errors.Is(err, modevents.ErrMoved) {
-			return errMoved
+			return conflict("moved", n)
 		} else if err != nil {
 			return err
 		}

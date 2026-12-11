@@ -21,6 +21,10 @@ New items go under "Open" or "New".
 
 ## New
 
+### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+- **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").
+
 ### Keyboard sheets (2026-12-10, signin-sheet-stutter)
 
 - **Edit Profile's sheet does not move when dragged** from its header with the keyboard up (iPhone

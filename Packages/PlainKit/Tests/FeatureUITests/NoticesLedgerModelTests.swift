@@ -398,13 +398,17 @@ private final class NoticesModel {
     private func check() async {
         let exchanges = await server.exchanges
         let facts = Array(exchanges.prefix(applied))
-        // L1.
+        // L1. A newer fact is one the app had a whole step to apply (`facts`). A presence the
+        // server sent this step counts too: the app may show an entry the answer it just took
+        // presents, and that presence is newer than an older absence (an entry added after a
+        // complete first page shows first through this step's own answer).
         for entry in center.notices {
             let known = ModelFacts(entry.id, facts)
+            let told = ModelFacts(entry.id, exchanges)
             if entry.rev < known.newestRev {
                 fail("L1: \(entry.id) shows revision \(entry.rev) after revision \(known.newestRev) arrived")
             }
-            if known.absentAt > known.presentAt {
+            if known.absentAt > told.presentAt {
                 fail("L1: \(entry.id) shows after the server's newer word that it is gone")
             }
         }

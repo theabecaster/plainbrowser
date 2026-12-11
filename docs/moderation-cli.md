@@ -565,6 +565,16 @@ the command prints and behaves exactly as above.
   harmless) and the row made final, with the success object. Once any attempt marked the claim,
   the op's `changed` is true, though the resume found nothing left to do. Other arguments are
   refused `invalid`; another command with the token, `op_used`.
+- Known residual: an attempt of `ban`, `unban` or `appeals reverse` that stalls after its mark
+  (the fence) can lose its database sessions and its lock. Another attempt can then finish the
+  op, and later writes can follow; the stalled attempt's bucket write (a PUT or a DELETE of the
+  `banned/` object) can still land after them, for example bringing back a `banned/` object
+  after an unban. Its database transaction fails, and `log --op` keeps the committed result.
+  The same race exists for these commands without `--json`; this mode does not widen it.
+- Planned follow-up: the database becomes the only source of truth for `banned/` objects. Every
+  ban or unban rebuilds the account's `banned/` object from the database's state, and a periodic
+  sweep does so for every account, which corrects a stale PUT or DELETE whatever conditional
+  writes the bucket supports.
 - A write that changes nothing in the database (a comment held already, an account banned already
   or not banned, the same close again) still records its token, on a row of its own, in its own
   transaction, so `log_id` is never null on success. Its `changed` is false, unless the repeat

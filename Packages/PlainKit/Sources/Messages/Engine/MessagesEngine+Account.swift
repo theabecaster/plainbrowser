@@ -531,8 +531,10 @@ extension MessagesEngine {
                 let newKey = pendingKey ?? AccountKey()
                 // Sent before on a list another key signed: which send lands is unknown, so no
                 // key is named as the one it replaced (a list it signed, replayed later, would
-                // otherwise retire a newer key in iCloud Keychain). It names itself: nothing.
-                let replaces: Bytes32 = if newKey == pendingKey, let earlier = pending?.replaces, earlier != serverHead.list.accountKey {
+                // otherwise retire a newer key in iCloud Keychain). It names itself: nothing. A
+                // pending key from an older build names no earlier list at all, which is the same:
+                // unknown (review adv15).
+                let replaces: Bytes32 = if newKey == pendingKey, pending?.replaces != serverHead.list.accountKey {
                     newKey.publicKey
                 } else { serverHead.list.accountKey }
                 try config.secrets.storePending(newKey, replacing: replaces, account: account)

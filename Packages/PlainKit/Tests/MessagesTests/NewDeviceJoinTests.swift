@@ -88,6 +88,21 @@ struct NewDeviceJoinTests {
         #expect(await server.joins.isEmpty)
     }
 
+    /// Allow refused for sure (429), then the code expires: the next Allow says it expired, as
+    /// a first one would. A send refused outright never reached the new phone (review final23).
+    @Test func aRefusedAllowThenAnExpiredCodeSaysExpired() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let request = try await old.engine.inspectJoin(text: text)
+        let put = "/v1/account/joins/\(request.joinID)"
+        await server.refuse(put, times: 1, status: 429, code: "rate_limited")
+        await #expect(throws: (any Error).self) { try await old.engine.allowJoin(request) }
+        await server.expireJoins()
+        await #expect(throws: JoinRefusal.expired) { try await old.engine.allowJoin(request) }
+    }
+
     /// Allow sent the key and no word came back before the wait ran out (the new phone still
     /// fetching or setting up): the outcome says so, never "did not finish" with a code to scan.
     @Test func noWordBeforeTheWaitEndsIsUnconfirmed() async throws {
@@ -1249,9 +1264,19 @@ struct NewDeviceJoinTests {
 
     /// The same resend, answered yes (review final21): which send landed is still unknown, so the
     /// yes retires no key in iCloud Keychain. B, which reached iCloud Keychain meanwhile, stays
-    /// there: a server replaying A's first list with a made-up yes could otherwise take it from
-    /// every device.
+    /// there: a server taking A again on B's list (a retired key it should refuse) or replaying
+    /// A's first list with a made-up yes could otherwise take B from every device.
     @Test func aResendsYesRetiresNoNewerKey() async throws {
+        try await resendsYes(olderBuild: false)
+    }
+
+    /// The same with the pending key of an older build, which kept no record of the list it was
+    /// sent on (review adv15): unknown is the same as another list.
+    @Test func anOlderBuildsResendsYesRetiresNoNewerKey() async throws {
+        try await resendsYes(olderBuild: true)
+    }
+
+    private func resendsYes(olderBuild: Bool) async throws {
         let server = FakeServer()
         let firstCloud = InMemorySecretStore()
         let (_, first) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: firstCloud)
@@ -1261,6 +1286,7 @@ struct NewDeviceJoinTests {
         await server.loseAnswer(replace, times: 1)
         await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
         let a = try #require(try first.secrets.pendingAccountKey(account)).key
+        if olderBuild { try first.secrets.delete(.pendingReplacedKey(account)) }
 
         let secondCloud = InMemorySecretStore()
         let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: secondCloud, keyWait: 0.1)
@@ -1274,8 +1300,9 @@ struct NewDeviceJoinTests {
         try await first.engine.signInForDevelopment(name: "ana")
         try await eventually("the ask again") { await first.probe.setupStep == .keyMissing }
 
-        // The resend, on B's list, is taken; while its yes is on the way B reaches iCloud
-        // Keychain here.
+        // A dishonest server takes A again on B's list, retired as A is; while its yes is on the
+        // way, B reaches iCloud Keychain here.
+        await server.takeRetiredLists()
         await server.holdAnswers(replace)
         let resend = Task { try await first.engine.replaceAccountKey() }
         try await eventually("the resend taken") { await server.answersWaiting(replace) > 0 }

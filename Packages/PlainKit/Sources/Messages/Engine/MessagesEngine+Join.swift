@@ -570,6 +570,10 @@ extension MessagesEngine {
                 body: Wire.JoinPut(enc: sealed.enc.raw, blob: sealed.blob)
             )
         } catch {
+            // Refused for sure, this send went nowhere: only an earlier send with no answer still
+            // counts as one that may have (review final23: a 429, then the code expired, waited
+            // two minutes for "may still be setting up" instead of saying it expired).
+            if !sentBefore, !error.isUnknownOutcome { joins.sentAnswers.remove(request.joinID) }
             switch error {
             case .transport: throw .offline
             case .http(409, _, _, _) where sentBefore, .http(404, _, _, _) where sentBefore: break

@@ -222,6 +222,15 @@ actor FakeServer: MessagesTransport {
     func queuedEnvelopes(_ account: String) -> Int {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
     }
+    /// The client ids of every envelope the server queued to `device` from `sender`'s devices,
+    /// in queue order (rows already acknowledged included): one bundle sealed to several
+    /// devices has the same client id on each.
+    func envelopeClients(to device: ID16, from sender: String) -> [String] {
+        guard let id = accounts[sender]?.id.uuidString else { return [] }
+        return (allRows[device] ?? []).compactMap { row in
+            row["kind"] as? String == "envelope" && row["sender_account"] as? String == id ? row["client_id"] as? String : nil
+        }
+    }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }

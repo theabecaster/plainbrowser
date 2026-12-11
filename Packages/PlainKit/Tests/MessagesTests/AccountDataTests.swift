@@ -642,23 +642,38 @@ import Testing
         try await eventually("ben knows the chat") { await ben.probe.conversations.contains { $0.id == chat } }
         // Ben is away: his Delivered goes only after Ana's new phone is in her list.
         await ben.engine.setActive(false)
+        // Two messages, so one receipt names both and each parked copy must land on its own.
         _ = await ana1.send("a1: hi Ben", in: chat)
-        try await eventually("a1 is in the log") {
+        _ = await ana1.send("a2: still there?", in: chat)
+        try await eventually("a1 and a2 are in the log") {
             let left = await unsent(ana1), logged = await server.historyCount("ana")
-            return left == 0 && logged >= 1
+            return left == 0 && logged >= 2
         }
         // The new phone cannot read the log yet, and a1 reaches it only from there.
         await server.hold("/v1/history/records", of: "ana")
         let ana2 = try await phone(of: ana1, name: "ana")
+        let device1 = try #require(await ana1.engine.own?.device)
+        let device2 = try #require(await ana2.engine.own?.device)
+        let before = Set(await server.envelopeClients(to: device1, from: "ben"))
         // Ben's queue holds a1, then Ana's new list: one batch, so his receipt is sealed to ana2.
         try await online(ben)
-        try await eventually("ana1 shows Delivered") { await ana1.item("a1: hi Ben", in: chat)?.delivery == .delivered }
-        // The precondition: ana2 took Ben's receipt from its queue while a1 was not there.
+        try await eventually("ana1 shows Delivered") {
+            let a1 = await ana1.item("a1: hi Ben", in: chat)?.delivery, a2 = await ana1.item("a2: still there?", in: chat)?.delivery
+            return a1 == .delivered && a2 == .delivered
+        }
+        // The precondition, for Ben's receipt itself (his profile goes to ana2 too): what Ben sent
+        // ana1 since a1, the receipt among it, also went to ana2, and ana2 took all of it from
+        // its queue while a1 was not there.
+        let sinceA1 = Set(await server.envelopeClients(to: device1, from: "ben")).subtracting(before)
+        #expect(!sinceA1.isEmpty)
+        #expect(sinceA1.isSubset(of: Set(await server.envelopeClients(to: device2, from: "ben"))), "Ben's receipt was sealed to ana2")
         let benID = try #require(ID16(uuidString: await ben.accountID)).uuidString
         let store2 = try #require(await ana2.engine.store)
         try await eventually("ana2 took Ben's receipt") {
-            let n = (try? await store2.read { db in try db.int("SELECT count(*) FROM replay WHERE sender_account = ?", [benID]) ?? 0 }) ?? 0
-            return n > 0
+            let taken = (try? await store2.read { db in
+                try Data.fetchAll(db, sql: "SELECT client_id FROM replay WHERE sender_account = ?", arguments: [benID])
+            }) ?? []
+            return sinceA1.isSubset(of: Set(taken.compactMap { ID16($0)?.uuidString }))
         }
         #expect(await ana2.texts(in: chat).isEmpty)
 
@@ -666,8 +681,9 @@ import Testing
         await server.release("/v1/history/records")
         try await eventually("the receipt is in the log") { await unsent(ana1) == 0 }
         await ana2.engine.readHistory()
-        #expect(await ana2.texts(in: chat) == ["a1: hi Ben"])
+        #expect(await ana2.texts(in: chat) == ["a1: hi Ben", "a2: still there?"])
         #expect(await ana2.item("a1: hi Ben", in: chat)?.delivery == .delivered)
+        #expect(await ana2.item("a2: still there?", in: chat)?.delivery == .delivered)
         await stop(ana1, ana2, ben)
     }
 

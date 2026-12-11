@@ -93,7 +93,8 @@ import Testing
         }
         #expect(avatar.id == a && avatar.w == 320 && avatar.type == .jpeg)
         #expect(try Body.parse(BodyEncoder.syncPrefs(readReceipts: false)) == .sync(.prefs(readReceipts: false)))
-        #expect(try Body.parse(BodyEncoder.syncDeleteConversation(a, throughSeq: 9)) == .sync(.deleteConversation(conversation: a, throughSeq: 9)))
+        #expect(try Body.parse(BodyEncoder.syncDeleteConversation(a, throughSeq: 9, deleteID: a))
+            == .sync(.deleteConversation(conversation: a, throughSeq: 9, deleteID: a)))
         guard case .card(let card, let text) = try Body.parse(
             BodyEncoder.card(.init(url: "https://www.youtube.com/watch?v=x", title: "T", caption: "C", author: "A", handle: "h", video: true, durationMs: 4000), text: "look")
         ) else {

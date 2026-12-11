@@ -4,8 +4,9 @@ import MessagesCore
 import Testing
 
 /// Review r21: removing the help log after a delete tells a failure, so the erase stays owed
-/// (`MessagesService.eraseTeamHelpIfOwed`). Review r22: the log has one owner (`TeamLogStore`),
-/// so an erase is never undone by a write, and an owed erase keeps the old log unread.
+/// (`MessagesService.eraseTeamHelpIfOwed`). Reviews r22 and r23: the log has one owner
+/// (`TeamLogStore`) with leases, so a delete is never undone by a write, an owed or unknown
+/// erase keeps the old log unread, and a chat opened during the erase keeps its new entries.
 struct TeamHelpLogRemovalTests {
     private struct Log: Codable, Equatable { var text: String }
 
@@ -18,6 +19,10 @@ struct TeamHelpLogRemovalTests {
     private func clean(_ folder: URL) {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func read(_ file: URL) -> Log? {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Log.self, from: $0) }
     }
 
     /// The removal itself: gone, or never there, is done; a folder it may not write is not.
@@ -35,54 +40,269 @@ struct TeamHelpLogRemovalTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    /// A write a chat made before the erase, arriving after it, never brings the log back; a chat
-    /// opened after the erase writes again.
-    @Test func aWriteFromBeforeAnEraseIsDropped() async throws {
+    /// A write a chat made before the delete, arriving after it, never brings the log back; a
+    /// chat opened after the erase is done writes again.
+    @Test func aWriteFromBeforeADeleteIsDropped() async throws {
         let folder = try folder()
         defer { clean(folder) }
         let file = folder.appending(path: "a.json")
-        let store = TeamLogStore()
+        let engine = FakeEngine()
+        let store = TeamLogStore(eraseState: { await engine.state() })
         let (_, old) = await store.open(file)
         await store.write(Log(text: "before"), to: file, lease: old)
-        #expect(FileManager.default.fileExists(atPath: file.path))
-        #expect(await store.erase(file))
+        #expect(read(file) == Log(text: "before"))
+        await engine.owe("t1")
+        await store.owe(file, token: "t1")
+        #expect(await store.removeOwed(file))
         await store.write(Log(text: "late"), to: file, lease: old)
-        #expect(!FileManager.default.fileExists(atPath: file.path), "a write from before the erase brought the log back")
+        #expect(!FileManager.default.fileExists(atPath: file.path), "a write from before the delete brought the log back")
+        await engine.settle()
+        await store.settle(file, token: "t1")
+        await store.write(Log(text: "late again"), to: file, lease: old)
+        #expect(!FileManager.default.fileExists(atPath: file.path), "an old lease came back after the erase")
         let (data, new) = await store.open(file)
         #expect(data == nil)
         await store.write(Log(text: "after"), to: file, lease: new)
-        let back = try JSONDecoder().decode(Log.self, from: Data(contentsOf: file))
-        #expect(back == Log(text: "after"))
+        #expect(read(file) == Log(text: "after"))
     }
 
-    /// While the engine owes an erase (here: its removal failed), the old log is neither read nor
-    /// written; once the erase is done and settled, a chat reads and writes again.
-    @Test func anOwedEraseKeepsTheOldLogUnread() async throws {
+    /// While the engine owes an erase (here: its removal failed), or cannot say, the old log is
+    /// neither read nor written.
+    @Test func anOwedOrUnknownEraseKeepsTheOldLogUnread() async throws {
         let folder = try folder()
         defer { clean(folder) }
         let file = folder.appending(path: "a.json")
         try JSONEncoder().encode(Log(text: "deleted chat")).write(to: file)
-        let owed = Owed(true)
-        let store = TeamLogStore(eraseOwed: { await owed.value })
+        let engine = FakeEngine()
+        await engine.owe("t1")
+        let store = TeamLogStore(eraseState: { await engine.state() })
         let (data, lease) = await store.open(file)
         #expect(data == nil, "a chat opened while the erase is owed read the deleted log")
         await store.write(Log(text: "new"), to: file, lease: lease)
-        let kept = try JSONDecoder().decode(Log.self, from: Data(contentsOf: file))
-        #expect(kept == Log(text: "deleted chat"), "a write while the erase is owed")
+        #expect(read(file) == Log(text: "deleted chat"), "a write while the erase is owed")
 
-        #expect(await store.erase(file))
-        await owed.set(false)
-        await store.settle(file)
-        let (after, next) = await store.open(file)
-        #expect(after == nil)
-        await store.write(Log(text: "new"), to: file, lease: next)
-        #expect(FileManager.default.fileExists(atPath: file.path))
+        await engine.settle()
+        await engine.setFailing(true)
+        let (unknown, never) = await store.open(file)
+        #expect(unknown == nil, "a chat opened while the engine cannot say read the log")
+        await engine.setFailing(false)
+        await store.write(Log(text: "new"), to: file, lease: never)
+        #expect(read(file) == Log(text: "deleted chat"), "a lease from an unknown state wrote")
+    }
+
+    /// Review r23: a chat opened while the erase is owed keeps its new entries once the erase is
+    /// done, and never before.
+    @Test func aChatOpenedWhileTheEraseIsOwedWritesOnceItIsDone() async throws {
+        let folder = try folder()
+        defer { clean(folder) }
+        let file = folder.appending(path: "a.json")
+        let engine = FakeEngine()
+        let store = TeamLogStore(eraseState: { await engine.state() })
+        await engine.owe("t1")
+        await store.owe(file, token: "t1")
+        let (data, lease) = await store.open(file)
+        #expect(data == nil)
+        #expect(await store.removeOwed(file))
+        await store.write(Log(text: "too soon"), to: file, lease: lease)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        await engine.settle()
+        await store.settle(file, token: "t1")
+        await store.write(Log(text: "new chat"), to: file, lease: lease)
+        #expect(read(file) == Log(text: "new chat"), "the chat opened during the erase never saves")
+    }
+
+    /// Review r23: an open whose read of the engine was under way across owe, removal, the
+    /// engine's acknowledgement and settle never leaves the chat unable to save.
+    @Test func anOpenSuspendedAcrossTheEraseStillSaves() async throws {
+        let folder = try folder()
+        defer { clean(folder) }
+        let file = folder.appending(path: "a.json")
+        let engine = FakeEngine()
+        await engine.owe("t1")
+        await engine.setHolding(true)
+        let store = TeamLogStore(eraseState: { await engine.state() })
+        let opening = Task { await store.open(file) }
+        while !(await engine.isHeld) { await Task.yield() }
+        await store.owe(file, token: "t1")
+        #expect(await store.removeOwed(file))
+        await engine.settle()
+        await store.settle(file, token: "t1")
+        await engine.setHolding(false)
+        await engine.releaseHeld()
+        let (data, lease) = await opening.value
+        #expect(data == nil)
+        await store.write(Log(text: "saved"), to: file, lease: lease)
+        #expect(read(file) == Log(text: "saved"), "a read from before the erase blocked saving")
+    }
+
+    /// The lead's class test (Codex r22 ruling): random interleavings of chat opens, writes made
+    /// now or later, closes, deletes with the service's erase (owe, close, remove that may fail,
+    /// acknowledge, settle, sometimes spread over several steps), relaunches and engine reads that
+    /// fail. Each write names its chat; chats opened before a delete hold deleted entries.
+    /// Invariant at every open: nothing of a deleted chat is ever read, and nothing at all while
+    /// an erase is owed or the engine cannot say.
+    @Test func noInterleavingReadsADeletedLog() async throws {
+        for run in 0..<300 {
+            let seed = UInt64(0x7EA4_0001) &+ UInt64(run)
+            if let failure = try await interleaving(seed: seed, steps: 40) {
+                Issue.record("seed \(seed): \(failure)")
+                return
+            }
+        }
+    }
+
+    private enum Phase: Equatable { case idle, start, clear(String), remove(String), ack(String), settle(String) }
+
+    /// One random run; the first broken invariant, or nil.
+    private func interleaving(seed: UInt64, steps: Int) async throws -> String? {
+        let folder = try folder()
+        defer { clean(folder) }
+        let file = folder.appending(path: "a.json")
+        var rng = SplitMix64(seed: seed)
+        let engine = FakeEngine()
+        var store = TeamLogStore(eraseState: { await engine.state() })
+        var nextChat = 0
+        var live: (id: Int, lease: Int)?
+        var opened: Set<Int> = []
+        var deleted: Set<Int> = []
+        var delayed: [(id: Int, lease: Int)] = []
+        var phase = Phase.idle
+        var again = false
+        var trace: [String] = []
+
+        func check(_ data: Data?) async -> String? {
+            let state = await engine.state()
+            if state != .none, data != nil { return "read \(String(decoding: data!, as: UTF8.self)) while \(state)" }
+            if let log = data.flatMap({ try? JSONDecoder().decode(Log.self, from: $0) }),
+               let id = Int(log.text.dropFirst(4)), deleted.contains(id) {
+                return "read deleted chat \(id)"
+            }
+            return nil
+        }
+
+        // The service's erase, one step at a time (`MessagesService.eraseOwedTeamHelp`).
+        func step(fail: Bool) async throws {
+            switch phase {
+            case .idle:
+                if again { again = false; phase = .start }
+            case .start:
+                if case .owed(let token) = await engine.state() {
+                    await store.owe(file, token: token)
+                    phase = .clear(token)
+                } else {
+                    phase = .idle
+                }
+            case .clear(let token):
+                if let chat = live { await store.release(file, lease: chat.lease) }
+                live = nil
+                phase = .remove(token)
+            case .remove(let token):
+                if fail { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path) }
+                let removed = await store.removeOwed(file)
+                if fail { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+                phase = removed ? .ack(token) : .idle
+            case .ack(let token):
+                await engine.acknowledge(token)
+                phase = .settle(token)
+            case .settle(let token):
+                if await engine.state() == .none { await store.settle(file, token: token) }
+                phase = .idle
+            }
+        }
+
+        for _ in 0..<steps {
+            let op = rng.next() % 10
+            trace.append("\(op)")
+            switch op {
+            case 0, 1:
+                guard live == nil else { continue }
+                let (data, lease) = await store.open(file)
+                if let broken = await check(data) { return broken + " (ops \(trace.joined(separator: ",")))" }
+                nextChat += 1
+                live = (nextChat, lease)
+                opened.insert(nextChat)
+            case 2:
+                if let chat = live { await store.write(Log(text: "chat\(chat.id)"), to: file, lease: chat.lease) }
+            case 3:
+                if let chat = live { delayed.append(chat) }
+            case 4:
+                guard !delayed.isEmpty else { continue }
+                let write = delayed.remove(at: Int(rng.next() % UInt64(delayed.count)))
+                await store.write(Log(text: "chat\(write.id)"), to: file, lease: write.lease)
+            case 5:
+                if let chat = live { await store.release(file, lease: chat.lease) }
+                live = nil
+            case 6:
+                // A delete, here or on another phone: the engine owes the erase under a new token.
+                await engine.owe(UUID().uuidString)
+                deleted.formUnion(opened)
+                again = true
+            case 7:
+                try await step(fail: rng.next() % 3 == 0)
+            case 8:
+                // A relaunch: a new owner, nothing of the old process; the account's ready tries the erase.
+                store = TeamLogStore(eraseState: { await engine.state() })
+                live = nil
+                delayed = []
+                phase = .idle
+                again = true
+            default:
+                await engine.setFailing(rng.next() % 2 == 0)
+            }
+        }
+        // The end: the engine reads again, the service finishes, and a new chat opens.
+        await engine.setFailing(false)
+        again = true
+        for _ in 0..<20 { try await step(fail: false) }
+        let (data, _) = await store.open(file)
+        if let broken = await check(data) { return broken + " at the end (ops \(trace.joined(separator: ",")))" }
+        return nil
     }
 }
 
-/// Whether the engine owes an erase, as a test sets it.
-private actor Owed {
-    var value: Bool
-    init(_ value: Bool) { self.value = value }
-    func set(_ value: Bool) { self.value = value }
+/// The engine's record of an erase owed, as a test drives it.
+private actor FakeEngine {
+    private var token: String?
+    private var failing = false
+    private var holding = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    var isHeld: Bool { !held.isEmpty }
+
+    func state() async -> TeamHelpEraseState {
+        let now: TeamHelpEraseState
+        if failing {
+            now = .unknown
+        } else if let token {
+            now = .owed(token)
+        } else {
+            now = TeamHelpEraseState.none
+        }
+        if holding { await withCheckedContinuation { held.append($0) } }
+        return now
+    }
+
+    func owe(_ token: String) { self.token = token }
+    func acknowledge(_ token: String) { if self.token == token { self.token = nil } }
+    func settle() { token = nil }
+    func setFailing(_ on: Bool) { failing = on }
+    func setHolding(_ on: Bool) { holding = on }
+    func releaseHeld() {
+        let waiting = held
+        held = []
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
+/// A small seeded generator, so a failing run can be replayed from its seed.
+private struct SplitMix64 {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
 }

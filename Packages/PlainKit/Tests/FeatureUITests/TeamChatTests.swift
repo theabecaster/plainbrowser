@@ -533,7 +533,7 @@ import Testing
         await until("saved") {
             (try? JSONDecoder().decode(TeamLogFile.self, from: Data(contentsOf: url)))?.entries.first?.consent?.later?.count == 1
         }
-        // At the next open (close() would erase the log: the app ending does not) it still waits for the card: no answer of its own.
+        // At the next open (the app ended; no delete) it still waits for the card: no answer of its own.
         let after = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
         await until("loaded") { after.refreshes > 0 && after.entries.contains { $0.id == asker } }
         #expect(!after.entries.contains { $0.text == "Yes, in Settings › AutoFill." })
@@ -723,7 +723,7 @@ import Testing
         #expect(recorder.trustWaiters.isEmpty)
     }
 
-    @Test func closeErasesAndStopsEverything() async {
+    @Test func closeStopsEverything() async {
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask("can I save my credit card")

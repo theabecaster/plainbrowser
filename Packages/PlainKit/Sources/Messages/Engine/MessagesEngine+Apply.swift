@@ -741,7 +741,9 @@ extension MessagesEngine {
                     }
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
-                        if try Self.oweTeamHelpErase(id, through: throughSeq, team: plainTeam, nowMs: now, in: db) { result.teamHelpErase = true }
+                        if try Self.oweTeamHelpErase(id, through: throughSeq, team: plainTeam, nowMs: now, repeated: true, in: db) {
+                            result.teamHelpErase = true
+                        }
                         result.forget += try Self.applyClear(id, server: target, through: throughSeq, in: db)
                         result.erased = true
                     }

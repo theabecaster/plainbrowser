@@ -483,11 +483,11 @@ final class MessagesServiceModel: MessagesUIModel {
         // Plain Team's help log goes with its chat (design §7.4), opened this launch or not,
         // through its owner. The engine's delete also owes the erase, so one that fails here is
         // tried again by the service, and the log is not read meanwhile.
-        if let held = teamChats.removeValue(forKey: conversation) {
-            held.chat.close()
-        } else if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
-                  let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
-                  let url = teamLogURL(account: account) {
+        let held = teamChats.removeValue(forKey: conversation)
+        held?.chat.close()
+        if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
+           let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
+           let url = teamLogURL(account: account) {
             Task { [log = service.teamLog] in await log.erase(url) }
         }
         setPinned(false, for: conversation)

@@ -56,8 +56,16 @@ extension MessagesEngine {
     /// this phone's help log (a file the service keeps, `MessagesService.teamHelpLogURL`) is owed
     /// an erase. Recorded here, so a relaunch before the file is erased still erases it; true when
     /// it was. A new token each time: an erase done for an older delete does not clear it.
-    nonisolated static func oweTeamHelpErase(_ row: Int64, through: UInt64, team: ID16?, nowMs: UInt64, in db: Database) throws -> Bool {
-        guard let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row]), UInt64(max(0, cleared)) < through,
+    ///
+    /// `repeated`: the delete is a `sync` message, which comes once per delete, so it owes the
+    /// erase whatever this phone already cleared (review r23: a second delete with the same
+    /// cutoff, after help entries that took no seq, must still erase this phone's log). The
+    /// settings record's `cleared` is read again and again, so only one that clears more owes it.
+    nonisolated static func oweTeamHelpErase(
+        _ row: Int64, through: UInt64, team: ID16?, nowMs: UInt64, repeated: Bool = false, in db: Database
+    ) throws -> Bool {
+        guard let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row]),
+              repeated || UInt64(max(0, cleared)) < through,
               try isTeamChat(row, team: team, in: db)
         else { return false }
         try db.setEngineValue(teamHelpEraseKey, Data(Identifiers.makeClientID(nowMs: nowMs).uuidString.utf8))
@@ -74,11 +82,24 @@ extension MessagesEngine {
         return true
     }
 
-    /// The help log's erase owed, if any: its token.
+    /// Whether this phone's help log is owed an erase (its token), none is, or that cannot be
+    /// read now (no store, a read that failed): unknown is never "none" (review r23), so the log's
+    /// owner neither reads nor writes the file until the engine positively says none is owed.
+    func teamHelpEraseState() async -> TeamHelpEraseState {
+        guard let store else { return .unknown }
+        do {
+            let data = try await store.read { db in try db.engineValue(Self.teamHelpEraseKey) }
+            guard let data else { return TeamHelpEraseState.none }
+            return .owed(String(decoding: data, as: UTF8.self))
+        } catch {
+            return .unknown
+        }
+    }
+
+    /// The help log's erase owed, if any: its token (nil also when it cannot be read).
     func teamHelpEraseOwed() async -> String? {
-        guard let store else { return nil }
-        let data = try? await store.read { db in try db.engineValue(Self.teamHelpEraseKey) }
-        return (data ?? nil).map { String(decoding: $0, as: UTF8.self) }
+        if case .owed(let token) = await teamHelpEraseState() { return token }
+        return nil
     }
 
     /// The help log was erased for `token`: owed no more, unless a newer delete owes it again.

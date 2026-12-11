@@ -286,7 +286,7 @@ public final class TeamChat {
     @ObservationIgnored private let model: String
     @ObservationIgnored private let logURL: URL?
     /// The help log's one owner on this phone (`MessagesService.teamLog`), and this chat's lease
-    /// on the file: an erase ends it, so a write of this chat never brings an erased log back.
+    /// on the file: a delete ends it, so a write of this chat never brings an erased log back.
     @ObservationIgnored private let logStore: TeamLogStore
     @ObservationIgnored private var lease = 0
     @ObservationIgnored private var decider: HelpDecider?
@@ -1159,8 +1159,9 @@ public final class TeamChat {
         Task { [logStore, lease] in await logStore.write(file, to: logURL, lease: lease) }
     }
 
-    /// Ends the chat for good (it was deleted, or the account left): waits are cancelled, nothing
-    /// more is written or sent, and the log on disk is erased (design §7.4, §10.1).
+    /// Ends the chat for good (it was deleted, or the account left): waits are cancelled, and
+    /// nothing more is written or sent. A delete erases the log on disk through the engine's
+    /// erase owed and the log's owner (design §7.4, §10.1; review r23).
     /// Cloud answers still awaited when the chat closed, each ended there (tests read it).
     @ObservationIgnored private(set) var closedWaits = 0
 
@@ -1181,7 +1182,9 @@ public final class TeamChat {
         for client in Array(reportIntervals.keys) { endReportInterval(client, "closed") }
         entries = []
         transport.onAnswer = nil
-        if let logURL { Task { [logStore] in await logStore.erase(logURL) } }
+        // The lease ends: nothing this chat still has on its way is written. A delete erases the
+        // file through the engine's erase owed (`MessagesService.eraseTeamHelpIfOwed`).
+        if let logURL { Task { [logStore, lease] in await logStore.release(logURL, lease: lease) } }
     }
 }
 

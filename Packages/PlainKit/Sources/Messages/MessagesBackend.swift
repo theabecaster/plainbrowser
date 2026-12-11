@@ -202,8 +202,10 @@ protocol MessagesBackend: Sendable {
     func plainTeamAccountKey() async -> String?
     /// The cloud provider and its processor while the server lets cloud answers run, else nil.
     func teamAssist() async -> TeamAssistOffer?
-    /// The erase of this phone's help log owed after a delete on another phone: its token, nil
-    /// for none. `teamHelpErased` once the file is gone.
+    /// The erase of this phone's help log owed after a delete: its token, none, or unknown (the
+    /// store cannot say now). `teamHelpErased` once the file is gone.
+    func teamHelpEraseState() async -> TeamHelpEraseState
+    /// The token of `teamHelpEraseState`, nil for none or unknown.
     func teamHelpEraseOwed() async -> String?
     func teamHelpErased(_ token: String) async
 }
@@ -213,6 +215,7 @@ extension MessagesBackend {
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { [:] }
     func plainTeamAccountKey() async -> String? { nil }
     func teamAssist() async -> TeamAssistOffer? { nil }
+    func teamHelpEraseState() async -> TeamHelpEraseState { .none }
     func teamHelpEraseOwed() async -> String? { nil }
     func teamHelpErased(_ token: String) async {}
 }

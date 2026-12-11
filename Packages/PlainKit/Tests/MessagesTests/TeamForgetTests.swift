@@ -486,6 +486,28 @@ extension TeamForgetTests {
         await stop(p, p.ana)
     }
 
+    /// Review r23: a second delete with the same cutoff (help entries take no seq, so nothing
+    /// new was cleared) still owes the erase on the other phone.
+    @Test func aSecondDeleteWithTheSameCutoffOwesTheEraseAgain() async throws {
+        let p = try await phones()
+        let ana2 = try await secondPhone(p)
+        try await quietPeers(p)
+        _ = await p.ana.send("hello", in: p.teamChat)
+        try await eventually("the second phone knows the chat's message") { await covers(ana2, p.teamChat, p.ana) }
+        try await ana2.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("the first phone owes the erase") { await p.ana.engine.teamHelpEraseOwed() != nil }
+        let first = try #require(await p.ana.engine.teamHelpEraseOwed())
+        await p.ana.engine.teamHelpErased(first)
+        #expect(await p.ana.engine.teamHelpEraseOwed() == nil)
+        #expect(await p.ana.engine.teamHelpEraseState() == .none)
+        try await ana2.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("the first phone owes the erase again") {
+            guard let again = await p.ana.engine.teamHelpEraseOwed() else { return false }
+            return again != first
+        }
+        await stop(p, p.ana, ana2)
+    }
+
     /// Deleting another chat here owes no erase.
     @Test func deletingAnotherChatHereOwesNoErase() async throws {
         let p = try await phones()

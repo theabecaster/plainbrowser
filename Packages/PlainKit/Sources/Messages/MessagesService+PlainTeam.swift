@@ -48,8 +48,8 @@ extension MessagesService {
 
     /// The chat with Plain Team was deleted, here or on another phone (the engine's
     /// `teamHelpEraseOwed`): the help chats held here end, and this account's help log is erased
-    /// through its owner (`teamLog`), after any write under way and before any later one; then it
-    /// is owed no more. "Deleting it removes it from all your devices" (docs/privacy.md). A
+    /// through its owner (`teamLog`): every chat's lease ends first, so no write from before the
+    /// delete lands after it; then it is owed no more. "Deleting it removes it from all your devices" (docs/privacy.md). A
     /// removal that fails for any reason but a file already gone leaves it owed, and the log
     /// unread: the next launch, or the next delete, tries again.
     func eraseTeamHelpIfOwed() {
@@ -70,12 +70,28 @@ extension MessagesService {
 
     private func eraseOwedTeamHelp() async {
         // Not ready (signing in): the account's next ready asks again.
-        guard let token = await backend.teamHelpEraseOwed(), let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
-        await teamLog.owe(url)
+        guard let id = account.account?.id, let url = teamHelpLogURL(account: id),
+              case .owed(let token) = await knownEraseState()
+        else { return }
+        await teamLog.owe(url, token: token)
         onTeamChatCleared?()
-        guard await teamLog.erase(url) else { return }
+        guard await teamLog.removeOwed(url) else { return }
         await backend.teamHelpErased(token)
-        // A newer delete may owe it again meanwhile: the log stays unread until that one is done.
-        if await backend.teamHelpEraseOwed() == nil { await teamLog.settle(url) }
+        // A newer delete may owe it again meanwhile: chats opened while this one was owed stay
+        // unwritten until the engine says none is owed.
+        if await knownEraseState() == .none { await teamLog.settle(url, token: token) }
+    }
+
+    /// The engine's record of the erase owed, read again (up to 3 times, a second apart) while
+    /// it cannot say (review r23: a read that failed is never "none").
+    private func knownEraseState() async -> TeamHelpEraseState {
+        var state = await backend.teamHelpEraseState()
+        var tries = 0
+        while state == .unknown, tries < 3 {
+            tries += 1
+            try? await Task.sleep(for: .seconds(1))
+            state = await backend.teamHelpEraseState()
+        }
+        return state
     }
 }

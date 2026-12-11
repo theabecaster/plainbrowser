@@ -493,19 +493,24 @@ final class ChatGalleryBridge: ChatGalleryHost {
         }
     }
 
-    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery) {
+    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery, stillThere: @escaping @MainActor () async -> Bool) {
         let conversation = conversation
         messages?.dismiss(animated: true) {
             guard let conversation else { return }
-            // Covered while Info closed (a Hide, here or from another phone, or the visit's end):
-            // nothing opens. The chat's marks as they are now decide, not the ones read when the
-            // row was tapped (independent review 6).
-            let marked = conversation.summary.map { $0.hiddenMessageIDs.contains(item.message) } ?? item.isMarked
-            guard !conversation.hiddenState.isCovered(id: item.message, isHidden: marked, carriesMedia: item.carriesMedia) else {
-                conversation.noteGalleryItems([])
-                return
+            Task { @MainActor in
+                // Gone while Info closed (unsent, deleted, an edit that took the address out):
+                // nothing opens (independent review 9).
+                let there = await stillThere()
+                // Covered while Info closed (a Hide, here or from another phone, or the visit's
+                // end): nothing opens. The chat's marks as they are now decide, not the ones read
+                // when the row was tapped (independent review 6).
+                let marked = conversation.summary.map { $0.hiddenMessageIDs.contains(item.message) } ?? item.isMarked
+                guard there, !conversation.hiddenState.isCovered(id: item.message, isHidden: marked, carriesMedia: item.carriesMedia) else {
+                    conversation.noteGalleryItems([])
+                    return
+                }
+                conversation.open(fromGallery: link, message: item.message, finally: { conversation.noteGalleryItems([]) })
             }
-            conversation.open(fromGallery: link, message: item.message, finally: { conversation.noteGalleryItems([]) })
         }
     }
 }

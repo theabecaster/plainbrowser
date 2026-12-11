@@ -574,6 +574,36 @@ import Testing
         #expect(queued == 0)
     }
 
+    /// A link's pin is kept only while its address is in the message as it is now: an edit
+    /// waiting to be read, or read, that took it out refuses the pin (independent review 9).
+    @Test func aLinkAnEditTookOutCannotBePinned() async throws {
+        var world = try World()
+        try await world.setUp()
+        let message = try await world.message(kind: .text, body: "https://one.example.com and https://two.example.com")
+        try await world.findLinks()
+        var byHost = [String: String]()
+        for item in try await world.all(.links) {
+            if case .link(let link) = item.content, let host = link.url.host() { byHost[host] = item.key }
+        }
+        let one = try #require(byHost["one.example.com"]), two = try #require(byHost["two.example.com"])
+        let chat = world.chat.uuidString, client = message.client, store = world.store
+        func here(_ key: String) async throws -> Bool {
+            try await store.read { db in try MessagesEngine.galleryPinStillHere(chat: chat, message: client, key: key, in: db) }
+        }
+        #expect(try await here(one))
+        #expect(try await here(two))
+        #expect(MessagesEngine.isGalleryLinkKey(one) && !MessagesEngine.isGalleryLinkKey(MessagesEngine.galleryKey(message: client, attachment: 0)))
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["just https://two.example.com", message.row])
+        }
+        // The edit is waiting to be read: neither is pinned on the old words.
+        #expect(try await !here(one))
+        #expect(try await !here(two))
+        try await world.store.write { db in _ = try MessagesEngine.scanGalleryLinks(conversationRow: nil, onlyMessage: message.row, in: db) }
+        #expect(try await !here(one), "the address the edit took out")
+        #expect(try await here(two), "the one still there")
+    }
+
     /// The gate's one-item read of a link reads that message's waiting addresses alone: the
     /// chat's other waiting messages stay waiting (review code-11).
     @Test func oneLinkReadScansOnlyItsOwnMessage() async throws {
@@ -587,6 +617,12 @@ import Testing
         #expect(scan.read == 1)
         let waiting = try await world.store.read { db in try Int64.fetchAll(db, sql: "SELECT message_id FROM gallery_link_todo") }
         #expect(waiting == [other.row])
+        // Its pins are read by their key's range, not by a scan of the chat's (review code-12).
+        let plan = try await world.store.read { db in
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + MessagesEngine.galleryLinkPinsSQL, arguments: ["c", "a/l", "a/m"])
+                .map { $0["detail"] as String }
+        }
+        #expect(plan.contains { $0.contains("PRIMARY KEY (conversation=? AND item>? AND item<?)") }, "\(plan)")
     }
 
     /// On disk: a pin and a page survive closing and opening the store again (a relaunch).

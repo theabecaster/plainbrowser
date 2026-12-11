@@ -32,15 +32,18 @@ protocol ChatGalleryHost: AnyObject {
     /// the gallery keeps its grant until the chat has paged it in.
     func galleryShowInChat(_ item: ChatGalleryCoverQuery)
     /// Info closes and the chat opens the address as a tap in its bubble does: a post card's
-    /// Post View, any other link in a tab; nothing when the item covered meanwhile. The gallery's
-    /// items leave the visit after, as for Show in Chat.
-    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery)
+    /// Post View, any other link in a tab; nothing when the item covered meanwhile, or is no
+    /// longer there (`stillThere`: unsent, deleted or edited out while Info closed, independent
+    /// review 9). The gallery's items leave the visit after, as for Show in Chat.
+    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery, stillThere: @escaping @MainActor () async -> Bool)
+    /// Which items `galleryNote` needs, worked out off the main thread: nil, every one. A
+    /// requirement, so a call through `any ChatGalleryHost` reaches the host's own (review code-12).
+    func galleryNoteFilter() -> ChatGalleryNoteFilter?
 }
 
 extension ChatGalleryHost {
     /// The visit covers this item now.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool { galleryCoverRule().isCovered(item) }
-    /// Which items `galleryNote` needs: nil, every one.
     func galleryNoteFilter() -> ChatGalleryNoteFilter? { nil }
 }
 
@@ -479,7 +482,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pictures.cancelAll()
         for ticket in linkTickets.values { ticket.cancel() }
         linkTickets = [:]
-        linkDecoding = []
         for task in pageTasks.values { task.cancel() }
         pageTasks = [:]
         // A new generation for every tab: a page that lands now is dropped.
@@ -816,7 +818,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
         if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
             openWhenHere = nil
-            openViewer(at: item)
+            // Through the gate, as the tap was: a change since this plan's read (an Undo Send, a
+            // delete) is read before the viewer opens (review code-12).
+            gate(id) { controller, now in
+                guard now.media?.state == .ready, now.media?.file != nil, controller.presentedViewController == nil else { return }
+                controller.openViewer(at: now)
+            }
         } else if let id = openWhenHere, byID[id] == nil {
             openWhenHere = nil
         }
@@ -1250,8 +1257,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func linkPicture(_ item: ChatGalleryItem, _ link: ChatGalleryLink) -> UIImage? {
         let cacheKey = item.id + "|" + (link.imageFile?.lastPathComponent ?? "thumb")
         if let image = linkPictures.object(forKey: cacheKey as NSString) { return image }
-        guard link.imageFile != nil || link.thumb != nil, !linkDecoding.contains(item.id) else { return nil }
-        linkDecoding.insert(item.id)
+        // One decode at a time per item: a live ticket. One cancelled (its item left, then came
+        // back before it ended) no longer counts, so the item asks again (independent review 9).
+        guard link.imageFile != nil || link.thumb != nil, linkTickets[item.id] == nil else { return nil }
         let file = link.imageFile, thumb = link.thumb, id = item.id
         let ticket = DecodeTicket()
         linkTickets[id] = ticket
@@ -1265,7 +1273,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #endif
             // Covered or gone before the decode began: none (review round 5).
             guard self?.byID[id] != nil else {
-                self?.linkDecoding.remove(id)
                 if self?.linkTickets[id] === ticket { self?.linkTickets[id] = nil }
                 return
             }
@@ -1276,7 +1283,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 return thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: 132) }
             }.value
             guard let self else { return }
-            self.linkDecoding.remove(id)
             if self.linkTickets[id] === ticket { self.linkTickets[id] = nil }
             // Covered meanwhile: not kept.
             guard let image, self.byID[id] != nil else { return }
@@ -1290,7 +1296,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return nil
     }
 
-    private var linkDecoding = Set<String>()
     private var linkTickets: [String: DecodeTicket] = [:]
 
     // MARK: Scrolling
@@ -1408,7 +1413,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .link(let link):
             Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "\(link.isCard ? "post" : "link")")
             handingOff = true
-            host?.galleryOpen(link, item: liveQuery(item))
+            // The item read again (its message alone, off the main thread) once Info has closed.
+            let model = model, conversation = conversation, id = item.id
+            host?.galleryOpen(link, item: liveQuery(item), stillThere: { await model.galleryItem(id, in: conversation) != nil })
         case .file(let file):
             switch file.state {
             case .ready:
@@ -1432,7 +1439,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// then newest first), reading pages as it nears the end.
     private func openViewer(at item: ChatGalleryItem) {
         let items = viewerOrder()
-        guard let start = items.firstIndex(where: { $0.media.id == item.media?.id }) else { return }
+        guard let start = items.firstIndex(where: { $0.media.id == item.media?.id }) else {
+            // Ready in the model (the gate read it) and not yet in the list, whose read again
+            // is on its way: the viewer opens when the list has it (review code-12).
+            openWhenHere = item.id
+            return
+        }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
         noteOpened(item)
         // The viewer names its own photo: any of the tab's may show there.
@@ -1522,7 +1534,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         openedTab = nil
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
         if let viewer = presented as? MediaViewerController {
+            #if DEBUG
+            viewer.closeNow { [weak self] in self?.changedForTest() }
+            #else
             viewer.closeNow()
+            #endif
         } else {
             #if DEBUG
             presented.dismiss(animated: false) { [weak self] in self?.changedForTest() }
@@ -1906,9 +1922,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// through `gated`) in place of the photo library.
     var savesForTest: (@MainActor (_ allowed: @MainActor @Sendable () async -> Bool) async -> Bool)?
     /// The menu's Save as a tap runs it (the gate, then Save and its permission through `gated`),
-    /// answered by `done`: saved or not.
-    func saveForTest(_ id: String, _ done: @escaping @MainActor (Bool) -> Void) {
+    /// answered by `done`: saved or not. `photos` stands for Photos' own question, before the
+    /// permission is asked.
+    func saveForTest(_ id: String, photos: (@MainActor @Sendable () async -> Void)? = nil, _ done: @escaping @MainActor (Bool) -> Void) {
         savesForTest = { [weak self] allowed in
+            if let photos { await photos() }
             let saved = await allowed()
             done(saved)
             self?.changedForTest()
@@ -1917,7 +1935,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         gate(id, refused: { [weak self] in
             done(false)
             self?.changedForTest()
-        }) { $0.save($1) }
+        }) { controller, item in
+            // Nothing to save (not here, gone for good): answered no, never left waiting (review
+            // code-12).
+            guard item.media?.file != nil else {
+                done(false)
+                controller.changedForTest()
+                return
+            }
+            controller.save(item)
+        }
     }
     /// Info closed for good (Info dismissed, or the chat gone).
     var closedForTest: Bool { closed }

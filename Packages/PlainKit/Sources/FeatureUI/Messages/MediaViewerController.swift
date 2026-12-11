@@ -261,7 +261,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     /// Gone at once, with nothing flying back (its message covered): playback stops, the
     /// conversation's chrome and the source tile come back.
-    func closeNow() {
+    func closeNow(then closed: (() -> Void)? = nil) {
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         page?.stop()
         view.layer.removeAllAnimations()
@@ -270,7 +270,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerHide(nil)
         closing = true
         presentedViewController?.dismiss(animated: false)
-        dismiss(animated: false)
+        dismiss(animated: false, completion: closed)
     }
 
     /// Back into the bubble it came from (or, if that is off screen, shrinking away in place).
@@ -532,10 +532,16 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// Save's permission, asked after Photos' answer: the viewer still up, and the gallery's gate
     /// (held during its read, refused once the photo is gone).
     private func saveAllowed(_ item: MediaViewerItem) async -> Bool {
-        guard view.window != nil, !isBeingDismissed else { return false }
+        guard isUp else { return false }
         guard let gate else { return true }
-        return await gate(item)
+        let allowed = await gate(item)
+        // Closed while the gate read (a swipe down, Info closing): nothing is saved (review
+        // code-12).
+        return allowed && isUp
     }
+
+    /// On screen, and not on its way out.
+    private var isUp: Bool { view.window != nil && !isBeingDismissed && presentingViewController != nil }
 
     #if DEBUG
     /// What Save asks for the photo on show, as Save asks it.

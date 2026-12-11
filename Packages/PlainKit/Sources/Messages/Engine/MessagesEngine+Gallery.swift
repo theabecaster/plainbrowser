@@ -224,10 +224,11 @@ extension MessagesEngine {
             }
             // Its pinned links that are no longer in it (an edit) go from the pins.
             if let server = r["server_id"] as String?, let blob = r["client_id"] as Data?, let client = ID16(blob: blob) {
-                let prefix = client.uuidString + "/l"
                 let now = Set(addresses.map { galleryKey(message: client, link: $0) })
+                // The message's link pins by a range of the primary key ("<id>/l…" sorts between
+                // "<id>/l" and "<id>/m"): only its own are read, never the chat's (review code-12).
                 let pinned = try Row.fetchAll(
-                    db, sql: "SELECT item FROM gallery_pin WHERE conversation = ? AND substr(item, 1, ?) = ?", arguments: [server, prefix.count, prefix]
+                    db, sql: galleryLinkPinsSQL, arguments: [server, client.uuidString + "/l", client.uuidString + "/m"]
                 ).map { $0["item"] as String }
                 unpinned += pinned.filter { !now.contains($0) }.map { .galleryPin(server, $0, false) }
             }
@@ -236,6 +237,9 @@ extension MessagesEngine {
         // A todo row whose message went meanwhile cascades; one the join could not see is dropped.
         return (rows.count, unpinned)
     }
+
+    /// One message's link pins: the chat (server id), then the range "<id>/l" to "<id>/m".
+    nonisolated static let galleryLinkPinsSQL = "SELECT item FROM gallery_pin WHERE conversation = ? AND item >= ? AND item < ?"
 
     /// The unpins a scan noted: the chats show it, and the account's record takes it.
     private func syncUnpinned(_ ops: [SettingsOp]) {
@@ -582,14 +586,17 @@ extension MessagesEngine {
         // keeps the pin, so nothing between this first look and the write can leave one behind
         // (code-9); once kept, the store's triggers note a later removal (`gallery_pin_gone`).
         guard let message = Self.galleryMessage(ofKey: key) else { return false }
-        let messageBytes = message.bytes
-        let stillHere: @Sendable (Database) throws -> Bool = { db in
-            try db.int(
-                "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
-                [chat, messageBytes]
-            ) != nil
-        }
+        let stillHere: @Sendable (Database) throws -> Bool = { db in try Self.galleryPinStillHere(chat: chat, message: message, key: key, in: db) }
         if pinned {
+            // A link's message read again first when an edit is waiting, so the pin is judged on
+            // its words as they are (independent review 9).
+            if Self.isGalleryLinkKey(key) {
+                let scan = await store.attempt("messages.galleryPinLinks") { db -> (read: Int, unpinned: [SettingsOp]) in
+                    guard let row = try Self.galleryMessageRow(chat: chat, message: message, in: db) else { return (0, []) }
+                    return try Self.scanGalleryLinks(conversationRow: nil, onlyMessage: row, in: db)
+                }
+                syncUnpinned(scan?.unpinned ?? [])
+            }
             guard (try? await store.read(stillHere)) == true else { return false }
             // Pins of messages gone since free their places first.
             await dropGonePins()
@@ -623,6 +630,34 @@ extension MessagesEngine {
             }
         }
         return await noteSettings([.galleryPin(chat, key, pinned)], onlyIf: pinned ? stillHere : nil)
+    }
+
+    /// A link's key ("<message>/l<hash>"), not an attachment's.
+    nonisolated static func isGalleryLinkKey(_ key: String) -> Bool {
+        key.drop { $0 != "/" }.hasPrefix("/l")
+    }
+
+    /// The row of a chat's message, unsent or not.
+    nonisolated static func galleryMessageRow(chat: String, message: ID16, in db: Database) throws -> Int64? {
+        try db.int(
+            "SELECT m.id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ?",
+            [chat, message.bytes]
+        )
+    }
+
+    /// Whether a pin of `key` names an item here now: its message, not unsent; for a link, its
+    /// address still in the message's words as last read, with no edit waiting to be read (an
+    /// edit that took it out would otherwise leave a pin no item can unpin, independent review 9).
+    /// Asked again inside each write that keeps a pin.
+    nonisolated static func galleryPinStillHere(chat: String, message: ID16, key: String, in db: Database) throws -> Bool {
+        guard let row = try db.int(
+            "SELECT m.id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
+            [chat, message.bytes]
+        ) else { return false }
+        guard isGalleryLinkKey(key) else { return true }
+        guard try db.int("SELECT 1 FROM gallery_link_todo WHERE message_id = ?", [row]) == nil else { return false }
+        let urls = try Row.fetchAll(db, sql: "SELECT url FROM gallery_link WHERE message_id = ?", arguments: [row]).map { $0["url"] as String }
+        return urls.contains { galleryKey(message: message, link: $0) == key }
     }
 
     /// Unpins the pins of messages unsent or deleted since (`gallery_pin_gone`, filled by the

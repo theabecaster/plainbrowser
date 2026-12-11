@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 #if os(iOS)
+import QuickLook
 import UIKit
 #endif
 
@@ -344,7 +345,52 @@ import UIKit
         window.isHidden = true
     }
 
+    /// Info asks its host which items the visit needs and tells it only those: the host's own
+    /// filter is reached through `any ChatGalleryHost`, not the protocol's default (review
+    /// code-12, independent 9).
+    @MainActor @Test func theVisitIsToldOnlyTheItemsItsFilterKeeps() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
+        let messages = Set(page.items.map(\.message))
+        try #require(messages.count > 1)
+        let known = try #require(page.items.first?.message)
+        let host = StubHost()
+        host.hidesMedia = false
+        let filter = ChatGalleryNoteFilter(hidesMedia: false, known: [known])
+        host.noteFilter = filter
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        try await until(controller, "the visit is told") { !host.noted.isEmpty }
+        let marks = model.summary(chat)?.hiddenMessageIDs ?? []
+        // Loaded items the default would tell and the filter leaves out.
+        try #require(!messages.subtracting(marks).subtracting([known]).isEmpty)
+        #expect(host.noted.allSatisfy(filter.keeps), "only what the filter keeps")
+        #expect(host.noted.contains { $0.message == known }, "the known one is told")
+        window.isHidden = true
+    }
+
     struct TimedOut: Error { let what: String }
+
+    /// Waits for `start`'s callback, or fails after `seconds` (a guard against a hang only).
+    @MainActor private func bounded(
+        _ what: String, seconds: Double = 30, _ start: (@escaping @Sendable () -> Void) -> Void
+    ) async throws {
+        let (answered, signal) = AsyncStream<Bool>.makeStream()
+        start {
+            signal.yield(true)
+            signal.finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            signal.yield(false)
+            signal.finish()
+        }
+        for await came in answered {
+            if came { return }
+            break
+        }
+        Issue.record("timed out: \(what)")
+        throw TimedOut(what: what)
+    }
 
     /// Waits until `condition` holds, checked at each change Info reports (`changesForTest`: an
     /// apply, a tab's data, a close): a wait for the event, never for time. `seconds` only guards
@@ -379,23 +425,66 @@ import UIKit
         return (controller, window)
     }
 
-    /// Something open over Info (the share sheet here; Quick Look and the viewer close the same
-    /// way, `closeIfGone`) closes once its item is covered: a Hide from another phone, Hide Media
-    /// (review code-9, independent 6).
-    @MainActor @Test func whatIsOpenClosesWhenItsItemIsCovered() async throws {
+    enum Opened: String, CaseIterable, Sendable { case share, viewer, quickLook, saveAskingPhotos }
+
+    /// Photos' question in a test: Save waits on it until the test answers.
+    @MainActor final class PhotosQuestion {
+        var answer: CheckedContinuation<Void, Never>?
+        var asked: (@Sendable () -> Void)?
+        func ask() async {
+            await withCheckedContinuation { answer = $0; asked?() }
+        }
+    }
+
+    /// Whatever is open over Info closes once its item is covered (a Hide from another phone,
+    /// Hide Media): the share sheet, the viewer, Quick Look; a Save still waiting on Photos'
+    /// question saves nothing (review code-9, independent 6 and 9).
+    @MainActor @Test(arguments: Opened.allCases)
+    func whatIsOpenClosesWhenItsItemIsCovered(_ opened: Opened) async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
-        let item = try #require(controller.listedForTest.first { $0.media?.file != nil } ?? controller.listedForTest.first)
-        controller.shareForTest(item.id)
-        #expect(controller.presentedViewController is UIActivityViewController)
+        let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        var item = photo
+        var saved: Bool?
+        let photos = PhotosQuestion()
+        switch opened {
+        case .share:
+            controller.shareForTest(item.id)
+            #expect(controller.presentedViewController is UIActivityViewController)
+        case .viewer:
+            controller.tapForTest(item.id)
+            try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
+        case .quickLook:
+            // The made-up file written to disk before its tab is read.
+            await model.picturesWritten()
+            controller.pickForTest(.files)
+            try await until(controller, "Files is listed", each: { controller.view.layoutIfNeeded() }) {
+                controller.selectedTab == .files && !controller.readingForTest && controller.listedForTest.contains { $0.file != nil }
+            }
+            item = try #require(controller.listedForTest.first { $0.file?.state == .ready && $0.file?.file != nil })
+            controller.tapForTest(item.id)
+            try await until(controller, "Quick Look opens") { controller.presentedViewController is QLPreviewController }
+        case .saveAskingPhotos:
+            try await bounded("Photos asks") { done in
+                photos.asked = done
+                controller.saveForTest(item.id, photos: { await photos.ask() }) { saved = $0 }
+            }
+        }
         host.covered = [item.message]
         host.changed?()
-        try await until(controller, "the sheet closes") { controller.presentedViewController == nil }
         #expect(!controller.listedForTest.contains { $0.message == item.message })
+        if opened == .saveAskingPhotos {
+            // Photos says yes after the cover: the gate refuses, nothing is saved.
+            photos.answer?.resume()
+            try await until(controller, "Save is answered") { saved != nil }
+            #expect(saved == false)
+        } else {
+            try await until(controller, "what is open closes") { controller.presentedViewController == nil }
+        }
     }
 
     enum GateAction: String, CaseIterable, Sendable { case tap, save, share, pin }
@@ -498,6 +587,30 @@ import UIKit
         sheet.dismiss(animated: false)
     }
 
+    /// A link's tap hands the chat a check that the item is still there, asked once Info has
+    /// closed: an edit that takes the address out meanwhile opens nothing (independent review 9).
+    @MainActor @Test func aLinkEditedOutWhileInfoClosesDoesNotOpen() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.pickForTest(.links)
+        let address = "https://alltrails.com/trail/tam"
+        try await until(controller, "the chat's own link is listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links && !controller.readingForTest
+                && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
+        }
+        let item = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
+        controller.tapForTest(item.id)
+        let opened = try #require(host.opened, "the tap hands the link to the chat")
+        #expect(opened.link.url.absoluteString == address)
+        #expect(await opened.stillThere(), "there as Info closes")
+        #expect(await model.edit(item.message, text: "Bringing the map", mentions: [], in: chat))
+        #expect(await !opened.stillThere(), "edited out: nothing opens")
+    }
+
     /// A tile scrolled away before its stand-in was decoded (the decode cancelled) asks for it
     /// again when it comes back, never staying blank (review indep-8).
     @MainActor @Test func aTileBackOnScreenGetsItsStandIn() async throws {
@@ -511,7 +624,7 @@ import UIKit
         // Back on screen: the same item.
         tile.show(media, pictures: pictures, radius: 0)
         // One decode per stand-in: this ask waits on the tile's, and answers after it.
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in pictures.thumb(media) { _ in done.resume() } }
+        try await bounded("the stand-in's decode answers") { done in pictures.thumb(media) { _ in done() } }
         #expect(tile.imageView.image != nil, "the tile shows its stand-in")
     }
 
@@ -538,7 +651,12 @@ import UIKit
         try await until(controller, "Save's permission is held at the gate") { controller.heldForTest == 1 }
         #expect(answer == nil)
         model.holdsGalleryReads = false
-        await asking.value
+        try await bounded("Save's permission is answered") { done in
+            Task { @MainActor in
+                await asking.value
+                done()
+            }
+        }
         #expect(answer == !itemGoes)
         controller.presentedViewController?.dismiss(animated: false)
     }
@@ -661,13 +779,16 @@ import UIKit
         }
         let listed = controller.listedForTest
         try #require(listed.count >= 2_400, "the whole gallery listed")
+        // Save's targets: photos and videos here to save (review code-12).
+        let saveable = listed.filter { $0.media?.state == .ready && $0.media?.file != nil }
         let rounds = 8
+        try #require(saveable.count >= rounds)
         for round in 0..<rounds {
             // A change: a pin elsewhere in the list. Info has not taken it in, then reads it again.
             let other = listed[(round * 97 + 500) % listed.count]
             model.setGalleryPinned(round % 2 == 0, item: other, in: chat)
             #expect(controller.readingForTest, "round \(round): a read is due")
-            let target = listed[(round * 131 + 1_200) % listed.count].id
+            let target = saveable[(round * 131 + 1_200) % saveable.count].id
             var answer: Bool?
             controller.saveForTest(target) { answer = $0 }
             #expect(controller.heldForTest == 1, "round \(round): the action is held")
@@ -723,6 +844,37 @@ import UIKit
         #expect(links.allSatisfy { !controller.hasLinkPictureForTest($0) }, "no picture kept for what is covered")
     }
 
+    /// A link that leaves (covered) and comes back before its cancelled decode ends asks for its
+    /// picture again, and gets it (independent review 9).
+    @MainActor @Test func aLinkBackBeforeItsCancelledDecodeEndsGetsItsPicture() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.holdsLinkDecodesForTest = true
+        controller.pickForTest(.links)
+        try await until(controller, "link pictures are being decoded", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.linkDecodes > 0
+        }
+        let links = controller.listedForTest.filter { $0.link != nil }
+        let first = controller.linkDecodesStartedForTest
+        host.covered = Set(links.map(\.message))
+        host.changed?()
+        #expect(controller.linkDecodes == 0, "the decodes stop with their items")
+        // Back while those decodes are still held.
+        host.covered = []
+        host.changed?()
+        try await until(controller, "the links ask again", each: { controller.view.layoutIfNeeded() }) {
+            controller.linkDecodesStartedForTest > first && controller.linkDecodes > 0
+        }
+        let started = controller.linkDecodesStartedForTest
+        controller.holdsLinkDecodesForTest = false
+        try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
+        #expect(links.contains { controller.hasLinkPictureForTest($0) }, "the pictures are there")
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         var hidesMedia = true
@@ -746,8 +898,15 @@ import UIKit
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
         var noted: [ChatGalleryCoverQuery] = []
         func galleryNote(_ items: [ChatGalleryCoverQuery]) { noted = items }
+        /// The visit's filter, as the chat's bridge gives it; nil tells every item.
+        var noteFilter: ChatGalleryNoteFilter?
+        func galleryNoteFilter() -> ChatGalleryNoteFilter? { noteFilter }
         func galleryShowInChat(_ item: ChatGalleryCoverQuery) {}
-        func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery) {}
+        /// The last link opened, with its check that the item is still there.
+        var opened: (link: ChatGalleryLink, stillThere: @MainActor () async -> Bool)?
+        func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery, stillThere: @escaping @MainActor () async -> Bool) {
+            opened = (link, stillThere)
+        }
     }
     #endif
 }

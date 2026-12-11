@@ -28,38 +28,6 @@
         }
       }
     },
-    "%@ added %@ and you." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ added %2$@ and you."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ agregó a %2$@ y a ti."
-          }
-        }
-      }
-    },
-    "%@ added %@, and you." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ added %2$@, and you."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ agregó a %2$@ y a ti."
-          }
-        }
-      }
-    },
     "%@ added %@." : {
       "localizations" : {
         "en" : {
@@ -372,38 +340,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reel de %@"
-          }
-        }
-      }
-    },
-    "%@ removed %@ and you." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ removed %2$@ and you."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ quitó a %2$@ y a ti."
-          }
-        }
-      }
-    },
-    "%@ removed %@, and you." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ removed %2$@, and you."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ quitó a %2$@ y a ti."
           }
         }
       }
@@ -14673,6 +14609,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Privadas"
+          }
+        }
+      }
+    },
+    "group.added.withYou" : {
+      "comment" : "A person added this account and others to a group; the list names \"you\" in place",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ added %2$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ te agregó %2$@."
+          }
+        }
+      }
+    },
+    "group.list.person" : {
+      "comment" : "A person in a list that also names this account (\"you\")",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a %@"
+          }
+        }
+      }
+    },
+    "group.list.you" : {
+      "comment" : "This account in a list of people added to or removed from a group",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "you"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a ti"
+          }
+        }
+      }
+    },
+    "group.removed.withYou" : {
+      "comment" : "A person removed this account and others from a group; the list names \"you\" in place",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ removed %2$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ te quitó %2$@."
           }
         }
       }

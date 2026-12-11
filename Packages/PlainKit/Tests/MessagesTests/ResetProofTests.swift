@@ -558,6 +558,24 @@ struct ResetProofTests {
         #expect(try proofs(old, account) == [oldToken])
     }
 
+    /// An older build's check credential is the only copy of a token (review rx-code9): Sign Out
+    /// hands it to the vault first, and fails, erasing nothing, while the vault cannot take it.
+    @Test func signOutHandsTheCheckCredentialToTheVaultFirst() async throws {
+        let server = FakeServer()
+        let (old, _) = try await phones(server)
+        let legacy = Crypto.random32()
+        try old.secrets.write(.endedSession, legacy)
+        old.secrets.refusesWrite = Self.refusing(["vault"])
+        await #expect(throws: (any Error).self) { try await old.engine.signOut() }
+        #expect(try old.secrets.read(.endedSession) == legacy, "the check went without the vault keeping it")
+        #expect(await old.probe.account != .signedOut, "Sign Out erased while the vault refused")
+        old.secrets.refusesWrite = nil
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        let kept = try old.secrets.resetProofNames().contains { try old.secrets.read(.resetProof($0)) == legacy }
+        #expect(kept)
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

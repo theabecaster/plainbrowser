@@ -1300,7 +1300,12 @@ extension MessagesEngine {
         // before anything is erased (auth §7.8). A Keychain that fails here fails the Sign Out:
         // nothing has changed, and it can be tried again.
         do { try recordEndedSession() } catch { throw MessagesError.server(code: "keychain") }
+        // The check credential too, whose token an older build kept a proof in (review rx-code9).
+        do { try vault.handOverCheck(account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs) } catch {
+            throw MessagesError.server(code: "keychain")
+        }
         let held = token
+        let epoch = sessionEpoch
         // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
         // may be borrowed, and put away the moment it says signed out). What still needs it (the
         // settings, sealed under it as they go; the removal from the list, signed with it) gets a
@@ -1312,6 +1317,10 @@ extension MessagesEngine {
             await flushBeforeSignOut()
             leftovers = await accountDataLeftovers()
         }
+        // Signed in again while the flush ran: this Sign Out was for a session that is gone, and
+        // erasing now would take the new one's token with it (review rx-adv9). It stops; the
+        // sign-in kept the old token in the vault, and a tap on Sign Out ends the new session.
+        guard sessionEpoch == epoch else { throw MessagesError.server(code: "superseded") }
         let removal = leftovers == nil ? deviceRemoval(key: joinedKey) : nil
         // The vault first, always (auth §7.8): the server may have ended this session unheard, and
         // a pending sign-out is only the way to finish it, kept in a list the app's folder holds,
@@ -1798,6 +1807,9 @@ extension MessagesEngine {
             if let raw = try config.secrets.read(.session) {
                 try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs)
             }
+            // A check credential left with no session (an older build's Sign Out): its token
+            // into the vault, to ask about (review rx-code9).
+            try vault.handOverCheck(account: nil, nowMs: nowMs)
             return
         }
         guard session.invalid || evenIfLive, let account = ID16(uuidString: session.accountID) else { return }

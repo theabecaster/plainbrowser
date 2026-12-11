@@ -141,7 +141,11 @@ struct ResetProofModelTests {
         defer { for suite in defaults { UserDefaults().removePersistentDomain(forName: suite) } }
         let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
 
-        @Sendable func hear(_ engine: MessagesEngine) async { _ = try? await engine.banRule() }
+        @Sendable func hear(_ engine: MessagesEngine) async {
+            // Booted first: a new engine (a reinstall, a restart) has no token in memory until then.
+            await engine.boot()
+            _ = try? await engine.banRule()
+        }
         @Sendable func signIn(_ engine: MessagesEngine) async { try? await engine.signInForDevelopment(name: "ana") }
         @Sendable func signOut(_ engine: MessagesEngine) async {
             try? await engine.signOut()

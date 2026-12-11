@@ -130,7 +130,7 @@ func (hung) Send(ctx context.Context, _ apns.Environment, _ apns.Notification) (
 // Review 68-2: a provider that never answers holds the job run only for
 // its time budget: the rows it did not reach stay pending, untried, for
 // the next run. Counted on the service's clock (reviews 69-4 and 71-7):
-// each row moves it 100 ms, so a 350 ms budget starts exactly 4 of the 12,
+// each row moves it 100 ms, so a 350 ms budget starts exactly 4 rows,
 // however the machine schedules the run.
 func TestAHungProviderHoldsTheJobOnlyItsBudget(t *testing.T) {
 	e := newEnv(t)
@@ -144,9 +144,11 @@ func TestAHungProviderHoldsTheJobOnlyItsBudget(t *testing.T) {
 	notices.SetBetweenSteps(e.app.Notes, func() { e.clock.Advance(100 * time.Millisecond) })
 	e.runJob("mod_notices")
 	notices.SetBetweenSteps(e.app.Notes, nil)
-	tried := e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND (tries > 0 OR state <> 'pending')`)
-	untried := e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND state = 'pending' AND tries = 0`)
-	if tried != 4 || untried != 8 {
-		t.Fatalf("one run tried %d push rows and left %d untried, of 12; want 4 and 8", tried, untried)
+	// Every row (each ban's push and its email) moves the clock.
+	all := e.count(`SELECT count(*) FROM mod_outbox`)
+	tried := e.count(`SELECT count(*) FROM mod_outbox WHERE tries > 0 OR state <> 'pending'`)
+	untried := e.count(`SELECT count(*) FROM mod_outbox WHERE state = 'pending' AND tries = 0`)
+	if all < 12 || tried != 4 || untried != all-4 {
+		t.Fatalf("one run tried %d rows and left %d untried, of %d; want 4 and the rest", tried, untried, all)
 	}
 }

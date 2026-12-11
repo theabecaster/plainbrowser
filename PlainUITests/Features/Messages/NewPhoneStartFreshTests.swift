@@ -29,7 +29,7 @@ final class NewPhoneStartFreshTests: XCTestCase {
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
         // No other question beside it (the email-code alert); at the accessibility text sizes
-        // Start Fresh's own question is an alert, titled as the confirmation.
+        // Start Fresh's own question is Plain's question sheet, never an alert.
         XCTAssertFalse(app.alerts.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", Self.title)).firstMatch.exists,
                        "a code alert came up beside the confirmation")
 

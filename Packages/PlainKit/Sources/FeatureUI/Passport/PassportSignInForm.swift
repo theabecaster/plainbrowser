@@ -115,7 +115,7 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var confirmsStartFresh = false
-    /// Its question, while up: an alert at the accessibility sizes (`AccessibleQuestion`).
+    /// Its question, while up: Plain's own question at the accessibility sizes (`AccessibleQuestion`).
     @State private var startFreshAsAlert: Bool?
     @State private var showsJoinCode = false
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }

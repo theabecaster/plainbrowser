@@ -210,7 +210,7 @@ public struct BannedNoticeView: View {
 
     /// The question up, one at a time.
     @State private var asking: Leaving?
-    /// Each question, while up: an alert at the accessibility sizes (`AccessibleQuestion`).
+    /// Each question, while up: Plain's own question at the accessibility sizes (`AccessibleQuestion`).
     @State private var signOutAsAlert: Bool?
     @State private var deleteAsAlert: Bool?
 

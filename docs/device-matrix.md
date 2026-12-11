@@ -106,7 +106,7 @@ scripts/matrix.sh --full                                        # every row, bef
 - Output: `<out>/<row>/<screen>.png`, a contact sheet per screen in `<out>/sheets/` (that screen
   on every row, side by side, labeled with the row and pixel size), the logs and result bundles,
   and `<out>/summary.txt` (pass or fail per row, and how the Duo's fold was set).
-- One simulator at a time, named `plain-matrix-<row>` (`PLAIN_SIM_PREFIX` must start with
+- One simulator at a time, named `plain-matrix-<lane>-<row>` (`PLAIN_SIM_PREFIX` must start with
   `plain-matrix`): created for its row, shut down and deleted after it; the exit trap deletes any
   left. Every launch is isolated (`scripts/lib/check-isolation.zsh` runs first).
 - When Device Hub can't be driven (the Mac's screen is locked, or the terminal has no

@@ -88,12 +88,17 @@ final class PassportDialogAnchorTests: XCTestCase {
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")
         let signOut = app.buttons["banned.signOut"]
+        scrollUntilHittable(app, signOut)
         signOut.tap()
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-banned-signout-confirm")
         let delete = app.buttons["banned.deleteAccount"]
+        // Below the fold at the largest text on a short screen (the Duo's inner, matrix-t3): the
+        // notice scrolls to it, as a person would.
+        scrollUntilHittable(app, delete)
         XCTAssertTrue(delete.isHittable, "the banned Delete Account can't be reached")
         delete.tap()
         assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-banned-delete-confirm")
+        scrollUntilHittable(app, signOut)
         signOut.tap()
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),

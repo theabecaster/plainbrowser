@@ -715,9 +715,12 @@ import UIKit
         defer { screen.model.setVisible(false, conversation: conversation) }
         screen.controller.viewDidDisappear(false)
         scroll(screen, toDistanceFromEnd: 0)
-        // The scenario's next message (one every 1.5 s) comes in at the newest.
-        let last = screen.controller.rows.last?.id
-        try await settle(screen) { $0.controller.rows.last?.id != last }
+        // A message comes in at the newest. The test brings it: off screen, the fixture's own
+        // arrivals stop (`setVisible(false)` cancels them), so waiting for one never ended (a test
+        // fault, found at a73b766ea).
+        let theirs = incoming(51)
+        screen.model.replaceHistory(screen.model.messages(in: conversation) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
         #expect(
             screen.model.messages(in: conversation).count > 2 * MessagesFixtureModel.windowPage,
             "the earlier pages went while off screen: \(screen.model.messages(in: conversation).count)"
@@ -837,7 +840,7 @@ import UIKit
     /// review on 659954e1b: the older measure showed it again until the next one came). Also with
     /// the gallery (the viewer) open on the hidden photo: it closes, and the rows stay covered
     /// (lead, 2026-12-11).
-    @Test(arguments: [false, true])
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func hideAgainDuringAMeasureNeverShowsTheMessageAgain(withTheGalleryOpen gallery: Bool) async throws {
         var messages = history(260)
         messages[250].isHidden = true
@@ -867,11 +870,15 @@ import UIKit
         var exposedAfterHide = false
         var hidden = false
         controller.onRowsShownForTests = { _ in if hidden, !covered() { exposedAfterHide = true } }
+        try await settle(screen) { !$0.controller.measureInFlight }
+        // The arrival's measure is held under way (a barrier: the overlap is certain on every
+        // run), then Hide Again.
+        let gate = MeasureGate()
+        controller.measureBarrierForTests = { await gate.hold() }
+        defer { controller.measureBarrierForTests = nil }
         let theirs = incoming(41)
         screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
-        // The arrival's measure is under way (its history is the one measured), then Hide Again.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while controller.measuredMessages.last?.id != theirs.id, ContinuousClock.now < deadline { await Task.yield() }
+        await gate.untilReached()
         hidden = true
         controller.endHiddenVisit("again")
         #expect(covered(), "Hide Again covers at once")
@@ -885,48 +892,169 @@ import UIKit
             #expect(viewer.view.alpha == 0, "the gallery still shows the photo after Hide Again")
             #expect(!controller.openedHidden.contains(hiddenID), "the gallery is still counted open on the hidden photo")
         }
+        gate.release()
         try await settle(screen, until: lastRowIs(theirs.id))
         #expect(covered() && !exposedAfterHide, "the hidden message showed again after Hide Again")
         controller.onRowsShownForTests = nil
     }
 
-    /// A long history (measured off the main thread) with a quote whose message is not loaded,
-    /// and a message comes in; while its measure is under way, the quoted message is hidden on
-    /// another device: only the quote changes (the store says its message is hidden). The measure
-    /// made with the quote's words never shows; the quote reads "Hidden message" at every set of
-    /// rows from the moment the screen has the change (Codex review on 3ed2fb811).
-    @Test func aQuoteHiddenElsewhereDuringAMeasureNeverShowsItsWords() async throws {
+    /// Each change to what a measure was told may show, or how: the hidden visit, a cover, a
+    /// Retry's state (`ConversationViewController.inputsVersion`).
+    enum MeasureInputChange: String, CaseIterable, CustomTestStringConvertible {
+        /// Hide Again: the visit ends, every hidden message covers.
+        case hideAgain
+        /// The only hidden message slides out of the loaded window as a message comes in: nothing
+        /// is left hidden here, so the visit ends (Codex review on a73b766ea).
+        case visitEndsAsItsMessageLeaves
+        /// Hide here on a message on screen.
+        case hideHere
+        /// A Hide from another device on a message on screen.
+        case hideElsewhere
+        /// Hide Media turned on: a photo on screen covers.
+        case hideMediaOn
+        /// A quote's message, not loaded, hidden on another device: only the quote covers.
+        case quoteHiddenElsewhere
+        /// A Retry's send failed again: "Couldn't send" stays.
+        case retryFailsAgain
+        var testDescription: String { rawValue }
+    }
+
+    /// Holds one measure's answer until the test lets it go (`measureBarrierForTests`).
+    @MainActor private final class MeasureGate {
+        private(set) var reached = false
+        private var open = false
+        private var waiting: CheckedContinuation<Void, Never>?
+        private var arrivals: [CheckedContinuation<Void, Never>] = []
+        func hold() async {
+            guard !open else { return }
+            reached = true
+            for arrival in arrivals { arrival.resume() }
+            arrivals = []
+            await withCheckedContinuation { waiting = $0 }
+        }
+        /// Returns once a measure is held (the suite's time limit bounds the wait).
+        func untilReached() async {
+            guard !reached else { return }
+            await withCheckedContinuation { arrivals.append($0) }
+        }
+        func release() {
+            open = true
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    /// The class rule for every input of a measure (the privacy class, lead 2026-12-11): a measure
+    /// under way when what may show changes never shows its rows, whatever the change and wherever
+    /// it is made; from the change on, no set of rows shows what it covers, and the rows that
+    /// follow are those of the history as it shows now. The measure is held at a barrier while the
+    /// change lands, so the overlap is certain on every run.
+    @Test(.timeLimit(.minutes(1)), arguments: MeasureInputChange.allCases)
+    func aChangeToWhatMayShowVoidsEveryMeasureUnderWay(_ change: MeasureInputChange) async throws {
         var messages = history(260)
-        let quoting = messages[255].id
-        // Never loaded: its message is further back than the window.
-        let original = MessagesFixtureModel.id(49_999)
-        messages[255].quote = ChatQuote(messageID: original, author: "Sam Okafor", text: "Meet at the bridge at six")
+        // The message the change is about: hidden and shown in this visit, or plain on screen.
+        var target = 250
+        switch change {
+        case .hideAgain:
+            messages[target].isHidden = true
+        case .visitEndsAsItsMessageLeaves:
+            target = 0
+            messages[target].isHidden = true
+        case .hideHere, .hideElsewhere:
+            break
+        case .hideMediaOn:
+            messages[target].text = ""
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-media-\(UUID()).jpg")
+            messages[target].media = [ChatMedia(id: "pin-media/0", index: 0, kind: .photo, aspect: 1, file: file)]
+        case .quoteHiddenElsewhere:
+            messages[target].quote = ChatQuote(messageID: MessagesFixtureModel.id(49_999), author: "Sam Okafor", text: "Meet at the bridge at six")
+        case .retryFailsAgain:
+            // Message 101 is the user's own.
+            target = 101
+            messages[target].delivery = .failed
+        }
+        if [.hideAgain, .visitEndsAsItsMessageLeaves, .hideHere, .hideElsewhere].contains(change) {
+            messages[target].text = "Running late, start without me"
+        }
+        let id = messages[target].id
         let screen = try await open(messages)
         let controller = screen.controller
-        func quoteCovered() -> Bool {
-            guard let index = controller.indexByMessage[quoting], case .bubble(_, let bubble) = controller.rows[index].row,
-                  let quote = bubble.message.quote else { return false }
-            return HiddenMessages.isCoveredQuote(quote)
+        func row() -> ChatRowLayout? { controller.indexByMessage[id].map { controller.rows[$0] } }
+        /// What the change takes away shows in the rows now.
+        func exposed() -> Bool {
+            switch change {
+            case .hideAgain, .visitEndsAsItsMessageLeaves, .hideHere, .hideElsewhere, .hideMediaOn:
+                guard let row = row() else { return false }
+                return row.cover == nil
+            case .quoteHiddenElsewhere:
+                guard let row = row(), case .bubble(_, let bubble) = row.row, let quote = bubble.message.quote else { return false }
+                return !HiddenMessages.isCoveredQuote(quote)
+            case .retryFailsAgain:
+                return !footers(screen, id).contains { $0.contains(MessagesWording.couldNotSend) }
+            }
         }
-        #expect(!quoteCovered(), "the quote shows its words before")
-        // The screen has the change once a measure is asked for with the quote covered.
-        func screenHasIt() -> Bool {
-            controller.measuredMessages.last { $0.id == quoting }?.quote.map(HiddenMessages.isCoveredQuote) == true
+        // Before: what the change takes away shows.
+        switch change {
+        case .hideAgain:
+            controller.hiddenVisit.confirm()
+            controller.hiddenVisit.show([id], in: messages)
+            controller.measure(controller.shownMessages(), width: controller.columnWidth)
+        case .retryFailsAgain:
+            controller.retry(messages[target])
+            try await settle(screen) { self.delivery($0, id) == .sending }
+        default:
+            break
         }
-        var exposed = false
-        controller.onRowsShownForTests = { _ in if screenHasIt(), !quoteCovered() { exposed = true } }
-        let theirs = incoming(42)
-        var window = Array(messages.dropFirst()) + [theirs]
-        screen.model.replaceHistory(window, in: conversation)
-        // The arrival's measure is under way (its history is the one measured), then the Hide.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while controller.measuredMessages.last?.id != theirs.id, ContinuousClock.now < deadline { await Task.yield() }
-        let index = try #require(window.firstIndex { $0.id == quoting })
-        window[index].quote?.isHidden = true
-        screen.model.replaceHistory(window, in: conversation)
-        try await settle(screen) { _ in screenHasIt() && quoteCovered() && controller.rows.last?.id.message == theirs.id }
-        #expect(!exposed, "the quote showed its words after its message was hidden")
+        let gate = MeasureGate()
+        var window = Array(messages)
+        try await settle(screen) { _ in change == .visitEndsAsItsMessageLeaves || exposed() }
+        try await settle(screen) { !$0.controller.measureInFlight }
+        switch change {
+        case .visitEndsAsItsMessageLeaves:
+            // The measure under way is the Show's own.
+            controller.measureBarrierForTests = { await gate.hold() }
+            controller.hiddenVisit.confirm()
+            controller.hiddenVisit.show([id], in: messages)
+            controller.measure(controller.shownMessages(), width: controller.columnWidth)
+        default:
+            // The measure under way is a message's that comes in.
+            controller.measureBarrierForTests = { await gate.hold() }
+            window = Array(window.dropFirst()) + [incoming(50)]
+            screen.model.replaceHistory(window, in: conversation)
+        }
+        await gate.untilReached()
+        // The change, while that measure is held.
+        switch change {
+        case .hideAgain:
+            controller.endHiddenVisit("again")
+        case .visitEndsAsItsMessageLeaves:
+            window = Array(window.dropFirst()) + [incoming(50)]
+            screen.model.replaceHistory(window, in: conversation)
+        case .hideHere:
+            let message = try #require(controller.shownMessages().first { $0.id == id })
+            controller.hide(message)
+        case .hideElsewhere:
+            screen.model.setHidden(true, message: id, in: conversation)
+        case .hideMediaOn:
+            screen.model.setHidesMedia(true, for: conversation)
+        case .quoteHiddenElsewhere:
+            let index = try #require(window.firstIndex { $0.id == id })
+            window[index].quote?.isHidden = true
+            screen.model.replaceHistory(window, in: conversation)
+        case .retryFailsAgain:
+            let index = try #require(window.firstIndex { $0.id == id })
+            window[index].delivery = .failed
+            screen.model.replaceHistory(window, in: conversation)
+            controller.retrySettleWaitEnded(id)
+        }
+        var exposedAfter = exposed()
+        controller.onRowsShownForTests = { _ in if exposed() { exposedAfter = true } }
+        gate.release()
+        try await settle(screen) { $0.controller.rows.last?.id.message == MessagesFixtureModel.id(70_050) && !$0.controller.measureInFlight }
+        #expect(!exposedAfter, "rows measured before the change showed what it took away (\(change.rawValue))")
+        #expect(!exposed(), "the rows shown now show what the change took away (\(change.rawValue))")
         controller.onRowsShownForTests = nil
+        controller.measureBarrierForTests = nil
     }
 
     // MARK: What the screen watches

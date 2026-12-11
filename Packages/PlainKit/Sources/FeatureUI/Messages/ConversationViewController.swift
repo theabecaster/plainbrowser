@@ -97,13 +97,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// again and never showing (chat-send-scroll lane: a package test caught it on a loaded Mac).
     private(set) var measureInFlight = false
     private var measureQueued = false
-    /// Counts changes of what rows are measured for (the width, the text size, what may show of a
-    /// hidden message): a measure made for another never shows.
+    /// Counts changes of what rows are laid out for (the width, the text size): a measure made for
+    /// another never shows.
     private var layoutEpoch = 0
+    /// Counts changes of what a measure was told may show and how: the hidden visit (a show, Hide
+    /// Again, the visit's end), a cover put on (a Hide here or elsewhere, Hide Media, a quote's
+    /// message hidden), a Retry's state. A measure takes the version as it begins with the history
+    /// it measures, and its rows show only while the version is still that one: any change to
+    /// those inputs, wherever it is made, voids every measure under way, and a new one is made
+    /// from the history as it shows now (Codex reviews on 3ed2fb811, aa347c39c, a73b766ea: each
+    /// input had its own check, and each new one was a new hole).
+    private(set) var inputsVersion = 0
+    #if DEBUG
+    /// Holds a measure's answer before it is judged (tests: a change lands while it is under way).
+    var measureBarrierForTests: (@MainActor () async -> Void)?
+    #endif
 
     /// A measure under way was made before something it must not show was covered (Hide, Hide
     /// Again, the visit's end): it never shows, and a new one follows.
-    func invalidateMeasuresUnderWay() { layoutEpoch += 1 }
+    func invalidateMeasuresUnderWay() { inputsVersion &+= 1 }
     private var hasShownFirstRows = false
     /// The messages whose rings move, as the last rows shown have them: `updateTransfers` watches
     /// these only, so a message that comes in does not make it look at the whole history.
@@ -263,11 +275,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Retry, answered at once (owner 2026-12-07: "the ui for retry needs to feel more
     /// responsive"): messages whose Retry was tapped show "Sending…" until the send settles
     /// (`sawSending`: the engine took it up), and those that failed again say so.
-    private var retrying: [UUID: Date] = [:]
+    private var retrying: [UUID: Date] = [:] {
+        didSet { if retrying != oldValue { inputsVersion &+= 1 } }
+    }
     /// A tap on a message that did not go offers what can be done about it, on the message.
     private lazy var failedMenu = UIEditMenuInteraction(delegate: self)
     private var retrySawSending: Set<UUID> = []
-    private var failedAgain: Set<UUID> = []
+    private var failedAgain: Set<UUID> = [] {
+        didSet { if failedAgain != oldValue { inputsVersion &+= 1 } }
+    }
 
     // The typing bubble (docs/decisions.md, "Messages: typing indicators").
     private let typingView = ChatTypingView()
@@ -305,8 +321,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// This screen's visit to the chat's hidden messages (`HiddenVisit`).
-    var hiddenVisit = HiddenVisit()
+    /// This screen's visit to the chat's hidden messages (`HiddenVisit`). Any change voids the
+    /// measures under way (`inputsVersion`).
+    var hiddenVisit = HiddenVisit() {
+        didSet {
+            guard hiddenVisit != oldValue else { return }
+            inputsVersion &+= 1
+        }
+    }
     /// The device's owner is being asked: a second tap waits for that answer.
     var hiddenAsking = false
     /// Over the window while the app is not active and the visit may show (the app switcher).
@@ -700,11 +722,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// settled: its footer changes, so the rows are measured again (Codex review on 3ed2fb811: a
     /// send deleted after it failed, or a message that failed again, made every arrival walk the
     /// history).
-    /// `retrying` and `failedAgain` are as they stood when the measure began: a Retry tapped, or
-    /// one that failed again, since then waits for the next measure, so an older look never
-    /// undoes it (Codex review on aa347c39c: a measure begun while the Retry was "Sending" came
-    /// back after its settle wait had said "Couldn't send", and took that away).
-    private func settleWatched(_ found: [UUID: Watched], retrying: [UUID: Date], failedAgain: Set<UUID>) -> Bool {
+    /// A Retry tapped, or one that failed again, after the measure began voids it
+    /// (`inputsVersion`), so an older look never undoes it (Codex review on aa347c39c: a measure
+    /// begun while the Retry was "Sending" came back after its settle wait had said "Couldn't
+    /// send", and took that away).
+    private func settleWatched(_ found: [UUID: Watched]) -> Bool {
         guard !found.isEmpty else { return false }
         if !sendsInFlight.isEmpty {
             var left: [UUID] = [], gone: [UUID] = []
@@ -721,17 +743,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if isVisible { host?.conversationDidDeliverSend(self) }
             }
         }
-        return settleRetries(found, retrying: retrying, failedAgain: failedAgain)
+        return settleRetries(found)
     }
 
     /// Where each Retry stands now: sent (done), on its way (seen), or failed again after it was
-    /// on its way. True when a footer changes. Only what stood as the measure began is judged
-    /// (`settleWatched`).
-    private func settleRetries(_ found: [UUID: Watched], retrying asOf: [UUID: Date], failedAgain wasFailedAgain: Set<UUID>) -> Bool {
+    /// on its way. True when a footer changes. A measure whose rows show began with the Retries as
+    /// they stand (any change since voids it: `inputsVersion`), so each is judged as it is.
+    private func settleRetries(_ found: [UUID: Watched]) -> Bool {
         guard !retrying.isEmpty || !failedAgain.isEmpty else { return false }
         var moved = false
         for id in Array(retrying.keys) {
-            guard let since = asOf[id], retrying[id] == since, let entry = found[id] else { continue }
+            guard let since = retrying[id], let entry = found[id] else { continue }
             switch entry.delivery {
             case .sending?, .waitingForAccept?:
                 retrySawSending.insert(id)
@@ -747,7 +769,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         // A message that left "Not sent" by any way loses its "Couldn't send".
-        for id in failedAgain where wasFailedAgain.contains(id) && found[id].map({ $0.delivery != .failed }) == true {
+        for id in failedAgain where found[id].map({ $0.delivery != .failed }) == true {
             failedAgain.remove(id)
             moved = true
         }
@@ -791,8 +813,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let group = isGroup
         let fonts = fonts
         let now = Date()
-        let retryingAsOf = self.retrying, failedAgainAsOf = failedAgain
-        let retrying = Set(retryingAsOf.keys), failedAgain = failedAgainAsOf
+        let retrying = Set(self.retrying.keys), failedAgain = self.failedAgain
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         // Who a held message waits for: a DM's other person, by first name (the header has the
         // whole one), as the notifications line names them.
@@ -812,7 +833,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The first rows of a long one are its newest window only: the whole one follows.
             guard messages.count > window else {
                 shownGeneration = generation
-                if settleWatched(Self.watched(watchedIDs, in: messages), retrying: retryingAsOf, failedAgain: failedAgainAsOf) {
+                if settleWatched(Self.watched(watchedIDs, in: messages)) {
                     measure(measuredMessages, width: measuredWidth)
                 }
                 return
@@ -824,7 +845,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         measureInFlight = true
-        let epoch = layoutEpoch
+        let epoch = layoutEpoch, inputs = inputsVersion
         let cache = measureCache
         // The rows shown now: the plan for showing the new ones is worked out against them, off
         // the main thread with the measure (`ChatRowsPlan`).
@@ -842,9 +863,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 plan.expanded = expanded
                 return (plan, cache, ConversationViewController.watched(watchedIDs, in: messages))
             }.value
+            #if DEBUG
+            if let barrier = self?.measureBarrierForTests { await barrier() }
+            #endif
             guard let self else { return Self.retire((plan.rows, cache)) }
             self.measureInFlight = false
-            if generation > self.shownGeneration, epoch == self.layoutEpoch {
+            // Made before what may show changed: never shown, and made again below from the
+            // history as it shows now.
+            let inputsChanged = inputs != self.inputsVersion
+            if generation > self.shownGeneration, epoch == self.layoutEpoch, !inputsChanged {
                 #if DEBUG
                 let resumed = ContinuousClock.now
                 defer { self.lastContinuation = ContinuousClock.now - resumed }
@@ -862,13 +889,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.shownGeneration = generation
                     self.apply(plan)
                     // A Retry that settled changes its footer: measured again below.
-                    if self.settleWatched(found, retrying: retryingAsOf, failedAgain: failedAgainAsOf) { self.measureQueued = true }
+                    if self.settleWatched(found) { self.measureQueued = true }
                 }
             } else {
                 Self.retire((plan.rows, cache))
             }
-            // What changed meanwhile measures now, from the rows just shown.
-            if self.measureQueued || generation != self.measureGeneration {
+            // What changed meanwhile measures now, from the rows just shown. After a change to
+            // what may show, from the history as it shows now: the messages last asked for may be
+            // from before it.
+            if inputsChanged {
+                self.measureQueued = false
+                self.measure(self.shownMessages(), width: self.measuredWidth)
+            } else if self.measureQueued || generation != self.measureGeneration {
                 self.measureQueued = false
                 self.measure(self.measuredMessages, width: self.measuredWidth)
             }

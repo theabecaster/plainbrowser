@@ -15538,6 +15538,19 @@ and performant bad message scrolling shows bad quality right off the bat."
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release
   number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
   (budget `chatScrollHitchMsPerS`, device only) in the device pass.
+- **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
+  in a row found new holes).** A measure off the main thread takes the history as it shows and
+  what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had
+  its own check against a stale answer (a quote cover set, a Retry snapshot, an epoch bump on a
+  Hide), and every input without one was a hole: a visit that ended because its only hidden
+  message slid out of the window let the Show's measure, still under way, show it. Now one
+  `inputsVersion` counts every change to those inputs (the visit changing, a cover put on, a
+  Retry tapped or settled); a measure keeps the version it began with, its rows show only while
+  the version is unchanged, and a voided one is made again from the history as it shows now.
+  Tested as a class: `aChangeToWhatMayShowVoidsEveryMeasureUnderWay` runs each change (Hide
+  Again, the visit ending as its message leaves, Hide here, Hide elsewhere, Hide Media, a quote's
+  message hidden elsewhere, a Retry that failed again) against a measure held at a barrier while
+  the change lands.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
 - **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can

@@ -89,21 +89,9 @@ final class MessagesCaptureTests: XCTestCase {
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1)
         shot("group-info-medium")
-        // On a short screen the members are under the medium sheet's fold: the sheet goes up by
-        // its title (a swipe on the app can land on the page beside it).
-        let infoTitle = app.staticTexts["Info"].firstMatch
-        if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
-            infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.1, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.08)))
-            pause(1)
-        }
-        for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
-            // On the sheet's own list (a swipe on the app went sideways in landscape, on the
-            // Duo's inner screen, and Add People stayed under the fold).
-            let inSheet = app.staticTexts["Members"].firstMatch
-            (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
-            pause(0.6)
-        }
+        // A group's members are their own screen, from Info's Members row (chat-gallery lane).
+        let members = app.descendants(matching: .any)["chat.info.members"].firstMatch
+        if members.waitFor(timeout: 5) { members.tap() }
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitFor(timeout: 8), "the admin can add people")
         pause(1)
         shot("group-info")
@@ -111,6 +99,10 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         shot("group-add-people")
         app.buttons["messages.people.cancel"].firstMatch.tap()
+        pause(0.8)
+        // Back from the members to Info, then Done.
+        let back = app.buttons["BackButton"].firstMatch
+        if back.waitFor(timeout: 3) { back.tap() }
         pause(0.8)
         app.buttons["Done"].firstMatch.tap()
         pause(0.8)
@@ -244,6 +236,9 @@ final class MessagesCaptureTests: XCTestCase {
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
         }
+        // Report and Block are in the bar's menu (chat-gallery lane).
+        let more = app.buttons["chat.info.more"].firstMatch
+        if more.waitFor(timeout: 5) { more.tap() }
         XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitFor(timeout: 8), "Info has Block")
         XCTAssertTrue(app.buttons["chat.info.menu.report"].firstMatch.exists, "Info has Report")
         pause(0.8)

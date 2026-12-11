@@ -766,7 +766,7 @@ hidden behave exactly as before.
 | Unhide (a hidden message's menu, `eye`) | A marked message outside Hide Media's reach. Always asks, then removes the mark on every device of the account | A message hidden only by Hide Media |
 | A cover's menu | Show All, Unhide (marked), then Retry, Delete or Undo Send as the message allows | Reactions, Reply, Copy, Save, Open, Copy Link, Edit, Report, Block |
 | Hide Again (header, trailing text button) | The visit may show without asking (it asked, or the device has no passcode) and the chat holds a hidden message. Covers every one at once and ends that: the next show asks | Otherwise. A chat left with no hidden message ends the permission by itself |
-| Hide Media (Info, under Mute; a switch) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings |
+| Hide Media (Info, under Mute; a switch, no line under it) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings; a footer |
 | The chat list's line for a hidden last message | "Hidden message" for a marked one; "Photo", "Video", "File" or "Link" in a Hide Media chat (no count). After a Hide on this device, until the published list and the open chat show it (checked every `messagesHiddenAheadSeconds`), the line is empty; a Hide the store did not take stays covered | Text, a caption, a count, a file's name, a card's title; search finds only what the line says |
 | A notification in a Hide Media chat | "Photo", "Video", "File" or "Link", no picture attached. Every row is judged again just before it shows: a media row made before Hide Media went on falls back to "New message". A delivered row that shows what its chat hides now (a media row from before Hide Media, a message from before its Hide, here or synced) goes at the next sweep: when Plain sees the change, when it becomes active, and at every run of the extension. A push of a marked message says "Hidden message" (the sender's name stays), whether it was hidden before the push or while it was being opened (then "New message"). An unsend in a chat with Hide Media or a hidden message removes its row without rebuilding it from the previous message, also when the change lands during the unsend | A picture, a caption, a count |
 | Report | Hidden messages are left out: never a choice, never among the nearby messages sent with a report; one hidden while the sheet is open leaves it (a Hide made on this device at once), Send judges again, and the store leaves hidden messages out of what goes whatever the sheet held. Unhide one first to report it | Their text, caption, file name, card or edits in the sheet |
@@ -796,6 +796,31 @@ Code: `MentionSuggestions`, `ChatComposerView+Mentions`, `ComposerMentionList`, 
 
 Signposts: `messages.mention.suggest` (interval), `messages.mention.pick`, `messages.mention.open`
 (events).
+
+### Messages: a chat's Info and its gallery (2026-12-10, chat-gallery lane)
+
+Rules: docs/research/chat-gallery-design.md. Code: `ChatInfoViewController`, `ChatInfoRows`,
+`ChatGalleryRules`, `MessagesEngine+Gallery`.
+
+| What | Shows when | Never |
+|---|---|---|
+| Info (a tap on the header's picture or name) | Every chat, DM or group, every state | |
+| The bar's ••• (opposite Done) | A chat: Report…, Block (a DM), then Leave Group (a group, where groups can change) or Delete Conversation (a DM), red and last, with their confirmations | |
+| A group's Group Name row and Members row | A group (the name: any current member); Members opens every member, Add People (admins) and Remove (admins, by a swipe or a hold) | A DM |
+| Mute, Hide Media | Always, with no line under them | A footer explaining Hide Media |
+| The tabs (Media, Links, Files) | Always; under the sheet's bar once the list scrolls past them | A count or a badge |
+| A tab's items | Everything of its kind the chat would show: pinned first ("Pinned"), then by month, newest first; a page at a time | Unsent, deleted or cleared messages; notices |
+| Empty tab | Its symbol and one line: "No photos or videos", "No links", "No files" | In a Hide Media chat before Show All |
+| The cover (`eye.slash`, Show All) | A Hide Media chat while the chat's visit does not show hidden messages: on every tab | A tile, a count, a name, an empty line; any read, decode or prefetch behind it |
+| A marked message's items | While the chat's visit shows hidden messages | A covered tile |
+| An item's menu (a hold) | Pin or Unpin, Show in Chat, then Save (media here), Copy Link (links), Share (here), Undo Send (own, in its 2 minutes) | Delete (the chat's menu has none for a delivered message) |
+| The pin's mark | On a pinned tile (top-trailing, on a scrim) and row (trailing) | |
+| A tap | Media: the viewer, paging the gallery's order; not here: the download. Link: Info closes and the chat opens it as its bubble does (a card: Post View; else a tab). File: Quick Look; not here: the download | |
+
+Signposts: `messages.gallery.open`, `messages.gallery.page`, `messages.gallery.decode`,
+`messages.gallery.scroll`, `messages.gallery.links` (intervals); `messages.gallery.tab`,
+`messages.gallery.pin`, `messages.gallery.unpin`, `messages.gallery.openItem`,
+`messages.gallery.showInChat`, `messages.gallery.showAll` (events).
 
 ### Messages: group photos (2026-12-09, group-photo lane)
 

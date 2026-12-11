@@ -616,8 +616,8 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
   the words promise only what it does. The ask's reason line (Touch ID, the passcode): "Show
   hidden messages." Show All on a cover's menu has the subtitle "Until you leave", so it reads
   apart from Unhide, which lasts: Unhide's subtitle is "On all your devices", and its ask says
-  "Stop hiding this message." Under the Hide Media switch, one line: "Photos, videos, files
-  and links in this chat stay covered until you show them." No other explanation, tip or intro:
+  "Stop hiding this message." No line under the Hide Media switch (owner, 2026-12-09: no
+  explanatory hints under settings rows; removed 2026-12-10). No other explanation, tip or intro:
   the cover arriving in place says what Hide did.
 - **The cover** is a bubble, not a card: one fixed size (a one-line bubble's height at the text
   size in use, 2.2 times as wide), `eye.slash` in the secondary ink, in the sender's bubble
@@ -633,3 +633,25 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
   action (design review 1). Hide Media is a switch row under Mute in the chat's Info.
 - **VoiceOver:** a cover reads "Hidden message", then the sender and time; its hint "Double-tap
   to show." Its actions are its menu's.
+
+## A chat's Info and its gallery (2026-12-10, chat-gallery lane)
+
+Rules: docs/state-rules.md, "Messages: a chat's Info and its gallery"; design and the iMessage
+comparison: docs/research/chat-gallery-design.md.
+
+- **Info is one list:** the picture and name, a group's name and Members row, Mute and Hide Media,
+  then the gallery. Report, Block and Leave Group or Delete Conversation are the bar's ••• menu,
+  opposite Done (options live on the thing they act on). Its first height ends one row of tiles
+  under the tabs.
+- **Three tabs, Media, Links, Files**, the system's segmented control on the paper (as the side
+  pane picks its sections), pinned under the sheet's bar while the items scroll.
+- **Media** is a grid of square tiles with 2 pt gaps, as many columns as keep a tile at most
+  132 pt (the SE 3, most phones 4, a form sheet 5 or 6); a video shows its length; a tile not
+  here shows its stand-in and an arrow. **Links and Files** are rows: a card's picture or the
+  site's symbol, or the file's, the title, and "site · Dec 3" or "2.4 MB · PDF · Dec 3".
+- **Pinned first**, under "Pinned"; then a month's label (the lists' header style) over its items,
+  newest first. A pin is the user's own, on every device of the account.
+- **The hold menu:** Pin or Unpin, Show in Chat, then what the chat offers for the item.
+- **Motion:** a tab change crossfades the items (`Motion.crossfadeDuration`) and each tab keeps
+  its place; Pin and Unpin move the item on `Motion.content`, with the `tap` haptic only when the
+  pinned group is off screen; the viewer zooms out of the tile (ui-motion §4.1).

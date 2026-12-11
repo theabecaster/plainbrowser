@@ -14,9 +14,20 @@ final class ChatMediaPictures {
     private let cache = NSCache<NSString, UIImage>()
     private let thumbs = NSCache<NSString, UIImage>()
     private var waiting: [String: [(UIImage?) -> Void]] = [:]
+    /// The largest side a picture is decoded at, in pixels: a bubble's, or a gallery tile's.
+    private let maxPixels: Int
+    /// At most this many decodes at once (the gallery's fling); nil: no limit (the chat's).
+    private let limit: Int?
+    private var running = 0
+    /// Decodes waiting for a place, oldest first, while `limit` is reached.
+    private var queued: [(key: String, start: () -> Void)] = []
+    /// Decodes started, for a test: the gallery decodes nothing while it is covered.
+    private(set) var decodesStarted = 0
 
-    init() {
-        cache.totalCostLimit = FixedChoices.messagesMediaCacheBytes
+    init(maxPixels: Int = FixedChoices.messagesMediaBubblePixels, limit: Int? = nil, cacheBytes: Int = FixedChoices.messagesMediaCacheBytes) {
+        self.maxPixels = maxPixels
+        self.limit = limit
+        cache.totalCostLimit = cacheBytes
     }
 
     /// The key a picture is cached under: the item and its file, so a file that arrives (an
@@ -49,19 +60,46 @@ final class ChatMediaPictures {
         }
         waiting[key] = [done]
         let video = item.kind == .video
-        Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                let interval = Signposts.signposter.beginInterval(Signposts.messagesMediaDecode)
-                defer { Signposts.signposter.endInterval(Signposts.messagesMediaDecode, interval) }
-                return video ? await Self.firstFrame(file, maxPixels: FixedChoices.messagesMediaBubblePixels)
-                    : ChatPictures.decode(.file(file), maxPixels: FixedChoices.messagesMediaBubblePixels)
-            }.value
+        let pixels = maxPixels
+        let start = { [weak self] in
             guard let self else { return }
-            if let image {
-                let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
-                cache.setObject(image, forKey: key as NSString, cost: cost)
+            running += 1
+            decodesStarted += 1
+            Task { [weak self] in
+                let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    let interval = Signposts.signposter.beginInterval(Signposts.messagesMediaDecode)
+                    defer { Signposts.signposter.endInterval(Signposts.messagesMediaDecode, interval) }
+                    return video ? await Self.firstFrame(file, maxPixels: pixels) : ChatPictures.decode(.file(file), maxPixels: pixels)
+                }.value
+                guard let self else { return }
+                running -= 1
+                if let image {
+                    let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+                    cache.setObject(image, forKey: key as NSString, cost: cost)
+                }
+                for callback in waiting.removeValue(forKey: key) ?? [] { callback(image) }
+                startQueued()
             }
-            for callback in waiting.removeValue(forKey: key) ?? [] { callback(image) }
+        }
+        if let limit, running >= limit {
+            queued.append((key, start))
+        } else {
+            start()
+        }
+    }
+
+    /// No one wants `item`'s picture any more (its tile scrolled away before the decode began):
+    /// a queued decode is dropped. One under way finishes into the cache.
+    func cancel(_ item: ChatMedia) {
+        let key = Self.key(item)
+        guard let index = queued.firstIndex(where: { $0.key == key }) else { return }
+        queued.remove(at: index)
+        waiting[key] = nil
+    }
+
+    private func startQueued() {
+        while let limit, running < limit, !queued.isEmpty {
+            queued.removeFirst().start()
         }
     }
 
@@ -180,6 +218,9 @@ final class ChatMediaTile: UIView {
     private let badge = PaddedLabel()
     private(set) var item: ChatMedia?
     private var shownKey: String?
+    /// A gallery tile (chat-gallery design §5.2): what waits on it is a glyph, not words, and a
+    /// video says so by its length alone where it has one.
+    var isCompact = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -217,7 +258,7 @@ final class ChatMediaTile: UIView {
         layer.cornerRadius = radius
         let video = item.kind == .video
         // Play only where it can play: a video still on the server says how to get it instead.
-        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote
+        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote || (isCompact && item.durationSeconds != nil)
         // Gone for good: the stand-in stays, faded, under its line.
         imageView.alpha = item.state == .unavailable ? 0.35 : 1
         duration.isHidden = !video || item.durationSeconds == nil
@@ -225,10 +266,10 @@ final class ChatMediaTile: UIView {
         switch item.state {
         case .remote:
             badge.isHidden = false
-            badge.text = "↓ " + MessagesWording.tapToLoad
+            if isCompact { badge.attributedText = Self.glyphText("arrow.down") } else { badge.text = "↓ " + MessagesWording.tapToLoad }
         case .unavailable:
             badge.isHidden = false
-            badge.text = MessagesWording.noLongerAvailable
+            if isCompact { badge.attributedText = Self.glyphText("exclamationmark") } else { badge.text = MessagesWording.noLongerAvailable }
         default:
             badge.isHidden = true
         }
@@ -253,6 +294,14 @@ final class ChatMediaTile: UIView {
                 self.imageView.image = image
             }
         }
+    }
+
+    /// A symbol as the badge's text, in its font and color.
+    private static func glyphText(_ symbol: String) -> NSAttributedString {
+        let attachment = NSTextAttachment()
+        attachment.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))?
+            .withTintColor(.white, renderingMode: .alwaysOriginal)
+        return NSAttributedString(attachment: attachment)
     }
 
     override func layoutSubviews() {

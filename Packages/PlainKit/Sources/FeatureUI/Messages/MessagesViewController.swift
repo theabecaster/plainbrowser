@@ -224,6 +224,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The info sheet of the conversation on screen.
     public func showInfo() {
         guard let id = openConversation else { return }
+        let bridge = ChatGalleryBridge(messages: self, conversation: conversation)
         var info = ChatInfoView(
             model: model, conversation: id, onDone: { [weak self] in self?.dismiss(animated: true) },
             onGone: { [weak self] in
@@ -231,16 +232,21 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
                 self?.showList(animated: true)
             },
             moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] },
-            onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
+            onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() },
+            host: bridge
         )
         // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
-        // A tall one opens it to the end of Mute's section, never through a row (half height
-        // cut Mute in two on an iPhone 17: design review, 2026-12-07).
+        // A tall one opens it to the end of the gallery's first row of tiles, never through a
+        // row (lead's review, 2026-12-10: the gallery above the fold).
         let height = view.window?.bounds.height ?? view.bounds.height
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let fold = InfoFold()
-        // The sheet's view holds the fold through this closure (the fold holds the sheet weakly).
-        info.onFold = { y in fold.measured(y) }
+        // The sheet's view holds the fold and the bridge through these closures (the fold holds
+        // the sheet weakly).
+        info.onFold = { y in
+            _ = bridge
+            fold.measured(y)
+        }
         let host = presentSheet(
             info, detents: [fold.detent, .large()],
             opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)
@@ -432,6 +438,39 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var postHost: UIView { conversation?.collectionView ?? view }
     public var postCardWidth: CGFloat { conversation?.postCardWidth ?? view.bounds.width }
 }
+/// Info's gallery's way back into the chat under the sheet (`ChatGalleryHost`): the chat's visit
+/// to hidden messages, and Show in Chat and a link's tap, which close Info first.
+@MainActor
+final class ChatGalleryBridge: ChatGalleryHost {
+    private weak var messages: MessagesViewController?
+    private weak var conversation: ConversationViewController?
+
+    init(messages: MessagesViewController, conversation: ConversationViewController?) {
+        self.messages = messages
+        self.conversation = conversation
+    }
+
+    var galleryVisitShows: Bool { conversation?.galleryVisitShows ?? false }
+
+    func galleryShowAll(granted: @escaping @MainActor () -> Void) {
+        conversation?.galleryShowAll(granted: granted)
+    }
+
+    func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) {
+        conversation?.onHiddenVisitChange = changed
+    }
+
+    func galleryShowInChat(_ message: UUID) {
+        let conversation = conversation
+        messages?.dismiss(animated: true) { conversation?.reveal(fromGallery: message) }
+    }
+
+    func galleryOpen(_ link: ChatGalleryLink, message: UUID) {
+        let conversation = conversation
+        messages?.dismiss(animated: true) { conversation?.open(fromGallery: link, message: message) }
+    }
+}
+
 /// The notice's capsule: text with room around it.
 private final class NoticeLabel: UILabel {
     override var intrinsicContentSize: CGSize {
@@ -439,8 +478,9 @@ private final class NoticeLabel: UILabel {
         return CGSize(width: size.width + 28, height: size.height + 14)
     }
 }
-/// Info's first height: the end of Mute's section, measured as the sheet first lays out, plus a
-/// margin, never more than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
+/// Info's first height: the end of the gallery's first row of tiles (it was Mute's section until
+/// the gallery came, 2026-12-10), measured as the sheet first lays out, plus a margin, never more
+/// than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
 @MainActor
 final class InfoFold {
     static let identifier = UISheetPresentationController.Detent.Identifier("chat.info.fold")

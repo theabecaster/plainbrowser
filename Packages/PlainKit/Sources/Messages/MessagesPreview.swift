@@ -717,6 +717,15 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
+    // The preview world has no gallery of its own: the interface's fixtures model has one.
+    func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) -> GalleryPage {
+        GalleryPage(items: [], next: nil)
+    }
+
+    func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) -> [GalleryItem] { [] }
+
+    func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) -> Bool { false }
+
     func deleteConversation(conversationID: String) throws {
         byID[conversationID] = nil
         order.removeAll { $0 == conversationID }

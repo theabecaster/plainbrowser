@@ -161,6 +161,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// This screen's visit to the chat's hidden messages (`HiddenVisit`).
     var hiddenVisit = HiddenVisit()
+    /// Info's gallery follows the visit: it runs this when an ask is granted and when the visit ends.
+    var onHiddenVisitChange: (() -> Void)?
     /// The device's owner is being asked: a second tap waits for that answer.
     var hiddenAsking = false
     /// Over the window while the app is not active and the visit may show (the app switcher).
@@ -1097,6 +1099,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// A quote of a message older than what is loaded: earlier pages come in until it is there
     /// (a bounded number), then the view goes to it as for any quote.
+    /// The gallery's Show in Chat (chat-gallery design §6.1): the message comes on screen, earlier
+    /// pages read until it is there, and flashes. `then` runs once it is in the history.
+    func reveal(fromGallery message: UUID, flash: Bool = true, then: (() -> Void)? = nil) {
+        if indexByMessage[message] != nil {
+            scroll(to: message, flash: flash)
+            then?()
+            return
+        }
+        findEarlier(pages: .max, flash: flash, where: { $0.id == message }) { [weak self] in
+            guard let self else { return }
+            self.host?.conversation(self, say: MessagesWording.originalGone)
+        } found: {
+            then?()
+        }
+    }
+
+    /// An address from the gallery, as its tap in the bubble opens it: a post card's Post View out
+    /// of its card (on screen first), any other link in a tab.
+    func open(fromGallery link: ChatGalleryLink, message id: UUID) {
+        guard link.isCard else {
+            host?.conversation(self, openLink: link.url)
+            return
+        }
+        reveal(fromGallery: id, flash: false) { [weak self] in
+            guard let self, let message = self.message(id) else { return }
+            self.noteOpened(message)
+            self.host?.conversation(self, openPost: message)
+        }
+    }
+
     private func findEarlier(_ message: UUID) {
         findEarlier(pages: FixedChoices.messagesQuoteSearchPages, flash: true, where: { $0.id == message }) { [weak self] in
             guard let self else { return }
@@ -1106,7 +1138,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// Earlier pages come in until a message `matches` (at most `pages` of them), then the view
     /// goes to it; `notFound` when the history ends first.
-    private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
+    private func findEarlier(
+        pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void, found foundThen: (() -> Void)? = nil
+    ) {
         guard !loadingEarlier else { return }
         loadingEarlier = true
         Task { [weak self] in
@@ -1122,6 +1156,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let found else { return notFound() }
             // The rows are measured off the main thread: the jump lands once they are in.
             if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pendingJump = found }
+            foundThen?()
         }
     }
 

@@ -287,6 +287,13 @@ final class MessagesStore: Sendable {
             try MessagesEngine.repairThreadOrder(in: db)
             try MessagesEngine.repairListTimes(in: db)
         }
+        // Provisional number: lane comment-mentions holds m16 and m17 and may land first; a
+        // renumber is this one name (nothing else, tests included, names it).
+        m.registerMigration("m16.gallery") { db in
+            // A chat's gallery (docs/research/chat-gallery-design.md §4.1): an index per kind, the
+            // addresses found in its messages, and the user's pins.
+            try db.execute(sql: MessagesEngine.gallerySchema)
+        }
         return m
     }
 

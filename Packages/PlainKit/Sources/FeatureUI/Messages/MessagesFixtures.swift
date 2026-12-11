@@ -73,6 +73,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
         /// arriving (`playMention`), for the frame strips.
         case mentions
+        /// A chat's gallery (chat-gallery lane): the media world, and Trail Crew, a group of six
+        /// whose gallery holds 3,000 items over 18 months (2,400 photos and videos, 400 links,
+        /// 200 files), some pinned, some not here yet, for the gallery's captures and its scroll.
+        case gallery
     }
 
     public private(set) var me: ChatPerson
@@ -86,10 +90,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
-    private var history: [UUID: [ChatMessage]] = [:]
+    var history: [UUID: [ChatMessage]] = [:]
+    /// The galleries' pins (oldest first) and their reads (`MessagesFixtures+Gallery.swift`).
+    var galleryPins: [UUID: [String]] = [:]
+    var galleryRevisions: [UUID: Int] = [:]
+    /// Pages and pins read, for a test: a covered gallery reads none.
+    @ObservationIgnored public internal(set) var galleryReads = 0
+    /// Trail Crew's items, which live in its gallery only.
+    @ObservationIgnored var galleryOnly: [UUID: [ChatGalleryItem]] = [:]
+    @ObservationIgnored var galleryPhotoFiles: [URL] = []
+    @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.
-    private var transfers: [UUID: Double] = [:]
-    private var membership: [UUID: [ChatMember]] = [:]
+    var transfers: [UUID: Double] = [:]
+    var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
     private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
@@ -108,9 +121,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
         setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing || scenario == .setupFresh ? .keyMissing : nil
         guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh else { return }
-        if scenario == .media || scenario == .hidden {
+        if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
             if scenario == .hidden { buildHidden() }
+            if scenario == .gallery { buildGallery() }
             return
         }
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
@@ -742,15 +756,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     // MARK: Internals
 
-    private func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
+    func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
         guard let index = conversations.firstIndex(where: { $0.id == conversation }) else { return }
         change(&conversations[index])
     }
 
-    private func change(_ message: UUID, in conversation: UUID, _ change: (inout ChatMessage) -> Void) {
+    func change(_ message: UUID, in conversation: UUID, _ change: (inout ChatMessage) -> Void) {
         guard let index = history[conversation]?.lastIndex(where: { $0.id == message }) else { return }
         change(&history[conversation]![index])
         if index == (history[conversation]?.count ?? 0) - 1 { refreshSummary(conversation) }
+        // An open gallery reads the change (a download, a Hide).
+        galleryRevisions[conversation, default: 0] += 1
     }
 
     private func note(_ text: String, in conversation: UUID) {
@@ -1232,7 +1248,7 @@ extension MessagesFixtureModel {
         conversations.sort { $0.date > $1.date }
     }
 
-    private func add(
+    func add(
         _ id: UUID, title: String, people: [ChatPerson], group: Bool = false, admin: Bool = false, messages: [ChatMessage],
         unread: Int = 0, pinned: Bool = false, mutedUntil: Date? = nil
     ) {

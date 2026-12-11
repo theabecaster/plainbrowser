@@ -156,6 +156,8 @@ actor MessagesEngine: MessagesBackend {
     var booted = false
     private var bootTask: Task<Void, Never>?
     var active = false
+    /// The gallery's background link finder is running (one pass per activation).
+    var galleryLinksRunning = false
     var streamTask: Task<Void, Never>?
     /// Which `runStream` owns `streamTask`: a cancelled run that ends after a new one started
     /// never clears the new one's handle or its connection state (review round 2, minor).
@@ -589,6 +591,9 @@ actor MessagesEngine: MessagesBackend {
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
             // from it while Plain is in the background, so it is never older than this run.
             Task { await self.writeTrustSnapshotIfNeeded(force: true) }
+            // The gallery's addresses, a batch at a time while Plain is in front: a chat's first
+            // Links tab then has little left to read (chat-gallery design §4.1).
+            Task(priority: .background) { await self.findGalleryLinksInBackground() }
             await resume()
             // Back from the background with a conversation still on screen: what came meanwhile
             // is read, and its signal runs again.

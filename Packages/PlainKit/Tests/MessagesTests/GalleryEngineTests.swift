@@ -1,0 +1,425 @@
+import BrowserCore
+import Foundation
+@testable import Messages
+@testable import MessagesCore
+import PlainSQLite
+import Testing
+
+/// A chat's gallery in the store (docs/research/chat-gallery-design.md §4, §7): pages by kind,
+/// newest first, from their own index; the link finder; the user's pins and their record.
+@Suite struct GalleryEngineTests {
+    /// A store with one chat (and a second one beside it) written directly, as the engine stores
+    /// what it receives.
+    struct World {
+        let store: MessagesStore
+        let chat = ID16.random()
+        let other = ID16.random()
+        let me = ID16.random()
+        let ana = ID16.random()
+        var sortKey: Int64 = 0
+
+        init() throws {
+            store = try MessagesStore.inMemory()
+        }
+
+        func setUp() async throws {
+            let chat = chat, other = other, me = me, ana = ana
+            try await store.write { db in
+                for (i, account) in [me, ana].enumerated() {
+                    try db.execute(
+                        sql: "INSERT INTO contact (id, account_id, handle, display_name, updated_at) VALUES (?, ?, ?, ?, 0)",
+                        arguments: [Int64(i + 1), account.uuidString, i == 0 ? "me" : "ana", i == 0 ? "Me" : "Ana"]
+                    )
+                }
+                for (i, c) in [chat, other].enumerated() {
+                    try db.execute(
+                        sql: "INSERT INTO conversation (id, server_id, kind, state, last_activity_at, created_at) VALUES (?, ?, 1, 0, 0, 0)",
+                        arguments: [Int64(i + 1), c.uuidString]
+                    )
+                }
+            }
+        }
+
+        /// A message; returns its row and client id.
+        @discardableResult
+        mutating func message(
+            kind: StoredMessageKind, body: String? = nil, card: String? = nil, author: Int64 = 2, conversation: Int64 = 1,
+            state: StoredMessageState = .received, sentAt: Int64 = 1_700_000_000_000
+        ) async throws -> (row: Int64, client: ID16) {
+            sortKey += 10
+            let key = sortKey, client = ID16.random()
+            let row = try await store.write { db -> Int64 in
+                try db.execute(
+                    sql: """
+                        INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, kind, state, body, card_url, card_title)
+                        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [conversation, author, client.bytes, key, key, sentAt + key, kind.rawValue, state.rawValue, body, card, card.map { _ in "A post" }]
+                )
+                return db.lastInsertedRowID
+            }
+            return (row, client)
+        }
+
+        func attach(_ row: Int64, kind: StoredAttachmentKind, position: Int64, state: StoredAttachmentState = .stored, name: String? = nil) async throws {
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO attachment (message_id, position, kind, direction, byte_size, state, file_name, width, height, title, mime, updated_at)
+                        VALUES (?, ?, ?, 0, 1000, ?, ?, 400, 300, ?, ?, 0)
+                        """,
+                    arguments: [row, position, kind.rawValue, state.rawValue, "f\(row)-\(position)", name, kind == .file ? "application/pdf" : "image/jpeg"]
+                )
+            }
+        }
+
+        func page(_ tab: GalleryTab, after: GalleryCursor? = nil, includeHidden: Bool = false) async throws -> GalleryPage {
+            let chat = chat, me = me
+            return try await store.read { db in
+                try MessagesEngine.galleryPage(
+                    tab, conversation: chat, after: after, includeHidden: includeHidden, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db
+                )
+            }
+        }
+
+        /// Every page of a tab, in order.
+        func all(_ tab: GalleryTab, includeHidden: Bool = false) async throws -> [GalleryItem] {
+            var items = [GalleryItem]()
+            var cursor: GalleryCursor?
+            repeat {
+                let page = try await page(tab, after: cursor, includeHidden: includeHidden)
+                items += page.items
+                cursor = page.next
+            } while cursor != nil
+            return items
+        }
+
+        func findLinks() async throws {
+            try await store.write { db in
+                while try MessagesEngine.findGalleryLinks(conversationRow: nil, in: db) > 0 {}
+            }
+        }
+
+        func pinned(_ tab: GalleryTab, includeHidden: Bool = false) async throws -> (items: [GalleryItem], gone: [String]) {
+            let chat = chat, me = me
+            return try await store.read { db in
+                try MessagesEngine.galleryPinned(
+                    tab, conversation: chat, includeHidden: includeHidden, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db
+                )
+            }
+        }
+
+        func pin(_ key: String) async throws {
+            let chat = chat
+            try await store.write { db in try MessagesEngine.keepSettings([.galleryPin(chat.uuidString, key, true)], in: db) }
+        }
+    }
+
+    // MARK: Pages
+
+    @Test func mediaPagesNewestFirstWithNoRepeatAndNoOtherKind() async throws {
+        var world = try World()
+        try await world.setUp()
+        var expected = [String]()
+        for i in 0..<150 {
+            let m = try await world.message(kind: .media)
+            // Every third message holds two pictures, a video second.
+            try await world.attach(m.row, kind: .photo, position: 0)
+            expected.append(MessagesEngine.galleryKey(message: m.client, attachment: 0))
+            if i % 3 == 0 {
+                try await world.attach(m.row, kind: .video, position: 1)
+                expected.append(MessagesEngine.galleryKey(message: m.client, attachment: 1))
+            }
+            try await world.message(kind: .text, body: "between \(i)")
+            if i % 10 == 0 {
+                let f = try await world.message(kind: .file)
+                try await world.attach(f.row, kind: .file, position: 0, name: "doc\(i).pdf")
+            }
+        }
+        // The other chat's never show.
+        let elsewhere = try await world.message(kind: .media, conversation: 2)
+        try await world.attach(elsewhere.row, kind: .photo, position: 0)
+
+        let first = try await world.page(.media)
+        #expect(first.next != nil)
+        let items = try await world.all(.media)
+        // Newest message first, its items in their order.
+        var newestFirst = [String]()
+        var group = [String]()
+        var lastMessage: String?
+        for key in expected {
+            let message = String(key.prefix { $0 != "/" })
+            if message != lastMessage, !group.isEmpty {
+                newestFirst.insert(contentsOf: group, at: 0)
+                group = []
+            }
+            group.append(key)
+            lastMessage = message
+        }
+        newestFirst.insert(contentsOf: group, at: 0)
+        #expect(items.map(\.key) == newestFirst)
+        #expect(Set(items.map(\.key)).count == items.count)
+        #expect(items.allSatisfy { if case .media = $0.content { true } else { false } })
+        #expect(try await world.all(.files).count == 15)
+    }
+
+    @Test func unsentAndDeletedNeverShow() async throws {
+        var world = try World()
+        try await world.setUp()
+        let kept = try await world.message(kind: .media)
+        try await world.attach(kept.row, kind: .photo, position: 0)
+        let unsent = try await world.message(kind: .media, state: .unsent)
+        try await world.attach(unsent.row, kind: .photo, position: 0)
+        let deleted = try await world.message(kind: .media)
+        try await world.attach(deleted.row, kind: .photo, position: 0)
+        try await world.store.write { db in try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row]) }
+        #expect(try await world.all(.media).map(\.messageID) == [kept.client.uuidString])
+    }
+
+    @Test func markedMessagesStayOutUnlessAskedAndThePageIsToppedUp() async throws {
+        var world = try World()
+        try await world.setUp()
+        var hidden = [ID16]()
+        for i in 0..<(MessagesEngine.galleryPageMessages + 10) {
+            let m = try await world.message(kind: .media)
+            try await world.attach(m.row, kind: .photo, position: 0)
+            // The newest 20 are marked hidden.
+            if i >= MessagesEngine.galleryPageMessages - 10 { hidden.append(m.client) }
+        }
+        let chat = world.chat
+        try await world.store.write { db in
+            for id in hidden {
+                try db.execute(sql: "INSERT INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [chat.uuidString, id.uuidString])
+            }
+        }
+        let first = try await world.page(.media)
+        #expect(first.items.count == MessagesEngine.galleryPageMessages - 10, "every message left that is not hidden, in one page")
+        #expect(first.items.allSatisfy { !hidden.map(\.uuidString).contains($0.messageID) })
+        let all = try await world.all(.media, includeHidden: true)
+        #expect(all.count == MessagesEngine.galleryPageMessages + 10)
+        #expect(all.filter(\.isMarkedHidden).count == hidden.count)
+    }
+
+    /// Each tab's page searches its own index, never the chat's whole run of messages.
+    @Test func everyPageSearchesItsOwnIndex() async throws {
+        let world = try World()
+        try await world.setUp()
+        for (tab, index) in [(GalleryTab.media, "message_on_media"), (.files, "message_on_file"), (.links, "gallery_link_on_conversation")] {
+            let sql = MessagesEngine.gallerySQL(tab)
+            let plan = try await world.store.read { db in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: [1, Int64.max, Int64.max, Int64.max, 40]).map { $0["detail"] as String }
+            }
+            #expect(plan.contains { $0.contains("USING INDEX \(index)") || $0.contains("USING COVERING INDEX \(index)") }, "\(tab): \(plan)")
+            #expect(!plan.contains { $0.contains("message_on_conversation_sort") }, "\(tab): \(plan)")
+        }
+    }
+
+    // MARK: Links
+
+    @Test func linksAreFoundInWordsAndCardsOnceEachNewestFirst() async throws {
+        var world = try World()
+        try await world.setUp()
+        let card = try await world.message(kind: .card, body: "look https://example.com/post/1 and robin.dev", card: "https://example.com/post/1")
+        try await world.message(kind: .text, body: "no address here. none at all")
+        let words = try await world.message(kind: .text, body: "see https://apple.com/iphone, and http://old.example.org too")
+        try await world.message(kind: .text, body: "a mail me@example.com and ftp://files.example.com stay out")
+        try await world.findLinks()
+        let links = try await world.all(.links)
+        let urls = links.compactMap { if case .link(let l) = $0.content { l.url.absoluteString } else { nil } }
+        #expect(urls == ["http://old.example.org", "https://apple.com/iphone", "http://robin.dev", "https://example.com/post/1"])
+        let cardItem = links.first { $0.messageID == card.client.uuidString && { if case .link(let l) = $0.content { l.isCard } else { false } }($0) }
+        if case .link(let l)? = cardItem?.content { #expect(l.title == "A post") } else { Issue.record("the card's address is a link") }
+        #expect(links.filter { $0.messageID == words.client.uuidString }.count == 2)
+    }
+
+    @Test func anEditAnUnsendAndADeleteChangeTheLinks() async throws {
+        var world = try World()
+        try await world.setUp()
+        let edited = try await world.message(kind: .text, body: "https://one.example.com")
+        let unsent = try await world.message(kind: .text, body: "https://two.example.com")
+        let deleted = try await world.message(kind: .text, body: "https://three.example.com")
+        try await world.findLinks()
+        #expect(try await world.all(.links).count == 3)
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["now https://four.example.com", edited.row])
+            try db.execute(sql: "UPDATE message SET state = 4, body = NULL WHERE id = ?", arguments: [unsent.row])
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row])
+        }
+        // The edit's old address is gone at once; its new one is found on the next pass.
+        #expect(try await world.all(.links).isEmpty)
+        try await world.findLinks()
+        let urls = try await world.all(.links).compactMap { if case .link(let l) = $0.content { l.url.host() } else { nil } }
+        #expect(urls == ["four.example.com"])
+    }
+
+    @Test func theMigrationFindsWhatWasThereBefore() async throws {
+        // Messages stored before the gallery: the migration queued them (`gallery_link_todo`).
+        var world = try World()
+        try await world.setUp()
+        try await world.message(kind: .text, body: "https://before.example.com")
+        let waiting = try await world.store.read { db in try db.int("SELECT count(*) FROM gallery_link_todo") }
+        #expect(waiting == 1)
+        try await world.findLinks()
+        #expect(try await world.all(.links).count == 1)
+        #expect(try await world.store.read { db in try db.int("SELECT count(*) FROM gallery_link_todo") } == 0)
+    }
+
+    // MARK: Pins
+
+    @Test func pinsShowFirstNewestPinFirstAndOnlyInTheirTab() async throws {
+        var world = try World()
+        try await world.setUp()
+        let a = try await world.message(kind: .media)
+        try await world.attach(a.row, kind: .photo, position: 0)
+        try await world.attach(a.row, kind: .photo, position: 1)
+        let b = try await world.message(kind: .media)
+        try await world.attach(b.row, kind: .video, position: 0)
+        let link = try await world.message(kind: .text, body: "https://pinned.example.com")
+        try await world.findLinks()
+        let first = MessagesEngine.galleryKey(message: a.client, attachment: 1)
+        let second = MessagesEngine.galleryKey(message: b.client, attachment: 0)
+        let address = MessagesEngine.galleryKey(message: link.client, link: "https://pinned.example.com")
+        try await world.pin(first)
+        try await world.pin(address)
+        try await world.pin(second)
+        #expect(try await world.pinned(.media).items.map(\.key) == [second, first])
+        #expect(try await world.pinned(.links).items.map(\.key) == [address])
+        #expect(try await world.pinned(.files).items.isEmpty)
+        #expect(try await world.all(.media).filter(\.isPinned).map(\.key).sorted() == [first, second].sorted())
+        // A pin again moves it to the newest.
+        try await world.pin(first)
+        #expect(try await world.pinned(.media).items.map(\.key) == [first, second])
+    }
+
+    @Test func aPinBeforeItsMessageWaitsAndAGoneOneIsDropped() async throws {
+        var world = try World()
+        try await world.setUp()
+        let early = ID16.random()
+        try await world.pin(MessagesEngine.galleryKey(message: early, attachment: 0))
+        let waiting = try await world.pinned(.media)
+        #expect(waiting.items.isEmpty && waiting.gone.isEmpty, "not here yet: kept, nothing shown")
+
+        let unsent = try await world.message(kind: .media)
+        try await world.attach(unsent.row, kind: .photo, position: 0)
+        let unsentKey = MessagesEngine.galleryKey(message: unsent.client, attachment: 0)
+        try await world.pin(unsentKey)
+        try await world.store.write { db in try db.execute(sql: "UPDATE message SET state = 4 WHERE id = ?", arguments: [unsent.row]) }
+
+        let deleted = try await world.message(kind: .media, author: 2)
+        try await world.attach(deleted.row, kind: .photo, position: 0)
+        let deletedKey = MessagesEngine.galleryKey(message: deleted.client, attachment: 0)
+        try await world.pin(deletedKey)
+        let target = MessagesEngine.historyTarget(world.chat, world.ana, deleted.client)
+        try await world.store.write { db in
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row])
+            try db.execute(sql: "INSERT INTO message_deleted (target, seq, at) VALUES (?, 1, 1)", arguments: [target])
+        }
+        let read = try await world.pinned(.media)
+        #expect(read.items.isEmpty)
+        #expect(Set(read.gone) == [unsentKey, deletedKey])
+    }
+
+    @Test func theRecordCarriesPinsPerChatUpToItsLimit() {
+        let chat = ID16.random().uuidString
+        var record: [String: Any] = [:]
+        let keys = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
+        for key in keys { MessagesEngine.apply(.galleryPin(chat, key, true), to: &record) }
+        #expect(MessagesEngine.galleryPinCount((record["gallery_pins"] as? [String: Any]) ?? [:]) == keys.count)
+        // Full: one more stays out (the phone keeps it); a pin again still moves to the newest.
+        MessagesEngine.apply(.galleryPin(chat, MessagesEngine.galleryKey(message: .random(), attachment: 0), true), to: &record)
+        MessagesEngine.apply(.galleryPin(chat, keys[0], true), to: &record)
+        let list = ((record["gallery_pins"] as? [String: Any])?[chat] as? [String]) ?? []
+        #expect(list.count == keys.count && list.last == keys[0])
+        // Unpin removes; the last one of a chat removes the chat.
+        for key in keys { MessagesEngine.apply(.galleryPin(chat, key, false), to: &record) }
+        #expect(((record["gallery_pins"] as? [String: Any]) ?? [:]).isEmpty)
+    }
+
+    /// The record with every list at its limit still seals (64 KiB): 200 pins over 20 chats, 500
+    /// hidden marks over 20 chats, 300 people's keys.
+    @Test func aFullRecordStillSeals() throws {
+        var record: [String: Any] = ["read_receipts": true, "gen": 123_456]
+        let pinChats = (0..<20).map { _ in ID16.random().uuidString }
+        for i in 0..<FixedChoices.messagesGalleryPinsSynced {
+            let key = i % 2 == 0
+                ? MessagesEngine.galleryKey(message: .random(), attachment: Int64(i % 10))
+                : MessagesEngine.galleryKey(message: .random(), link: "https://example.com/\(i)")
+            MessagesEngine.apply(.galleryPin(pinChats[i % 20], key, true), to: &record)
+        }
+        let markChats = (0..<20).map { _ in ID16.random().uuidString }
+        for i in 0..<FixedChoices.messagesHiddenSyncedMarks {
+            MessagesEngine.apply(.hideMessage(markChats[i % 20], ID16.random().uuidString, true), to: &record)
+        }
+        for _ in 0..<300 {
+            MessagesEngine.apply(.trust(ID16.random().uuidString, key: String(repeating: "k", count: 22), verified: true), to: &record)
+        }
+        for _ in 0..<9 { MessagesEngine.apply(.pin(ID16.random().uuidString, true), to: &record) }
+        let keys = AccountData.Keys(AccountKey(), account: .random())
+        let data = MessagesEngine.settingsData(record)
+        #expect(throws: Never.self) { _ = try keys.sealSettings(data) }
+        // The pins' share, for the design's budget (§7.2).
+        let pinsOnly = MessagesEngine.settingsData(["gallery_pins": record["gallery_pins"] ?? [:]]).count
+        #expect(pinsOnly < 14_000, "200 pins: \(pinsOnly) bytes")
+    }
+
+    @Test func applyingTheRecordMirrorsItsPinsAndKeepsThisPhonesOwn() async throws {
+        var world = try World()
+        try await world.setUp()
+        let a = try await world.message(kind: .media)
+        try await world.attach(a.row, kind: .photo, position: 0)
+        let b = try await world.message(kind: .media)
+        try await world.attach(b.row, kind: .photo, position: 0)
+        let ka = MessagesEngine.galleryKey(message: a.client, attachment: 0)
+        let kb = MessagesEngine.galleryKey(message: b.client, attachment: 0)
+        let chat = world.chat.uuidString
+        try await world.store.write { db in
+            try db.execute(sql: "INSERT INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, 5, 1)", arguments: [chat, kb])
+        }
+        let changed = try await world.store.write { db in try MessagesEngine.applyGalleryPins([chat: [ka]], in: db) }
+        #expect(changed == [chat])
+        // The account's first, this phone's own after it (newest last).
+        #expect(try await world.pinned(.media).items.map(\.key) == [kb, ka])
+        // Another phone unpinned it: gone here too; this phone's own stays.
+        _ = try await world.store.write { db in try MessagesEngine.applyGalleryPins([:], in: db) }
+        #expect(try await world.pinned(.media).items.map(\.key) == [kb])
+    }
+
+    // MARK: A large chat
+
+    /// The 3,000-item chat (design §9): each page reads in a few milliseconds wherever it starts.
+    @Test func aLargeChatPagesQuickly() async throws {
+        var world = try World()
+        try await world.setUp()
+        for i in 0..<1_200 {
+            let m = try await world.message(kind: .media)
+            try await world.attach(m.row, kind: i % 5 == 0 ? .video : .photo, position: 0)
+            try await world.attach(m.row, kind: .photo, position: 1)
+            if i % 3 == 0 { try await world.message(kind: .text, body: "https://example.com/\(i) and more words. then some") }
+            if i % 6 == 0 {
+                let f = try await world.message(kind: .file)
+                try await world.attach(f.row, kind: .file, position: 0, name: "file\(i).pdf")
+            }
+            for j in 0..<4 { try await world.message(kind: .text, body: "chatter \(i) \(j)") }
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        try await world.findLinks()
+        let linkPass = clock.now - started
+        var times = [Duration]()
+        var count = 0
+        var cursor: GalleryCursor?
+        repeat {
+            let t0 = clock.now
+            let page = try await world.page(.media, after: cursor)
+            times.append(clock.now - t0)
+            count += page.items.count
+            cursor = page.next
+        } while cursor != nil
+        #expect(count == 2_400)
+        let slowest = times.max() ?? .zero
+        print("gallery 3000: \(times.count) media pages, slowest \(slowest), link finder first pass over 7,400 messages \(linkPass)")
+        #expect(slowest < .milliseconds(150), "a page: \(slowest)")
+        #expect(try await world.all(.links).count == 400)
+        #expect(try await world.all(.files).count == 200)
+    }
+}

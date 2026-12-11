@@ -25,6 +25,9 @@ extension MessagesEngine {
         case hideMedia(String, Bool)
         /// A message marked hidden, or unmarked: the chat's server id, the message's client id.
         case hideMessage(String, String, Bool)
+        /// An item of a chat's gallery pinned or unpinned, for the user only: the chat's server id,
+        /// the item's name (`MessagesEngine.galleryKey`). docs/research/chat-gallery-design.md §7.
+        case galleryPin(String, String, Bool)
     }
 
     enum SettingsWire {
@@ -101,6 +104,19 @@ extension MessagesEngine {
             }
             hidden[conversation] = marks.isEmpty ? nil : marks
             record["hidden"] = hidden
+        case .galleryPin(let conversation, let item, let on):
+            var pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
+            var items = (pins[conversation] as? [String]) ?? []
+            let had = items.contains(item)
+            items.removeAll { $0 == item }
+            if on {
+                // A pin again moves it to the newest; past the limit a new one stays on the
+                // phone that made it (`local_only`, `keepGalleryPinOverflow`).
+                guard had || Self.galleryPinCount(pins) < FixedChoices.messagesGalleryPinsSynced else { break }
+                items.append(item)
+            }
+            pins[conversation] = items.isEmpty ? nil : items
+            record["gallery_pins"] = pins
         }
     }
 
@@ -177,6 +193,19 @@ extension MessagesEngine {
                     try db.execute(sql: "INSERT OR IGNORE INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [conversation, message])
                 } else {
                     try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversation, message])
+                }
+            case .galleryPin(let conversation, let item, let on):
+                if on {
+                    let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
+                    try db.execute(
+                        sql: """
+                            INSERT INTO gallery_pin (conversation, item, pinned_order) VALUES (?, ?, ?)
+                            ON CONFLICT (conversation, item) DO UPDATE SET pinned_order = excluded.pinned_order
+                            """,
+                        arguments: [conversation, item, order]
+                    )
+                } else {
+                    try db.execute(sql: "DELETE FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [conversation, item])
                 }
             case .clear, .trust, .trustAuto:
                 break
@@ -449,6 +478,7 @@ extension MessagesEngine {
             let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
             for op in pending {
                 if case .hideMessage = op { continue }
+                if case .galleryPin = op { continue }
                 Self.apply(op, to: &record)
             }
             let receipts = (record["read_receipts"] as? Bool) ?? true
@@ -468,7 +498,9 @@ extension MessagesEngine {
             for c in marks {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
-            let hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
+            var hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
+            let galleryPins = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
+            hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, in: db))
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
@@ -517,12 +549,26 @@ extension MessagesEngine {
         }
         let hidden = (record["hidden"] as? [String: Any]) ?? [:]
         let missing = last.values.filter { $0.on && !((hidden[$0.conversation] as? [String])?.contains($0.message) ?? false) }
-        guard !missing.isEmpty else { return true }
+        // Gallery pins the same way (chat-gallery design §7.2).
+        var lastPins: [String: (conversation: String, item: String, on: Bool)] = [:]
+        for op in ops {
+            if case .galleryPin(let c, let i, let on) = op { lastPins[c + "/" + i] = (c, i, on) }
+        }
+        let pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
+        let missingPins = lastPins.values.filter { $0.on && !((pins[$0.conversation] as? [String])?.contains($0.item) ?? false) }
+        guard !missing.isEmpty || !missingPins.isEmpty else { return true }
         guard let store else { return false }
         return await store.attempt("messages.keepOverflow") { db -> Void in
             for mark in missing {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
+                )
+            }
+            for pin in missingPins {
+                let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)",
+                    arguments: [pin.conversation, pin.item, order]
                 )
             }
         } != nil
@@ -672,7 +718,7 @@ extension MessagesEngine.SettingsOp {
     /// The chat a hidden-messages operation is about.
     var hiddenConversation: String? {
         switch self {
-        case .hideMedia(let c, _), .hideMessage(let c, _, _): c
+        case .hideMedia(let c, _), .hideMessage(let c, _, _), .galleryPin(let c, _, _): c
         default: nil
         }
     }

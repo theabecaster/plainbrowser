@@ -1,0 +1,97 @@
+import XCTest
+
+/// Captures of a chat's gallery in Info (docs/research/chat-gallery-design.md §12, A to F): Info
+/// at its first height (a group), Media scrolled with the tabs under the bar, Links, Files, a
+/// tile's menu, and a Hide Media chat's cover. Debug builds only; it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --quick -only-testing:PlainUITests/ChatGalleryCaptureTests`.
+@MainActor
+final class ChatGalleryCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+    }
+
+    func testCapture1Gallery() throws {
+        let app = launch("gallery")
+        openInfo(app)
+        pause(2.5)
+        shot("gallery-a-info")
+        // B: up the sheet and down the list, the tabs pinned under the bar.
+        let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
+        list.swipeUp(velocity: .slow)
+        pause(0.8)
+        list.swipeUp(velocity: .slow)
+        pause(1.5)
+        shot("gallery-b-media")
+        pick(app, "Links")
+        pause(1.5)
+        shot("gallery-c-links")
+        pick(app, "Files")
+        pause(1.5)
+        shot("gallery-d-files")
+        pick(app, "Media")
+        pause(1.2)
+        let tile = app.descendants(matching: .any).matching(identifier: "chat.gallery.tile").allElementsBoundByIndex.first { $0.isHittable }
+        tile?.press(forDuration: 0.8)
+        pause(1.2)
+        shot("gallery-e-menu")
+        app.terminate()
+    }
+
+    func testCapture2Cover() throws {
+        let app = launch("hidden")
+        openInfo(app)
+        pause(1.5)
+        let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
+        list.swipeUp(velocity: .slow)
+        pause(1.2)
+        shot("gallery-f-cover")
+        app.terminate()
+    }
+
+    /// A DM's Info, the empty tabs (Sam's chat has no links or files).
+    func testCapture3DirectMessage() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:1", "-PlainFixturePhotos"]
+        app.launch()
+        dismissSearch(app)
+        openInfo(app)
+        pause(2)
+        shot("gallery-g-dm")
+        pick(app, "Links")
+        pause(1.2)
+        shot("gallery-h-empty")
+        app.terminate()
+    }
+
+    // MARK: Pieces
+
+    private func launch(_ scenario: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "conversation:0", "-PlainFixturePhotos"]
+        app.launch()
+        dismissSearch(app)
+        return app
+    }
+
+    private func dismissSearch(_ app: XCUIApplication) {
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        _ = app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30)
+    }
+
+    private func openInfo(_ app: XCUIApplication) {
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title")
+        _ = title.firstMatch.waitFor(timeout: 10)
+        (title.allElementsBoundByIndex.first { $0.isHittable } ?? title.firstMatch).tap()
+        _ = app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 10)
+    }
+
+    private func pick(_ app: XCUIApplication, _ name: String) {
+        let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
+        if tabs.waitFor(timeout: 5) { tabs.buttons[name].tap() }
+    }
+
+    private func shot(_ name: String) { attachEveryScreen(name) }
+}

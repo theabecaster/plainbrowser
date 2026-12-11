@@ -174,7 +174,9 @@ extension ConversationViewController {
         let owner = DeviceOwner.shared
         guard owner.availability().canAsk else {
             hiddenVisit.confirm()
-            return granted()
+            granted()
+            onHiddenVisitChange?()
+            return
         }
         hiddenAsking = true
         let generation = hiddenVisit.generation
@@ -189,6 +191,7 @@ extension ConversationViewController {
             case .confirmed:
                 self.hiddenVisit.confirm()
                 granted()
+                self.onHiddenVisitChange?()
             case .cancelled:
                 break
             case .failed:
@@ -216,6 +219,17 @@ extension ConversationViewController {
         revoke(hidden, quoting: shown, animated: animated)
         measure(shownMessages(), width: columnWidth)
         updateHideAgain(raw)
+        onHiddenVisitChange?()
+    }
+
+    // MARK: Info's gallery (chat-gallery design §6.2: the gallery is part of this visit)
+
+    /// The visit may show hidden messages without asking.
+    var galleryVisitShows: Bool { hiddenVisit.mayShow }
+
+    /// The gallery's Show All: this visit's ask; `granted` once the owner is confirmed.
+    func galleryShowAll(granted: @escaping @MainActor () -> Void) {
+        withOwner(always: false, granted: granted)
     }
 
     /// A message's content opened over the conversation (Quick Look, a post): it closes if the

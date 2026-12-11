@@ -55,6 +55,9 @@ public final class MessagesService {
     /// Who is typing now, by conversation id, the first to start first. A conversation nobody
     /// types in has no entry. Never stored, and gone with the connection.
     public private(set) var typing: [String: [Friend]] = [:]
+    /// Bumped, by lowercased conversation id, whenever a chat's messages or gallery pins change:
+    /// an open gallery reads what it has loaded again.
+    public private(set) var galleryRevisions: [String: Int] = [:]
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -120,6 +123,7 @@ public final class MessagesService {
             if sessionEnd != end { sessionEnd = end }
         case .messagesChanged(let id):
             threads[id]?.thread?.reload()
+            galleryRevisions[id.lowercased(), default: 0] += 1
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
         case .typing(let id, let people):
@@ -391,6 +395,29 @@ public final class MessagesService {
     /// Loads an attachment that waits for a tap (a large video, a file).
     public func loadAttachment(_ message: MessageItem, index: Int) {
         Task { await backend.loadAttachment(messageID: message.id, index: index, conversationID: message.conversationID) }
+    }
+
+    /// Loads an attachment by its message's ids: the gallery's items are not in a loaded thread.
+    public func loadAttachment(messageID: String, index: Int, conversationID: String) {
+        Task { await backend.loadAttachment(messageID: messageID, index: index, conversationID: conversationID) }
+    }
+
+    // MARK: Gallery (docs/research/chat-gallery-design.md)
+
+    public func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage {
+        await backend.galleryPage(tab, conversationID: conversationID, after: cursor, includeHidden: includeHidden)
+    }
+
+    public func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem] {
+        await backend.galleryPinned(tab, conversationID: conversationID, includeHidden: includeHidden)
+    }
+
+    /// Pins or unpins an item for the user, on every device of the account. The gallery reads
+    /// again once the store has it.
+    public func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {
+        let stored = await backend.setGalleryPinned(pinned, key: key, conversationID: conversationID)
+        galleryRevisions[conversationID.lowercased(), default: 0] += 1
+        return stored
     }
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).

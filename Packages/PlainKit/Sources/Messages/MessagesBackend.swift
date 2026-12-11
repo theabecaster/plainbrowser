@@ -186,4 +186,9 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+    /// A chat's gallery (docs/research/chat-gallery-design.md): a page of a tab, newest first;
+    /// the tab's pinned items; a pin for the user on every device of the account.
+    func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage
+    func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem]
+    @discardableResult func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool
 }

@@ -672,9 +672,12 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
-        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift"
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+ChatGallery.swift"
       ],
       "classes": [
+        "ChatGalleryUITests",
+        "ChatGalleryCaptureTests",
         "MentionsTests",
         "MentionsPerfTests",
         "GroupPhotoTests",

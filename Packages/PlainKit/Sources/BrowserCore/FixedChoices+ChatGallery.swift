@@ -1,0 +1,21 @@
+import Foundation
+
+/// What a chat's gallery decides (docs/research/chat-gallery-design.md; lane `chat-gallery`).
+extension FixedChoices {
+    /// The most gallery pins the account's settings record carries. A pin is about 50 bytes in the
+    /// sealed JSON, so 200 are about 10 KB of the record's 64 KiB, beside up to 500 hidden marks
+    /// and the trust entries. Past it a pin stays on the phone that made it, never dropped.
+    public static let messagesGalleryPinsSynced = 200
+    /// A gallery tile is at most this wide: columns are the fewest that keep every tile under it,
+    /// three at least (the SE: 3 of 124 pt; most phones: 4 of about 100; a 580 pt sheet: 5). From
+    /// the bounds, never the device.
+    public static let messagesGalleryTileMaxWidth: Double = 132
+    public static let messagesGalleryMinColumns = 3
+    /// The gap between tiles, as the Photos app's grid.
+    public static let messagesGalleryTileGap: Double = 2
+    /// Pictures decoded at once while scrolling: enough to keep ahead of a fling, few enough that
+    /// the decoder never takes the cores the scroll needs.
+    public static let messagesGalleryDecodes = 4
+    /// How far ahead of the screen the next page is asked for, in screen heights.
+    public static let messagesGalleryPageAhead: Double = 2
+}

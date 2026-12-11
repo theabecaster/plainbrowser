@@ -164,8 +164,6 @@ nonisolated enum MessagesWording {
     // Show All: `showAll` below (the same words as a pile's).
     static let hideAgain = String(localized: "Hide Again")
     static let hideMedia = String(localized: "Hide Media")
-    /// Under the switch: what it covers is not in its name.
-    static let hideMediaNote = String(localized: "Photos, videos, files and links in this chat stay covered until you show them.")
     /// Show All's subtitle on a cover: it lasts until the chat is left, unlike Unhide.
     static let untilYouLeave = String(localized: "Until you leave")
     /// Unhide's subtitle: the mark goes on every device of the account.
@@ -287,6 +285,39 @@ nonisolated enum MessagesWording {
         let ext = (name as NSString).pathExtension.uppercased()
         let kind = ext.isEmpty ? file : ext
         return bytes > 0 ? "\(kind) · \(size(bytes))" : kind
+    }
+
+    // A chat's gallery in Info (chat-gallery lane, docs/research/chat-gallery-design.md §10).
+    static let more = String(localized: "More")
+    static let galleryMedia = String(localized: "Media")
+    static let galleryLinks = String(localized: "Links")
+    static let galleryFiles = String(localized: "Files")
+    static let pinned = String(localized: "Pinned")
+    static let showInChat = String(localized: "Show in Chat")
+    static let noMedia = String(localized: "No photos or videos")
+    static let noLinks = String(localized: "No links")
+    static let noFiles = String(localized: "No files")
+
+    static func galleryTab(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: galleryMedia
+        case .links: galleryLinks
+        case .files: galleryFiles
+        }
+    }
+
+    static func galleryEmpty(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: noMedia
+        case .links: noLinks
+        case .files: noFiles
+        }
+    }
+
+    /// VoiceOver for a tile: "Photo from Ana, December 3", "Video from Ana, December 3, 0:34".
+    static func galleryPhoto(from sender: String, date: String) -> String { String(localized: "Photo from \(sender), \(date)") }
+    static func galleryVideo(from sender: String, date: String, length: String) -> String {
+        String(localized: "Video from \(sender), \(date), \(length)")
     }
 
     /// "Edited · 2 earlier versions" for VoiceOver's footer.

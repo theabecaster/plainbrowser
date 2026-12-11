@@ -1,0 +1,1083 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import os
+import PerfSignposts
+import QuickLook
+import SwiftUI
+import UIKit
+
+/// The chat behind Info: its visit to hidden messages, and the gallery's ways back into it.
+@MainActor
+protocol ChatGalleryHost: AnyObject {
+    /// The chat's visit may show hidden messages now (the owner was confirmed in it).
+    var galleryVisitShows: Bool { get }
+    /// The chat's own ask; `granted` runs once the owner is confirmed.
+    func galleryShowAll(granted: @escaping @MainActor () -> Void)
+    /// Runs `changed` whenever the visit changes (an ask granted, the visit's end).
+    func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
+    /// Info closes and the chat goes to the message.
+    func galleryShowInChat(_ message: UUID)
+    /// Info closes and the chat opens the address as a tap in its bubble does: a post card's
+    /// Post View, any other link in a tab.
+    func galleryOpen(_ link: ChatGalleryLink, message: UUID)
+}
+
+/// Info's one list (docs/research/chat-gallery-design.md §3): the chat's own rows, then the
+/// gallery's tabs, which stay under the sheet's bar once the list passes them, then the tab's
+/// items, a page at a time. UIKit for the gallery's scroll (compositional layout, a diffable data
+/// source, prefetching, pictures decoded off the main thread at the tile's size); the rows above
+/// are SwiftUI views hosted in its cells.
+final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, MediaViewerSource,
+    QLPreviewControllerDataSource {
+    enum Section: Hashable {
+        /// The gallery's sections carry their tab: the same month in Media and in Links lays
+        /// out apart (a grid, a list).
+        case header, group, settings, tabs, pinned(ChatGalleryTab), month(ChatGalleryTab, ChatGalleryRules.Month), status
+    }
+
+    enum Item: Hashable {
+        case header, name, members, mute, hideMedia, tabs, gallery(String), cover, empty, loading
+    }
+
+    /// One tab's loaded items.
+    struct TabData {
+        var pinned: [ChatGalleryItem] = []
+        var items: [ChatGalleryItem] = []
+        var next: ChatGalleryCursor?
+        var loaded = false
+        var loading = false
+        /// Bumped on every reset: a page that answers after one is dropped.
+        var generation = 0
+        /// Where the tab's scroll stood, under the pinned tabs.
+        var offset: CGFloat?
+    }
+
+    let state: ChatInfoState
+    private weak var host: (any ChatGalleryHost)?
+    private let onFold: ((CGFloat) -> Void)?
+    private var model: any MessagesUIModel { state.model }
+    private var conversation: UUID { state.conversation }
+
+    private(set) var collectionView: UICollectionView!
+    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private let tabsBar = ChatGalleryTabsBar()
+    private(set) var tab: ChatGalleryTab = .media
+    private var tabs: [ChatGalleryTab: TabData] = [:]
+    private var byID: [String: ChatGalleryItem] = [:]
+    private var cover = ChatGalleryRules.Cover.open(includeHidden: false)
+    private var revision = -1
+    /// Tiles decode at their own size, a few at a time while scrolling (design §9).
+    let pictures = ChatMediaPictures(
+        maxPixels: Int(FixedChoices.messagesGalleryTileMaxWidth * 3), limit: FixedChoices.messagesGalleryDecodes,
+        cacheBytes: FixedChoices.messagesMediaCacheBytes
+    )
+    private let linkPictures = NSCache<NSString, UIImage>()
+    private var structure: Structure?
+    private var openInterval: OSSignpostIntervalState?
+    private var scrollInterval: OSSignpostIntervalState?
+    private var hiddenTile: String?
+    private var quickLookFile: URL?
+    /// What is open over Info from a hidden item: it closes when the visit ends.
+    private var openedHidden = false
+    private let notice = ChatGalleryNotice()
+
+    /// What decides the list's sections, apart from the gallery's items.
+    private struct Structure: Equatable {
+        var exists: Bool
+        var isGroup: Bool
+        var canEdit: Bool
+    }
+
+    init(state: ChatInfoState, host: (any ChatGalleryHost)?, onFold: ((CGFloat) -> Void)?) {
+        self.state = state
+        self.host = host
+        self.onFold = onFold
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView.backgroundColor = .clear
+        collectionView.delegate = self
+        collectionView.prefetchDataSource = self
+        collectionView.keyboardDismissMode = .interactive
+        collectionView.accessibilityIdentifier = "chat.info.list"
+        view.addSubview(collectionView)
+        makeDataSource()
+        tabsBar.onPick = { [weak self] tab in self?.pick(tab) }
+        tabsBar.layer.zPosition = 10
+        collectionView.addSubview(tabsBar)
+        notice.attach(to: view)
+        linkPictures.totalCostLimit = 8 * 1024 * 1024
+        host?.galleryObserveVisit { [weak self] in self?.update() }
+        MessagesObservation.track(self) { [weak self] in self?.update() }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        placeTabs()
+        reportFold()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { _ in self.collectionView.collectionViewLayout.invalidateLayout() })
+    }
+
+    // MARK: Reading the model
+
+    /// Reads what the list shows and applies it: the structure, the cover, and a fresh read of the
+    /// loaded pages when the chat changed.
+    private func update() {
+        let summary = model.summary(conversation)
+        let next = Structure(exists: summary != nil, isGroup: summary?.isGroup ?? false, canEdit: state.canEdit)
+        // Read here so a change of members re-runs this (the Members row's faces are SwiftUI's own).
+        _ = model.members(of: conversation).count
+        let newCover = ChatGalleryRules.cover(hidesMedia: summary?.hidesMedia ?? false, visitShows: host?.galleryVisitShows ?? false)
+        let newRevision = model.galleryRevision(of: conversation)
+        let coverChanged = newCover != cover
+        if coverChanged {
+            cover = newCover
+            // What may show changed: every tab reads again (or nothing, covered). What is open of
+            // a hidden item closes when the visit no longer shows.
+            for key in Array(tabs.keys) { tabs[key] = TabData(generation: (tabs[key]?.generation ?? 0) + 1) }
+            if case .covered = newCover, openedHidden { closeOpened() }
+            if case .open(false) = newCover, openedHidden { closeOpened() }
+        }
+        let revisionChanged = newRevision != revision
+        revision = newRevision
+        if next != structure || coverChanged {
+            structure = next
+            apply(animated: false)
+        }
+        guard case .open = cover else { return }
+        if tabs[tab]?.loaded != true {
+            load(tab)
+        } else if revisionChanged {
+            refresh(tab)
+        }
+    }
+
+    private var includeHidden: Bool {
+        if case .open(let include) = cover { return include }
+        return false
+    }
+
+    /// The tab's pinned items and its first page.
+    private func load(_ tab: ChatGalleryTab) {
+        guard case .open = cover, tabs[tab]?.loading != true else { return }
+        var data = tabs[tab] ?? TabData()
+        data.loading = true
+        tabs[tab] = data
+        let generation = data.generation
+        let include = includeHidden
+        if openInterval == nil { openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen) }
+        Task { [weak self] in
+            guard let self else { return }
+            let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
+            let p = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: include)
+            let first = await self.model.galleryPage(tab, in: self.conversation, after: nil, includeHidden: include)
+            Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
+            guard self.tabs[tab]?.generation == generation else { return }
+            self.tabs[tab] = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            if tab == self.tab { self.apply(animated: false) }
+        }
+    }
+
+    /// The next page, when the list nears the end of what is loaded.
+    private func loadMore() {
+        guard case .open = cover, var data = tabs[tab], data.loaded, !data.loading, let cursor = data.next else { return }
+        data.loading = true
+        tabs[tab] = data
+        let tab = tab, generation = data.generation, include = includeHidden
+        Task { [weak self] in
+            guard let self else { return }
+            let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
+            let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: include)
+            Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
+            guard var data = self.tabs[tab], data.generation == generation else { return }
+            data.items += page.items
+            data.next = page.next
+            data.loading = false
+            self.tabs[tab] = data
+            if tab == self.tab { self.apply(animated: false) }
+        }
+    }
+
+    /// The chat changed (a message, a download, a pin, a Hide): what is loaded is read again, by
+    /// the same pages, and the difference applied.
+    private func refresh(_ tab: ChatGalleryTab) {
+        guard case .open = cover, let data = tabs[tab], data.loaded else { return }
+        let wanted = data.items.count
+        let generation = data.generation + 1
+        tabs[tab]?.generation = generation
+        let include = includeHidden
+        Task { [weak self] in
+            guard let self else { return }
+            let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: include)
+            var items = [ChatGalleryItem]()
+            var cursor: ChatGalleryCursor?
+            var next: ChatGalleryCursor?
+            repeat {
+                let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: include)
+                items += page.items
+                next = page.next
+                cursor = page.next
+            } while cursor != nil && items.count < wanted
+            guard self.tabs[tab]?.generation == generation else { return }
+            self.tabs[tab] = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            if tab == self.tab { self.apply(animated: !Motion.prefersCrossfade) }
+        }
+    }
+
+    // MARK: The list
+
+    private func apply(animated: Bool) {
+        guard let structure, structure.exists else {
+            dataSource.apply(NSDiffableDataSourceSnapshot(), animatingDifferences: false)
+            return
+        }
+        var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
+        snapshot.appendSections([.header])
+        snapshot.appendItems([.header], toSection: .header)
+        if structure.isGroup {
+            snapshot.appendSections([.group])
+            snapshot.appendItems(structure.canEdit ? [.name, .members] : [.members], toSection: .group)
+        }
+        snapshot.appendSections([.settings, .tabs])
+        snapshot.appendItems([.mute, .hideMedia], toSection: .settings)
+        snapshot.appendItems([.tabs], toSection: .tabs)
+        byID = [:]
+        switch cover {
+        case .covered:
+            snapshot.appendSections([.status])
+            snapshot.appendItems([.cover], toSection: .status)
+        case .open:
+            let data = tabs[tab] ?? TabData()
+            if !data.loaded {
+                snapshot.appendSections([.status])
+                snapshot.appendItems([.loading], toSection: .status)
+            } else if data.pinned.isEmpty, data.items.isEmpty {
+                snapshot.appendSections([.status])
+                snapshot.appendItems([.empty], toSection: .status)
+            } else {
+                for (group, items) in ChatGalleryRules.groups(pinned: data.pinned, items: data.items) {
+                    let section: Section = switch group {
+                    case .pinned: .pinned(tab)
+                    case .month(let month): .month(tab, month)
+                    }
+                    snapshot.appendSections([section])
+                    snapshot.appendItems(items.map { .gallery($0.id) }, toSection: section)
+                    for item in items { byID[item.id] = item }
+                }
+            }
+        }
+        // Items whose content changed (a download, a pin's mark) draw again in place.
+        let current = Set(dataSource.snapshot().itemIdentifiers)
+        let changed = snapshot.itemIdentifiers.filter { identifier in
+            guard case .gallery(let id) = identifier, let item = byID[id], current.contains(identifier) else { return false }
+            return shownItems[id] != item
+        }
+        snapshot.reconfigureItems(changed)
+        shownItems = byID
+        dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
+            guard let self else { return }
+            self.placeTabs()
+            self.reportFold()
+            self.endOpenInterval()
+        }
+    }
+
+    private var shownItems: [String: ChatGalleryItem] = [:]
+
+    private func endOpenInterval() {
+        guard let openInterval, tabs[tab]?.loaded == true || cover == .covered else { return }
+        Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(tab.rawValue)")
+        self.openInterval = nil
+    }
+
+    private func pick(_ tab: ChatGalleryTab) {
+        guard tab != self.tab else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryTab, "\(tab.rawValue)")
+        tabs[self.tab]?.offset = galleryOffset
+        self.tab = tab
+        openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen)
+        UIView.transition(with: collectionView, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            self.apply(animated: false)
+            self.collectionView.layoutIfNeeded()
+            self.restoreOffset()
+        }
+        if case .open = cover, tabs[tab]?.loaded != true { load(tab) }
+    }
+
+    /// How far the list is past the point where the tabs pin.
+    private var galleryOffset: CGFloat? {
+        guard let pin = tabsPinY else { return nil }
+        return collectionView.contentOffset.y + collectionView.adjustedContentInset.top - pin
+    }
+
+    /// A tab comes back where it was, the tabs still pinned; one never seen starts under them.
+    private func restoreOffset() {
+        guard let pin = tabsPinY, let current = galleryOffset, current > 0 else { return }
+        let wanted = max(0, tabs[tab]?.offset ?? 0)
+        let maxY = max(0, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+        collectionView.contentOffset.y = min(maxY, pin + wanted - collectionView.adjustedContentInset.top)
+    }
+
+    // MARK: The tabs, pinned under the bar
+
+    private var tabsPinY: CGFloat? {
+        guard let indexPath = dataSource.indexPath(for: .tabs) else { return nil }
+        return collectionView.layoutAttributesForItem(at: indexPath)?.frame.minY
+    }
+
+    private func placeTabs() {
+        guard let collectionView, let pin = tabsPinY else {
+            tabsBar.isHidden = true
+            return
+        }
+        tabsBar.isHidden = false
+        tabsBar.select(tab)
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let y = max(pin, top)
+        tabsBar.frame = CGRect(x: 0, y: y, width: collectionView.bounds.width, height: ChatGalleryTabsBar.height)
+        tabsBar.setStuck(y > pin + 0.5)
+    }
+
+    /// Info's first height ends one row of tiles under the tabs (lead's review, 2026-12-10).
+    private func reportFold() {
+        guard let onFold, let pin = tabsPinY, let window = view.window else { return }
+        // The first row as laid out; before the first page, where it will be (a header and a tile).
+        let side = ChatGalleryRules.tileSide(forWidth: collectionView.bounds.width, columns: ChatGalleryRules.columns(forWidth: collectionView.bounds.width))
+        var bottom = pin + ChatGalleryTabsBar.height + 36 + side
+        if let first = dataSource.snapshot().itemIdentifiers.first(where: { if case .gallery = $0 { true } else { false } }),
+           let indexPath = dataSource.indexPath(for: first), let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame {
+            bottom = frame.maxY
+        }
+        let inWindow = collectionView.convert(CGPoint(x: 0, y: bottom), to: window).y
+        onFold(inWindow)
+    }
+
+    // MARK: Layout
+
+    private func makeLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { [weak self] index, environment in
+            guard let self, let section = self.dataSource?.sectionIdentifier(for: index) else { return nil }
+            return self.layoutSection(section, environment: environment)
+        }
+    }
+
+    private func layoutSection(_ section: Section, environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        func list(header: Bool, separators: Bool = true) -> NSCollectionLayoutSection {
+            var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+            config.backgroundColor = .clear
+            config.headerMode = header ? .supplementary : .none
+            config.showsSeparators = separators
+            config.separatorConfiguration.color = Palette.paperHairline
+            return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        }
+        switch section {
+        case .header:
+            let s = list(header: false, separators: false)
+            s.contentInsets.top = 0
+            return s
+        case .group, .settings:
+            return list(header: false)
+        case .tabs, .status:
+            let size = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1), heightDimension: section == .tabs ? .absolute(ChatGalleryTabsBar.height) : .estimated(200)
+            )
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
+            let s = NSCollectionLayoutSection(group: group)
+            if section == .status { s.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xl * 2, leading: Spacing.l, bottom: Spacing.xl * 2, trailing: Spacing.l) }
+            return s
+        case .pinned(let tab), .month(let tab, _):
+            guard tab == .media else { return list(header: true) }
+            let width = environment.container.effectiveContentSize.width
+            let columns = ChatGalleryRules.columns(forWidth: width)
+            let side = ChatGalleryRules.tileSide(forWidth: width, columns: columns)
+            let gap = CGFloat(FixedChoices.messagesGalleryTileGap)
+            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(widthDimension: .absolute(side), heightDimension: .absolute(side)))
+            let group = NSCollectionLayoutGroup.horizontal(
+                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(side)), repeatingSubitem: item, count: columns
+            )
+            group.interItemSpacing = .flexible(gap)
+            let s = NSCollectionLayoutSection(group: group)
+            s.interGroupSpacing = gap
+            s.contentInsets.bottom = Spacing.s
+            let header = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
+                elementKind: UICollectionView.elementKindSectionHeader, alignment: .top
+            )
+            s.boundarySupplementaryItems = [header]
+            return s
+        }
+    }
+
+    // MARK: Cells
+
+    private func makeDataSource() {
+        let row = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+            guard let self else { return }
+            let state = self.state
+            var background = UIBackgroundConfiguration.listCell()
+            background.backgroundColor = item == .header ? .clear : Palette.paperCard
+            cell.backgroundConfiguration = background
+            cell.contentConfiguration = UIHostingConfiguration {
+                switch item {
+                case .header: ChatInfoHeaderRow(state: state)
+                case .name: ChatInfoNameRow(state: state)
+                case .members: ChatInfoMembersRow(state: state)
+                case .mute: ChatInfoMuteRow(state: state)
+                case .hideMedia: ChatInfoHideMediaRow(state: state)
+                default: EmptyView()
+                }
+            }
+            .margins(.horizontal, Spacing.l)
+        }
+        let spacer = UICollectionView.CellRegistration<UICollectionViewCell, Item> { cell, _, _ in
+            cell.isAccessibilityElement = false
+        }
+        let status = UICollectionView.CellRegistration<UICollectionViewCell, Item> { [weak self] cell, _, item in
+            guard let self else { return }
+            let tab = self.tab
+            cell.contentConfiguration = UIHostingConfiguration {
+                switch item {
+                case .cover:
+                    ChatGalleryCoverView { [weak self] in self?.showAll() }
+                case .empty:
+                    PaperEmptyState(message: MessagesWording.galleryEmpty(tab), systemImage: Self.emptySymbol(tab))
+                        .accessibilityIdentifier("chat.gallery.empty")
+                default:
+                    ProgressView().frame(maxWidth: .infinity).accessibilityIdentifier("chat.gallery.loading")
+                }
+            }
+            .margins(.all, 0)
+        }
+        let tile = UICollectionView.CellRegistration<ChatGalleryTileCell, ChatGalleryItem> { [weak self] cell, _, item in
+            guard let self, let media = item.media else { return }
+            cell.show(item, media: media, pictures: self.pictures, hidden: self.hiddenTile == item.id)
+        }
+        let line = UICollectionView.CellRegistration<UICollectionViewListCell, ChatGalleryItem> { [weak self] cell, _, item in
+            self?.configureLine(cell, item)
+        }
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) {
+            [weak self] cell, _, indexPath in
+            guard let self, let section = self.dataSource.sectionIdentifier(for: indexPath.section) else { return }
+            var content = UIListContentConfiguration.groupedHeader()
+            content.text = Self.title(of: section)
+            content.textProperties.color = Palette.inkSecondary
+            if self.tab == .media { content.directionalLayoutMargins.leading = Spacing.l + 4 }
+            cell.contentConfiguration = content
+            cell.backgroundConfiguration = .clear()
+            cell.accessibilityTraits = .header
+        }
+        dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
+            switch item {
+            case .header, .name, .members, .mute, .hideMedia:
+                return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: item)
+            case .tabs:
+                return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
+            case .cover, .empty, .loading:
+                return collectionView.dequeueConfiguredReusableCell(using: status, for: indexPath, item: item)
+            case .gallery(let id):
+                guard let self, let galleryItem = self.byID[id] else {
+                    return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
+                }
+                if galleryItem.media != nil {
+                    return collectionView.dequeueConfiguredReusableCell(using: tile, for: indexPath, item: galleryItem)
+                }
+                return collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: galleryItem)
+            }
+        }
+        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
+            collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+        }
+    }
+
+    static func emptySymbol(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: "photo.on.rectangle"
+        case .links: "link"
+        case .files: "doc"
+        }
+    }
+
+    private static let monthFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMMMy")
+        return f
+    }()
+
+    private static let dayFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMMd")
+        return f
+    }()
+
+    static func title(of section: Section) -> String? {
+        switch section {
+        case .pinned: return MessagesWording.pinned
+        case .month(_, let month):
+            var parts = DateComponents()
+            (parts.year, parts.month, parts.day) = (month.year, month.month, 1)
+            return Calendar.current.date(from: parts).map(monthFormat.string(from:))
+        default: return nil
+        }
+    }
+
+    /// A link's or a file's row: its picture or symbol, its title, and "site · Dec 3".
+    private func configureLine(_ cell: UICollectionViewListCell, _ item: ChatGalleryItem) {
+        var content = UIListContentConfiguration.subtitleCell()
+        content.textProperties.font = .preferredFont(forTextStyle: .body)
+        content.textProperties.color = Palette.ink
+        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
+        content.secondaryTextProperties.color = Palette.inkSecondary
+        content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
+        content.imageProperties.reservedLayoutSize = CGSize(width: 44, height: 44)
+        content.imageProperties.cornerRadius = Radius.medium
+        content.imageToTextPadding = Spacing.m
+        let day = Self.dayFormat.string(from: item.date)
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        switch item.content {
+        case .link(let link):
+            content.text = link.title ?? link.host
+            content.textProperties.numberOfLines = 2
+            content.secondaryText = "\(link.host) · \(day)"
+            content.image = linkPicture(item, link) ?? UIImage(systemName: link.isCard ? "photo" : "safari")
+            content.imageProperties.tintColor = Palette.accentOnPaper
+            cell.accessibilityIdentifier = "chat.gallery.link"
+        case .file(let file):
+            content.text = file.name
+            content.textProperties.numberOfLines = large ? 2 : 1
+            content.textProperties.lineBreakMode = .byTruncatingMiddle
+            content.secondaryText = file.state == .unavailable
+                ? MessagesWording.noLongerAvailable : "\(MessagesWording.size(file.byteSize)) · \(MessagesWording.fileDetail(name: file.name, mimeType: file.mimeType, bytes: 0)) · \(day)"
+            content.image = UIImage(systemName: Self.fileSymbol(file))
+            content.imageProperties.tintColor = Palette.accentOnPaper
+            cell.accessibilityIdentifier = "chat.gallery.file"
+        case .media:
+            break
+        }
+        cell.contentConfiguration = content
+        var background = UIBackgroundConfiguration.listCell()
+        background.backgroundColor = Palette.paperCard
+        cell.backgroundConfiguration = background
+        var accessories: [UICellAccessory] = []
+        if item.file?.state == .remote {
+            accessories.append(.customView(configuration: .init(customView: Self.accessory("arrow.down.circle", color: Palette.accentOnPaper), placement: .trailing())))
+        } else if item.file?.state == .loading {
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.startAnimating()
+            accessories.append(.customView(configuration: .init(customView: spinner, placement: .trailing())))
+        }
+        if item.isPinned {
+            accessories.append(.customView(configuration: .init(customView: Self.accessory("pin.fill", color: Palette.inkSecondary), placement: .trailing())))
+        }
+        cell.accessories = accessories
+        cell.accessibilityValue = item.isPinned ? MessagesWording.pinned : nil
+    }
+
+    private static func accessory(_ symbol: String, color: UIColor) -> UIView {
+        let view = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)))
+        view.tintColor = color
+        view.adjustsImageSizeForAccessibilityContentSizeCategory = false
+        return view
+    }
+
+    static func fileSymbol(_ file: ChatFile) -> String {
+        let ext = (file.name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "pdf": return "doc.richtext"
+        case "zip": return "doc.zipper"
+        case "txt", "md", "rtf": return "doc.text"
+        case "numbers", "xls", "xlsx", "csv": return "tablecells"
+        case "key", "ppt", "pptx": return "rectangle.on.rectangle"
+        case "mp3", "m4a": return "waveform"
+        default: return "doc"
+        }
+    }
+
+    /// A card's picture for its row, decoded off the main thread; nil until then (the row's
+    /// symbol stands in, then the row draws again).
+    private func linkPicture(_ item: ChatGalleryItem, _ link: ChatGalleryLink) -> UIImage? {
+        if let image = linkPictures.object(forKey: item.id as NSString) { return image }
+        guard link.imageFile != nil || link.thumb != nil, !linkDecoding.contains(item.id) else { return nil }
+        linkDecoding.insert(item.id)
+        let file = link.imageFile, thumb = link.thumb, id = item.id
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                if let file, let image = ChatPictures.decode(.file(file), maxPixels: 132) { return image }
+                return thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: 132) }
+            }.value
+            guard let self else { return }
+            self.linkDecoding.remove(id)
+            guard let image else { return }
+            self.linkPictures.setObject(image, forKey: id as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
+            var snapshot = self.dataSource.snapshot()
+            if snapshot.indexOfItem(.gallery(id)) != nil {
+                snapshot.reconfigureItems([.gallery(id)])
+                self.dataSource.apply(snapshot, animatingDifferences: false)
+            }
+        }
+        return nil
+    }
+
+    private var linkDecoding = Set<String>()
+
+    // MARK: Scrolling
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        placeTabs()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if scrollInterval == nil { scrollInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryScroll) }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { endScroll() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endScroll() }
+
+    private func endScroll() {
+        guard let scrollInterval else { return }
+        Signposts.signposter.endInterval(Signposts.messagesGalleryScroll, scrollInterval)
+        self.scrollInterval = nil
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        // The next page is asked for two screens ahead.
+        let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
+        if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore() }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ChatGalleryTileCell)?.cancel(pictures)
+    }
+
+    // MARK: Prefetching
+
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        guard case .open = cover else { return }
+        for indexPath in indexPaths {
+            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let media = byID[id]?.media, media.file != nil else { continue }
+            pictures.load(media) { _ in }
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
+        for indexPath in indexPaths {
+            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let media = byID[id]?.media else { continue }
+            pictures.cancel(media)
+        }
+    }
+
+    // MARK: Taps
+
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        if case .gallery? = dataSource.itemIdentifier(for: indexPath) { return true }
+        return false
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] else { return }
+        open(item, at: indexPath)
+    }
+
+    private func open(_ item: ChatGalleryItem, at indexPath: IndexPath) {
+        switch item.content {
+        case .media(let media):
+            switch media.state {
+            case .ready where media.file != nil: openViewer(at: item)
+            case .remote, .ready:
+                Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery")
+                model.loadGalleryItem(item, in: conversation)
+            case .loading, .unavailable:
+                Haptic.nothingThere.play(in: view)
+            }
+        case .link(let link):
+            Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "\(link.isCard ? "post" : "link")")
+            host?.galleryOpen(link, message: item.message)
+        case .file(let file):
+            switch file.state {
+            case .ready:
+                guard let url = file.file else { return }
+                Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
+                openedHidden = item.isHidden
+                quickLookFile = url
+                let preview = QLPreviewController()
+                preview.dataSource = self
+                present(preview, animated: true)
+            case .remote:
+                Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-file")
+                model.loadGalleryItem(item, in: conversation)
+            case .loading, .unavailable:
+                Haptic.nothingThere.play(in: view)
+            }
+        }
+    }
+
+    /// The viewer over Info, paging through the gallery's photos and videos in its order (pinned,
+    /// then newest first), reading pages as it nears the end.
+    private func openViewer(at item: ChatGalleryItem) {
+        let data = tabs[.media] ?? TabData()
+        let ordered = ChatGalleryRules.groups(pinned: data.pinned, items: data.items).flatMap(\.1)
+        let items = ordered.compactMap(Self.viewerItem)
+        guard let start = items.firstIndex(where: { $0.media.id == item.media?.id }) else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
+        openedHidden = ordered.contains { $0.isHidden } || (model.summary(conversation)?.hidesMedia ?? false)
+        let viewer = MediaViewerController(items: items, index: start, source: self, pictures: ChatMediaPictures())
+        viewer.loadMore = { [weak self] in
+            guard let self else { return [] }
+            let before = self.tabs[.media]?.items.count ?? 0
+            self.loadMore()
+            // The page lands in the list; the viewer takes what came after what it had.
+            for _ in 0..<50 where (self.tabs[.media]?.items.count ?? 0) == before && self.tabs[.media]?.next != nil {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            let all = self.tabs[.media]?.items ?? []
+            return all.dropFirst(before).compactMap(Self.viewerItem)
+        }
+        present(viewer, animated: false)
+    }
+
+    nonisolated static func viewerItem(_ item: ChatGalleryItem) -> MediaViewerItem? {
+        guard let media = item.media, media.state == .ready, media.file != nil else { return nil }
+        return MediaViewerItem(media: media, message: item.message, sender: item.isOwn ? MessagesWording.youName : item.sender.name, date: item.date, isHidden: item.isHidden)
+    }
+
+    private func closeOpened() {
+        openedHidden = false
+        guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
+        if let viewer = presented as? MediaViewerController { viewer.closeNow() } else { presented.dismiss(animated: false) }
+    }
+
+    private func showAll() {
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryShowAll)
+        host?.galleryShowAll { [weak self] in self?.update() }
+    }
+
+    // MARK: The menu
+
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let indexPath = indexPaths.first, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
+              let item = byID[id] else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
+            self?.menu(for: item, at: indexPath)
+        }
+    }
+
+    private func menu(for item: ChatGalleryItem, at indexPath: IndexPath) -> UIMenu {
+        var top: [UIMenuElement] = []
+        var middle: [UIMenuElement] = []
+        var last: [UIMenuElement] = []
+        for action in ChatGalleryRules.actions(for: item) {
+            switch action {
+            case .pin, .unpin:
+                let pin = action == .pin
+                let element = UIAction(title: pin ? MessagesWording.pin : MessagesWording.unpin, image: UIImage(glyph: pin ? .pin : .unpin)) { [weak self] _ in
+                    self?.setPinned(pin, item)
+                }
+                element.accessibilityIdentifier = pin ? "chat.gallery.pin" : "chat.gallery.unpin"
+                top.append(element)
+            case .showInChat:
+                let element = UIAction(title: MessagesWording.showInChat, image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+                    Signposts.signposter.emitEvent(Signposts.messagesGalleryShowInChat)
+                    self?.host?.galleryShowInChat(item.message)
+                }
+                element.accessibilityIdentifier = "chat.gallery.showInChat"
+                top.append(element)
+            case .save:
+                middle.append(UIAction(title: MessagesWording.save, image: UIImage(glyph: .save)) { [weak self] _ in self?.save(item) })
+            case .copyLink:
+                middle.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink)) { [weak self] _ in
+                    guard let link = item.link else { return }
+                    UIPasteboard.plain.url = LinkTracking.cleaned(link.url, for: .sharing)
+                    Haptic.success.play(in: self?.view)
+                })
+            case .share:
+                middle.append(UIAction(title: MessagesWording.share, image: UIImage(glyph: .share)) { [weak self] _ in self?.share(item, at: indexPath) })
+            case .undoSend:
+                last.append(UIAction(title: MessagesWording.unsend, image: UIImage(glyph: .unsend), attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesUnsend)
+                    self.model.unsend(item.message, in: self.conversation)
+                })
+            }
+        }
+        return UIMenu(children: [top, middle, last].filter { !$0.isEmpty }.map { UIMenu(options: .displayInline, children: $0) })
+    }
+
+    private func setPinned(_ pinned: Bool, _ item: ChatGalleryItem) {
+        Signposts.signposter.emitEvent(pinned ? Signposts.messagesGalleryPin : Signposts.messagesGalleryUnpin)
+        // The pinned group off screen: the change is not seen, so it is felt (design §8).
+        let pinnedOnScreen = collectionView.indexPathsForVisibleItems.contains {
+            if case .pinned? = dataSource.sectionIdentifier(for: $0.section) { return true }
+            return false
+        }
+        if !pinnedOnScreen { Haptic.tap.play(in: view) }
+        model.setGalleryPinned(pinned, item: item, in: conversation)
+    }
+
+    private func save(_ item: ChatGalleryItem) {
+        guard let media = item.media, let file = media.file else { return }
+        Task { [weak self] in
+            let saved = await MediaSaving.save(file, video: media.kind == .video)
+            self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
+            if saved { Haptic.success.play(in: self?.view) }
+        }
+    }
+
+    private func share(_ item: ChatGalleryItem, at indexPath: IndexPath) {
+        let shared: Any? = switch item.content {
+        case .media(let m): m.file
+        case .file(let f): f.file
+        case .link(let l): LinkTracking.cleaned(l.url, for: .sharing)
+        }
+        guard let shared else { return }
+        openedHidden = item.isHidden || openedHidden
+        let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
+        if let cell = collectionView.cellForItem(at: indexPath) {
+            sheet.popoverPresentationController?.sourceView = cell
+            sheet.popoverPresentationController?.sourceRect = cell.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    // MARK: MediaViewerSource
+
+    func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? {
+        guard let id = byID.values.first(where: { $0.media?.id == item.media.id })?.id, let indexPath = dataSource.indexPath(for: .gallery(id)) else {
+            return nil
+        }
+        return (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile
+    }
+
+    func viewerHide(_ item: MediaViewerItem?) {
+        let id = item.flatMap { item in byID.values.first { $0.media?.id == item.media.id }?.id }
+        let before = hiddenTile
+        hiddenTile = id
+        for changed in [before, id].compactMap({ $0 }) {
+            guard let indexPath = dataSource.indexPath(for: .gallery(changed)) else { continue }
+            (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile.isHidden = changed == hiddenTile
+        }
+    }
+
+    func viewerSay(_ text: String) { notice.say(text) }
+
+    func viewerSetChrome(visible: Bool) {}
+
+    // MARK: Quick Look
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { quickLookFile == nil ? 0 : 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+        (quickLookFile ?? URL(fileURLWithPath: "/")) as NSURL
+    }
+
+    #if DEBUG
+    /// For a test: the gallery reads, decodes and prefetches nothing while it is covered.
+    var decodesStarted: Int { pictures.decodesStarted }
+    #endif
+}
+
+// MARK: - The tabs
+
+/// Media | Links | Files: the system's segmented control on the sheet's paper, with the bar's
+/// hairline under it once it is pinned (design §5.1).
+final class ChatGalleryTabsBar: UIView {
+    static let height: CGFloat = 52
+    var onPick: ((ChatGalleryTab) -> Void)?
+    private let control = UISegmentedControl(items: ChatGalleryTab.allCases.map(MessagesWording.galleryTab))
+    private let hairline = UIView()
+    private let ground = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        Paper.apply(to: ground)
+        ground.alpha = 0
+        addSubview(ground)
+        control.selectedSegmentIndex = 0
+        control.accessibilityIdentifier = "chat.gallery.tabs"
+        control.addAction(UIAction { [weak self] _ in
+            guard let self, ChatGalleryTab.allCases.indices.contains(self.control.selectedSegmentIndex) else { return }
+            self.onPick?(ChatGalleryTab.allCases[self.control.selectedSegmentIndex])
+        }, for: .valueChanged)
+        // A tab bar's words: they stop at the largest standard size and show large on a long
+        // press (ui-reference, "Text inside fixed-height chrome").
+        control.setTitleTextAttributes([.font: UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 15, weight: .medium), maximumPointSize: 20
+        )], for: .normal)
+        control.showsLargeContentViewer = true
+        control.addInteraction(UILargeContentViewerInteraction())
+        addSubview(control)
+        hairline.backgroundColor = Palette.paperHairline
+        hairline.alpha = 0
+        addSubview(hairline)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        ground.frame = bounds
+        let inset = max(Spacing.l, safeAreaInsets.left + Spacing.xs)
+        control.frame = CGRect(x: inset, y: (bounds.height - 36) / 2, width: bounds.width - inset * 2, height: 36)
+        hairline.frame = CGRect(x: 0, y: bounds.height - Metrics.hairline, width: bounds.width, height: Metrics.hairline)
+    }
+
+    func select(_ tab: ChatGalleryTab) {
+        guard let index = ChatGalleryTab.allCases.firstIndex(of: tab), control.selectedSegmentIndex != index else { return }
+        control.selectedSegmentIndex = index
+    }
+
+    /// Pinned under the bar: the paper behind it and the hairline under it, as the bar's own.
+    func setStuck(_ stuck: Bool) {
+        let alpha: CGFloat = stuck ? 1 : 0
+        guard ground.alpha != alpha else { return }
+        ground.alpha = alpha
+        hairline.alpha = alpha
+    }
+}
+
+// MARK: - A tile
+
+/// One photo or video in the grid: the chat's own tile (`ChatMediaTile`, compact), with the
+/// pin's mark on a scrim so it reads on any picture.
+final class ChatGalleryTileCell: UICollectionViewCell {
+    let tile = ChatMediaTile()
+    private let pinPlate = UIView()
+    private let pinGlyph = UIImageView(image: UIImage(systemName: "pin.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)))
+    private var media: ChatMedia?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        tile.isCompact = true
+        contentView.addSubview(tile)
+        pinPlate.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        pinPlate.isUserInteractionEnabled = false
+        pinGlyph.tintColor = .white
+        pinGlyph.contentMode = .center
+        pinPlate.addSubview(pinGlyph)
+        contentView.addSubview(pinPlate)
+        isAccessibilityElement = true
+        accessibilityTraits = [.button, .image]
+        accessibilityIdentifier = "chat.gallery.tile"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ item: ChatGalleryItem, media: ChatMedia, pictures: ChatMediaPictures, hidden: Bool) {
+        self.media = media
+        tile.show(media, pictures: pictures, radius: 0)
+        tile.isHidden = hidden
+        pinPlate.isHidden = !item.isPinned
+        let date = DateFormatter.localizedString(from: item.date, dateStyle: .medium, timeStyle: .none)
+        let sender = item.isOwn ? MessagesWording.youName : item.sender.name
+        accessibilityLabel = media.kind == .video
+            ? MessagesWording.galleryVideo(from: sender, date: date, length: media.durationSeconds.map(MessagesWording.duration) ?? "")
+            : MessagesWording.galleryPhoto(from: sender, date: date)
+        accessibilityValue = [
+            item.isPinned ? MessagesWording.pinned : nil,
+            media.state == .remote ? MessagesWording.tapToLoad : media.state == .unavailable ? MessagesWording.noLongerAvailable : nil,
+        ].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    func cancel(_ pictures: ChatMediaPictures) {
+        if let media { pictures.cancel(media) }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        tile.frame = contentView.bounds
+        let side: CGFloat = 20
+        pinPlate.frame = CGRect(x: contentView.bounds.maxX - side - 6, y: 6, width: side, height: side)
+        pinPlate.layer.cornerRadius = side / 2
+        pinGlyph.frame = pinPlate.bounds
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        tile.isHidden = false
+    }
+}
+
+// MARK: - The cover
+
+/// Hide Media's cover for a whole tab: the eye and Show All, nothing of what is behind it (no
+/// count, no empty line).
+struct ChatGalleryCoverView: View {
+    var showAll: () -> Void
+
+    var body: some View {
+        VStack(spacing: Spacing.m) {
+            Image(systemName: "eye.slash")
+                .font(.title)
+                .foregroundStyle(Style.inkSecondary)
+                .accessibilityHidden(true)
+            // The cover's one action: Messages' main button (`passportMainButton`).
+            Button(action: showAll) { Text(MessagesWording.showAll).font(.headline).padding(.horizontal, Spacing.m) }
+                .passportMainButton()
+                .accessibilityIdentifier("chat.gallery.showAll")
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.gallery.cover")
+    }
+}
+
+// MARK: - A line
+
+/// One quiet line over Info (Save's outcome), as the chat's notice says it.
+@MainActor
+final class ChatGalleryNotice {
+    private let label = PaddedLabel()
+    private var hideTask: Task<Void, Never>?
+
+    func attach(to view: UIView) {
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = Palette.ink
+        label.backgroundColor = Palette.paperCard
+        label.insets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.clipsToBounds = true
+        label.alpha = 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            label.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.l),
+            label.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -Spacing.xl * 2),
+        ])
+    }
+
+    func say(_ text: String) {
+        label.text = text
+        label.layer.cornerRadius = 16
+        UIAccessibility.post(notification: .announcement, argument: text)
+        UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 1 }
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, !Task.isCancelled else { return }
+            UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 0 }
+        }
+    }
+}
+#endif

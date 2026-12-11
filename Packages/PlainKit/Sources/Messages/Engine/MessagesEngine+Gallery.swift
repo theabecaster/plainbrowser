@@ -1,0 +1,500 @@
+import BrowserCore
+import CryptoKit
+import Foundation
+import MessagesCore
+import PerfSignposts
+import PlainSQLite
+
+// A chat's gallery (docs/research/chat-gallery-design.md): every photo and video, every web
+// address and every file in it, read a page at a time by kind, newest first, with the user's
+// pins first. Never the whole thread: each tab has its own index, and a page reads 40 messages.
+
+/// One item of a chat's gallery, as the store holds it.
+public struct GalleryItem: Hashable, Sendable {
+    public enum Content: Hashable, Sendable {
+        /// A photo or a video.
+        case media(MessageAttachment)
+        case file(MessageAttachment)
+        case link(GalleryLink)
+    }
+
+    /// The item's name in the account's pins: `<message client id>/a<position>` for a photo, a
+    /// video or a file; `<message client id>/l<first 8 hex of SHA-256 of the address>` for a link.
+    public let key: String
+    /// The message's client id.
+    public let messageID: String
+    public let conversationID: String
+    public var sender: MessageItem.Sender
+    public var sentAt: Date
+    public var content: Content
+    public var isPinned: Bool
+    /// Marked hidden (Hide); a page leaves these out unless asked for them.
+    public var isMarkedHidden: Bool
+    /// Undo Send is still open for it (the chat's rule, `MessagesEngine.canUnsend`).
+    public var canUnsend: Bool
+}
+
+/// A web address in a chat: a post card's, or one in a message's words.
+public struct GalleryLink: Hashable, Sendable {
+    public var url: URL
+    /// The card's title (a post's caption, a page's headline); nil for an address in words.
+    public var title: String?
+    public var isCard: Bool
+    /// The card's blurred stand-in and its picture on disk, when it has them.
+    public var thumb: Data?
+    public var imageFile: URL?
+}
+
+/// Where the next page starts: after this message (by `sort_key`, then row) and, for links, this
+/// address in it.
+public struct GalleryCursor: Hashable, Sendable {
+    public var sortKey: Int64
+    public var messageRow: Int64
+    public var position: Int64
+
+    public init(sortKey: Int64, messageRow: Int64, position: Int64) {
+        self.sortKey = sortKey
+        self.messageRow = messageRow
+        self.position = position
+    }
+}
+
+public struct GalleryPage: Hashable, Sendable {
+    public var items: [GalleryItem]
+    /// Nil at the end.
+    public var next: GalleryCursor?
+}
+
+public enum GalleryTab: String, Hashable, Sendable, CaseIterable {
+    case media, links, files
+}
+
+extension MessagesEngine {
+    /// Messages a page reads (Media and Files). A media message holds up to 10 items.
+    nonisolated static let galleryPageMessages = 40
+    /// Addresses a Links page reads.
+    nonisolated static let galleryPageLinks = 60
+    /// Messages the link finder reads in one transaction.
+    nonisolated static let galleryLinkBatch = 200
+
+    // MARK: Schema
+
+    /// The gallery migration (design §4.1; `m16.gallery`, number provisional). One partial index per kind: SQLite uses a partial
+    /// index only for a query that repeats its term, so `kind IN (1, 6)` would serve neither tab.
+    nonisolated static let gallerySchema = """
+        CREATE INDEX message_on_media ON message(conversation_id, sort_key) WHERE kind = 1;
+        CREATE INDEX message_on_file ON message(conversation_id, sort_key) WHERE kind = 6;
+        CREATE TABLE gallery_link (
+          message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          conversation_id INTEGER NOT NULL,
+          sort_key INTEGER NOT NULL,
+          url TEXT NOT NULL,
+          PRIMARY KEY (message_id, position)
+        ) WITHOUT ROWID;
+        CREATE INDEX gallery_link_on_conversation ON gallery_link(conversation_id, sort_key, message_id, position);
+        CREATE TABLE gallery_link_todo (
+          message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+          conversation_id INTEGER NOT NULL
+        );
+        CREATE INDEX gallery_link_todo_on_conversation ON gallery_link_todo(conversation_id);
+        CREATE TRIGGER gallery_link_ai AFTER INSERT ON message
+          WHEN new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0)
+        BEGIN
+          INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id) VALUES (new.id, new.conversation_id);
+        END;
+        CREATE TRIGGER gallery_link_au AFTER UPDATE OF body, card_url, sort_key, state ON message
+        BEGIN
+          DELETE FROM gallery_link WHERE message_id = new.id;
+          INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id)
+            SELECT new.id, new.conversation_id WHERE new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0);
+        END;
+        INSERT INTO gallery_link_todo (message_id, conversation_id)
+          SELECT id, conversation_id FROM message WHERE state != 4 AND (kind = 2 OR instr(body, '.') > 0);
+        CREATE TABLE gallery_pin (
+          conversation TEXT NOT NULL,
+          item TEXT NOT NULL,
+          pinned_order INTEGER NOT NULL,
+          local_only INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (conversation, item)
+        ) WITHOUT ROWID;
+        """
+
+    // MARK: Item names
+
+    nonisolated static func galleryKey(message: ID16, attachment position: Int64) -> String {
+        message.uuidString + "/a\(position)"
+    }
+
+    nonisolated static func galleryKey(message: ID16, link url: String) -> String {
+        let digest = SHA256.hash(data: Data(url.utf8))
+        return message.uuidString + "/l" + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The message a pin names.
+    nonisolated static func galleryMessage(ofKey key: String) -> ID16? {
+        ID16(uuidString: String(key.prefix { $0 != "/" }))
+    }
+
+    // MARK: The link finder
+
+    /// Finds the addresses of messages still to be read (`gallery_link_todo`): the chat's first
+    /// when `conversationRow` is given, else any. One transaction per batch; returns how many
+    /// messages it read.
+    @discardableResult
+    nonisolated static func findGalleryLinks(conversationRow: Int64?, limit: Int = galleryLinkBatch, in db: Database) throws -> Int {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT t.message_id, m.conversation_id, m.sort_key, m.kind, m.state, m.body, m.card_url FROM gallery_link_todo t
+                JOIN message m ON m.id = t.message_id
+                \(conversationRow == nil ? "" : "WHERE t.conversation_id = ?")
+                LIMIT ?
+                """,
+            arguments: conversationRow.map { [$0, limit] } ?? [limit]
+        )
+        for r in rows {
+            let id: Int64 = r["message_id"]
+            try db.execute(sql: "DELETE FROM gallery_link WHERE message_id = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM gallery_link_todo WHERE message_id = ?", arguments: [id])
+            guard (r["state"] as Int64) != StoredMessageState.unsent.rawValue else { continue }
+            var seen = Set<String>()
+            var addresses = [String]()
+            if (r["kind"] as Int64) == StoredMessageKind.card.rawValue, let card = r["card_url"] as String?, seen.insert(card).inserted {
+                addresses.append(card)
+            }
+            if let body = r["body"] as String? {
+                for link in MessageMentions.links(in: body) where seen.insert(link.url.absoluteString).inserted {
+                    addresses.append(link.url.absoluteString)
+                }
+            }
+            for (position, url) in addresses.enumerated() {
+                try db.execute(
+                    sql: "INSERT INTO gallery_link (message_id, position, conversation_id, sort_key, url) VALUES (?, ?, ?, ?, ?)",
+                    arguments: [id, Int64(position), r["conversation_id"] as Int64, r["sort_key"] as Int64, url]
+                )
+            }
+        }
+        // A todo row whose message went meanwhile cascades; one the join could not see is dropped.
+        return rows.count
+    }
+
+    /// Reads every waiting message of the chat, then returns (the Links tab's first page waits
+    /// for it). Off the main thread, in batches.
+    func findGalleryLinks(conversationID: String) async {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLinks)
+        defer { Signposts.signposter.endInterval(Signposts.messagesGalleryLinks, interval) }
+        while true {
+            let read = await store.attempt("messages.galleryLinks") { db -> Int in
+                guard let row = try db.conversationRowID(conversation) else { return 0 }
+                return try Self.findGalleryLinks(conversationRow: row, in: db)
+            }
+            guard let read, read > 0 else { return }
+        }
+    }
+
+    /// Every chat's waiting messages, one batch at a time with a pause between, while Plain is in
+    /// front; one pass per activation.
+    func findGalleryLinksInBackground() async {
+        guard !galleryLinksRunning else { return }
+        galleryLinksRunning = true
+        defer { galleryLinksRunning = false }
+        while active, let store {
+            let read = await store.attempt("messages.galleryLinksBackground") { db -> Int in
+                try Self.findGalleryLinks(conversationRow: nil, in: db)
+            }
+            guard let read, read > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    // MARK: Pages
+
+    /// One page of a tab, newest first, after `cursor`. Marked messages are left out unless
+    /// `includeHidden`, and the page is topped up so it still holds a page's worth.
+    func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return GalleryPage(items: [], next: nil) }
+        if tab == .links { await findGalleryLinks(conversationID: conversationID) }
+        let directory = attachmentsFolder()
+        let me = own.account.uuidString
+        let now = nowMs
+        let page = try? await store.read { db in
+            try Self.galleryPage(
+                tab, conversation: conversation, after: cursor, includeHidden: includeHidden, me: me, nowMs: now, directory: directory, in: db
+            )
+        }
+        return page ?? GalleryPage(items: [], next: nil)
+    }
+
+    nonisolated static func galleryPage(
+        _ tab: GalleryTab, conversation: ID16, after cursor: GalleryCursor?, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?,
+        in db: Database
+    ) throws -> GalleryPage {
+        guard let conversationRow = try db.conversationRowID(conversation) else { return GalleryPage(items: [], next: nil) }
+        let chat = conversation.uuidString
+        let marks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [chat])
+        let pins = try String.fetchSet(db, sql: "SELECT item FROM gallery_pin WHERE conversation = ?", arguments: [chat])
+        var items = [GalleryItem]()
+        var next = cursor
+        var reachedEnd = false
+        let wanted = tab == .links ? galleryPageLinks : galleryPageMessages
+        // Topped up past marked messages; a chat of nothing but hidden ones ends.
+        var visibleUnits = 0
+        while visibleUnits < wanted, !reachedEnd {
+            let batch = try galleryBatch(
+                tab, conversationRow: conversationRow, chat: chat, after: next, marks: marks, pins: pins, me: me, nowMs: nowMs,
+                directory: directory, in: db
+            )
+            reachedEnd = batch.next == nil
+            next = batch.next ?? next
+            for unit in batch.units {
+                let shown = unit.filter { includeHidden || !$0.isMarkedHidden }
+                if !shown.isEmpty { visibleUnits += 1 }
+                items += shown
+            }
+        }
+        return GalleryPage(items: items, next: reachedEnd ? nil : next)
+    }
+
+    /// One read of `wanted` messages (or addresses) after `cursor`: their items grouped by message
+    /// (an address is its own unit), and the cursor after the last, nil at the end.
+    private nonisolated static func galleryBatch(
+        _ tab: GalleryTab, conversationRow: Int64, chat: String, after cursor: GalleryCursor?, onlyMessage: Int64? = nil, marks: Set<String>,
+        pins: Set<String>, me: String, nowMs: UInt64, directory: URL?, in db: Database
+    ) throws -> (units: [[GalleryItem]], next: GalleryCursor?) {
+        switch tab {
+        case .media, .files:
+            let after = cursor ?? GalleryCursor(sortKey: .max, messageRow: .max, position: 0)
+            let rows = try Row.fetchAll(
+                db, sql: gallerySQL(tab, onlyMessage: onlyMessage),
+                arguments: [conversationRow, after.sortKey, after.sortKey, after.messageRow, galleryPageMessages]
+            )
+            let attachments = try attachments(of: rows.map { $0["id"] as Int64 }, directory: directory, in: db)
+            var units = [[GalleryItem]]()
+            for r in rows {
+                guard let client = ID16(blob: r["client_id"] as Data) else { continue }
+                let sender = sender(r, me: me)
+                let sentAt = UInt64(r["sent_at"] as Int64)
+                let canUnsend = sender.isMe && canUnsend(age: nowMs - min(nowMs, sentAt), confirmed: (r["seq"] as Int64?) != nil)
+                let unit = (attachments[r["id"]] ?? []).compactMap { attachment -> GalleryItem? in
+                    let isFile = attachment.kind == .file
+                    guard isFile == (tab == .files) else { return nil }
+                    let key = galleryKey(message: client, attachment: Int64(attachment.index))
+                    return GalleryItem(
+                        key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
+                        content: isFile ? .file(attachment) : .media(attachment), isPinned: pins.contains(key),
+                        isMarkedHidden: marks.contains(client.uuidString), canUnsend: canUnsend
+                    )
+                }
+                units.append(unit)
+            }
+            let next = rows.count < galleryPageMessages ? nil : rows.last.map { GalleryCursor(sortKey: $0["sort_key"], messageRow: $0["id"], position: 0) }
+            return (units, next)
+        case .links:
+            let after = cursor ?? GalleryCursor(sortKey: .max, messageRow: .max, position: .max)
+            let rows = try Row.fetchAll(
+                db, sql: gallerySQL(.links, onlyMessage: onlyMessage),
+                arguments: [conversationRow, after.sortKey, after.messageRow, after.position, galleryPageLinks]
+            )
+            var units = [[GalleryItem]]()
+            for r in rows {
+                guard let client = ID16(blob: r["client_id"] as Data), let url = URL(string: r["url"] as String) else { continue }
+                let address: String = r["url"]
+                let isCard = (r["kind"] as Int64) == StoredMessageKind.card.rawValue && (r["card_url"] as String?) == address
+                let extras = isCard ? (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) } : nil
+                let sender = sender(r, me: me)
+                let sentAt = UInt64(r["sent_at"] as Int64)
+                let key = galleryKey(message: client, link: address)
+                units.append([GalleryItem(
+                    key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
+                    content: .link(GalleryLink(
+                        url: url, title: isCard ? (r["card_title"] as String?) ?? (r["card_caption"] as String?) : nil, isCard: isCard,
+                        thumb: extras?.thumb, imageFile: isCard ? (r["card_file"] as String?).flatMap { directory?.appending(path: $0) } : nil
+                    )),
+                    isPinned: pins.contains(key), isMarkedHidden: marks.contains(client.uuidString),
+                    canUnsend: sender.isMe && canUnsend(age: nowMs - min(nowMs, sentAt), confirmed: (r["seq"] as Int64?) != nil)
+                )])
+            }
+            let next = rows.count < galleryPageLinks
+                ? nil : rows.last.map { GalleryCursor(sortKey: $0["sort_key"], messageRow: $0["message_id"], position: $0["position"]) }
+            return (units, next)
+        }
+    }
+
+    /// A tab's page query. Media and Files name their kind as a literal, the partial index's own
+    /// term, so SQLite searches `message_on_media` / `message_on_file`; Links search
+    /// `gallery_link_on_conversation`. `GalleryEngineTests` asserts each plan.
+    nonisolated static func gallerySQL(_ tab: GalleryTab, onlyMessage: Int64? = nil) -> String {
+        let only = onlyMessage.map { "AND m.id = \($0)" } ?? ""
+        switch tab {
+        case .media, .files:
+            let kind = tab == .media ? StoredMessageKind.media : StoredMessageKind.file
+            return """
+                SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, a.account_id, a.handle, a.display_name
+                FROM message m JOIN contact a ON a.id = m.author_id
+                WHERE m.conversation_id = ? AND m.kind = \(kind.rawValue) AND m.state != 4 AND m.sort_key <= ?
+                  AND (m.sort_key < ? OR m.id < ?) \(only)
+                ORDER BY m.sort_key DESC, m.id DESC LIMIT ?
+                """
+        case .links:
+            return """
+                SELECT l.message_id, l.position, l.url, l.sort_key, m.client_id, m.seq, m.kind, m.card_url, m.card_title, m.card_caption,
+                  m.card_data, m.sent_at, a.account_id, a.handle, a.display_name,
+                  (SELECT f.file_name FROM attachment f WHERE f.message_id = m.id AND f.kind = 2 AND f.state = 2) AS card_file
+                FROM gallery_link l JOIN message m ON m.id = l.message_id JOIN contact a ON a.id = m.author_id
+                WHERE l.conversation_id = ? AND (l.sort_key, l.message_id, l.position) < (?, ?, ?) AND m.state != 4 \(only)
+                ORDER BY l.sort_key DESC, l.message_id DESC, l.position DESC LIMIT ?
+                """
+        }
+    }
+
+    private nonisolated static func sender(_ r: Row, me: String) -> MessageItem.Sender {
+        let account: String = r["account_id"]
+        return MessageItem.Sender(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me)
+    }
+
+    private nonisolated static func date(_ ms: UInt64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+
+    // MARK: Pins
+
+    /// The tab's pinned items, newest pin first. A pin whose message is not here yet (a new phone
+    /// still reading the log) shows nothing until it is; one whose message was unsent or deleted
+    /// for me is dropped from the account's pins.
+    func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem] {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
+        if tab == .links { await findGalleryLinks(conversationID: conversationID) }
+        let directory = attachmentsFolder()
+        let me = own.account.uuidString
+        let now = nowMs
+        let read = try? await store.read { db in
+            try Self.galleryPinned(tab, conversation: conversation, includeHidden: includeHidden, me: me, nowMs: now, directory: directory, in: db)
+        }
+        guard let read else { return [] }
+        if !read.gone.isEmpty {
+            await noteSettings(read.gone.map { .galleryPin(conversation.uuidString, $0, false) })
+        }
+        return read.items
+    }
+
+    nonisolated static func galleryPinned(
+        _ tab: GalleryTab, conversation: ID16, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?, in db: Database
+    ) throws -> (items: [GalleryItem], gone: [String]) {
+        let chat = conversation.uuidString
+        guard let conversationRow = try db.conversationRowID(conversation) else { return ([], []) }
+        let pins = try Row.fetchAll(
+            db, sql: "SELECT item FROM gallery_pin WHERE conversation = ? ORDER BY pinned_order DESC", arguments: [chat]
+        ).map { $0["item"] as String }
+        guard !pins.isEmpty else { return ([], []) }
+        let marks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [chat])
+        let pinSet = Set(pins)
+        var items = [String: GalleryItem]()
+        var gone = [String]()
+        var messages = [ID16: (row: Int64, state: Int64, kind: Int64)?]()
+        for key in pins {
+            guard let message = galleryMessage(ofKey: key) else { continue }
+            if messages[message] == nil {
+                let r = try Row.fetchOne(
+                    db, sql: "SELECT id, state, kind FROM message WHERE conversation_id = ? AND client_id = ? ORDER BY id LIMIT 1",
+                    arguments: [conversationRow, message.bytes]
+                )
+                messages[message] = r.map { ($0["id"] as Int64, $0["state"] as Int64, $0["kind"] as Int64) }
+            }
+            guard let found = messages[message] ?? nil else {
+                // Deleted for me (its name is kept), or not here yet (kept).
+                let deleted = try db.int(
+                    "SELECT 1 FROM message_deleted WHERE substr(target, 33, 16) = ? AND substr(target, 1, 16) = ?",
+                    [message.bytes, conversation.bytes]
+                )
+                if deleted != nil { gone.append(key) }
+                continue
+            }
+            if found.state == StoredMessageState.unsent.rawValue {
+                gone.append(key)
+                continue
+            }
+            let wantedKind: StoredMessageKind? = switch tab {
+            case .media: .media
+            case .files: .file
+            case .links: nil
+            }
+            if let wantedKind, found.kind != wantedKind.rawValue { continue }
+            if items.keys.contains(key) { continue }
+            // Read through the tab's own page of that one message.
+            let units = try galleryBatch(
+                tab, conversationRow: conversationRow, chat: chat, after: nil, onlyMessage: found.row, marks: marks, pins: pinSet, me: me, nowMs: nowMs,
+                directory: directory, in: db
+            ).units
+            for item in units.joined() where pinSet.contains(item.key) && item.messageID == message.uuidString {
+                items[item.key] = item
+            }
+        }
+        let ordered = pins.compactMap { items[$0] }.filter { includeHidden || !$0.isMarkedHidden }
+        return (ordered, gone)
+    }
+
+    /// Pins an item for the user, on every device of the account. Past the account record's limit
+    /// a new pin is kept on this phone only (`local_only`), as a hidden mark is.
+    @discardableResult
+    func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {
+        guard let conversation = ID16(uuidString: conversationID), Self.galleryMessage(ofKey: key) != nil, let store else { return false }
+        let chat = conversation.uuidString
+        if pinned {
+            var record = await knownSettings() ?? [:]
+            for op in await pendingSettings() { Self.apply(op, to: &record) }
+            if Self.galleryPinCount((record["gallery_pins"] as? [String: Any]) ?? [:]) >= FixedChoices.messagesGalleryPinsSynced {
+                let kept = await store.attempt("messages.galleryPinLocalOnly") { db -> Void in
+                    let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
+                    try db.execute(
+                        sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)",
+                        arguments: [chat, key, order]
+                    )
+                } != nil
+                emit(.messagesChanged(conversationID: chat))
+                return kept
+            }
+        } else {
+            let localOnly = (try? await store.read { db in
+                try db.int("SELECT local_only FROM gallery_pin WHERE conversation = ? AND item = ?", [chat, key])
+            }) ?? nil
+            if localOnly == 1 {
+                let removed = await store.attempt("messages.galleryUnpinLocalOnly") { db -> Void in
+                    try db.execute(sql: "DELETE FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [chat, key])
+                } != nil
+                emit(.messagesChanged(conversationID: chat))
+                guard removed else { return false }
+            }
+        }
+        return await noteSettings([.galleryPin(chat, key, pinned)])
+    }
+
+    nonisolated static func galleryPinCount(_ pins: [String: Any]) -> Int {
+        pins.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
+    }
+
+    /// Makes this phone's pins the record's. Pins kept on this phone only stay, after the
+    /// record's. Returns the chats whose pins changed.
+    nonisolated static func applyGalleryPins(_ pins: [String: [String]], in db: Database) throws -> Set<String> {
+        var had = [String: Set<String>]()
+        for r in try Row.fetchAll(db, sql: "SELECT conversation, item FROM gallery_pin WHERE local_only = 0") {
+            had[r["conversation"], default: []].insert(r["item"])
+        }
+        var changed = Set<String>()
+        for chat in Set(had.keys).union(pins.keys) where had[chat] ?? [] != Set(pins[chat] ?? []) { changed.insert(chat) }
+        try db.execute(sql: "DELETE FROM gallery_pin WHERE local_only = 0")
+        var order: Int64 = 0
+        for (chat, items) in pins.sorted(by: { $0.key < $1.key }) {
+            for item in items {
+                order += 1
+                // A pin this phone kept alone that the record now holds is the account's.
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 0)",
+                    arguments: [chat, item, order]
+                )
+            }
+        }
+        // Phone-only pins keep their place after the account's.
+        try db.execute(sql: "UPDATE gallery_pin SET pinned_order = pinned_order + ? WHERE local_only = 1", arguments: [order])
+        return changed
+    }
+}

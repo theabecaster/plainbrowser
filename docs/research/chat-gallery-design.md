@@ -303,8 +303,8 @@ first accessibility size.
   in its bubble. A post card opens Post View out of its card (the chat shows the card first,
   loading earlier messages if it must); any other address opens in a tab (`openLink`), app links
   staying iOS's default.
-- **File:** Quick Look over the sheet, as the chat's file bubble; not here yet: downloads, then opens
-  if the row is still on screen.
+- **File:** Quick Look over the sheet, as the chat's file bubble; not here yet: the tap downloads
+  it, and the next tap opens it, as in the chat.
 - **Show in Chat:** Info closes and the chat scrolls to the message and flashes it
   (`scroll(to:flash:)`, `findEarlier` when it is not loaded yet, as a quote's tap).
 
@@ -373,11 +373,12 @@ The hold menu is the system's context menu: its lift and haptic, nothing of Plai
 
 - UIKit hot path: compositional layout, diffable data source keyed by item id, cells reused,
   `UICollectionViewDataSourcePrefetching` decodes the next screens' tiles, cancelled when they leave.
-- Pictures: ImageIO thumbnails at the tile's pixel size (`ChatPictures.decodeSmall`-style downsample)
-  off the main thread, in one `NSCache` sized by bytes; videos' poster frames by
-  `AVAssetImageGenerator` off the main thread, kept on disk beside the attachment files
-  (`<file>.poster.jpg`, the same file protection) and removed with them by `sweepAttachmentFiles`.
-  At most 4 decodes at once. The tiny stand-in blur shows first, never an empty square.
+- Pictures: the chat's own tile and decoder (`ChatMediaTile`, `ChatMediaPictures`), given the
+  tile's pixel size (396 px, not the bubble's) and a limit of 4 decodes at once, with queued
+  decodes dropped when their tile scrolls away; ImageIO thumbnails for photos and the first frame
+  by `AVAssetImageGenerator` for videos, off the main thread, in one `NSCache` sized by bytes.
+  Video frames are kept in memory only: a copy on disk would outlive a deleted or unsent video.
+  The tiny stand-in blur shows first, never an empty square.
 - No full-thread read: pages of 40 messages; the link finder in batches of 200 off the main thread.
 - The 3,000-item fixture (a group with 2,400 photos and videos, 400 links, 200 files over 18
   months, some pinned, some hidden): measured and reported are the page query (package test, in

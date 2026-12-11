@@ -36,8 +36,12 @@ protocol MediaViewerSource: AnyObject {
 /// pinches and double-taps to zoom, and a swipe down shrinks it back into its bubble. Share and
 /// Save (add-only photo access) in its chrome; videos play with the system's controls.
 final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
-    private let items: [MediaViewerItem]
+    private var items: [MediaViewerItem]
     private(set) var index: Int
+    /// More items after the last, read as the paging nears the end (the gallery's pages); nil
+    /// when the list is whole (the conversation's).
+    var loadMore: (() async -> [MediaViewerItem])?
+    private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
 
@@ -174,6 +178,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         guard !didOpen else { return }
         didOpen = true
         zoomIn()
+        loadMoreIfNear()
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -368,6 +373,29 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         index = new
         Signposts.signposter.emitEvent(Signposts.messagesViewerPage)
         updateTitle()
+        loadMoreIfNear()
+    }
+
+    /// Three pages from the end, the next ones are read and join the end; nothing on screen moves.
+    private func loadMoreIfNear() {
+        guard let loadMore, !loadingMore, index >= items.count - 3 else { return }
+        loadingMore = true
+        Task { [weak self] in
+            let more = await loadMore()
+            guard let self else { return }
+            self.loadingMore = false
+            let known = Set(self.items.map { $0.media.id })
+            let fresh = more.filter { !known.contains($0.media.id) }
+            guard !fresh.isEmpty, !self.closing else {
+                if fresh.isEmpty { self.loadMore = nil }
+                return
+            }
+            let start = self.items.count
+            self.items += fresh
+            self.pages.performBatchUpdates {
+                self.pages.insertItems(at: (start..<self.items.count).map { IndexPath(item: $0, section: 0) })
+            }
+        }
     }
 
     /// The page the title names: it follows the swipe, once the next page is more than half in

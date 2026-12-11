@@ -15323,3 +15323,31 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Messages: a chat's gallery in Info (2026-12-10, chat-gallery lane)
+
+Owner, 2026-12-10 (very important): every photo, link and file of a chat reachable from its Info,
+in three tabs, with pinning in each; "look at iMessages implementation of this with our own tweaks";
+pins "Only me". Design, the iMessage comparison and the lead's review:
+docs/research/chat-gallery-design.md.
+
+- **Info became one UIKit list** (`ChatInfoViewController`): a SwiftUI `List` cannot hold a reused,
+  prefetching grid of 3,000 tiles, nor pin the tabs. The rows above the gallery stay SwiftUI views,
+  hosted in its cells, with their accessibility identifiers.
+- **The gallery above the fold** (lead's review): Report, Block and Leave Group or Delete
+  Conversation moved into the bar's ••• menu; a group's members are one row that opens their list;
+  the line under Hide Media went (owner, 2026-12-09: no explanatory hints), and a group's mute note
+  moved into Mute's own menu, as the list has it.
+- **Paged by kind from indexes:** one partial index per kind (`message_on_media`, `message_on_file`;
+  SQLite uses a partial index only for its own term) and a table of the addresses found in each
+  message (`gallery_link`), filled by a finder fed by triggers on every writer. A page reads 40
+  messages; tests assert each query's plan.
+- **Pins in the account's sealed settings record** (`gallery_pins`), as hidden marks are: no server
+  change, the server never sees which chat or item; 200 synced, past that on the phone that made
+  them. A pin of an unsent or deleted message is dropped; one whose message has not arrived yet waits.
+- **Part of the chat's visit:** a Hide Media chat's gallery is one cover with Show All on every tab,
+  reading and decoding nothing behind it; a marked message's items are left out until the visit
+  shows hidden messages (a covered tile would name its kind).
+- **Taps as in the chat:** a post card opens Post View out of its card, any other address a tab, a
+  file Quick Look, a photo the viewer (paging the gallery's order); the menu mirrors the chat's (no
+  Delete for a delivered message).

@@ -24,9 +24,10 @@ struct ChatAvatar: UIViewRepresentable {
 
 // MARK: - Info
 
-/// A conversation's info sheet: who it is with, Mute, and for a group its name and members, Add
-/// People, and Leave. The group's admin can also remove a member (`messages-placement.md`,
-/// "Group info").
+/// A conversation's Info (docs/research/chat-gallery-design.md §3): who it is with, a group's
+/// name and members, Mute and Hide Media, then the chat's gallery, Media, Links and Files, in
+/// one list (`ChatInfoViewController`). Report, Block and Leave Group or Delete Conversation are
+/// the bar's ••• menu, opposite Done.
 struct ChatInfoView: View {
     let model: any MessagesUIModel
     let conversation: UUID
@@ -34,214 +35,121 @@ struct ChatInfoView: View {
     /// The conversation went away (left, deleted): the sheet closes and the list shows.
     var onGone: () -> Void
     /// Safety's items for this conversation (Report, and Block for a DM), read each time the
-    /// sheet draws so Block follows the person's state.
+    /// menu opens so Block follows the person's state.
     var moreActions: () -> [UIMenuElement] = { [] }
     /// Add People's Add Friends row: Add Friends over the picker.
     var onAddFriend: (() -> Void)?
-    /// Where Mute's section ends, in the window (a list's rows are hosted apart, so a named
-    /// space does not reach them): the sheet opens to there, so its first height never cuts a
-    /// row in half (`InfoFold`).
+    /// Where the first row of the gallery ends, in the window: the sheet opens to there
+    /// (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
+    /// The chat behind the sheet: its visit to hidden messages, Show in Chat, a link's tap.
+    var host: (any ChatGalleryHost)?
 
-    @State private var name = ""
-    @State private var isAdding = false
-    @State private var confirmsLeave = false
-    @State private var confirmsDelete = false
-    @State private var removing: ChatMember?
-    @State private var renamedTo: String?
-    @FocusState private var nameFocused: Bool
-    /// Hide Media as the user just set it, until the model says so (or the ask said no).
-    @State private var hidesMediaSet: Bool?
-    /// Bumped when the sheet goes or the app goes to the background: an ask to turn Hide Media
-    /// off that answers after is dropped.
-    @State private var hidesMediaAsk = 0
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var state: ChatInfoState
 
-    private var summary: ChatSummary? { model.summary(conversation) }
-
-    var body: some View {
-        let summary = summary
-        let members = model.members(of: conversation)
-        let canManage = model.capabilities.contains(.groups) && (members.first { $0.isMe }?.isAdmin ?? false)
-        // The name and the photo are any member's to change (owner, 2026-12-09); members and
-        // admins stay the admins'.
-        let canEdit = model.capabilities.contains(.groups) && (summary?.isGroup ?? false) && !(summary?.isReadOnly ?? true)
-            && members.contains { $0.isMe }
-        List {
-            if let summary {
-                Section {
-                    VStack(spacing: Spacing.s) {
-                        // A group's picture is its photo's control (`GroupPhotoControl`).
-                        GroupPhotoControl(model: model, summary: summary, canEdit: canEdit)
-                        // The person's name, large, with the username under it (the Passport's
-                        // header); a name that arrives (their accept) replaces the handle in place.
-                        Text(summary.title)
-                            .font(.system(.title, design: .serif).weight(.semibold))
-                            .foregroundStyle(Style.ink)
-                            .multilineTextAlignment(.center)
-                            .contentTransition(.opacity)
-                            .animation(.linear(duration: Motion.crossfadeDuration), value: summary.title)
-                        if summary.isGroup {
-                            Text(MessagesWording.memberCount(summary.memberCount)).font(.subheadline).foregroundStyle(Style.inkSecondary)
-                        } else if let line = summary.people.first?.handleLine {
-                            Text(line).font(.subheadline).foregroundStyle(Style.inkSecondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, Spacing.s)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .accessibilityElement(children: canEdit ? .contain : .combine)
-                }
-                if summary.isGroup, canEdit {
-                    Section {
-                        TextField(MessagesWording.groupName, text: $name)
-                            .focused($nameFocused)
-                            .submitLabel(.done)
-                            .onSubmit(rename)
-                            // Back in the field is a new try: a rename that did not go through
-                            // can be sent again with the same name (review §4).
-                            .onChange(of: nameFocused) { _, focused in if focused { renamedTo = nil } }
-                            .accessibilityIdentifier("chat.info.name")
-                    } header: {
-                        // Named, so the row reads as the place to rename the group, not a label.
-                        Text(MessagesWording.groupName).foregroundStyle(.secondary)
-                    }
-                    .paperRows()
-                }
-                Section {
-                    muteRow(summary)
-                    hideMediaRow(summary)
-                } footer: {
-                    // What Hide Media covers is not in its name: the note says (design review 1).
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        if summary.isGroup { Text(MessagesWording.mutedGroupNote) }
-                        Text(MessagesWording.hideMediaNote)
-                    }
-                    .foregroundStyle(.secondary)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
-                        onFold?(y)
-                    }
-                }
-                .paperRows()
-                if summary.isGroup, !members.isEmpty {
-                    Section {
-                        ForEach(members) { member in
-                            memberRow(member, canRemove: canManage && !member.isMe)
-                        }
-                        if canManage, members.count < MessagesGroupLimit.members {
-                            Button {
-                                isAdding = true
-                            } label: {
-                                Label(MessagesWording.addPeople, systemImage: "plus.circle.fill")
-                                    .foregroundStyle(Style.accent)
-                            }
-                            .accessibilityIdentifier("chat.info.add")
-                        }
-                    } header: {
-                        Text(MessagesWording.members).foregroundStyle(.secondary)
-                    }
-                    .paperRows()
-                }
-                let more = Self.leaves(moreActions())
-                if !more.isEmpty {
-                    Section {
-                        ForEach(more.indices, id: \.self) { index in
-                            safetyRow(more[index])
-                        }
-                    }
-                    .paperRows()
-                }
-                Section {
-                    if summary.isGroup, model.capabilities.contains(.groups) {
-                        // The paper sheet's ink would take the role's red: set it, as the
-                        // Passport's Delete Account and Settings' Clear History and Data do.
-                        Button(MessagesWording.leaveGroup, role: .destructive) { confirmsLeave = true }
-                            .foregroundStyle(Style.destructive)
-                            .accessibilityIdentifier("chat.info.leave")
-                    } else if !summary.isGroup {
-                        Button(String(localized: "Delete Conversation"), role: .destructive) { confirmsDelete = true }
-                            .foregroundStyle(Style.destructive)
-                            .accessibilityIdentifier("chat.info.delete")
-                    }
-                }
-                .paperRows()
-            }
-        }
-        .listStyle(.insetGrouped)
-        .paperSheet()
-        .sheetTitle(String(localized: "Info"), onDone: {
-            rename()
-            onDone()
-        })
-        .onAppear {
-            name = summary?.title ?? ""
-            Signposts.signposter.emitEvent(Signposts.messagesInfo, "open")
-        }
-        // A swipe down closes the sheet without Done: the new name still counts.
-        .onDisappear(perform: rename)
-        .sheet(isPresented: $isAdding) {
-            PeoplePickerView(
-                model: model, mode: .add(excluding: Set(members.map(\.id)), room: MessagesGroupLimit.members - max(members.count, summary?.memberCount ?? 0)),
-                onCancel: { isAdding = false },
-                onAddFriend: onAddFriend,
-                onPick: { people, _ in
-                    isAdding = false
-                    Signposts.signposter.emitEvent(Signposts.messagesInfo, "add")
-                    model.add(people, to: conversation)
-                }
-            )
-        }
-        .alert(MessagesWording.leaveGroup, isPresented: $confirmsLeave) {
-            Button(MessagesWording.leaveGroup, role: .destructive) {
-                Signposts.signposter.emitEvent(Signposts.messagesInfo, "leave")
-                model.leave(conversation)
-                onGone()
-            }
-            Button(MessagesWording.cancel, role: .cancel) {}
-        } message: {
-            Text(MessagesWording.leaveConfirm(summary?.title ?? ""))
-        }
-        .alert(String(localized: "Delete Conversation"), isPresented: $confirmsDelete) {
-            Button(MessagesWording.delete, role: .destructive) {
-                model.delete(conversation)
-                onGone()
-            }
-            Button(MessagesWording.cancel, role: .cancel) {}
-        } message: {
-            Text(MessagesWording.deleteConfirm(summary?.title ?? ""))
-        }
-        .alert(
-            removing.map { MessagesWording.removeConfirm($0.person.name) } ?? "",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
-        ) {
-            Button(MessagesWording.remove, role: .destructive) {
-                if let removing {
-                    Signposts.signposter.emitEvent(Signposts.messagesInfo, "remove")
-                    model.remove(removing.id, from: conversation)
-                }
-                removing = nil
-            }
-            Button(MessagesWording.cancel, role: .cancel) { removing = nil }
-        }
+    init(
+        model: any MessagesUIModel, conversation: UUID, onDone: @escaping () -> Void, onGone: @escaping () -> Void,
+        moreActions: @escaping () -> [UIMenuElement] = { [] }, onAddFriend: (() -> Void)? = nil, onFold: ((CGFloat) -> Void)? = nil,
+        host: (any ChatGalleryHost)? = nil
+    ) {
+        self.model = model
+        self.conversation = conversation
+        self.onDone = onDone
+        self.onGone = onGone
+        self.moreActions = moreActions
+        self.onAddFriend = onAddFriend
+        self.onFold = onFold
+        self.host = host
+        _state = State(initialValue: ChatInfoState(model: model, conversation: conversation))
     }
 
-    /// One of safety's menu items as a row: it runs the item itself, so its sheet or its
-    /// confirmation shows over this one.
-    private func safetyRow(_ action: UIAction) -> some View {
-        let destructive = action.attributes.contains(.destructive)
-        return Button(role: destructive ? .destructive : nil) {
-            action.performWithSender(nil, target: nil)
-        } label: {
-            Label {
-                Text(action.title).foregroundStyle(destructive ? Style.destructive : Style.ink)
-            } icon: {
-                if let image = action.image {
-                    Image(uiImage: image.withRenderingMode(.alwaysTemplate)).foregroundStyle(destructive ? Style.destructive : Style.ink)
-                }
+    var body: some View {
+        let members = model.members(of: conversation)
+        ChatInfoList(state: state, host: host, onFold: onFold)
+            .ignoresSafeArea(.container, edges: .bottom)
+            .paperSheet()
+            .sheetTitle(String(localized: "Info"), onDone: {
+                state.rename()
+                onDone()
+            }) {
+                moreMenu
             }
+            .navigationDestination(isPresented: $state.showsMembers) { ChatMembersView(state: state) }
+            .onAppear { Signposts.signposter.emitEvent(Signposts.messagesInfo, "open") }
+            // A swipe down closes the sheet without Done: the new name still counts.
+            .onDisappear { state.rename() }
+            .sheet(isPresented: $state.isAdding) {
+                PeoplePickerView(
+                    model: model,
+                    mode: .add(excluding: Set(members.map(\.id)), room: MessagesGroupLimit.members - max(members.count, state.summary?.memberCount ?? 0)),
+                    onCancel: { state.isAdding = false },
+                    onAddFriend: onAddFriend,
+                    onPick: { people, _ in
+                        state.isAdding = false
+                        Signposts.signposter.emitEvent(Signposts.messagesInfo, "add")
+                        model.add(people, to: conversation)
+                    }
+                )
+            }
+            .alert(MessagesWording.leaveGroup, isPresented: $state.confirmsLeave) {
+                Button(MessagesWording.leaveGroup, role: .destructive) {
+                    Signposts.signposter.emitEvent(Signposts.messagesInfo, "leave")
+                    model.leave(conversation)
+                    onGone()
+                }
+                Button(MessagesWording.cancel, role: .cancel) {}
+            } message: {
+                Text(MessagesWording.leaveConfirm(state.summary?.title ?? ""))
+            }
+            .alert(String(localized: "Delete Conversation"), isPresented: $state.confirmsDelete) {
+                Button(MessagesWording.delete, role: .destructive) {
+                    model.delete(conversation)
+                    onGone()
+                }
+                Button(MessagesWording.cancel, role: .cancel) {}
+            } message: {
+                Text(MessagesWording.deleteConfirm(state.summary?.title ?? ""))
+            }
+    }
+
+    /// The bar's •••: safety's items (Report, Block), then the chat's one destructive action,
+    /// red and last. Shown while it holds anything.
+    @ViewBuilder private var moreMenu: some View {
+        if let summary = state.summary {
+            let leaves = summary.isGroup ? model.capabilities.contains(.groups) : true
+            Menu {
+                ForEach(Array(Self.leaves(moreActions()).enumerated()), id: \.offset) { _, action in
+                    let destructive = action.attributes.contains(.destructive)
+                    Button(role: destructive ? .destructive : nil) {
+                        action.performWithSender(nil, target: nil)
+                    } label: {
+                        if let image = action.image {
+                            Label { Text(action.title) } icon: { Image(uiImage: image) }
+                        } else {
+                            Text(action.title)
+                        }
+                    }
+                    .accessibilityIdentifier("chat.info." + (action.accessibilityIdentifier ?? action.title))
+                }
+                if leaves {
+                    Section {
+                        if summary.isGroup {
+                            Button(MessagesWording.leaveGroup, systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                                state.confirmsLeave = true
+                            }
+                            .accessibilityIdentifier("chat.info.leave")
+                        } else {
+                            Button(String(localized: "Delete Conversation"), systemImage: "trash", role: .destructive) { state.confirmsDelete = true }
+                                .accessibilityIdentifier("chat.info.delete")
+                        }
+                    }
+                }
+            } label: {
+                Label(MessagesWording.more, systemImage: "ellipsis").labelStyle(.iconOnly)
+            }
+            .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
+            .accessibilityIdentifier("chat.info.more")
         }
-        .accessibilityIdentifier("chat.info." + (action.accessibilityIdentifier ?? action.title))
     }
 
     /// The actions in a list of menu elements, submenus flattened.
@@ -252,91 +160,19 @@ struct ChatInfoView: View {
             return []
         }
     }
+}
 
-    private func rename() {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title, trimmed != renamedTo else { return }
-        // Done, Return and the sheet's close may each ask: the name goes once.
-        renamedTo = trimmed
-        model.rename(conversation, to: trimmed)
+/// The UIKit list inside Info's sheet.
+struct ChatInfoList: UIViewControllerRepresentable {
+    let state: ChatInfoState
+    let host: (any ChatGalleryHost)?
+    let onFold: ((CGFloat) -> Void)?
+
+    func makeUIViewController(context: Context) -> ChatInfoViewController {
+        ChatInfoViewController(state: state, host: host, onFold: onFold)
     }
 
-    /// Hide Media (docs/state-rules.md, "Messages: hidden messages"): on at once; off only once
-    /// the device's owner is confirmed, as it shows what was covered.
-    private func hideMediaRow(_ summary: ChatSummary) -> some View {
-        Toggle(isOn: Binding(get: { hidesMediaSet ?? summary.hidesMedia }, set: { setHidesMedia($0) })) {
-            Label(MessagesWording.hideMedia, systemImage: "eye.slash").foregroundStyle(Style.ink)
-        }
-        .tint(Style.accent)
-        .onChange(of: summary.hidesMedia) { _, _ in hidesMediaSet = nil }
-        // Inactive is the ask itself (Face ID's sheet); only the background ends it.
-        .onChange(of: scenePhase) { _, phase in if phase == .background { hidesMediaAsk += 1 } }
-        .onDisappear { hidesMediaAsk += 1 }
-        .accessibilityIdentifier("chat.info.hideMedia")
-    }
-
-    private func setHidesMedia(_ on: Bool) {
-        if on {
-            Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "on")
-            hidesMediaSet = true
-            model.setHidesMedia(true, for: conversation)
-            return
-        }
-        let ask = hidesMediaAsk
-        Task { @MainActor in
-            guard await HiddenMessages.confirmOwner(), ask == hidesMediaAsk else { return }
-            Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "off")
-            hidesMediaSet = false
-            model.setHidesMedia(false, for: conversation)
-        }
-    }
-
-    @ViewBuilder private func muteRow(_ summary: ChatSummary) -> some View {
-        if summary.isMuted() {
-            Button {
-                model.setMute(nil, for: conversation)
-            } label: {
-                Label(MessagesWording.unmute, systemImage: "bell").foregroundStyle(Style.ink)
-            }
-            .accessibilityIdentifier("chat.info.unmute")
-        } else {
-            Menu {
-                ForEach(ChatMute.allCases, id: \.self) { mute in
-                    Button(MessagesWording.mute(mute)) { model.setMute(mute, for: conversation) }
-                }
-            } label: {
-                Label(MessagesWording.mute, systemImage: "bell.slash").foregroundStyle(Style.ink)
-            }
-            .accessibilityIdentifier("chat.info.mute")
-        }
-    }
-
-    private func memberRow(_ member: ChatMember, canRemove: Bool) -> some View {
-        HStack(spacing: Spacing.m) {
-            ChatAvatar(person: member.person).frame(width: 36, height: 36).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(member.isMe ? MessagesWording.youName : member.person.name)
-                if let line = member.person.handleLine {
-                    Text(line).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: Spacing.s)
-            if member.isAdmin {
-                Text(MessagesWording.admin).font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if canRemove {
-                Button(MessagesWording.remove, role: .destructive) { removing = member }
-            }
-        }
-        .contextMenu {
-            if canRemove {
-                Button(MessagesWording.remove, systemImage: "person.badge.minus", role: .destructive) { removing = member }
-            }
-        }
-    }
+    func updateUIViewController(_ controller: ChatInfoViewController, context: Context) {}
 }
 
 /// The group size the picker stops at (`messages.md` §5: up to 32 members).

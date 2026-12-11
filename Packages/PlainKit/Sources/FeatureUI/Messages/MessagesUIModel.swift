@@ -500,7 +500,7 @@ public enum GroupPhotoResult: Hashable, Sendable {
 /// the screens show in memory); writes return at once and show optimistically, as the outbox
 /// does. Everything here is main-actor state: the work behind it is the implementation's.
 @MainActor
-public protocol MessagesUIModel: AnyObject {
+public protocol MessagesUIModel: ChatGalleryModel {
     var me: ChatPerson { get }
     /// Every conversation, newest first; the list puts the pinned ones on top itself.
     var conversations: [ChatSummary] { get }
@@ -612,6 +612,18 @@ extension ChatQuote {
             text: message.text.isEmpty ? Self.stand(for: message) : message.text
         )
     }
+}
+
+/// No gallery: a model that has none (a test's) shows the tabs empty.
+extension ChatGalleryModel {
+    public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
+        ChatGalleryPage(items: [], next: nil)
+    }
+
+    public func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] { [] }
+    public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {}
+    public func galleryRevision(of conversation: UUID) -> Int { 0 }
+    public func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {}
 }
 
 extension MessagesUIModel {

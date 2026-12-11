@@ -181,7 +181,7 @@ public struct ConversationLedger: Equatable, Sendable {
             return applyEffect(e, on: MessageKey(author: e.sender, clientID: target), at: seq)
         case .reaction(let target, let author, _, _):
             return applyEffect(e, on: MessageKey(author: author, clientID: target), at: seq)
-        case .sync(.deleteConversation(_, let through)):
+        case .sync(.deleteConversation(_, let through, _)):
             guard e.sender == ownAccount else { return .dropped }
             delete(through: through, own: false)
             return .applied

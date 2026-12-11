@@ -50,7 +50,7 @@ struct MessagesAdapterTests {
         )
         model.teamChats[chat.conversation] = ("account", chat)
         let cleared = try #require(service.onTeamChatCleared)
-        cleared()
+        cleared(nil)
         #expect(model.teamChats.isEmpty)
         #expect(chat.isClosed)
     }

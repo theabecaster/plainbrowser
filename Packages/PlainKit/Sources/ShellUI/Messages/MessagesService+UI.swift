@@ -48,7 +48,7 @@ final class MessagesServiceModel: MessagesUIModel {
         }
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
         // (the service erases its log).
-        service.onTeamChatCleared = { [weak self] in self?.closeTeamChats() }
+        service.onTeamChatCleared = { [weak self] leases in self?.closeTeamChats(leases: leases) }
     }
 
     /// Pins this device kept before they belonged to the account go to the account, once it is

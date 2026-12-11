@@ -47,61 +47,46 @@ extension MessagesService {
     }
 
     /// The engine's event for a delete of the chat, here or on another phone: the help chats held
-    /// here end now, once, before the erase is read, so a store that cannot be read for a while
-    /// never keeps a deleted chat on screen or saving (reviews r24, r25). Then the erase runs.
+    /// here close now, before the erase is read, so a store that cannot be read for a while never
+    /// keeps a deleted chat on screen or saving (reviews r24, r25). The log's owner ends every lease
+    /// from before the delete, then erases the log.
     func teamChatDeleted() {
-        if let id = account.account?.id, let url = teamHelpLogURL(account: id) {
-            let log = teamLog
-            Task { await log.revoke(url) }
+        onTeamChatCleared?(nil)
+        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
+        let retries = teamHelpEraseRetries
+        let close = teamChatCloser
+        inTeamLog { log in
+            await log.deleted(url)
+            await log.eraseIfOwed(url, retries: retries, close: close)
         }
-        teamErase.deleted { onTeamChatCleared?() }
-        eraseTeamHelpIfOwed()
     }
 
     /// The chat with Plain Team was deleted, here or on another phone (the engine's
-    /// `teamHelpEraseOwed`): this account's help log is erased through its owner (`teamLog`), one
-    /// sequence per delete (`TeamEraseSequence`, review r25). "Deleting it removes it from all your
-    /// devices" (docs/privacy.md). A step that cannot finish is tried again from where it stopped
-    /// while the account stays (`teamHelpEraseRetries`); the next launch or delete starts it again.
+    /// `teamHelpEraseOwed`): this account's help log is erased by its one owner (`teamLog`), one
+    /// sequence per delete (review r25). "Deleting it removes it from all your devices"
+    /// (docs/privacy.md). A step that cannot finish is tried again while the account stays
+    /// (`teamHelpEraseRetries`); the next launch or delete starts it again.
     func eraseTeamHelpIfOwed() {
-        // One at a time; a request that comes meanwhile runs once more after it.
-        if teamHelpErasing {
-            teamHelpEraseAgain = true
-            return
-        }
-        teamHelpErasing = true
-        let owner = account.account?.id
-        Task {
-            var waits = teamHelpEraseRetries[...]
-            repeat {
-                teamHelpEraseAgain = false
-                switch await eraseOwedTeamHelp() {
-                case .done:
-                    break
-                case .next:
-                    teamHelpEraseAgain = true
-                case .later:
-                    guard account.account?.id == owner, let wait = waits.popFirst() ?? teamHelpEraseRetries.last else { break }
-                    try? await Task.sleep(for: wait)
-                    teamHelpEraseAgain = true
-                }
-            } while teamHelpEraseAgain
-            teamHelpErasing = false
-        }
+        // Not ready (signing in): the account's next ready asks again.
+        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
+        let retries = teamHelpEraseRetries
+        let close = teamChatCloser
+        inTeamLog { log in await log.eraseIfOwed(url, retries: retries, close: close) }
     }
 
-    private func eraseOwedTeamHelp() async -> TeamEraseSequence.Step {
-        // Not ready (signing in): the account's next ready asks again.
-        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return .done }
+    /// Closes the help chats holding these leases (an erase step ended them).
+    private var teamChatCloser: @MainActor @Sendable (Set<Int>) -> Void {
+        { [weak self] leases in self?.onTeamChatCleared?(leases) }
+    }
+
+    /// Runs `op` on the help log's owner after every earlier one, in the order the service asked:
+    /// a sign-out's `retire` never lands after the next account's erase.
+    func inTeamLog(_ op: @escaping @Sendable (TeamLogStore) async -> Void) {
         let log = teamLog
-        let backend = backend
-        return await teamErase.step(TeamEraseSequence.Actions(
-            state: { await backend.teamHelpEraseState() },
-            owe: { await log.owe(url, token: $0) },
-            close: { [weak self] in self?.onTeamChatCleared?() },
-            remove: { await log.removeOwed(url) },
-            acknowledge: { await backend.teamHelpErased($0) },
-            settle: { await log.settle(url, token: $0) }
-        ))
+        let previous = teamLogTail
+        teamLogTail = Task {
+            await previous?.value
+            await op(log)
+        }
     }
 }

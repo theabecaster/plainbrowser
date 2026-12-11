@@ -439,7 +439,7 @@ import Testing
         service.teamHelpDirectory = folder
         service.teamHelpEraseRetries = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
         let cleared = ClearCount()
-        service.onTeamChatCleared = { cleared.n += 1 }
+        service.onTeamChatCleared = { _ in cleared.n += 1 }
         _ = await p.ana.send("hello", in: p.teamChat)
         try await eventually("the second phone knows the chat's message") { await covers(ana2, p.teamChat, p.ana) }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
@@ -448,7 +448,11 @@ import Testing
         try await eventually("gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
         // The erase was tried, and is over.
         // The erase was tried and failed; it is tried again by itself (review r24).
-        try await eventually("the erase was tried") { await MainActor.run { cleared.n >= 1 && service.teamHelpErasing } }
+        try await eventually("the erase was tried") {
+            let tried = await MainActor.run { cleared.n >= 1 }
+            guard tried else { return false }
+            return await service.teamLog.isErasing
+        }
         #expect(FileManager.default.fileExists(atPath: file.path), "the setup's removal did not fail")
         #expect(await p.ana.engine.teamHelpEraseOwed() != nil, "a failed removal cleared the erase owed")
         // Review r22: a help chat opened meanwhile never reads the deleted log back.
@@ -471,13 +475,17 @@ extension TeamForgetTests {
         service.teamHelpDirectory = folder
         service.teamHelpEraseRetries = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
         let cleared = ClearCount()
-        service.onTeamChatCleared = { cleared.n += 1 }
+        service.onTeamChatCleared = { _ in cleared.n += 1 }
         try await eventually("the service knows the account") { await MainActor.run { service.account.isReady } }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
         try await service.deleteConversation(p.teamChat)
         // The erase was tried and failed; it is tried again by itself (review r24).
-        try await eventually("the erase was tried") { await MainActor.run { cleared.n >= 1 && service.teamHelpErasing } }
+        try await eventually("the erase was tried") {
+            let tried = await MainActor.run { cleared.n >= 1 }
+            guard tried else { return false }
+            return await service.teamLog.isErasing
+        }
         #expect(FileManager.default.fileExists(atPath: file.path), "the setup's removal did not fail")
         #expect(await p.ana.engine.teamHelpEraseOwed() != nil, "a delete here whose removal failed owes no erase")
         #expect(await service.teamLog.open(file).data == nil, "a help chat opened while the erase is owed read the deleted log")
@@ -499,13 +507,6 @@ extension TeamForgetTests {
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)
         try await eventually("the first phone owes the erase") { await p.ana.engine.teamHelpEraseOwed() != nil }
         let first = try #require(await p.ana.engine.teamHelpEraseOwed())
-        // The delete's settings record and its sync may come in either order; once both came,
-        // no mark of it is left (review r27).
-        let anaStore = try #require(await p.ana.engine.store)
-        try await eventually("the delete's sync came") {
-            (try? await anaStore.read { db in try db.engineValue(MessagesEngine.teamHelpEraseMarksKey) }).flatMap { $0 }
-                .flatMap { try? JSONDecoder().decode([MessagesEngine.TeamHelpEraseMark].self, from: $0) }?.isEmpty ?? true
-        }
         await p.ana.engine.teamHelpErased(first)
         #expect(await p.ana.engine.teamHelpEraseOwed() == nil)
         #expect(await p.ana.engine.teamHelpEraseState() == .none)
@@ -534,31 +535,39 @@ extension TeamForgetTests {
         await stop(p, p.ana, ana2)
     }
 
-    /// Review r27: one delete reaches another phone twice, by the settings record and by its
-    /// sync, in either order; it owes the erase once, so a chat reopened between the two keeps its
-    /// entries. A second delete with the same cutoff still owes it, and so does a sync that comes
-    /// after the queue's life. Tokens count up.
+    /// Reviews r27, r28: one delete reaches another phone twice, by the settings record and by
+    /// its sync, in either order, and owes the erase once, by its id: a chat reopened between the
+    /// two keeps its entries. A second delete with the same cutoff has its own id and owes it,
+    /// whichever of the first delete's two copies never came. Without ids (an older sender) the
+    /// sync always owes it and the record only when it clears more. Tokens count up.
     @Test func oneDeleteSeenTwiceOwesTheEraseOnce() async throws {
         let p = try await phones()
         let team = try #require(ID16(uuidString: await p.team.accountID))
         let store = try #require(await p.ana.engine.store)
         let chat = p.teamChat
-        let window = FixedChoices.teamHelpEraseSyncWindowMs
         let got: [Bool] = try await store.write { db in
             guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ?", [chat]),
                   let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row])
             else { return [] }
             let x = UInt64(max(0, cleared)) + 10
-            let y = x + 5
+            // What applying the delete does to the cutoff, as the record and the sync do.
+            func clear() throws { try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(x), row]) }
+            func record(_ id: String?) throws -> Bool {
+                defer { try? clear() }
+                return try MessagesEngine.oweTeamHelpErase(row, through: x, team: team, nowMs: 1_000, deleteID: id, in: db)
+            }
+            func sync(_ id: String?) throws -> Bool {
+                defer { try? clear() }
+                return try MessagesEngine.oweTeamHelpErase(row, through: x, team: team, nowMs: 2_000, repeated: true, deleteID: id, in: db)
+            }
             return [
-                try MessagesEngine.oweTeamHelpErase(row, through: x, team: team, nowMs: 1_000, in: db),
-                try MessagesEngine.oweTeamHelpErase(row, through: x, team: team, nowMs: 2_000, repeated: true, in: db),
-                try MessagesEngine.oweTeamHelpErase(row, through: x, team: team, nowMs: 3_000, repeated: true, in: db),
-                try MessagesEngine.oweTeamHelpErase(row, through: y, team: team, nowMs: 4_000, in: db),
-                try MessagesEngine.oweTeamHelpErase(row, through: y, team: team, nowMs: 4_000 + window, repeated: true, in: db),
+                try record("delete-1"), try sync("delete-1"), // record first, then its sync: once
+                try sync("delete-2"), try record("delete-2"), // a second delete, same cutoff: sync first, then its record
+                try sync("delete-3"),                         // a third, whose record never came
+                try record(nil), try sync(nil),               // an older sender: the record owes nothing new, the sync owes
             ]
         }
-        #expect(got == [true, false, true, true, true], "record, its sync, a second delete, a record, a sync after the queue's life")
+        #expect(got == [true, false, true, false, true, false, true])
         let token = try #require(await p.ana.engine.teamHelpEraseOwed())
         #expect(TeamEraseToken.serial(token) == 4, "four erases owed, counted in order")
         await stop(p, p.ana)

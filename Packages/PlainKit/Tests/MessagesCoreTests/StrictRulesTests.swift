@@ -65,6 +65,9 @@ import Testing
             == .reaction(target: ID16(uuidString: uuid)!, targetAuthor: ID16(uuidString: uuid)!, emoji: "👍🏽", remove: true))
         #expect(parse(#"{"t":"sync","op":"delete_conversation","conversation_id":"\#(uuid)","through_seq":9}"#)
             == .sync(.deleteConversation(conversation: ID16(uuidString: uuid)!, throughSeq: 9)))
+        // Review r28: a delete's own id, when the sender has one.
+        #expect(parse(#"{"t":"sync","op":"delete_conversation","conversation_id":"\#(uuid)","through_seq":9,"delete_id":"\#(uuid)"}"#)
+            == .sync(.deleteConversation(conversation: ID16(uuidString: uuid)!, throughSeq: 9, deleteID: ID16(uuidString: uuid)!)))
         // Attachment refs: a video needs its duration; the thumb is bounded.
         let k = Base64URL.encode(Data(count: 32))
         func media(_ type: String, _ extra: String = "") -> String {

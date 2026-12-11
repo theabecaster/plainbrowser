@@ -41,9 +41,12 @@ extension MessagesServiceModel {
     /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
     func teamLogURL(account: String) -> URL? { service.teamHelpLogURL(account: account) }
 
-    func closeTeamChats() {
-        for held in teamChats.values { held.chat.close() }
-        teamChats = [:]
+    /// Closes the help chats holding these leases on the log (an erase ended them); nil: all.
+    func closeTeamChats(leases: Set<Int>? = nil) {
+        for (conversation, held) in teamChats where leases?.contains(held.chat.logLease) ?? true {
+            held.chat.close()
+            teamChats[conversation] = nil
+        }
     }
 
     /// Plain Team's own messages with their marks: nothing under anything Abe wrote, "Automatic"

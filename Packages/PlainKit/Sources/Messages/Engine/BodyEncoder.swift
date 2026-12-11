@@ -213,8 +213,11 @@ enum BodyEncoder {
         json(["t": "sync", "op": "prefs", "read_receipts": readReceipts])
     }
 
-    static func syncDeleteConversation(_ conversation: ID16, throughSeq: UInt64) -> Data {
-        json(["t": "sync", "op": "delete_conversation", "conversation_id": conversation.uuidString, "through_seq": NSNumber(value: throughSeq)])
+    static func syncDeleteConversation(_ conversation: ID16, throughSeq: UInt64, deleteID: ID16) -> Data {
+        json([
+            "t": "sync", "op": "delete_conversation", "conversation_id": conversation.uuidString, "through_seq": NSNumber(value: throughSeq),
+            "delete_id": deleteID.uuidString,
+        ])
     }
 
     /// "@ana scanned your code." (docs/research/messages-share-profile.md §5.4). A kind

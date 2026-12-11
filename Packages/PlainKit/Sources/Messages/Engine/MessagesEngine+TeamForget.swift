@@ -57,50 +57,40 @@ extension MessagesEngine {
     /// an erase. Recorded here, so a relaunch before the file is erased still erases it; true when
     /// it was. A new token each time: an erase done for an older delete does not clear it.
     ///
-    /// `repeated`: the delete is a `sync` message, which comes once per delete, so it owes the
-    /// erase whatever this phone already cleared (review r23: a second delete with the same
-    /// cutoff, after help entries that took no seq, must still erase this phone's log). The
-    /// settings record's `cleared` is read again and again, so only one that clears more owes it.
+    /// `deleteID`: the delete's own id, in its sync and in the record's `cleared_by` (review r28).
+    /// One delete reaches this phone twice, by the record and by the sync, in either order, and
+    /// owes the erase once (`teamHelpEraseSeen`): a chat reopened between the two keeps its
+    /// entries. Two deletes with the same cutoff have two ids, so each owes it. Without an id (an
+    /// older sender): a `sync` owes the erase whatever this phone already cleared (review r23: a
+    /// second delete with the same cutoff, after help entries that took no seq, must still erase
+    /// this phone's log); the record, read again and again, owes it only when it clears more.
     nonisolated static func oweTeamHelpErase(
-        _ row: Int64, through: UInt64, team: ID16?, nowMs: UInt64, repeated: Bool = false, in db: Database
+        _ row: Int64, through: UInt64, team: ID16?, nowMs: UInt64, repeated: Bool = false, deleteID: String? = nil, in db: Database
     ) throws -> Bool {
         guard let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row]),
-              repeated || UInt64(max(0, cleared)) < through,
               try isTeamChat(row, team: team, in: db)
         else { return false }
-        // The settings record and the sync of one delete can come in either order (review r27): a
-        // sync whose delete the settings record already owed (same cutoff, within the queue's life)
-        // owes nothing again, so a chat reopened since keeps its entries.
-        var marks = try teamHelpEraseMarks(nowMs: nowMs, in: db)
-        if repeated, let i = marks.firstIndex(where: { $0.through == through }) {
-            marks.remove(at: i)
-            try db.setEngineValue(teamHelpEraseMarksKey, try JSONEncoder().encode(marks))
-            return false
-        }
-        if !repeated {
-            marks.append(TeamHelpEraseMark(through: through, atMs: nowMs))
-            try db.setEngineValue(teamHelpEraseMarksKey, try JSONEncoder().encode(marks))
-        }
+        // A delete with an id owes it once; a sync without one always; and the record whenever it
+        // clears more than this phone did (an older sender's delete under a stale `cleared_by`).
+        var owes = repeated
+        if let deleteID { owes = try noteTeamHelpEraseSeen(deleteID, in: db) }
+        if !repeated, UInt64(max(0, cleared)) < through { owes = true }
+        guard owes else { return false }
         try db.setEngineValue(teamHelpEraseKey, try newTeamHelpEraseToken(nowMs: nowMs, in: db))
         return true
     }
 
-    nonisolated static let teamHelpEraseMarksKey = "team.helpEraseMarks"
+    nonisolated static let teamHelpEraseSeenKey = "team.helpEraseSeen"
     nonisolated static let teamHelpEraseSerialKey = "team.helpEraseSerial"
 
-    /// A delete the settings record owed the erase for, whose sync may still come.
-    struct TeamHelpEraseMark: Codable, Equatable {
-        var through: UInt64
-        var atMs: UInt64
-    }
-
-    /// The marks younger than the queue's life (`FixedChoices.teamHelpEraseSyncWindowMs`): an
-    /// older delete's sync can no longer come.
-    nonisolated static func teamHelpEraseMarks(nowMs: UInt64, in db: Database) throws -> [TeamHelpEraseMark] {
-        guard let data = try db.engineValue(teamHelpEraseMarksKey),
-              let marks = try? JSONDecoder().decode([TeamHelpEraseMark].self, from: data)
-        else { return [] }
-        return marks.filter { nowMs < $0.atMs + FixedChoices.teamHelpEraseSyncWindowMs }
+    /// Records a delete's id as seen; false when it already was. The last
+    /// `FixedChoices.teamHelpEraseSeenLimit` are kept.
+    nonisolated static func noteTeamHelpEraseSeen(_ deleteID: String, in db: Database) throws -> Bool {
+        var seen = try db.engineValue(teamHelpEraseSeenKey).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        guard !seen.contains(deleteID) else { return false }
+        seen.append(deleteID)
+        try db.setEngineValue(teamHelpEraseSeenKey, try JSONEncoder().encode(Array(seen.suffix(FixedChoices.teamHelpEraseSeenLimit))))
+        return true
     }
 
     /// A new token, its serial one past the last (`TeamEraseToken`): the log's owner tells a newer
@@ -114,9 +104,11 @@ extension MessagesEngine {
     /// In the transaction of a delete made on this phone: when it deletes the DM with Plain Team,
     /// this phone's help log is owed an erase, as after a delete from another phone; true when it
     /// is. The help chat's own erase usually removes the file first, and the service then only
-    /// confirms it; one that failed is tried again.
-    nonisolated static func oweTeamHelpEraseHere(_ row: Int64, team: ID16?, nowMs: UInt64, in db: Database) throws -> Bool {
+    /// confirms it; one that failed is tried again. Its id is seen here, so the record this phone
+    /// reads back owes nothing again.
+    nonisolated static func oweTeamHelpEraseHere(_ row: Int64, team: ID16?, nowMs: UInt64, deleteID: String, in db: Database) throws -> Bool {
         guard try isTeamChat(row, team: team, in: db) else { return false }
+        _ = try noteTeamHelpEraseSeen(deleteID, in: db)
         try db.setEngineValue(teamHelpEraseKey, try newTeamHelpEraseToken(nowMs: nowMs, in: db))
         return true
     }

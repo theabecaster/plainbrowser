@@ -1038,7 +1038,9 @@ extension MessagesEngine {
             // and this phone's help log is owed an erase until it is gone (Codex r22): a removal
             // that fails is tried again, and the old log is never read meanwhile.
             try Self.oweTeamForget(id, server: conversation, team: team, nowMs: now, in: db)
-            let teamHelp = try Self.oweTeamHelpEraseHere(id, team: team, nowMs: now, in: db)
+            // The delete's own id, in its sync and the settings record (review r28).
+            let deleteID = Identifiers.makeClientID(nowMs: now)
+            let teamHelp = try Self.oweTeamHelpEraseHere(id, team: team, nowMs: now, deleteID: deleteID.uuidString, in: db)
             // Up to the newest row this device holds: a name or a photo change read from the
             // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
             // record carries the photo's key.
@@ -1049,12 +1051,17 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
             let content = OutboxContent(
-                body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through), envelopeClass: EnvelopeClass.selfCopy.rawValue,
+                body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through, deleteID: deleteID),
+                envelopeClass: EnvelopeClass.selfCopy.rawValue,
                 audience: .own
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
             try Self.noteForget(forget, keys: keys, in: db)
-            try Self.keepSettings([.clear(conversationID, through), .pin(conversationID, false), .mark(conversationID, false)], in: db)
+            try Self.keepSettings(
+                [.clear(conversationID, through), .clearedBy(conversationID, deleteID.uuidString), .pin(conversationID, false),
+                 .mark(conversationID, false)],
+                in: db
+            )
             return (through, teamHelp)
         } } catch { throw surfaced(error) }
         await cancelOrphanedUploads()

@@ -289,6 +289,8 @@ public final class TeamChat {
     /// on the file: a delete ends it, so a write of this chat never brings an erased log back.
     @ObservationIgnored private let logStore: TeamLogStore
     @ObservationIgnored private var lease = 0
+    /// This chat's lease on the help log (`TeamLogStore`): an erase that ends it closes the chat.
+    public var logLease: Int { lease }
     @ObservationIgnored private var saveRevision = 0
     @ObservationIgnored private var decider: HelpDecider?
     @ObservationIgnored private let helpData: @Sendable () -> Data?

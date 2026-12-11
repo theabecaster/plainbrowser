@@ -15,6 +15,8 @@ extension MessagesEngine {
         case pin(String, Bool)
         case mark(String, Bool)
         case clear(String, UInt64)
+        /// The id of the conversation's latest delete (`cleared_by`, review r28).
+        case clearedBy(String, String)
         /// An account's key as accepted here, and whether it was verified by its code.
         case trust(String, key: String, verified: Bool)
         /// An unverified friend's new key, taken by itself ("hold only verified friends"). It
@@ -74,6 +76,10 @@ extension MessagesEngine {
             let before = (cleared[conversation] as? NSNumber)?.uint64Value ?? 0
             cleared[conversation] = max(before, through)
             record["cleared"] = cleared
+        case .clearedBy(let conversation, let deleteID):
+            var by = (record["cleared_by"] as? [String: Any]) ?? [:]
+            by[conversation] = deleteID
+            record["cleared_by"] = by
         case .trust(let account, let key, let verified):
             var trust = (record["trust"] as? [String: Any]) ?? [:]
             trust[account] = ["key": key, "verified": verified]
@@ -178,7 +184,7 @@ extension MessagesEngine {
                 } else {
                     try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversation, message])
                 }
-            case .clear, .trust, .trustAuto:
+            case .clear, .clearedBy, .trust, .trustAuto:
                 break
             }
         }
@@ -457,6 +463,7 @@ extension MessagesEngine {
             let pins = (record["pins"] as? [String]) ?? []
             let marks = Set((record["unread_marks"] as? [String]) ?? [])
             let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
+            let clearedBy = ((record["cleared_by"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? String }
             let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
             let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             var forget = [ForgetTarget]()
@@ -474,7 +481,7 @@ extension MessagesEngine {
             var teamHelp = false
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
-                if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, in: db) { teamHelp = true }
+                if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) { teamHelp = true }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
             try Self.noteForget(forget, keys: keys, in: db)

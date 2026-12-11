@@ -739,9 +739,11 @@ extension MessagesEngine {
                     if try db.engineValue("settings.restored") == nil {
                         try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [readReceipts])
                     }
-                case .deleteConversation(let target, let throughSeq):
+                case .deleteConversation(let target, let throughSeq, let deleteID):
                     if let id = try db.conversationRowID(target) {
-                        if try Self.oweTeamHelpErase(id, through: throughSeq, team: plainTeam, nowMs: now, repeated: true, in: db) {
+                        if try Self.oweTeamHelpErase(
+                            id, through: throughSeq, team: plainTeam, nowMs: now, repeated: true, deleteID: deleteID?.uuidString, in: db
+                        ) {
                             result.teamHelpErase = true
                         }
                         result.forget += try Self.applyClear(id, server: target, through: throughSeq, in: db)

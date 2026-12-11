@@ -73,17 +73,15 @@ public final class MessagesService {
     @ObservationIgnored public var onAccountChange: (@MainActor (MessagesAccountState) -> Void)?
     /// The chat with Plain Team was deleted, here or on another phone: help chats held open end
     /// here (their log is erased by the service, `eraseTeamHelpIfOwed`).
-    @ObservationIgnored public var onTeamChatCleared: (@MainActor () -> Void)?
-    /// An erase of the help log under way, and another asked for meanwhile (`eraseTeamHelpIfOwed`).
-    @ObservationIgnored var teamHelpErasing = false
-    @ObservationIgnored var teamHelpEraseAgain = false
+    /// The leases given are those of the chats to close; nil: every help chat.
+    @ObservationIgnored public var onTeamChatCleared: (@MainActor (Set<Int>?) -> Void)?
+    /// The last call queued on the help log's owner (`inTeamLog`).
+    @ObservationIgnored var teamLogTail: Task<Void, Never>?
     /// The waits between tries of a help-log erase that cannot finish yet (reviews r24, r25); the
     /// last repeats while the account stays. Tests shorten them.
     @ObservationIgnored var teamHelpEraseRetries: [Duration] = [
         .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(60), .seconds(120),
     ]
-    /// The help log's erase, one sequence per delete (review r25).
-    @ObservationIgnored let teamErase = TeamEraseSequence()
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
@@ -95,7 +93,10 @@ public final class MessagesService {
 
     init(backend: any MessagesBackend) {
         self.backend = backend
-        teamLog = TeamLogStore(eraseState: { [backend] in await backend.teamHelpEraseState() })
+        teamLog = TeamLogStore(
+            eraseState: { [backend] in await backend.teamHelpEraseState() },
+            acknowledge: { [backend] in await backend.teamHelpErased($0) }
+        )
         let events = backend.events()
         pump = Task { [weak self] in
             for await event in events {
@@ -116,9 +117,7 @@ public final class MessagesService {
                 // Only on leaving a ready account: at launch nothing is in flight, and a chat
                 // opened right away keeps its lease.
                 if account.isReady, !state.isReady || state.account?.id != account.account?.id {
-                    teamErase.reset()
-                    let log = teamLog
-                    Task { await log.retire() }
+                    inTeamLog { await $0.retire() }
                 }
                 account = state
                 onAccountChange?(state)

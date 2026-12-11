@@ -260,7 +260,10 @@ public enum Body: Equatable, Sendable {
     }
 
     public enum SyncOp: Equatable, Sendable {
-        case deleteConversation(conversation: ID16, throughSeq: UInt64)
+        /// `deleteID`: the delete's own id (review r28), the same in the settings record's
+        /// `cleared_by`, so a device that sees one delete twice (record and sync, in either order)
+        /// erases the Plain Team help log once. Absent from older senders.
+        case deleteConversation(conversation: ID16, throughSeq: UInt64, deleteID: ID16? = nil)
         case markUnread(conversation: ID16, unread: Bool)
         case prefs(readReceipts: Bool)
     }
@@ -412,7 +415,10 @@ public enum Body: Equatable, Sendable {
         case .sync:
             switch try o.string("op") {
             case "delete_conversation":
-                return .sync(.deleteConversation(conversation: try o.id("conversation_id"), throughSeq: try o.int("through_seq")))
+                return .sync(.deleteConversation(
+                    conversation: try o.id("conversation_id"), throughSeq: try o.int("through_seq"),
+                    deleteID: o.has("delete_id") ? try o.id("delete_id") : nil
+                ))
             case "mark_unread":
                 return .sync(.markUnread(conversation: try o.id("conversation_id"), unread: try o.bool("unread")))
             case "prefs":

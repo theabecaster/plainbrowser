@@ -21,19 +21,22 @@ public enum TeamEraseToken {
 }
 
 /// The Plain Team help log's files on this device, with one owner for all of them (design
-/// §10.1): every chat's reads and writes and every erase go through it, one at a time, off the
-/// main thread (reviews r22, r23).
+/// §10.1): every chat's reads and writes, every delete and every erase go through it, one at a
+/// time, off the main thread (reviews r22, r23). It is also the erase's only owner (review r28):
+/// a delete's event, each erase step and a sign-out change its state in one place, and a step
+/// that waited on the engine or the screen goes on only when no delete or sign-out came meanwhile.
 ///
 /// - A chat holds a lease. Only a valid lease writes, and only while the engine positively says
 ///   no erase is owed: unknown is never "none".
-/// - A delete (`owe`, or `revoke` on the delete's event) ends every valid lease, so nothing
-///   written before the delete comes back after it. A chat opened while the erase is owed reads
-///   nothing and gets a lease that becomes valid once that erase is done (`settle`); its latest
-///   write meanwhile is held and saved then, so its own new entries are kept (r24).
+/// - A delete (its event, `deleted`, or an erase step that reads a new token) ends every valid
+///   lease, so nothing written before the delete comes back after it, and the chats holding those
+///   leases close. A chat opened while the erase is owed reads nothing and gets a lease that
+///   becomes valid once that erase is done (`settle`); its latest write meanwhile is held and
+///   saved then, so its own new entries are kept (r24).
 /// - An open waits while the engine cannot say, asking again with growing waits, until it can or
 ///   the opening chat goes away: a chat never starts on a log it may not read, nor with a lease
 ///   that cannot save (r25).
-/// - The engine's answer is read again when an `owe` or `settle` ran while it was being read, so
+/// - The engine's answer is read again when a delete or settle ran while it was being read, so
 ///   an answer from before an erase never decides after it.
 public actor TeamLogStore {
     private struct Leases {
@@ -46,28 +49,67 @@ public actor TeamLogStore {
         var revisions: [Int: Int] = [:]
     }
 
+    /// Where the erase of the log after a delete stands (one sequence per delete, review r25).
+    private struct Erase {
+        /// The token whose removal the engine was told of, and the one still to settle: a later
+        /// "none" settles it, also after reads that failed.
+        var acknowledged: String?
+        var unsettled: String?
+    }
+
+    /// Where one erase step left the erase: finished, go on now, or try again later.
+    private enum Step { case done, next, later }
 
     private var files: [URL: Leases] = [:]
     private var nextLease = 1
-    /// Moves on every `owe`, `revoke`, `settle` and `erase`.
+    /// Moves on every delete, settle, erase and sign-out: an open's read of the engine from before
+    /// one is read again.
     private var changes = 0
+    /// Moves on every delete event and sign-out: an erase step that waited across one stops, and
+    /// the next step reads the newer state, so it never undoes a newer delete's bookkeeping (r26).
+    private var generation = 0
+    /// Moves on every sign-out: an open that waited across one gets nothing (review r28).
+    private var accounts = 0
+    /// Moves on every lease an open makes valid (the engine said none): an erase step's "owed"
+    /// read from before it is from before that erase was done, and is read again.
+    private var grants = 0
+    private var erase = Erase()
+    /// The log the erase runs for (the signed-in account's), and how its chats close.
+    private var target: URL?
+    private var close: (@MainActor @Sendable (Set<Int>) -> Void)?
+    private var eraseTask: Task<Void, Never>?
+    private var eraseAgain = false
+
     private let eraseState: @Sendable () async -> TeamHelpEraseState
+    private let acknowledge: @Sendable (String) async -> Void
+    private let remover: @Sendable (URL) -> Bool
     private let openRetries: [Duration]
+    private var eraseRetries: [Duration]
 
     /// - Parameters:
     ///   - eraseState: the engine's record of an erase owed (`teamHelpEraseState`); none by
     ///     default (fixtures).
+    ///   - acknowledge: tells the engine the file is gone for a token (`teamHelpErased`).
+    ///   - remover: removes a file; true when it is gone (`remove`; tests make it fail).
     ///   - openRetries: the waits before an open asks again while the engine cannot say; the
     ///     last repeats.
+    ///   - eraseRetries: the waits between erase steps that cannot finish yet (reviews r24, r25);
+    ///     the last repeats while the account stays.
     public init(
         eraseState: @escaping @Sendable () async -> TeamHelpEraseState = { .none },
-        openRetries: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(5)]
+        acknowledge: @escaping @Sendable (String) async -> Void = { _ in },
+        remover: @escaping @Sendable (URL) -> Bool = { TeamLogStore.remove($0) },
+        openRetries: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(5)],
+        eraseRetries: [Duration] = [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(60), .seconds(120)]
     ) {
         self.eraseState = eraseState
+        self.acknowledge = acknowledge
+        self.remover = remover
         self.openRetries = openRetries
+        self.eraseRetries = eraseRetries
     }
 
-    /// The engine's answer, read again while an `owe` or `settle` ran during the read; unknown
+    /// The engine's answer, read again while a delete or settle ran during the read; unknown
     /// after a few tries.
     private func current() async -> TeamHelpEraseState {
         for _ in 0..<5 {
@@ -79,22 +121,25 @@ public actor TeamLogStore {
     }
 
     /// The log's bytes and the lease its writes carry. No bytes while an erase is owed: a deleted
-    /// log never comes back. While the engine cannot say, it waits; a cancelled open gets lease
-    /// 0, which never writes.
+    /// log never comes back. While the engine cannot say, it waits; a cancelled open, or one that
+    /// waited across a sign-out, gets lease 0, which never writes.
     public func open(_ url: URL) async -> (data: Data?, lease: Int) {
+        let account = accounts
         var state = await current()
         var waits = openRetries[...]
         while state == .unknown {
-            if Task.isCancelled { return (nil, 0) }
+            if Task.isCancelled || account != accounts { return (nil, 0) }
             try? await Task.sleep(for: waits.popFirst() ?? openRetries.last ?? .seconds(5))
             state = await current()
         }
+        guard account == accounts else { return (nil, 0) }
         let lease = nextLease
         nextLease += 1
         Self.makeFolder(for: url)
         switch state {
         case .none:
             files[url, default: Leases()].valid.insert(lease)
+            grants += 1
             return (try? Data(contentsOf: url), lease)
         case .owed(let token):
             files[url, default: Leases()].pending[lease] = token
@@ -103,7 +148,6 @@ public actor TeamLogStore {
             return (nil, 0)
         }
     }
-
     /// Writes the log for a valid lease while no erase is owed; anything else is dropped. The
     /// folder is left out of device backups: the log is this phone's only (§10.1).
     ///
@@ -141,7 +185,6 @@ public actor TeamLogStore {
         }
     }
 
-    /// Writes the bytes, the folder left out of device backups: the log is this phone's only (§10.1).
     /// The log's folder, kept out of backups (design §10.1).
     private static func makeFolder(for url: URL) {
         var folder = url.deletingLastPathComponent()
@@ -177,11 +220,20 @@ public actor TeamLogStore {
         files[url]?.revisions[lease] = nil
     }
 
-    /// The account changed or signed out (review r27): every lease and held write ends, so
-    /// nothing in flight writes this account's log again.
+    /// The account changed or signed out (review r27): every lease and held write ends, an open
+    /// under way gets nothing, and the erase under way stops, so nothing in flight writes this
+    /// account's log again. The next account's erase starts from nothing.
     public func retire() {
         files = [:]
         changes += 1
+        generation += 1
+        accounts += 1
+        erase = Erase()
+        target = nil
+        close = nil
+        eraseAgain = false
+        eraseTask?.cancel()
+        eraseTask = nil
     }
 
     /// A delete with no chat open: every lease ends and the file goes. True when it is gone,
@@ -190,40 +242,128 @@ public actor TeamLogStore {
     public func erase(_ url: URL) -> Bool {
         files[url] = Leases()
         changes += 1
-        return Self.remove(url)
+        return remover(url)
     }
 
-    /// An erase is owed under `token`: every valid lease ends, and so do leases waiting on
-    /// another erase. Before the help chats are closed and the file removed.
-    public func owe(_ url: URL, token: String) {
+    /// The help chat was deleted (the engine's event; the service has closed the chats on screen),
+    /// before its erase is read: every lease ends, waiting or not, and nothing held is saved: all of
+    /// it is from before the delete (r24). An erase step under way stops; the next reads this
+    /// delete. Then `eraseIfOwed`.
+    public func deleted(_ url: URL) {
+        files[url] = Leases()
+        changes += 1
+        generation += 1
+    }
+
+    /// Erases the log if the engine owes it (after a delete, here or on another phone, or at
+    /// launch), one sequence per delete, in steps (review r25): every lease from before the delete
+    /// ends and its chats close; the file goes; the engine is told; then chats opened meanwhile may
+    /// save. A step that cannot finish (the engine unreadable, the file not removable, the
+    /// acknowledgement not stored) is tried again after `eraseRetries` while the account stays.
+    /// Returns at once; the erase runs here, one at a time, and a call meanwhile runs it once more.
+    ///
+    /// - Parameters:
+    ///   - retries: replaces `eraseRetries` from now on (the service's, which tests shorten).
+    ///   - close: closes the chats holding the given leases.
+    public func eraseIfOwed(_ url: URL, retries: [Duration]? = nil, close: @escaping @MainActor @Sendable (Set<Int>) -> Void) {
+        if let retries, !retries.isEmpty { eraseRetries = retries }
+        if target != url { erase = Erase() }
+        target = url
+        self.close = close
+        eraseAgain = true
+        guard eraseTask == nil else { return }
+        eraseTask = Task { await self.runErase() }
+    }
+
+    /// Whether an erase is under way (tests).
+    public var isErasing: Bool { eraseTask != nil }
+
+    /// Waits until no erase is under way (tests).
+    public func erased() async {
+        while let task = eraseTask { await task.value }
+    }
+
+    private func runErase() async {
+        var waits = eraseRetries[...]
+        while eraseAgain, let url = target, !Task.isCancelled {
+            eraseAgain = false
+            switch await step(url) {
+            case .done:
+                break
+            case .next:
+                eraseAgain = true
+            case .later:
+                try? await Task.sleep(for: waits.popFirst() ?? eraseRetries.last ?? .seconds(120))
+                eraseAgain = true
+            }
+        }
+        // A sign-out cancelled this run and may have started another: only a run not cancelled
+        // ends itself.
+        if !Task.isCancelled { eraseTask = nil }
+    }
+
+    /// One step of the erase. Every wait (the engine, the screen) is followed by a check that no
+    /// delete or sign-out came meanwhile; one that did leaves the rest to the next step.
+    private func step(_ url: URL) async -> Step {
+        let started = generation
+        let granted = grants
+        let state = await eraseState()
+        guard generation == started else { return .next }
+        // A chat was let write on a "none" read after this one was asked: this "owed" may be from
+        // before that erase was done (a sign-out's step finishing late), and ending that chat would
+        // lose its entries. Read again.
+        if case .owed = state, grants != granted { return .next }
+        switch state {
+        case .unknown:
+            // A read that failed is never "none" (review r23).
+            return .later
+        case .none:
+            // A removal acknowledged earlier whose settle could not run settles now (review r25).
+            if let token = erase.unsettled { settle(url, token: token) }
+            erase = Erase()
+            return .done
+        case .owed(let token):
+            // Every lease from before this delete ends and its chat closes; chats opened while it
+            // is owed keep theirs. After the delete's event no lease from before it is left, so
+            // the chats close once per delete (r25), and a chat opened since stays open.
+            let ended = owe(url, token: token)
+            if !ended.isEmpty, let close {
+                await close(ended)
+                guard generation == started else { return .next }
+            }
+            // A newer delete: the older one's waiting chats were from before it (`owe` dropped them).
+            if erase.unsettled != token { erase.unsettled = nil }
+            guard remover(url) else { return .later }
+            await acknowledge(token)
+            guard generation == started else { return .next }
+            // Read again now: none settles, a newer delete goes on. The same token again means the
+            // acknowledgement was not stored: tried again later.
+            let first = erase.acknowledged != token
+            erase.acknowledged = token
+            erase.unsettled = token
+            return first ? .next : .later
+        }
+    }
+
+    /// An erase is owed under `token`: every valid lease ends (returned, so their chats close),
+    /// and so do leases waiting on an older erase.
+    private func owe(_ url: URL, token: String) -> Set<Int> {
         var leases = files[url] ?? Leases()
+        let ended = leases.valid
         leases.valid = []
-        // Chats opened while this delete or a newer one is owed keep their leases: an owe that
-        // reaches the owner late (its step suspended across a newer delete) never ends a newer
-        // delete's chat (review r27).
+        // Chats opened while this delete or a newer one is owed keep their leases (review r27).
         let serial = TeamEraseToken.serial(token)
         leases.pending = leases.pending.filter { TeamEraseToken.serial($0.value) >= serial }
         leases.held = leases.held.filter { TeamEraseToken.serial($0.key) >= serial }
         files[url] = leases
         changes += 1
-    }
-
-    /// The help chat was deleted (the engine's event), before its erase is read: every lease
-    /// ends, waiting or not, and nothing held is saved: all of it is from before the delete (r24).
-    public func revoke(_ url: URL) {
-        files[url] = Leases()
-        changes += 1
-    }
-
-    /// Removes the file of an erase owed; true when it is gone, also when there was none.
-    public func removeOwed(_ url: URL) -> Bool {
-        Self.remove(url)
+        return ended
     }
 
     /// The erase owed under `token` is done and the engine owes none: chats opened while it was
     /// owed may write now (their entries are all from after the delete), and the latest write
     /// one of them made meanwhile is saved.
-    public func settle(_ url: URL, token: String) {
+    private func settle(_ url: URL, token: String) {
         var leases = files[url] ?? Leases()
         // Only this delete's chats: a newer delete's waiting chats keep their leases (review r26).
         let promoted = leases.pending.filter { $0.value == token }.keys

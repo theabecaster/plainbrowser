@@ -51,10 +51,10 @@ extension FixedChoices {
     /// back through a long conversation; old answers belong to old builds anyway.
     public static let teamHelpLogLimit = 200
 
-    /// How long a delete of the Plain Team chat that came by the settings record waits for its
-    /// `sync` (review r27): the server keeps queued envelopes 30 days (messages-protocol.md), so
-    /// after 31 a sync with the same cutoff is a new delete and owes the erase again.
-    public static let teamHelpEraseSyncWindowMs: UInt64 = 31 * 24 * 60 * 60 * 1000
+    /// The ids of the Plain Team chat's deletes this phone remembers as seen (review r28): one
+    /// delete reaches it twice (settings record and sync), close together; more than this many
+    /// deletes between the two is not a real case.
+    public static let teamHelpEraseSeenLimit = 64
     /// The consent card's version (§10.5): a new wording asks again. 2 (2026-12-11): the card names
     /// who processes the questions ("Processed by <company>.", App Review 5.1.2(i)). A yes given on
     /// version 1 never saw that line, so it no longer counts: the person sees the new card once.

@@ -439,7 +439,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var postCardWidth: CGFloat { conversation?.postCardWidth ?? view.bounds.width }
 }
 /// Info's gallery's way back into the chat under the sheet (`ChatGalleryHost`): the chat's visit
-/// to hidden messages, and Show in Chat and a link's tap, which close Info first.
+/// to hidden messages, read from `ConversationViewController.hiddenState` (docs/state-rules.md,
+/// "Who else reads the visit"), and Show in Chat and a link's tap, which close Info first.
 @MainActor
 final class ChatGalleryBridge: ChatGalleryHost {
     private weak var messages: MessagesViewController?
@@ -452,16 +453,26 @@ final class ChatGalleryBridge: ChatGalleryHost {
 
     /// No chat screen under Info: nothing hidden shows.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-        conversation?.galleryIsCovered(item) ?? (item.isMarked || item.carriesMedia)
+        guard let state = conversation?.hiddenState else { return item.isMarked || item.carriesMedia }
+        return state.isCovered(id: item.message, date: item.date, isHidden: item.isMarked, carriesMedia: item.carriesMedia)
     }
 
-    var galleryShowsAll: Bool { conversation?.galleryShowsAll ?? false }
+    var galleryShowsAll: Bool { conversation?.hiddenState.showAllBefore != nil }
 
-    func galleryShowAll() { conversation?.galleryShowAll() }
+    func galleryShowAll() { conversation?.showAllHidden(at: nil) }
 
+    /// The visit's one change signal (`HiddenVisitState.revision`).
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) {
-        conversation?.onHiddenVisitChange = changed
+        guard let state = conversation?.hiddenState else { return }
+        seenRevision = state.revision
+        MessagesObservation.track(self) { [weak self] in
+            guard let self, state.revision != self.seenRevision else { return }
+            self.seenRevision = state.revision
+            changed()
+        }
     }
+
+    private var seenRevision = 0
 
     func galleryShowInChat(_ message: UUID) {
         let conversation = conversation

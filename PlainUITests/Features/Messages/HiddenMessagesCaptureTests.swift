@@ -28,36 +28,46 @@ final class HiddenMessagesCaptureTests: XCTestCase {
             pause(1.2)
             shot("hidden-cover-menu")
             let showAll = app.buttons["chat.menu.showAll"].firstMatch
-            if showAll.waitFor(timeout: 3) { showAll.tap() }
+            XCTAssertTrue(showAll.waitFor(timeout: 3), "a cover's menu offers Show All")
+            showAll.tap()
             pause(2)
             shot("hidden-shown")
             let again = app.buttons["chat.hideAgain"].firstMatch
-            if again.waitFor(timeout: 3) { again.tap() }
+            XCTAssertTrue(again.waitFor(timeout: 3), "the header says Hide Again")
+            again.tap()
             pause(2)
             shot("hidden-again")
+        } else {
+            XCTFail("the conversation shows covers")
         }
 
         // A shown message's menu: Hide.
         let edited = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS %@ AND (identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs')", "See you at 9"
         )).firstMatch
-        if edited.waitFor(timeout: 3) {
-            edited.press(forDuration: 0.8)
-            pause(1.2)
-            shot("hidden-message-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-            pause(1)
-        }
+        XCTAssertTrue(edited.waitFor(timeout: 3), "a shown message is there")
+        edited.press(forDuration: 0.8)
+        pause(1.2)
+        shot("hidden-message-menu")
+        // Closed by key, not by a point: on the Duo's inner screen XCUITest takes the device as
+        // portrait while the app is landscape, and a point tap landed on the menu's reactions
+        // (duo-inner, 2026-12-10).
+        let reply = app.buttons["Reply"].firstMatch
+        close(reply, in: app, what: "the message menu")
 
         // Info: Hide Media under Mute.
         let title = app.descendants(matching: .any)["chat.title"].firstMatch
-        if title.waitFor(timeout: 3) {
-            title.tap()
-            pause(1.5)
-            shot("hidden-info")
-            app.swipeDown(velocity: .fast)
-            pause(1)
-        }
+        XCTAssertTrue(title.waitFor(timeout: 3), "the header shows the chat's name")
+        title.tap()
+        let hideMedia = app.descendants(matching: .any)["chat.info.hideMedia"].firstMatch
+        XCTAssertTrue(hideMedia.waitFor(timeout: 5), "Info shows Hide Media")
+        pause(1)
+        shot("hidden-info")
+        // Its Done, an element tap (a point tap missed on the Duo's inner screen, above).
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 3), "Info has Done")
+        done.tap()
+        XCTAssertTrue(hideMedia.waitForNonExistence(timeout: 5), "Info closed")
 
         // The list: the kind only.
         let back = app.buttons["chat.back"].firstMatch
@@ -97,6 +107,71 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Frame strips at 12% speed of the reveal (hidden-rework): the cover highest on screen shown
+    /// alone, then Show All, then Hide Again (`-PlainHiddenWalk reveal`).
+    func testCapture3RevealStrips() throws {
+        let app = launch(extra: ["-PlainHiddenWalk", "reveal", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
+        let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
+        func strip(_ name: String, from: Double, to: Double) {
+            while Date().timeIntervalSince(start) < from { pause(0.03) }
+            var frame = 0
+            while Date().timeIntervalSince(start) < to {
+                if XCUIScreen.screens.count > 1 {
+                    // The Duo: the app's window, on whichever screen is open (the first screen
+                    // listed can be the outer one, off and black).
+                    let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                    attachment.name = String(format: "strip-\(name)-%02d", frame)
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                } else {
+                    shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                }
+                frame += 1
+            }
+        }
+        strip("reveal-one", from: 1.9, to: 7)
+        strip("reveal-all", from: 7.9, to: 14)
+        strip("reveal-again", from: 14.9, to: 20)
+        app.terminate()
+    }
+
+    /// The interruptions (ui-motion §4.3), slowed: a captioned photo's caption edited longer while
+    /// its cover opens, then Hide Again and the same photo shown again while its cover closes.
+    /// Each move goes on from where it is drawn: no snap, no pop.
+    func testCapture4InterruptStrips() throws {
+        let app = launch(extra: ["-PlainHiddenWalk", "interrupt", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
+        let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
+        stripFrames(app, "interrupt-edit", start: start, from: 1.9, to: 8)
+        stripFrames(app, "interrupt-again", start: start, from: 8.9, to: 15)
+        app.terminate()
+    }
+
+    /// Frames of the window from `from` to `to` seconds after `start`, as fast as they come.
+    private func stripFrames(_ app: XCUIApplication, _ name: String, start: Date, from: Double, to: Double) {
+        while Date().timeIntervalSince(start) < from { pause(0.03) }
+        var frame = 0
+        while Date().timeIntervalSince(start) < to {
+            if XCUIScreen.screens.count > 1 {
+                // The Duo: the app's window, on whichever screen is open.
+                let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                attachment.name = String(format: "strip-\(name)-%02d", frame)
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            } else {
+                shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+            }
+            frame += 1
+        }
+    }
+
     // MARK: Pieces
 
     private func launch(extra: [String] = []) -> XCUIApplication {
@@ -106,9 +181,28 @@ final class HiddenMessagesCaptureTests: XCTestCase {
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock",
         ] + extra
         app.launch()
+        // Beside the page (a wide window) the launch opens the address field's search over the
+        // chat. Its Cancel, else Command-period: on the Duo's inner screen XCUITest takes the
+        // device as portrait while the app is landscape, so the tap can miss (duo-inner, 2026-12-10).
+        // With the strips' slowed animations (-PlainAnimationSpeed 0.12) the search may still be
+        // coming in when the first key arrives and ignore it, so the key is tried again.
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 3) {
+            if cancel.isHittable { cancel.tap() }
+            for _ in 0..<4 where cancel.exists && !cancel.waitForNonExistence(timeout: 4) {
+                app.typeKey(".", modifierFlags: .command)
+            }
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), "the launch's search is closed")
+        }
         return app
+    }
+
+    /// Escape, then Command-period, then a swipe down: what `element` belongs to closes.
+    private func close(_ element: XCUIElement, in app: XCUIApplication, what: String) {
+        if element.exists { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
+        if element.exists, !element.waitForNonExistence(timeout: 2) { app.typeKey(".", modifierFlags: .command) }
+        if element.exists, !element.waitForNonExistence(timeout: 2) { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(element.waitForNonExistence(timeout: 5), "\(what) closed")
     }
 
     private func covers(_ app: XCUIApplication) -> [XCUIElement] {

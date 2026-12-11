@@ -4,6 +4,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
+  night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
+  that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
+  feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
+  better UX in general and transition animations." Branch `hidden-rework`, not merged. Findings,
+  the new rule and the motion: docs/research/hidden-rework.md.
+  Owner answers (2026-12-10, through the lead): (1) a tap on a covered message shows only the one
+  tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives
+  covered, even while others are shown; (3) his own answer, the same day: the Face ID unlock lasts
+  "Until I leave the chat": one Face ID per visit to a chat, later taps in that visit show at
+  once, and everything covers again on leaving. Built that way, and (4) accepted by the owner the
+  same day ("sounds good to me"): Hide Again, or hiding the last message that shows, also ends the
+  visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
+  it).
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.

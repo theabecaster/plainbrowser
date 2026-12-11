@@ -324,17 +324,22 @@ visit, opening a link in a tab does), and the visit answers per message, never w
    that shows, it fills the tab. A covered item is absent, never a blurred tile: never drawn,
    decoded or prefetched. A page that brings only covered items is followed at once by the next,
    up to `FixedChoices.messagesGalleryCoveredReads` in a row.
-3. Show All in the gallery is the visit's Show All with the scope "every hidden message of this
-   chat that exists at the tap", so pages read later show too; the owner is asked once per visit,
-   as in the chat.
-4. The gallery follows the visit's one change signal (shown messages changed, Hide Again, the last
-   shown message hidden again, the background, the chat leaving): covered items leave at once and
-   an open viewer, Quick Look or share sheet on one closes.
+3. Show All in the gallery is the chat's own (`ConversationViewController.showAllHidden(at:)`): its
+   ask (once per visit), scope and motion. The scope is every hidden message of the chat at the
+   tap: the ones loaded then, by id, and every one dated before the oldest loaded, so gallery
+   pages read later show too. A message arriving after the tap stays covered, even a late
+   delivery dated among the loaded ones.
+4. The gallery follows the visit's one change signal (`HiddenVisitState.revision`; shown
+   messages changed, covered again, the last shown one covered, Hide Again, the background, the
+   chat leaving): covered items leave in that frame, and a viewer, Quick Look or share sheet open
+   on one closes, as does an open item menu; a menu action chosen after its item covered does
+   nothing.
 
-The visit's own per-item answer, Show All scope and change signal come from lane hidden-rework.
-Until it lands, `ConversationViewController+Hidden` answers from today's `HiddenVisit` (its
-`shown` set and marks) and keeps the Show All time itself; `ChatGalleryBridge` is the one file to
-change when the visit's API arrives.
+The visit is lane hidden-rework's (docs/state-rules.md, "Who else reads the visit"): the gallery
+reads `ConversationViewController.hiddenState` (`isCovered(id:date:isHidden:carriesMedia:)`,
+`showAllBefore`, `revision`) through `ChatGalleryBridge`, and never changes it. Open for the lead:
+Hide Media with some media shown has no rule of its own yet; today the Show All row stays above
+what shows while anything loaded is covered.
 
 ### 6.3 Pins and gone items
 

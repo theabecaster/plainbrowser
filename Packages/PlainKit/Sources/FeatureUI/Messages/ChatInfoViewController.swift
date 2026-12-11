@@ -167,6 +167,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // The visit may have changed: what shows is worked out again (it reads nothing).
         apply(animated: false)
         if tabs[selectedTab]?.loaded != true {
+            // A change while the first page is on its way: read again once it lands.
+            if revisionChanged, tabs[selectedTab]?.loading == true { tabs[selectedTab]?.stale = true }
             load(selectedTab)
         } else if revisionChanged || tabs[selectedTab]?.stale == true {
             refresh(selectedTab)
@@ -205,9 +207,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard self.tabs[tab]?.generation == generation else { return }
             let first = await self.model.galleryPage(tab, in: self.conversation, after: nil, includeHidden: true)
             guard self.tabs[tab]?.generation == generation else { return }
+            let changedMeanwhile = self.tabs[tab]?.stale == true
             self.tabs[tab] = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
             if tab == self.selectedTab { self.apply(animated: false) }
-            self.readOnIfNothingShows(tab, before: 0)
+            if changedMeanwhile, tab == self.selectedTab {
+                self.refresh(tab)
+            } else {
+                self.tabs[tab]?.stale = changedMeanwhile
+                self.readOnIfNothingShows(tab, before: 0)
+            }
         }
     }
 
@@ -267,7 +275,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let generation = data.generation + 1
         tabs[tab]?.generation = generation
         tabs[tab]?.stale = false
-        tabs[tab]?.loading = false
+        // No page joins the old list while it is read again (review round 2): the new list
+        // comes with its own cursor.
+        tabs[tab]?.loading = true
         Task { [weak self] in
             guard let self else { return }
             let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: true)
@@ -346,6 +356,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         snapshot.reconfigureItems(changed)
         shownItems = byID
+        if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
         dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
             guard let self else { return }
             self.placeTabs()
@@ -390,7 +401,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// A tab comes back where it was, the tabs still pinned; one never seen starts under them.
     private func restoreOffset() {
         guard let pin = tabsPinY, let current = galleryOffset, current > 0 else { return }
-        let wanted = max(0, tabs[tab]?.offset ?? 0)
+        let wanted = max(0, tabs[selectedTab]?.offset ?? 0)
         let maxY = max(0, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         collectionView.contentOffset.y = min(maxY, pin + wanted - collectionView.adjustedContentInset.top)
     }
@@ -801,18 +812,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // The viewer names its own photo: any of the tab's may show there.
         openedMessage = nil
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: ChatMediaPictures())
+        let delivered = ViewerDelivered(items.map(\.media.id))
         viewer.loadMore = { [weak self] in
-            // Pages are read until one brings a photo or video the viewer can show (a page of
-            // ones not here yet brings none), or the tab ends: only then is the viewer's list whole.
+            // Pages are read until one brings a photo or video the viewer has not had (a page of
+            // ones not here yet, or covered, brings none), or the tab ends: only then is the
+            // viewer's list whole.
             for _ in 0..<FixedChoices.messagesGalleryViewerPageTries {
                 guard let self else { return nil }
                 guard let task = self.loadMore(.media) else {
-                    // No page to read: the tab's end, or covered (the viewer is closing then).
-                    return self.tabs[.media]?.next == nil ? nil : []
+                    // No page to read now: the tab's end, or a read again under way.
+                    return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true ? nil : []
                 }
                 guard await task.value else { continue }
-                let fresh = self.viewerOrder().filter { new in !items.contains { $0.media.id == new.media.id } }
-                if !fresh.isEmpty { return fresh }
+                let fresh = self.viewerOrder().filter { !delivered.ids.contains($0.media.id) }
+                if !fresh.isEmpty {
+                    delivered.ids.formUnion(fresh.map(\.media.id))
+                    return fresh
+                }
             }
             return []
         }
@@ -828,7 +844,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// A hidden item's, and every one in a Hide Media chat: never to picture in picture, which
     /// would outlive the visit.
-    nonisolated static func viewerItem(_ item: ChatGalleryItem, hidesMedia: Bool) -> MediaViewerItem? {
+    static func viewerItem(_ item: ChatGalleryItem, hidesMedia: Bool) -> MediaViewerItem? {
         guard let media = item.media, media.state == .ready, media.file != nil else { return nil }
         return MediaViewerItem(
             media: media, message: item.message, sender: item.isOwn ? MessagesWording.youName : item.sender.name, date: item.date,
@@ -852,10 +868,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// What is open over Info closes once its item no longer shows in its tab: covered by the
     /// visit (in the same frame as the tiles leave), unsent, deleted, hidden from another phone.
     private func closeIfGone() {
-        guard let tab = openedTab, let presented = presentedViewController, !presented.isBeingDismissed,
-              let message = (presented as? MediaViewerController)?.currentMessage ?? openedMessage else { return }
+        guard let tab = openedTab, let presented = presentedViewController, !presented.isBeingDismissed else { return }
+        // The viewer holds every photo it can page to: any of them covered or gone closes it.
+        let held = (presented as? MediaViewerController)?.messages ?? openedMessage.map { [$0] } ?? []
+        guard !held.isEmpty else { return }
         let shown = shown(tab)
-        if !(shown.pinned + shown.items).contains(where: { $0.message == message }) { closeOpened() }
+        if !held.isSubset(of: Set((shown.pinned + shown.items).map(\.message))) { closeOpened() }
     }
 
     private func showAll() {
@@ -870,12 +888,32 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     ) -> UIContextMenuConfiguration? {
         guard indexPaths.count == 1, let indexPath = indexPaths.first, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
               let item = byID[id] else { return nil }
+        menuItem = id
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
             self?.menu(for: item, at: indexPath)
         }
     }
 
+    func collectionView(
+        _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        menuItem = nil
+    }
+
+    /// The item whose menu is open: it closes if the item stops showing (covered, gone).
+    private var menuItem: String?
+
     private func menu(for item: ChatGalleryItem, at indexPath: IndexPath) -> UIMenu {
+        // Every action reads the item as it is listed when chosen: one covered or gone since does
+        // nothing (review round 2).
+        let id = item.id
+        func live(_ run: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void) -> UIActionHandler {
+            { [weak self] _ in
+                guard let self, let now = self.byID[id] else { return }
+                run(self, now)
+            }
+        }
         var top: [UIMenuElement] = []
         var middle: [UIMenuElement] = []
         var last: [UIMenuElement] = []
@@ -883,34 +921,34 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             switch action {
             case .pin, .unpin:
                 let pin = action == .pin
-                let element = UIAction(title: pin ? MessagesWording.pin : MessagesWording.unpin, image: UIImage(glyph: pin ? .pin : .unpin)) { [weak self] _ in
-                    self?.setPinned(pin, item)
-                }
+                let element = UIAction(
+                    title: pin ? MessagesWording.pin : MessagesWording.unpin, image: UIImage(glyph: pin ? .pin : .unpin),
+                    handler: live { $0.setPinned(pin, $1) }
+                )
                 element.accessibilityIdentifier = pin ? "chat.gallery.pin" : "chat.gallery.unpin"
                 top.append(element)
             case .showInChat:
-                let element = UIAction(title: MessagesWording.showInChat, image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+                let element = UIAction(title: MessagesWording.showInChat, image: UIImage(systemName: "text.bubble"), handler: live { controller, item in
                     Signposts.signposter.emitEvent(Signposts.messagesGalleryShowInChat)
-                    self?.host?.galleryShowInChat(item.message)
-                }
+                    controller.host?.galleryShowInChat(item.message)
+                })
                 element.accessibilityIdentifier = "chat.gallery.showInChat"
                 top.append(element)
             case .save:
-                middle.append(UIAction(title: MessagesWording.save, image: UIImage(glyph: .save)) { [weak self] _ in self?.save(item) })
+                middle.append(UIAction(title: MessagesWording.save, image: UIImage(glyph: .save), handler: live { $0.save($1) }))
             case .copyLink:
-                middle.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink)) { [weak self] _ in
+                middle.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink), handler: live { controller, item in
                     guard let link = item.link else { return }
                     UIPasteboard.plain.url = LinkTracking.cleaned(link.url, for: .sharing)
-                    Haptic.success.play(in: self?.view)
-                })
+                    Haptic.success.play(in: controller.view)
+                }))
             case .share:
-                middle.append(UIAction(title: MessagesWording.share, image: UIImage(glyph: .share)) { [weak self] _ in self?.share(item, at: indexPath) })
+                middle.append(UIAction(title: MessagesWording.share, image: UIImage(glyph: .share), handler: live { $0.share($1, at: indexPath) }))
             case .undoSend:
-                last.append(UIAction(title: MessagesWording.unsend, image: UIImage(glyph: .unsend), attributes: .destructive) { [weak self] _ in
-                    guard let self else { return }
+                last.append(UIAction(title: MessagesWording.unsend, image: UIImage(glyph: .unsend), attributes: .destructive, handler: live { controller, item in
                     Signposts.signposter.emitEvent(Signposts.messagesUnsend)
-                    self.model.unsend(item.message, in: self.conversation)
-                })
+                    controller.model.unsend(item.message, in: controller.conversation)
+                }))
             }
         }
         return UIMenu(children: [top, middle, last].filter { !$0.isEmpty }.map { UIMenu(options: .displayInline, children: $0) })
@@ -991,6 +1029,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Photos and videos in the list now.
     var listedMedia: Int { byID.values.filter { $0.media != nil }.count }
     #endif
+}
+
+/// What the viewer has been given, across its asks for more.
+@MainActor
+final class ViewerDelivered {
+    var ids: Set<String>
+    init(_ ids: some Sequence<String>) { self.ids = Set(ids) }
 }
 
 // MARK: - The tabs

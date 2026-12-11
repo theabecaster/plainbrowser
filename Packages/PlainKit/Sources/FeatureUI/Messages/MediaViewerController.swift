@@ -40,6 +40,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private(set) var index: Int
     /// The message of the photo or video on screen.
     var currentMessage: UUID? { items.indices.contains(index) ? items[index].message : nil }
+    /// Every message the viewer can page to.
+    var messages: Set<UUID> { Set(items.map(\.message)) }
     /// More items after the last, read as the paging nears the end (the gallery's pages); nil
     /// when the list is whole (the conversation's). It answers nil at the end of the list, and
     /// may answer none for now (the next swipe near the end asks again).
@@ -371,7 +373,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         let width = max(1, pages.bounds.width)
         let new = Int((scrollView.contentOffset.x / width).rounded())
-        guard new != index, items.indices.contains(new) else { return }
+        // A swipe against the end asks for more again (an earlier ask found none for now).
+        guard new != index, items.indices.contains(new) else { return loadMoreIfNear() }
         (pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage)?.stop()
         index = new
         Signposts.signposter.emitEvent(Signposts.messagesViewerPage)

@@ -1,6 +1,7 @@
 import BrowserCore
 import DesignSystem
 import Foundation
+import Observation
 import PerfSignposts
 
 /// Hidden messages (docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hidden
@@ -65,6 +66,15 @@ nonisolated struct HiddenVisit: Equatable {
     private(set) var mayShow = false
     /// Hidden messages shown in this visit (a tap, Show All, the user's own sends here).
     private(set) var shown: Set<UUID> = []
+    /// Show All's reach beyond the messages it showed by id: every message of the chat older than
+    /// the oldest one loaded at the tap, read later wherever it is (an older page of the history,
+    /// the chat's gallery). With the ids, Show All shows every hidden message that exists at the
+    /// tap; one that arrives after it stays covered, even one dated among the loaded (a late
+    /// delivery). Nil before Show All and after the visit ends.
+    private(set) var showAllBefore: Date?
+    /// Within Show All's reach but covered again since (a Hide here or from another device, Hide
+    /// Media turned on while it showed).
+    private var outOfReach: Set<UUID> = []
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
@@ -86,7 +96,15 @@ nonisolated struct HiddenVisit: Equatable {
     }
 
     func isCovered(_ message: ChatMessage, hidesMedia: Bool) -> Bool {
-        isHidden(message, hidesMedia: hidesMedia) && !shown.contains(message.id)
+        isHidden(message, hidesMedia: hidesMedia) && !isShown(message.id, date: message.date)
+    }
+
+    /// The visit shows the message `id`, sent at `date`, if it is hidden: shown by a tap, Show
+    /// All or a send here, or older than Show All's reach (`showAllBefore`).
+    func isShown(_ id: UUID, date: Date) -> Bool {
+        if shown.contains(id) { return true }
+        guard let before = showAllBefore, !outOfReach.contains(id) else { return false }
+        return date < before
     }
 
     /// The history as the conversation shows it: covered messages as their covers, quotes of
@@ -97,11 +115,15 @@ nonisolated struct HiddenVisit: Equatable {
         // A quote's target that is here is judged as it is now, whatever the quote was told when
         // it was made (a reply sent before its target was hidden, Hide Media turned on since).
         let covered = Set(messages.lazy.filter { self.isCovered($0, hidesMedia: hidesMedia) }.map(\.id))
+        // Quoted messages that show: shown by id, or here and within Show All's reach. A quote of
+        // one that is not loaded and was not shown by id stays "Hidden message".
+        let showing = showAllBefore == nil ? shown
+            : shown.union(messages.lazy.filter { self.isShown($0.id, date: $0.date) }.map(\.id))
         return messages.map { message in
             if covered.contains(message.id) { return HiddenMessages.covered(message) }
             var message = message
             if let mark = marks[message.id] { message.isHidden = mark }
-            if let quote = message.quote, !shown.contains(quote.messageID),
+            if let quote = message.quote, !showing.contains(quote.messageID),
                quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID) {
                 message.quote = HiddenMessages.coveredQuote(quote)
             }
@@ -115,8 +137,8 @@ nonisolated struct HiddenVisit: Equatable {
         hidesMedia || !marks.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
     }
 
-    /// Something hidden is on show now.
-    var showsAny: Bool { !shown.isEmpty }
+    /// Something hidden is on show now, or may show where it is read (Show All's reach).
+    var showsAny: Bool { !shown.isEmpty || showAllBefore != nil }
 
     /// The owner was confirmed (or there is nothing to ask with): later shows need no ask.
     mutating func confirm() { mayShow = true }
@@ -134,6 +156,14 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
+    /// Show All: `ids` (the hidden messages loaded at the tap) show, and so does every message
+    /// older than the oldest of `messages` (the history loaded then, oldest first) when it is
+    /// read later (`showAllBefore`).
+    mutating func showAll(_ ids: some Sequence<UUID>, in messages: [ChatMessage], hidesMedia: Bool) {
+        show(ids, in: messages, hidesMedia: hidesMedia)
+        if let oldest = messages.first?.date { showAllBefore = min(showAllBefore ?? oldest, oldest) }
+    }
+
     /// The user's own messages sent in this visit stay shown here: they just chose them.
     mutating func sent(_ ids: some Sequence<UUID>) {
         shown.formUnion(ids)
@@ -143,6 +173,7 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func hide(_ id: UUID) {
         marks[id] = true
         shown.remove(id)
+        outOfReach.insert(id)
         shownWasHidden[id] = nil
     }
 
@@ -159,6 +190,8 @@ nonisolated struct HiddenVisit: Equatable {
     /// Hide Again, or the visit ending: everything covers and the next show asks.
     mutating func end() {
         shown = []
+        showAllBefore = nil
+        outOfReach = []
         shownWasHidden = [:]
         mayShow = false
         generation += 1
@@ -168,9 +201,9 @@ nonisolated struct HiddenVisit: Equatable {
     /// again (what was shown was the message before; this Hide is new). Returns those.
     @discardableResult
     mutating func coverRehidden(_ messages: [ChatMessage], hidesMedia: Bool) -> Set<UUID> {
-        guard !shown.isEmpty else { return [] }
+        guard showsAny else { return [] }
         var again = Set<UUID>()
-        for message in messages where shown.contains(message.id) {
+        for message in messages where isShown(message.id, date: message.date) {
             let marked = marks[message.id] ?? message.isHidden
             let byChat = HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia)
             if let was = shownWasHidden[message.id], (marked && !was.marked) || (byChat && !was.byChat) {
@@ -179,6 +212,7 @@ nonisolated struct HiddenVisit: Equatable {
             shownWasHidden[message.id] = Seen(marked: marked, byChat: byChat)
         }
         shown.subtract(again)
+        outOfReach.formUnion(again)
         for id in again { shownWasHidden[id] = nil }
         return again
     }
@@ -189,10 +223,114 @@ nonisolated struct HiddenVisit: Equatable {
         if !messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) { end() }
     }
 
-    /// Hide Again shows while the visit may show without asking, or shows something, and the chat
-    /// holds a hidden message.
-    func offersHideAgain(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
-        (mayShow || !shown.isEmpty) && messages.contains { isHidden($0, hidesMedia: hidesMedia) }
+    /// A hidden message shows now (not covered): the chat is open.
+    func showsHidden(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
+        showsAny && messages.contains { isShown($0.id, date: $0.date) && isHidden($0, hidesMedia: hidesMedia) }
+    }
+
+    /// Nothing hidden shows any more (the last shown one was hidden again, unsent or deleted): the
+    /// next show asks, as at the start of the visit. An ask already under way keeps its answer.
+    mutating func closeIfNothingShows(_ messages: [ChatMessage], hidesMedia: Bool) {
+        guard mayShow || showAllBefore != nil, !showsHidden(messages, hidesMedia: hidesMedia) else { return }
+        // Closed, Show All's reach goes too: an older page read later asks again.
+        mayShow = false
+        showAllBefore = nil
+        outOfReach = []
+    }
+
+    /// The header's one word for hidden messages (docs/research/hidden-rework.md): the way out of
+    /// the state the chat is in.
+    enum HeaderAction: Equatable {
+        /// Nothing hidden here: no word.
+        case none
+        /// Something is covered and nothing hidden shows.
+        case showAll
+        /// Something hidden shows.
+        case hideAgain
+    }
+
+    func headerAction(_ messages: [ChatMessage], hidesMedia: Bool) -> HeaderAction {
+        guard messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) else { return .none }
+        return showsHidden(messages, hidesMedia: hidesMedia) ? .hideAgain : .showAll
+    }
+}
+
+/// A conversation's visit as the rest of the app reads it: the chat's gallery in its Info, which
+/// sits over the conversation and so is part of the same visit (docs/state-rules.md, "Messages:
+/// hidden messages", "Who else reads the visit"). The conversation owns the visit
+/// (`ConversationViewController.hiddenVisit`) and mirrors every change here; nothing else
+/// changes it. Observe `revision` (`MessagesObservation.track`): it bumps on every change, and
+/// `lastChange` says what it was.
+@MainActor @Observable
+final class HiddenVisitState {
+    /// How the visit ended: everything covers and the next show asks.
+    enum End: Equatable, Sendable {
+        /// Hide Again.
+        case hideAgain
+        /// The window went to the background (or the phone locked).
+        case background
+        /// The conversation left the screen (Back, another chat, a page over Messages).
+        case left
+    }
+
+    enum Change: Equatable, Sendable {
+        case none
+        /// More shows: a tap, Show All, Unhide, Hide Media turned off.
+        case shown
+        /// Something that showed covers again (a Hide, Hide Media turned on, a Hide from another
+        /// device), and something else still shows.
+        case coveredAgain
+        /// The last shown message covered again (hidden here or elsewhere, unsent, deleted):
+        /// nothing hidden shows, and the next show asks.
+        case closed
+        case ended(End)
+    }
+
+    private(set) var visit = HiddenVisit()
+    private(set) var hidesMedia = false
+    /// Bumps on every change of the visit or of the chat's Hide Media.
+    private(set) var revision = 0
+    private(set) var lastChange = Change.none
+
+    /// The hidden messages shown by id (a tap, Show All, a send here).
+    var shownIDs: Set<UUID> { visit.shown }
+    /// Show All's reach: every message older than this shows too, wherever it is read.
+    var showAllBefore: Date? { visit.showAllBefore }
+    /// A show needs no ask now.
+    var mayShow: Bool { visit.mayShow }
+
+    /// `message` (as the model has it) shows as its cover in this visit.
+    func isCovered(_ message: ChatMessage) -> Bool {
+        visit.isCovered(message, hidesMedia: hidesMedia)
+    }
+
+    /// For what is read without its whole message (a gallery item): the message `id`, sent at
+    /// `date`, marked hidden or not (`isHidden`, as the store has it), carrying a photo, video, file
+    /// or card (`carriesMedia`), shows as a cover in this visit. A Hide or Unhide made here
+    /// before the store has it counts.
+    func isCovered(id: UUID, date: Date, isHidden: Bool, carriesMedia: Bool) -> Bool {
+        let marked = visit.marks[id] ?? isHidden
+        guard marked || (hidesMedia && carriesMedia) else { return false }
+        return !visit.isShown(id, date: date)
+    }
+
+    /// The conversation's visit after a change (`end`: why it ended, when it did).
+    func record(_ new: HiddenVisit, hidesMedia newHidesMedia: Bool, end: End? = nil) {
+        guard new != visit || newHidesMedia != hidesMedia else { return }
+        let old = visit, oldHidesMedia = hidesMedia
+        visit = new
+        hidesMedia = newHidesMedia
+        revision += 1
+        if new.generation != old.generation {
+            lastChange = .ended(end ?? .left)
+        } else if old.mayShow, !new.mayShow {
+            lastChange = .closed
+        } else if !old.shown.isSubset(of: new.shown) || (old.showAllBefore != nil && new.showAllBefore == nil)
+                    || (newHidesMedia && !oldHidesMedia) || new.marks.contains(where: { $0.value && old.marks[$0.key] != true }) {
+            lastChange = .coveredAgain
+        } else {
+            lastChange = .shown
+        }
     }
 }
 
@@ -203,7 +341,8 @@ extension HiddenMessages {
     /// buzzes; Cancel says nothing.
     @MainActor static func confirmOwner() async -> Bool {
         let owner = DeviceOwner.shared
-        guard owner.availability().canAsk else { return true }
+        // No passcode: nothing to ask with. Any other unavailability asks anyway (fail closed).
+        if !owner.availability().canAsk, owner.lacksPasscode() { return true }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesHiddenAsk)
         let outcome = await owner.ask(reason: MessagesWording.showReason)
         Signposts.signposter.endInterval(Signposts.messagesHiddenAsk, interval, "\(String(describing: outcome))")

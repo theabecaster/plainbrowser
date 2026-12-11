@@ -338,9 +338,9 @@ public struct BannedNoticeView: View {
             // The ban's entry arriving grows what is above the buttons: they move with it, on the
             // same curve, never in a jump. Under Reduce Motion they take their place at once and
             // the Passport crossfades from how it was (docs/ui-motion.md §4.4).
-            .animation(reduceMotion ? nil : Motion.content, value: notices?.ban)
+            .animation(reduceMotion ? nil : Motion.content, value: notices?.banShown?.notice)
             .crossfadesUnderReduceMotion(
-                "\(String(describing: notices?.ban?.key))|\(String(describing: basis))|\(String(describing: leaving))|\(String(describing: line))"
+                "\(String(describing: notices?.banShown?.notice.key))|\(String(describing: basis))|\(String(describing: leaving))|\(String(describing: line))"
             )
             // The Notices link's own arrival moves them by an explicit animation in
             // `BannedAppealSection`.
@@ -385,10 +385,11 @@ public struct BannedNoticeView: View {
     /// The ban's entry gives the rule and the basis together; the service's rule only without one
     /// (a cached rule could belong to an earlier ban).
     private var reason: String {
-        NoticeWording.banReason(rule: (notices?.ban?.rule ?? rule).flatMap(MessagesRule.title), basis: basis)
+        NoticeWording.banReason(rule: (notices?.banShown?.notice.rule ?? rule).flatMap(MessagesRule.title), basis: basis)
     }
 
-    /// What the ban was for, from its Notices entry (a server with Notices only).
-    private var basis: ModerationNotice.Basis? { notices?.ban?.basis }
+    /// What the ban was for, from its Notices entry (a server with Notices only). Drawn or with its
+    /// acknowledgment owed alike: a failed acknowledgment changes nothing shown (review 122-3).
+    private var basis: ModerationNotice.Basis? { notices?.banShown?.notice.basis }
 }
 #endif

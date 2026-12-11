@@ -121,8 +121,9 @@ struct BannedAppealSection: View {
         // An acknowledgment that failed (offline) is asked again after the next read of the list
         // (an activation, a push), while the ban's entry is still not drawn.
         .onChange(of: notices.pagesOf) { if ackFailed { retries &+= 1 } }
-        // And when the phone's connection comes back.
-        .task(id: ackFailed) {
+        // And when the phone's connection comes back, again after each try that failed (each try
+        // moves `retries`, so the wait starts over; review 122-2).
+        .task(id: ackFailed ? retries : nil) {
             guard ackFailed, await NetworkPath.shared.returns() else { return }
             retries &+= 1
         }

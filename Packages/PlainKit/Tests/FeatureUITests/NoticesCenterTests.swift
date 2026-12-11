@@ -1084,6 +1084,21 @@ import Testing
         #expect(await server.entry("b1")?.seen == true)
     }
 
+    /// A ban drawn while its acknowledgment is owed is not toasted at a later open: the person
+    /// read it, though the server still counts it unseen (review 122-1).
+    @Test func anOwedBanDrawnIsNotToastedLater() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }) == false)
+        let owed = try #require(center.banShown)
+        center.told([owed.notice.key])
+        await center.becameActive()
+        #expect(await center.claimToast() == nil, "drawn already: no toast")
+        #expect(await server.entry("b1")?.seen == false)
+    }
+
     /// Ask for a Review on a ban whose acknowledgment is owed opens the field at once, and the
     /// acknowledgment is tried again then.
     @Test func askForAReviewOnAnOwedBanOpensAndAcknowledges() async throws {

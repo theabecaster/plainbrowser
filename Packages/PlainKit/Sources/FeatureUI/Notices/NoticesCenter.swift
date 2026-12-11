@@ -1143,7 +1143,9 @@ public final class NoticesCenter {
             guard ledger.listedCount > before else { break }
             pages += 1
         }
-        return NoticeRules.toastCandidate(notices)
+        // A revision already drawn here is not told again: the ban shown while its
+        // acknowledgment was owed is unseen on the server, yet the person read it (review 122-1).
+        return NoticeRules.toastCandidate(notices.filter { toldAt[$0.key] == nil })
     }
 
     // MARK: Appeals

@@ -44,8 +44,8 @@ public enum CommentDeleteOutcome: Hashable, Sendable {
     /// comes back with "Couldn't delete." and the cards stay.
     case notDeleted(CommentsError)
     /// No definite answer yet: the comment stays hidden (`MessagesService.commentsDeleting`)
-    /// while Messages repeats the delete. A later refusal arrives as
-    /// `MessagesService.commentDeletesRefused`.
+    /// while Messages repeats the delete. A later refusal reaches every open thread through
+    /// `MessagesService.readCommentDeleteRefusals`.
     case pending
 }
 
@@ -126,8 +126,50 @@ extension MessagesService {
         await backend.clearCommentMentions()
     }
 
-    /// A refused Delete was shown ("Couldn't delete."): forget it.
-    public func commentDeleteRefusalShown(_ id: UUID) {
-        commentDeletesRefused.remove(id)
+    // A pending Delete refused in the end (design §2.2 step 5). Every open thread that hid the
+    // comment puts it back with "Couldn't delete.", whichever looks first: each thread reads the
+    // refusals through its own reader, and reading takes nothing from another thread.
+
+    /// An open thread starts following refusals: it reads each one that arrives from now on, and
+    /// none from before (it has hidden nothing yet). `endReadingCommentDeleteRefusals` when it
+    /// closes.
+    public func beginReadingCommentDeleteRefusals() -> UUID {
+        let reader = UUID()
+        commentDeleteRefusalReaders[reader] = commentDeleteRefusalCount
+        return reader
+    }
+
+    /// The comments whose pending Delete was refused since this reader last read, oldest first.
+    /// A refusal every open reader has read is forgotten.
+    public func readCommentDeleteRefusals(_ reader: UUID) -> [UUID] {
+        guard let read = commentDeleteRefusalReaders[reader] else { return [] }
+        let new = commentDeleteRefusals.filter { $0.count > read }.map { $0.comment }
+        commentDeleteRefusalReaders[reader] = commentDeleteRefusalCount
+        forgetReadCommentDeleteRefusals()
+        return new
+    }
+
+    /// The thread closed: what only it had left to read is forgotten.
+    public func endReadingCommentDeleteRefusals(_ reader: UUID) {
+        guard commentDeleteRefusalReaders.removeValue(forKey: reader) != nil else { return }
+        forgetReadCommentDeleteRefusals()
+    }
+
+    /// The engine's refusal (`MessagesBackendEvent.commentDeleteRefused`). Its row is already
+    /// gone, so the comment leaves `commentsDeleting` at once: a read from now on lists it, ahead
+    /// of the engine's own publication. With no thread open nobody hid it, and nothing is kept.
+    func commentDeleteRefused(_ id: UUID) {
+        if commentsDeleting.contains(id) { commentsDeleting.remove(id) }
+        commentDeleteRefusalCount += 1
+        guard !commentDeleteRefusalReaders.isEmpty else { return }
+        commentDeleteRefusals.append((count: commentDeleteRefusalCount, comment: id))
+    }
+
+    private func forgetReadCommentDeleteRefusals() {
+        guard let oldest = commentDeleteRefusalReaders.values.min() else {
+            commentDeleteRefusals.removeAll()
+            return
+        }
+        commentDeleteRefusals.removeAll { $0.count <= oldest }
     }
 }

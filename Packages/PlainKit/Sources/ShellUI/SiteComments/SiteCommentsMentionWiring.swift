@@ -15,7 +15,8 @@ import Observation
 /// - a change to the friends, the blocks or a DM: the field's people follow and the counts are
 ///   read again;
 /// - a pending Delete that Messages was refused in the end: the comment comes back with
-///   "Couldn't delete." and the refusal is marked shown.
+///   "Couldn't delete.". Each sheet reads the refusals through its own reader, so every open
+///   sheet that hid the comment learns it, whichever looks first.
 ///
 /// One per open sheet; `stop()` when it closes. Observation only: nothing is read or sent until
 /// something changes.
@@ -30,6 +31,8 @@ import Observation
     private var isActive = true
     /// What the field's people were last worked out from.
     private var people: People?
+    /// This sheet's place in Messages' refusals; nil once it stopped.
+    private var refusalReader: UUID?
 
     /// The friends, the blocks and each DM's last activity: when one changes, the field's people
     /// and the daily counts follow.
@@ -58,14 +61,25 @@ import Observation
         }
         model.ownAccountID = { [weak messages] in messages?.account.account?.id }
         model.isDeleting = { [weak messages] id in messages?.commentsDeleting.contains(id) ?? false }
+        refusalReader = messages.beginReadingCommentDeleteRefusals()
         followPage()
         followPeople()
         followRefusals()
     }
 
+    isolated deinit { endRefusals() }
+
     /// The sheet closed: nothing more reaches its model.
     func stop() {
         isActive = false
+        endRefusals()
+    }
+
+    /// Messages keeps nothing more for this sheet to read.
+    private func endRefusals() {
+        guard let refusalReader else { return }
+        self.refusalReader = nil
+        messages?.endReadingCommentDeleteRefusals(refusalReader)
     }
 
     private func followPage() {
@@ -88,12 +102,14 @@ import Observation
     }
 
     private func followRefusals() {
-        guard isActive, let model, let messages else { return }
-        let refused = withObservationTracking { messages.commentDeletesRefused } onChange: { [weak self] in
+        guard isActive, let messages, let reader = refusalReader else { return }
+        guard let model else { return endRefusals() }
+        _ = withObservationTracking { messages.commentDeleteRefusalCount } onChange: { [weak self] in
             Task { @MainActor in self?.followRefusals() }
         }
-        // Only the sheet that hid the comment puts it back; another refusal waits for its own.
-        for id in refused where model.deleteRefused(id) { messages.commentDeleteRefusalShown(id) }
+        // Each sheet that hid the comment puts it back; one that never hid it has nothing to do.
+        // Reading takes nothing from another sheet.
+        for id in messages.readCommentDeleteRefusals(reader) { model.deleteRefused(id) }
     }
 }
 #endif

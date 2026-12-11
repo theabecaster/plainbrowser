@@ -58,9 +58,14 @@ public final class MessagesService {
     /// Comments whose Delete Messages is still repeating for want of a definite answer (comment
     /// mentions, design §2.2 step 5): an open or reopened thread keeps them hidden.
     public internal(set) var commentsDeleting: Set<UUID> = []
-    /// Comments whose pending Delete was refused in the end: an open thread puts each back with
-    /// "Couldn't delete.", then calls `commentDeleteRefusalShown`.
-    public internal(set) var commentDeletesRefused: Set<UUID> = []
+    /// How many pending Deletes were refused in the end so far: an open thread follows it and
+    /// reads the new refusals (`readCommentDeleteRefusals`).
+    public internal(set) var commentDeleteRefusalCount = 0
+    /// The refusals some open thread has not read yet, oldest first, each with its place in the
+    /// count. Every open thread reads each one; none takes one from another.
+    @ObservationIgnored var commentDeleteRefusals: [(count: Int, comment: UUID)] = []
+    /// Each open thread's reader, and the count it has read up to.
+    @ObservationIgnored var commentDeleteRefusalReaders: [UUID: Int] = [:]
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -137,7 +142,7 @@ public final class MessagesService {
         case .commentsDeleting(let ids):
             if commentsDeleting != ids { commentsDeleting = ids }
         case .commentDeleteRefused(let id):
-            commentDeletesRefused.insert(id)
+            commentDeleteRefused(id)
         }
     }
 

@@ -47,14 +47,37 @@ final class HiddenMessagesTests: XCTestCase {
 
     /// Taps `cover` and waits for its message to show: no cover is left where it was (the row
     /// keeps its top; rows below make room, so a cover lower down may leave the screen too).
+    /// Only that one shows: once the move has settled, every cover above it is where it was, and
+    /// the covers below have all moved down by the same distance, none missing that would still
+    /// be on screen (independent Codex review, round 24).
     private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4) -> Bool {
         // Read before the tap: the element is bound by index and means another cover after.
         let y = cover.frame.minY, count = visibleCovers(app).count
+        let tops = visibleCovers(app).map(\.frame.minY).sorted()
+        let above = tops.filter { $0 < y - 2 }, below = tops.filter { $0 > y + 2 }
+        let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
         cover.tap()
         let end = Date().addingTimeInterval(timeout)
         repeat {
             let now = visibleCovers(app)
-            if now.count < count, !now.contains(where: { abs($0.frame.minY - y) < 2 }) { return true }
+            if now.count < count, !now.contains(where: { abs($0.frame.minY - y) < 2 }) {
+                pause(1)
+                let after = visibleCovers(app).map(\.frame.minY).sorted()
+                let afterAbove = after.filter { $0 < y - 2 }, afterBelow = after.filter { $0 > y + 2 }
+                guard afterAbove.count == above.count, zip(above, afterAbove).allSatisfy({ abs($0 - $1) < 2 }) else {
+                    XCTFail("a cover above the tapped one moved or opened: \(above) then \(afterAbove)")
+                    return false
+                }
+                guard let first = below.first, let firstAfter = afterBelow.first else { return true }
+                let shift = firstAfter - first
+                let staying = below.filter { area.contains(CGPoint(x: area.midX, y: $0 + shift)) }
+                guard shift >= 0, afterBelow.count >= staying.count,
+                      zip(below, afterBelow).allSatisfy({ abs($0 + shift - $1) < 2 }) else {
+                    XCTFail("a cover below the tapped one opened: \(below) then \(afterBelow)")
+                    return false
+                }
+                return true
+            }
             pause(0.2)
         } while Date() < end
         return false
@@ -110,6 +133,7 @@ final class HiddenMessagesTests: XCTestCase {
     /// A cover's menu offers Show All and nothing that reads its message; Show All shows them.
     func testShowAllFromACoversMenu() throws {
         let app = launch(answer: "unlock")
+        let y = visibleCovers(app)[0].frame.minY
         visibleCovers(app)[0].press(forDuration: 0.8)
         let showAll = app.buttons["chat.menu.showAll"].firstMatch
         XCTAssertTrue(showAll.waitFor(timeout: 3), "Show All is in the menu")
@@ -117,6 +141,19 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.menu.save"].exists, "no Save on a cover")
         showAll.tap()
         XCTAssertTrue(waitForCoverCount(app, 0), "every hidden message shows")
+        assertLandedShown(app, at: y)
+    }
+
+    /// After Show All from a cover's menu: once the menu has gone and the lifted message has
+    /// landed, no cover is left, and the lifted message shows where its cover was (Codex round
+    /// 23: under the menu the lifted cell is out of the accessibility tree, so a count of zero
+    /// alone could be read before a stale cover lands).
+    private func assertLandedShown(_ app: XCUIApplication, at y: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the menu goes", file: file, line: line)
+        pause(1.5)
+        XCTAssertEqual(visibleCovers(app).count, 0, "no cover once the message has landed", file: file, line: line)
+        let bubbles = app.cells.matching(NSPredicate(format: "identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs'"))
+        XCTAssertTrue(bubbles.allElementsBoundByIndex.contains { abs($0.frame.minY - y) < 2 }, "the lifted message shows where its cover was", file: file, line: line)
     }
 
     /// Show All from a cover's menu with the visit already open: no ask, so the reveal lands
@@ -127,12 +164,13 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows")
         let lifted = visibleCovers(app)
         XCTAssertGreaterThan(lifted.count, 0, "a cover is left on screen")
+        let y = lifted[0].frame.minY
         lifted[0].press(forDuration: 0.8)
         let showAll = app.buttons["chat.menu.showAll"].firstMatch
         XCTAssertTrue(showAll.waitFor(timeout: 3), "Show All is in the menu")
         showAll.tap()
         XCTAssertTrue(waitForCoverCount(app, 0, timeout: 6), "every hidden message shows, the lifted one too")
-        XCTAssertTrue(covers(app).allElementsBoundByIndex.allSatisfy { !$0.exists || $0.frame.isEmpty }, "no cover anywhere in the history")
+        assertLandedShown(app, at: y)
     }
 
     /// The header says the way out of the state the chat is in: Show All while only covers show

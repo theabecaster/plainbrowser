@@ -12,7 +12,7 @@
 -- for these few statements, until it commits: ACCESS EXCLUSIVE on the three
 -- report tables (a NOT NULL column with a constant default, no table
 -- rewrite, and a trigger each) and on sanctions (small, written only by
--- ban and unban; a column), and SHARE ROW EXCLUSIVE on comments and on
+-- ban and unban; a column and a trigger), and SHARE ROW EXCLUSIVE on comments and on
 -- accounts (a trigger each: reads and row locks go on, writes wait).
 -- Nothing else in this transaction. Past 3 seconds of waiting for any one
 -- lock it rolls back and db.Migrate tries again, as 0018 does.
@@ -40,7 +40,8 @@
 --
 -- The keep trigger (review 64) holds a kept report's release time in place
 -- against either build's release (below, beside the id triggers), so the
--- previous build's retention never deletes a report a decision rests on.
+-- previous build's retention never deletes a report a decision rests on. A ban
+-- keeps its report at once (sanctions_kept, at the end), whichever build bans.
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
@@ -246,3 +247,61 @@ CREATE TRIGGER comment_reports_kept BEFORE UPDATE OF hold_released_at ON comment
     EXECUTE FUNCTION report_kept('comment');
 CREATE TRIGGER reports_kept BEFORE UPDATE OF hold_released_at ON reports FOR EACH ROW
     EXECUTE FUNCTION report_kept('message');
+
+-- A ban keeps the report it rests on at once, whichever build bans (review
+-- 88-1): the previous build's ban has no decision, so nothing holds its
+-- report until the backfill gives it one, and either build's purge could
+-- delete the evidence first. In the ban's own transaction, under the
+-- account's lock the ban holds, the report gets a keep (report_keeps, up to
+-- the hold's cap, as KeepReports) and its release time moves to the keep's,
+-- which both builds' retention honours. The previous build names no
+-- report_kind, so its report is looked for in both tables, as the backfill
+-- does: only a report that names the banned account and came before the ban
+-- (a client picks report ids). The retention job releases such a keep only
+-- once a ban decision made at or after the ban exists (modevents' banWaits).
+-- The report rows are locked in the package's order (reports, then
+-- comment_reports, each by id), then the keep rows. Idle until mod_notices
+-- has made report_keeps.
+CREATE FUNCTION sanction_kept() RETURNS trigger AS $$
+DECLARE
+    was text;
+    kept timestamptz;
+BEGIN
+    IF to_regclass('report_keeps') IS NULL OR NEW.kind <> 'ban' OR NEW.report_id IS NULL
+       OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = NEW.account_id AND a.banned_at IS NOT NULL) THEN
+        RETURN NULL;
+    END IF;
+    kept := NEW.at + interval '173 days';  -- HoldLife less the release's 7 days
+    was := current_setting('plain.keep_write', true);
+    IF NEW.report_kind IS NULL OR NEW.report_kind = 'message' THEN
+        PERFORM 1 FROM reports r WHERE r.report_id = NEW.report_id AND NEW.account_id = ANY (r.reported)
+            AND r.received_at <= NEW.at ORDER BY r.report_id FOR UPDATE;
+        INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until)
+        SELECT 'message', r.report_id, r.hold_released_at, kept FROM reports r
+        WHERE r.report_id = NEW.report_id AND NEW.account_id = ANY (r.reported) AND r.received_at <= NEW.at
+        ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until);
+        -- The keep's own write: report_kept passes it unchanged.
+        PERFORM set_config('plain.keep_write', 'on', true);
+        UPDATE reports r SET hold_released_at = kept
+        WHERE r.report_id = NEW.report_id AND NEW.account_id = ANY (r.reported) AND r.received_at <= NEW.at
+          AND (r.hold_released_at IS NULL OR r.hold_released_at < kept);
+        PERFORM set_config('plain.keep_write', coalesce(was, ''), true);
+    END IF;
+    IF NEW.report_kind IS NULL OR NEW.report_kind = 'comment' THEN
+        PERFORM 1 FROM comment_reports r WHERE r.id = NEW.report_id AND (r.author IS NULL OR r.author = NEW.account_id)
+            AND r.created_at <= NEW.at FOR UPDATE;
+        INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until)
+        SELECT 'comment', r.id, r.hold_released_at, kept FROM comment_reports r
+        WHERE r.id = NEW.report_id AND (r.author IS NULL OR r.author = NEW.account_id) AND r.created_at <= NEW.at
+        ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until);
+        PERFORM set_config('plain.keep_write', 'on', true);
+        UPDATE comment_reports r SET hold_released_at = kept
+        WHERE r.id = NEW.report_id AND (r.author IS NULL OR r.author = NEW.account_id) AND r.created_at <= NEW.at
+          AND (r.hold_released_at IS NULL OR r.hold_released_at < kept);
+        PERFORM set_config('plain.keep_write', coalesce(was, ''), true);
+    END IF;
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER sanctions_kept AFTER INSERT ON sanctions FOR EACH ROW EXECUTE FUNCTION sanction_kept();
+-- The retention job looks a report up by the ban that names it (banWaits).
+CREATE INDEX sanctions_report ON sanctions (report_id) WHERE report_id IS NOT NULL;

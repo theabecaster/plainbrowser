@@ -1768,7 +1768,7 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 	if err := expireHolds(ctx, q, now); err != nil {
 		return err
 	}
-	return releaseKeeps(ctx, q)
+	return releaseKeeps(ctx, q, now)
 }
 
 // holdEnded is when a report hold goes: its decision is no longer active,
@@ -1808,18 +1808,43 @@ func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 	return nil
 }
 
+// banWaits is true of a report (row x of t's table, since a time parameter)
+// that the last sanction of a banned account names, a ban made after since,
+// while no ban decision of that account made at or after the ban exists: a
+// ban the previous build made during the deploy overlap, which the backfill
+// has not given its decision (and that decision's hold) yet. 0031's
+// sanctions_kept keeps such a report from the ban's own transaction;
+// neither releaseKeeps nor PurgeReports lets it go before the backfill
+// holds it (review 88-1). The same report match as the backfill's: it names
+// the banned account and came before the ban.
+func banWaits(t ReportTable, since string) string {
+	match := `s.account_id = ANY (x.reported) AND x.received_at <= s.at`
+	if t.Kind == ReportComment {
+		match = `(x.author IS NULL OR x.author = s.account_id) AND x.created_at <= s.at`
+	}
+	return `EXISTS (SELECT 1 FROM sanctions s JOIN accounts a ON a.id = s.account_id AND a.banned_at IS NOT NULL
+		WHERE s.report_id = x.` + t.ID + ` AND s.kind = 'ban' AND (s.report_kind IS NULL OR s.report_kind = '` + t.Kind + `')
+		AND ` + match + ` AND s.at > ` + since + `
+		AND NOT EXISTS (SELECT 1 FROM sanctions l WHERE l.account_id = s.account_id AND (l.at > s.at OR (l.at = s.at AND l.id > s.id)))
+		AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = s.account_id AND e.at >= s.at))`
+}
+
 // releaseKeeps gives a report no decision rests on any more its own
 // release time back (KeepReports), unless someone changed it since: both
-// builds' retention then applies as before. One report a transaction, its
-// row before its report_keeps row (the package's order).
-func releaseKeeps(ctx context.Context, q db.Querier) error {
+// builds' retention then applies as before. A report a ban still waits to
+// hold (banWaits) keeps its keep. One report a transaction, its row before
+// its report_keeps row (the package's order).
+func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 	pool, ok := q.(db.Beginner)
 	if !ok {
 		return errors.New("modevents: releaseKeeps needs a pool")
 	}
+	since := now.Add(-HoldLife)
 	for _, t := range ReportTables {
+		waits := `EXISTS (SELECT 1 FROM ` + t.Table + ` x WHERE x.` + t.ID + ` = k.report_id AND ` + banWaits(t, "$2::timestamptz") + `)`
 		list, err := collectIDs(q.Query(ctx, `SELECT k.report_id FROM report_keeps k WHERE k.kind = $1
-			AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id) ORDER BY 1`, t.Kind))
+			AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id)
+			AND NOT `+waits+` ORDER BY 1`, t.Kind, since))
 		if err != nil {
 			return err
 		}
@@ -1830,9 +1855,13 @@ func releaseKeeps(ctx context.Context, q db.Querier) error {
 				}
 				var prev *time.Time
 				var until time.Time
-				err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.kind = $1 AND k.report_id = $2
+				// Checked again after the report's lock, in a new statement: a
+				// ban that committed meanwhile (its trigger waited for the lock)
+				// is seen, and its keep stays.
+				err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.kind = $1 AND k.report_id = $3
 					AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id)
-					RETURNING prev_released_at, kept_until`, t.Kind, id).Scan(&prev, &until)
+					AND NOT `+waits+`
+					RETURNING prev_released_at, kept_until`, t.Kind, since, id).Scan(&prev, &until)
 				if errors.Is(err, pgx.ErrNoRows) {
 					return nil // a decision rests on it again
 				}
@@ -1853,11 +1882,12 @@ func releaseKeeps(ctx context.Context, q db.Querier) error {
 // 90 days after receipt (received names the column), never one on hold,
 // one released from a hold 7 days after the release at the earliest (a
 // release time moved for the previous build counts as the one it
-// replaced), never one a decision rests on (report_holds). The candidates
-// are read first; then each batch's rows are locked and the conditions
-// checked again in a new statement, so a decision that took a report while
-// the read ran (it holds the report's row until it commits) is seen and
-// the report kept.
+// replaced), never one a decision rests on (report_holds), nor one a ban
+// still waits to hold (banWaits: a previous build's ban, before the
+// backfill). The candidates are read first; then each batch's rows are
+// locked and the conditions checked again in a new statement, so a
+// decision or ban that took a report while the read ran (it holds the
+// report's row until it commits) is seen and the report kept.
 func PurgeReports(ctx context.Context, pool interface {
 	db.Beginner
 	db.Querier
@@ -1865,8 +1895,9 @@ func PurgeReports(ctx context.Context, pool interface {
 	cond := `NOT x.hold AND x.` + received + ` < $1
 		AND (x.hold_released_at IS NULL OR x.hold_released_at < $2 OR EXISTS (SELECT 1 FROM report_keeps k WHERE k.kind = $3
 			AND k.report_id = x.` + t.ID + ` AND k.kept_until = x.hold_released_at AND (k.prev_released_at IS NULL OR k.prev_released_at < $2)))
-		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = $3 AND h.report_id = x.` + t.ID + `)`
-	args := []any{now.Add(-90 * 24 * time.Hour), now.Add(-releaseGrace), t.Kind}
+		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = $3 AND h.report_id = x.` + t.ID + `)
+		AND NOT ` + banWaits(t, "$4::timestamptz")
+	args := []any{now.Add(-90 * 24 * time.Hour), now.Add(-releaseGrace), t.Kind, now.Add(-HoldLife)}
 	list, err := collectIDs(pool.Query(ctx, `SELECT x.`+t.ID+` FROM `+t.Table+` x WHERE `+cond+` ORDER BY 1`, args...))
 	if err != nil {
 		return err

@@ -208,6 +208,7 @@ note_flaky() {
     print -u2 "ci: flaky on the hosted runners (added to build/flaky.log):"
     print -r -- $ids | sed 's/^/  /' >&2
   fi
+  flaky_ids=$ids
   local -a list=(${(f)ids})
   # A "ci-save:" line (a warm-up that needed another try, or failed) counts too: the run is saved.
   local saves
@@ -217,7 +218,7 @@ note_flaky() {
   flaky_count=${#list}
   [[ -z $saves ]] || flaky_count=$(( flaky_count + 1 ))
 }
-flaky_count=0
+flaky_count=0 flaky_ids="" flaky_from_artifacts=0
 # A --tier2 run that passed goes into plain-check.log as check.sh --merge records its own (time,
 # lane, tier 2, tree, commit, pass or flaky), so scripts/check.sh --status sees it; the lane shows
 # as <lane>(ci). Fails when the log can't be read or the line written.
@@ -230,6 +231,7 @@ record_tier2() {
   local log result=pass file
   log=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null) && [[ -n $log ]] || return 1
   print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ flaky-id: / { f = 1 } END { exit !f }' && result=flaky
+  (( flaky_from_artifacts )) && result=flaky
   file=$(git rev-parse --git-common-dir)/plain-check.log
   print -r -- "$(date +%Y-%m-%dT%H:%M) $lane(ci) 2 $source_tree $source_sha $result" >> ${file:A} || return 1
   print -u2 "ci: tier 2 $result recorded for ${source_sha:0:10} (scripts/check.sh --status)"
@@ -276,10 +278,6 @@ cleanup_remote() {
     print -u2 "ci: kept run $run: its log could not be read (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
-  if ! record_tier2; then
-    print -u2 "ci: kept run $run: it could not be recorded in plain-check.log (https://github.com/$repo/actions/runs/$run)"
-    return 0
-  fi
   # A job uploads results only when it failed, had a flaky test or a warm-up retry (ci.yml), so
   # any upload but a matrix row's means there is evidence: it is saved here before the run goes,
   # whatever the log said (gh skips a step's log it can't fetch, which could hide a flaky-id line).
@@ -289,8 +287,29 @@ cleanup_remote() {
     print -u2 "ci: kept run $run: its artifacts could not be listed (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
-  if { (( flaky )) || [[ -n $uploads ]]; } && ! save_run; then
-    print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
+  if (( flaky )) || [[ -n $uploads ]]; then
+    if ! save_run; then
+      print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
+      return 0
+    fi
+    # The uploaded flaky.txt files (attempt 1's) are the flaky tests too: any the log missed are
+    # added to build/flaky.log, and the verdict is FLAKY.
+    local -a lists=($ROOT/build/ci-runs/$lane-$run/artifacts/*-a1/**/flaky.txt(N.))
+    local extra=""
+    if (( $#lists )); then
+      extra=$(cat $lists | sort -u | comm -23 - <(print -r -- $flaky_ids | sort -u)) || {
+        print -u2 "ci: kept run $run: its flaky.txt files could not be read"; return 0; }
+    fi
+    if [[ -n $extra ]]; then
+      print -r -- $extra | sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $source_commit /" >> $ROOT/build/flaky.log || {
+        print -u2 "ci: kept run $run: build/flaky.log could not be written"; return 0; }
+      print -u2 "ci: flaky (from the run's flaky.txt, not in its log), added to build/flaky.log:"
+      print -r -- $extra | sed 's/^/  /' >&2
+      flaky_from_artifacts=1
+    fi
+  fi
+  if ! record_tier2; then
+    print -u2 "ci: kept run $run: it could not be recorded in plain-check.log (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
   still_passed || return 0
@@ -427,6 +446,23 @@ if [[ $(jq -r '.matrix // "none"' <<<$request) != none ]]; then
       [[ -f $d/summary.txt ]] && cat $d/summary.txt >> $tmp/summary.txt
     done
     [[ -f $tmp/summary.txt ]] && mv $tmp/summary.txt $out/summary.txt
+    # Every row the run had must be here with its shots (a download skips an expired artifact
+    # without failing): a row missing keeps the run.
+    rows_missing=()
+    if row_list=$(gh run view $run -R $repo --attempt 1 --json jobs \
+        -q '.jobs[] | select(.name | startswith("matrix ")) | .name | sub("^matrix "; "")' 2>/dev/null); then
+      for row in ${(f)row_list}; do
+        shots=($tmp/dl/matrix-$row-a1/**/*.png(N.))
+        (( $#shots )) || rows_missing+=$row
+      done
+      [[ -n $row_list ]] || rows_missing+="(no matrix jobs listed)"
+    else
+      rows_missing+="(the job list could not be read)"
+    fi
+    if (( $#rows_missing )); then
+      print -u2 "ci: matrix rows missing here: $rows_missing; the run is kept"
+      run_ok=0; (( rc )) || rc=1
+    fi
     # The results are here only with their contact sheets: without them the run is kept.
     sheets=()
     scripts/matrix.sh --sheets-only --out $out && sheets=($out/sheets/*.png(N)) || true

@@ -843,6 +843,35 @@ final class PerfTests: XCTestCase {
             webView.swipeDown(velocity: .fast)
         }
     }
+
+    /// A long group conversation (chat-send-scroll lane; owner, 2026-12-10: "bad message scrolling
+    /// shows bad quality right off the bat"): 3,000 messages of text short and long, photos, cards,
+    /// quotes, reactions and mentions on the made-up data, read through the store's window of 60
+    /// that grows a page near the top, while someone writes every 1.5 s (the window slides under
+    /// the scroll). Flicks up through earlier pages, then one back down. Hitches over those
+    /// motions, and the rows shown (`messages.apply`) and earlier pages (`messages.loadEarlier`).
+    func testLongChatScrollHitches() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0"]
+        app.launch()
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
+
+        let options = self.options
+        options.invocationOptions = [.manuallyStop]
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric,
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.messagesApply)),
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.messagesLoadEarlier)),
+        ]
+        measure(metrics: metrics, options: options) {
+            for _ in 0..<3 { history.swipeDown(velocity: .fast) }
+            history.swipeUp(velocity: .fast)
+            stopMeasuring()
+            // Back to the newest for the next iteration.
+            for _ in 0..<4 { history.swipeUp(velocity: .fast) }
+        }
+    }
 }
 
 /// A number the page measured on its own clock (the link test's tap to first paint), handed to

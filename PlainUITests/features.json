@@ -697,7 +697,8 @@
         "PostPreviewCaptureTests",
         "CommentPersonTests",
         "CommentPersonCaptureTests",
-        "MessagesListOrderTests"
+        "MessagesListOrderTests",
+        "ChatSendScrollTests"
       ]
     },
     "autofill": {

@@ -1164,7 +1164,8 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Quick Look (a file) | A file that is here: a tap opens it. One still on the server loads first | `messages.loadMedia` |
 | Reply line, Editing line (above the field) | A reply or an edit is under way; × ends it | `messages.reply`, `messages.edit` |
 | Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
-| Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
+| Jump to latest | The newest message is more than 320 pt below, or a message arrived below while the person reads further up; counts what arrived meanwhile | `messages.jumpToLatest` |
+| The history follows the newest message | At open, after a send of the user's own, after Jump to Latest, and wherever the person's scroll comes to rest within 60 pt of the end (`FixedChoices.messagesFollowDistance`). While it follows, every change keeps the newest message whole above the composer: a message in, the window of messages moving, the keyboard, the composer growing. Only the person's scroll away or a jump to an older message ends it | `messages.followBroken` (event: never expected) |
 | A hold on a message: the message lifts, its menu opens | A press on the message itself (bubble, card, photos, quote, cover). Only the message lifts: the sender's face and name, the footer and who read it stay in the row, blurred with the conversation. No row comes or goes while the menu is up (`FixedChoices.messagesMenuRowsHold`). Not on the empty side of the row, the footer, a day line or a notice | `messages.menu.lift`, `messages.menu.drop` (intervals) |
 | Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
 | Message menu: Open, Open in <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |

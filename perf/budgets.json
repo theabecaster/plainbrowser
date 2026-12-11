@@ -175,6 +175,18 @@
       "fail": 5,
       "slack": 1,
       "why": "The bottom bar turning into the small pill, hiding and coming back while a long local page scrolls (a TestFlight tester, 2026-12-09: the bar stuttered there). The bar moves by transform and its glass's width, frame by frame, with no animation of its own and no relayout of the page, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+    },
+    "chatScrollHitchMsPerS": {
+      "label": "Long chat scroll hitch ratio (ms/s)",
+      "column": "Chat hitch ms/s",
+      "test": "PerfTests/testLongChatScrollHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "A long group conversation flicked up through earlier pages while messages come in (owner, 2026-12-10: bad message scrolling shows bad quality right off the bat). Rows are measured off the main thread and only the rows a change touched are measured again, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
     }
   }
 }

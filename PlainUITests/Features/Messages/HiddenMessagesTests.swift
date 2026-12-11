@@ -12,7 +12,7 @@ final class HiddenMessagesTests: XCTestCase {
     }
 
     /// - Parameter state: the visit's counts as a hidden element (`plainHiddenState`). Off for the
-    /// VoiceOver order test: an element of its own in the window changes the order it reads.
+    /// VoiceOver order test, so it reads the app as a user's phone has it (no Debug element).
     private func launch(answer: String, trace: Bool = false, state: Bool = true) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
@@ -233,9 +233,22 @@ final class HiddenMessagesTests: XCTestCase {
             }
         }
         func checkOrder(_ state: String, word: String) {
-            let ids = ["chat.back", "chat.title", word, "chat.cover", "chat.bubble.own", "chat.bubble.theirs"]
-            let elements = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ids)).allElementsBoundByIndex
-                .filter { $0.exists && !$0.frame.isEmpty }
+            let ids: Set<String> = ["chat.back", "chat.title", word, "chat.cover", "chat.bubble.own", "chat.bubble.theirs"]
+            // The order is the accessibility tree's: the conversation's own ordering
+            // (`accessibilityElements`, handed to automation as `automationElements`), walked
+            // from the conversation down. A query's matches come in an order of XCTest's
+            // own: it listed the history before the header while the tree had the header first
+            // (tier 1, 2026-12-11, build/hidden-rework-proof/runs/vodiag.log).
+            guard let root = try? app.otherElements["chat.conversation"].firstMatch.snapshot() else {
+                return XCTFail("\(state): the conversation's accessibility tree")
+            }
+            struct Read { let identifier: String, frame: CGRect }
+            var elements: [Read] = []
+            func walk(_ node: XCUIElementSnapshot) {
+                if ids.contains(node.identifier), !node.frame.isEmpty { elements.append(Read(identifier: node.identifier, frame: node.frame)) }
+                node.children.forEach(walk)
+            }
+            walk(root)
             let order = elements.map(\.identifier)
             guard let firstRow = order.firstIndex(where: { $0.hasPrefix("chat.cover") || $0.hasPrefix("chat.bubble") }) else {
                 return XCTFail("\(state): no rows in \(order)")
@@ -247,6 +260,7 @@ final class HiddenMessagesTests: XCTestCase {
             let header = elements.filter { ["chat.back", "chat.title", word].contains($0.identifier) }.map(\.frame.midX)
             XCTAssertEqual(header, header.sorted(), "\(state): the header reads leading to trailing")
             let tops = elements[firstRow...].filter { $0.identifier.hasPrefix("chat.") }.map(\.frame.minY)
+            XCTAssertGreaterThan(Set(tops).count, 2, "\(state): several rows are read (\(order))")
             XCTAssertEqual(tops, tops.sorted(), "\(state): the history reads top to bottom")
         }
 

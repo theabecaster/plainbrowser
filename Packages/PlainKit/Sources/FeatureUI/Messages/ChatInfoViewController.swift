@@ -1058,6 +1058,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if host?.galleryIsCovered(query) ?? (query.isMarked || (hidesMedia && query.carriesMedia)) { loaded.insert(item.message) }
             }
         }
+        // The visit's set first: Show All grants only what it holds as hidden (hidden-rework).
+        noteItems()
         host?.galleryShowAll(loaded)
     }
 

@@ -960,7 +960,11 @@ Where the build differs from the text above, and why:
   (`--incarnation`) and the account token (`--generation`, ban and unban only) are opaque: the
   comment's incarnation, change count and last decision revision; the account's floor, ban
   change count and last ban decision revision. Every floor write takes one lock first. One
-  seeded property test over every such verb (`TestEveryTokenGoesStaleOnEveryChange`).
+  seeded property test over every such verb (`TestEveryTokenGoesStaleOnEveryChange`). Rounds
+  97 and 98: the comment token adds the floor (a decision made and deleted after the read never
+  brings it back); the account token names the account and whether it exists; a keep waits for a
+  comment's decision only when `comments_kept` made it (`waits_since`); a push goes to an
+  account's devices at once within its one limit.
 
 ## 16. Sources
 

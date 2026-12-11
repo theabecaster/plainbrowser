@@ -17,8 +17,8 @@ struct LivePendingRequestTests {
         let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
         defer {
             Task {
-                await ana.engine.signOut()
-                await ben.engine.signOut()
+                await ana.signOut()
+                await ben.signOut()
             }
         }
         try await ana.signUp(name: "mp_ana_\(run)", handle: "mpana\(run)")

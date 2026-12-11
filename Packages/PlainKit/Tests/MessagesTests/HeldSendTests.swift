@@ -146,7 +146,7 @@ import Testing
     @Test func aDeletedAccountIsNoAccept() async throws {
         let pair = try await requestWithOneMessage()
         try await eventually("waits") { await waits(pair) == true }
-        try await pair.ben.engine.deleteAccount()
+        try await pair.ben.deleteAccount()
         let path = "GET /v1/conversations/\(pair.conversation)"
         let asked = await pair.server.exact(path)
         await pair.server.dropStreams()

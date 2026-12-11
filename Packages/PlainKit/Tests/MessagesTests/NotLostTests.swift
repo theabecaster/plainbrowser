@@ -107,7 +107,7 @@ import Testing
 
         // The launch iOS makes for the reply: a new engine on the same files, nothing loaded.
         let back = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: benSecrets, directory: directory)
-        let service = MessagesService(backend: OwnedMessagesEngine(engine: back.engine))
+        let service = MessagesService(backend: back.owner)
         // What the row lookup used to search, at this moment.
         #expect(service.conversations.isEmpty)
         let outcome = await service.replyFromNotification("yes!", conversationID: nil, pushThread: groupThread, within: 5)
@@ -191,7 +191,7 @@ import Testing
     /// alerts (notifications §5) and so still counts.
     @MainActor @Test func mutedGroupMentionCounts() async throws {
         let pair = try await Pair.make()
-        let service = MessagesService(backend: OwnedMessagesEngine(engine: pair.ben.engine))
+        let service = MessagesService(backend: pair.ben.owner)
         let group = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
         _ = await pair.ana.send("hello all", in: group)
         try await eventually("Ben has it") { await pair.ben.texts(in: group).last == "hello all" }

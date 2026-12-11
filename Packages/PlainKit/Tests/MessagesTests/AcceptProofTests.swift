@@ -406,8 +406,8 @@ extension MessagesEngine {
             #expect(await first.engine.acceptNeedsProof() == false)
             await first.engine.setAcceptProofFrom(0)
             #expect(await first.engine.acceptNeedsProof())
-            await first.engine.signOut()
-            await first.engine.leavingTask?.value
+            await first.signOut()
+            await first.owner.leavingsDone()
             // The next run opens the same folder: only once this one let go of it.
             try #require(await first.shutDown())
             // Plain starts again with its clock set back, and someone signs up.
@@ -533,16 +533,16 @@ extension MessagesEngine {
         try await ben.acceptRequest(conversation)
         try await eventually("Ana no longer waits") { await waits(ana, conversation) == false }
         // Ben's phone is replaced: the old one signs out and leaves his list.
-        await ben.engine.signOut()
-        await ben.engine.leavingTask?.value
+        await ben.signOut()
+        await ben.owner.leavingsDone()
         await stop(ben)
         let ben2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: benCloud)
         try await ben2.engine.signInForDevelopment(name: "ben")
         try await eventually("Ben's new phone is ready", seconds: 30) { await ben2.probe.account.isReady }
         try await connect(ben2)
         // Ana's phone is replaced too.
-        await ana.engine.signOut()
-        await ana.engine.leavingTask?.value
+        await ana.signOut()
+        await ana.owner.leavingsDone()
         await stop(ana)
         let ana2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: anaCloud)
         await ana2.engine.setAcceptProofFrom(0)

@@ -17,8 +17,8 @@ import Testing
 
     /// Sign Out, and the server side that follows the erase in the background.
     private func signOut(_ device: TestDevice) async {
-        await device.engine.signOut()
-        await device.engine.leavingTask?.value
+        await device.signOut()
+        await device.owner.leavingsDone()
     }
 
     private func accountKey(_ cloud: InMemorySecretStore, _ device: TestDevice) async throws -> Bytes32? {
@@ -105,7 +105,7 @@ import Testing
         )
         let signIn = Task { try? await phone.engine.signInForDevelopment(name: "ana") }
         try await eventually("waiting") { await phone.probe.setupStep == .waitingForKey }
-        await phone.engine.signOut()
+        await phone.signOut()
         await signIn.value
         try await Task.sleep(for: .milliseconds(200))
         #expect(await phone.probe.account == .signedOut)
@@ -154,7 +154,7 @@ import Testing
         try await eventually("second ready") { await second.probe.account.isReady }
         await first.engine.setActive(true)
 
-        try await second.engine.deleteAccount()
+        try await second.deleteAccount()
         await first.engine.setActive(false)
         await first.engine.setActive(true)
         try await eventually("erased") { await first.probe.account == .signedOut }
@@ -282,7 +282,7 @@ import Testing
         #expect(await ana.texts(in: pair.conversation) == ["kept"])
 
         await #expect(throws: MessagesError.differentAccount) { try await ana.engine.signInForDevelopment(name: "zoe") }
-        try await ana.engine.confirmAccountSwitch()
+        try await ana.confirmAccountSwitch()
         try await eventually("the other account") { if case .needsHandle = await ana.probe.account { true } else { false } }
         #expect(await ana.engine.store == nil)
         await pair.stop()
@@ -343,7 +343,7 @@ import Testing
         #expect(await first.engine.store != nil)
         #expect(try first.secrets.read(.endedSession) != nil)
 
-        try await phone.engine.deleteAccount()
+        try await phone.deleteAccount()
         await first.engine.setActive(false)
         await first.engine.setActive(true)
         try await eventually("erased") { await first.probe.account == .signedOut }
@@ -374,14 +374,14 @@ import Testing
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
         await server.hold("/v1/devices/me/push")
-        let leaving = Task { await phone.engine.signOut() }
+        let leaving = Task { await phone.signOut() }
         let erasedFirst = (try? await eventually("erased while the server waits", seconds: 3) { await phone.probe.account == .signedOut }) != nil
         #expect(erasedFirst)
         #expect(await phone.engine.store == nil)
         #expect(await phone.engine.pendingSignOutIDs().count == 1)
         await server.release("/v1/devices/me/push")
         await leaving.value
-        await phone.engine.leavingTask?.value
+        await phone.owner.leavingsDone()
         #expect(await phone.engine.pendingSignOutIDs().isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
     }
@@ -407,7 +407,7 @@ import Testing
         try await eventually("signed out") { await after.probe.account == .signedOut }
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
         // No store folder of the signed-out session is left either (`MessagesEngine.storeFolder`):
-        // it goes once the start's own tasks ended (`EngineTasks.closeThen`).
+        // the start finishes the erase before anything runs (`eraseAtBoot`).
         try await eventually("the store folder went") {
             ((try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Stores").path)) ?? []).isEmpty
         }
@@ -458,9 +458,10 @@ import Testing
         config.accountKeyPoll = 0.05
         config.enrollRetryDelay = nil
         config.baseURL = Self.base
-        let engine = MessagesEngine(config)
+        let owner = OwnedMessagesEngine(config)
+        let engine = owner.current
         let probe = Probe()
-        await probe.attach(engine)
+        await probe.attach(owner)
         try await engine.signInForDevelopment(name: "ana")
         try await eventually("the reinstall is ready") { await probe.account.isReady }
         let devices = await server.devicesOf("ana")

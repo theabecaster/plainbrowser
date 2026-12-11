@@ -52,8 +52,8 @@ import Testing
         }
         // Give the history log its upload.
         try await Task.sleep(for: .milliseconds(300))
-        await old.engine.signOut()
-        await old.engine.leavingTask?.value
+        await old.signOut()
+        await old.owner.leavingsDone()
         await old.engine.setActive(false)
         await old.probe.stop()
 

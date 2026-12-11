@@ -17,7 +17,7 @@ import Testing
 
     private func listen(_ d: TestDevice) -> Scans {
         let scans = Scans()
-        let stream = d.engine.scans()
+        let stream = d.owner.scans()
         Task { for await scan in stream { await scans.add(scan) } }
         return scans
     }

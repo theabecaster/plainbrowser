@@ -434,7 +434,7 @@ import Testing
         try await eventually("cy has it") { await cy.texts(in: cyChat).count == 1 }
         _ = await cy.send("from cy", in: cyChat)
         try await eventually("ana1 has cy's") { await ana1.texts(in: cyChat).count == 2 }
-        try await cy.engine.deleteAccount()
+        try await cy.deleteAccount()
         await stop(cy)
         let chat = try await dm(ana1, with: "ben")
         _ = await ana1.send("after cy left", in: chat)
@@ -653,7 +653,7 @@ import Testing
             let left = await unsent(ana1), logged = await server.historyCount("ana")
             return left == 0 && logged >= 2
         }
-        try await cy.engine.deleteAccount()
+        try await cy.deleteAccount()
         await stop(cy)
 
         let chat = try await dm(ana1, with: "ben")
@@ -1088,7 +1088,7 @@ import Testing
         await server.fail("/v1/devices", times: 1000)
         await server.fail("/v1/auth", times: 1000)
         await ana2.engine.setPinned(true, conversationID: chat)
-        await ana2.engine.signOut()
+        await ana2.signOut()
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
         #expect(await ana1.probe.conversations.first { $0.id == chat }?.isPinned != true)
 
@@ -1118,7 +1118,7 @@ import Testing
         await server.hold("/v1/account/settings", of: "ana")
         await ana2.engine.setPinned(true, conversationID: chat)
         let started = ContinuousClock.now
-        await ana2.engine.signOut()
+        await ana2.signOut()
         #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
         await server.release("/v1/account/settings")
@@ -1557,7 +1557,7 @@ import Testing
         // Watched from outside, so a Sign Out that hangs fails here instead of holding the test.
         let ended = Flag()
         let leaving = Task {
-            await ana2.engine.signOut()
+            await ana2.signOut()
             ended.set()
         }
         let bounded = (try? await eventually("Sign Out ended", seconds: 5) { ended.isSet }) != nil

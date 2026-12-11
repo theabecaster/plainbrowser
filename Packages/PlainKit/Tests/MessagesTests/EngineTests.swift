@@ -467,7 +467,7 @@ import Testing
         _ = await pair.ana.send("gone soon", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("gone soon", in: pair.conversation)?.delivery ?? .sending >= .sent }
         let account = try #require(ID16(uuidString: await pair.ana.accountID))
-        await pair.ana.engine.signOut()
+        await pair.ana.signOut()
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         try await eventually("lists emptied") { await pair.ana.probe.conversations.isEmpty }
         #expect(try pair.ana.secrets.read(.session) == nil)
@@ -507,7 +507,7 @@ import Testing
         // A conversation this device does not know keeps the record.
         #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
 
-        await pair.ana.engine.signOut()
+        await pair.ana.signOut()
         let after = try #require(MessagesSessionFile.read(files.session))
         #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))

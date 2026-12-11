@@ -135,7 +135,7 @@ import Testing
     /// word, covered, wins (Codex code round 5).
     @MainActor @Test func aHideTheStoreDidNotTakeStaysCovered() async throws {
         let pair = try await Pair.make()
-        let service = MessagesService(backend: OwnedMessagesEngine(engine: pair.ben.engine))
+        let service = MessagesService(backend: pair.ben.owner)
         try await eventually("ready") { await MainActor.run { service.account.isReady } }
         // Ids the engine can't take: as a write that failed.
         let chat = "not-a-chat", message = "not-a-message"
@@ -154,7 +154,7 @@ import Testing
     @MainActor @Test func aHideEndsOnlyWhenTheListAndTheThreadShowIt() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
-        let service = MessagesService(backend: OwnedMessagesEngine(engine: pair.ben.engine))
+        let service = MessagesService(backend: pair.ben.owner)
         let secret = await pair.ana.send("the secret", in: c)
         try await eventually("ben has it") { await MainActor.run { service.conversations.first { $0.id == c }?.preview == "the secret" } }
         let thread = service.thread(for: c)

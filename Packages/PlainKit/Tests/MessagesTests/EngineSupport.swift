@@ -29,8 +29,9 @@ actor Probe {
     private(set) var profileWhenReady: MessagesProfile?
     private var task: Task<Void, Never>?
 
-    func attach(_ engine: MessagesEngine) {
-        let events = engine.events()
+    /// The phone's stream: it hears the current engine, across every Sign Out and sign-in.
+    func attach(_ owner: OwnedMessagesEngine) {
+        let events = owner.events()
         task = Task { [weak self] in
             for await event in events { await self?.apply(event) }
         }
@@ -157,11 +158,20 @@ final class StoreFolder: @unchecked Sendable {
     }
 }
 
-/// One person on one device: an engine with its own Keychain, store and probe.
+/// One person on one device: the app's wrapper (`OwnedMessagesEngine`, an engine per signed-in
+/// session) with its own Keychain, store and probe.
 struct TestDevice: Sendable {
-    let engine: MessagesEngine
+    let owner: OwnedMessagesEngine
     let probe: Probe
     let secrets: InMemorySecretStore
+
+    /// The engine of the session held now: Sign Out, Delete Account and a confirmed switch put
+    /// a fresh one in its place (a test reads it again after one).
+    var engine: MessagesEngine { owner.current }
+
+    func signOut() async { await owner.signOut() }
+    func deleteAccount() async throws { try await owner.deleteAccount() }
+    func confirmAccountSwitch() async throws { try await owner.confirmAccountSwitch() }
 
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
@@ -187,10 +197,10 @@ struct TestDevice: Sendable {
         config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
         if let sleep { config.sleep = sleep }
         if let now { config.now = now }
-        let engine = MessagesEngine(config)
+        let owner = OwnedMessagesEngine(config)
         let probe = Probe()
-        await probe.attach(engine)
-        return TestDevice(engine: engine, probe: probe, secrets: secrets)
+        await probe.attach(owner)
+        return TestDevice(owner: owner, probe: probe, secrets: secrets)
     }
 
     /// Plain closed: every task the engine started cancelled and ended, and none starts until
@@ -228,6 +238,18 @@ struct TestDevice: Sendable {
     func shutDown() async -> Bool {
         await probe.stop()
         var clean = await close()
+        // Every left session's engine too: its tasks ended and its store let go (bounded).
+        if clean {
+            let owner = owner, done = Flag()
+            Task {
+                await owner.leavingsDone()
+                done.set()
+            }
+            do { try await eventually("every left session's store to be let go") { done.isSet } } catch {
+                Issue.record(error)
+                clean = false
+            }
+        }
         // Its close error, which `MessagesStore.close` drops, decides too: a connection left open
         // keeps the folder. Not while a task may still use it.
         if clean, let store = await engine.store {

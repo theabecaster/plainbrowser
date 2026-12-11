@@ -258,9 +258,10 @@ import Testing
         await w.gate.hold(at: .afterRead)
         let a = Task { await w.ana.engine.publishAll() }
         try await eventually("A holds its read", seconds: 30) { await w.gate.isHeld }
-        // The held round ignores its cancel: Sign Out lets it go at its bound
-        // (`messagesSignOutTaskWait`) and erases, and the round, let go, sends nothing.
-        await w.ana.engine.signOut()
+        // The held round ignores its cancel: Sign Out puts a fresh engine in place at once, the
+        // old one lets the round go at its bound (`messagesSignOutTaskWait`), and the round, let
+        // go, reaches nothing the screen hears.
+        await w.ana.signOut()
         try await eventually("signed out", seconds: 30) { await w.ana.probe.conversations.isEmpty }
         await w.gate.release()
         await a.value

@@ -50,6 +50,37 @@ final class ChatGalleryCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// One message shown in the chat (a tap on its cover): in Info only its items are listed, with
+    /// Show All above them (lead, 2026-12-10: the unlock is per message).
+    func testCapture4OneShown() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "hidden", "-PlainMessagesOpen", "conversation:0", "-PlainFixturePhotos",
+            "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock",
+        ]
+        app.launch()
+        dismissSearch(app)
+        let covers = app.descendants(matching: .any).matching(identifier: "chat.cover")
+        _ = covers.firstMatch.waitFor(timeout: 10)
+        pause(1)
+        // The newest cover on screen: a photo in Ivy's chat.
+        let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
+        let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) }
+        onScreen.max { $0.frame.minY < $1.frame.minY }?.tap()
+        pause(1.5)
+        shot("gallery-i-chat-one-shown")
+        openInfo(app)
+        pause(1.5)
+        let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
+        list.swipeUp(velocity: .slow)
+        pause(1.2)
+        shot("gallery-j-one-shown-media")
+        pick(app, "Files")
+        pause(1.2)
+        shot("gallery-k-one-shown-files")
+        app.terminate()
+    }
+
     /// A DM's Info, the empty tabs (Sam's chat has no links or files).
     func testCapture3DirectMessage() throws {
         let app = XCUIApplication.introSeen()

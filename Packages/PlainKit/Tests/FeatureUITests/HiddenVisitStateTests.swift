@@ -45,6 +45,29 @@ import Testing
         #expect(visit.shown.isEmpty && !visit.mayShow)
     }
 
+    /// A gallery item Show All showed keeps the chat open while it is hidden, and covers again
+    /// when it is hidden anew after an Unhide (Codex round 39).
+    @Test func aGalleryItemShownByShowAllFollowsItsHiding() {
+        let state = HiddenVisitState()
+        var visit = HiddenVisit()
+        visit.confirm()
+        let item = UUID()
+        visit.showElsewhere([item])
+        visit.noteElsewhere([(item, true, false)])
+        state.record(visit, hidesMedia: false)
+        #expect(!state.isCovered(id: item, isHidden: true, carriesMedia: false))
+        // Nothing hidden loaded here shows, but the gallery's item does: the chat stays open.
+        visit.closeIfNothingShows([], hidesMedia: false)
+        #expect(visit.mayShow)
+        // Unhidden on another phone, then hidden again: a new Hide, so it covers.
+        visit.noteElsewhere([(item, false, false)])
+        #expect(visit.noteElsewhere([(item, true, false)]) == [item])
+        state.record(visit, hidesMedia: false)
+        #expect(state.isCovered(id: item, isHidden: true, carriesMedia: false))
+        visit.closeIfNothingShows([], hidesMedia: false)
+        #expect(!visit.mayShow, "nothing hidden shows any more")
+    }
+
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {
         let loaded = [Self.text("b"), Self.text("c")]
         let state = HiddenVisitState()

@@ -66,6 +66,10 @@ nonisolated struct HiddenVisit: Equatable {
     private(set) var mayShow = false
     /// Hidden messages shown in this visit (a tap, Show All, the user's own sends here).
     private(set) var shown: Set<UUID> = []
+    /// Of `shown`, those Show All found loaded outside this history (the chat's gallery) and, as
+    /// last told (`noteElsewhere`), still hidden: they keep the chat open like a shown message
+    /// here.
+    private(set) var shownElsewhere: Set<UUID> = []
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
@@ -135,6 +139,36 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
+    /// Show All found these hidden messages loaded outside this history (the chat's gallery):
+    /// they show. Their hiding as it stands is told by `noteElsewhere`.
+    mutating func showElsewhere(_ ids: Set<UUID>) {
+        shown.formUnion(ids)
+        shownElsewhere.formUnion(ids)
+    }
+
+    /// What reads messages outside this history (the gallery) tells how each it has loaded is
+    /// hidden now (`marked`: its mark as the store has it; `byChat`: carrying media under Hide
+    /// Media). A shown one hidden since it was first told (a Hide on another device after an
+    /// Unhide, Hide Media turned on) covers again, as `coverRehidden` does here; one no longer
+    /// hidden stops keeping the chat open. Returns those covered again (Codex round 39).
+    @discardableResult
+    mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)]) -> Set<UUID> {
+        var again = Set<UUID>()
+        for item in items where shown.contains(item.id) {
+            let marked = marks[item.id] ?? item.marked
+            if let was = shownWasHidden[item.id], (marked && !was.marked) || (item.byChat && !was.byChat) {
+                again.insert(item.id)
+                continue
+            }
+            shownWasHidden[item.id] = Seen(marked: marked, byChat: item.byChat)
+            if marked || item.byChat { shownElsewhere.insert(item.id) } else { shownElsewhere.remove(item.id) }
+        }
+        shown.subtract(again)
+        shownElsewhere.subtract(again)
+        for id in again { shownWasHidden[id] = nil }
+        return again
+    }
+
     /// The user's own messages sent in this visit stay shown here: they just chose them.
     mutating func sent(_ ids: some Sequence<UUID>) {
         shown.formUnion(ids)
@@ -144,6 +178,7 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func hide(_ id: UUID) {
         marks[id] = true
         shown.remove(id)
+        shownElsewhere.remove(id)
         shownWasHidden[id] = nil
     }
 
@@ -160,6 +195,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// Hide Again, or the visit ending: everything covers and the next show asks.
     mutating func end() {
         shown = []
+        shownElsewhere = []
         shownWasHidden = [:]
         mayShow = false
         generation += 1
@@ -194,7 +230,9 @@ nonisolated struct HiddenVisit: Equatable {
 
     /// A hidden message shows now (not covered): the chat is open.
     func showsHidden(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
-        !shown.isEmpty && messages.contains { shown.contains($0.id) && isHidden($0, hidesMedia: hidesMedia) }
+        guard !shown.isEmpty else { return false }
+        if messages.contains(where: { shown.contains($0.id) && isHidden($0, hidesMedia: hidesMedia) }) { return true }
+        return !shownElsewhere.isEmpty && !shownElsewhere.subtracting(messages.lazy.map(\.id)).isEmpty
     }
 
     /// Nothing hidden shows any more (the last shown one was hidden again, unsent or deleted): the

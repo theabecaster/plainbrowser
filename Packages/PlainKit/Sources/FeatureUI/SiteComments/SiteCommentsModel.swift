@@ -390,7 +390,9 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored var pageIsFixed = false
     /// Comments a Delete within the window took out, kept until Messages answers: a refusal puts
     /// one back where it was.
-    @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool)] = [:]
+    /// `counted`: its thread's reply count went down for it (a Delete here), so a refusal puts it
+    /// back up; a reply a read left out was never counted off.
+    @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool, counted: Bool)] = [:]
     /// The comment a card opened at that Messages was still deleting: a refusal reads it again and
     /// puts it in.
     @ObservationIgnored private var deletingTarget: UUID?
@@ -861,7 +863,13 @@ public struct SiteCommentPerson: Identifiable {
             } catch {
                 // An answer that the thread is off is final; any other means no answer yet. The
                 // comment is still there, so the sheet asks again, less often each time.
-                if case .off = error { return }
+                if case .off = error {
+                    // The thread's own state wins: the off state alone, with no line.
+                    guard !isClosed else { return }
+                    showsGoneNotice = false
+                    show(.failure(error))
+                    return
+                }
                 do { try await Task.sleep(for: wait) } catch { return }
                 guard !isClosed else { return }
                 wait = min(wait * 2, FixedChoices.commentRestoreRetryCap)
@@ -1311,7 +1319,7 @@ public struct SiteCommentPerson: Identifiable {
             case .pending:
                 // No definite answer: it stays hidden while Messages repeats the delete; a
                 // refusal later puts it back (`deleteRefused`).
-                self.deletingCopies[comment.id] = (stored, root, reply ?? thread, keepsPlace)
+                self.deletingCopies[comment.id] = (stored, root, reply ?? thread, keepsPlace, true)
                 return
             case .notDeleted(let error):
                 // Messages tells every open sheet of a refusal, this one too: whichever comes
@@ -1341,14 +1349,14 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored private var eligibleFriends: [CommentFriend] = []
 
     /// A deleted comment that is still there comes back where it was, and nothing else changes.
-    private func putBack(_ stored: SiteComment, removed: SiteCommentThread?, root: UUID, at place: Int, isReply: Bool, keptPlace: Bool) {
+    private func putBack(_ stored: SiteComment, removed: SiteCommentThread?, root: UUID, at place: Int, isReply: Bool, keptPlace: Bool, counted: Bool = true) {
         withAnimation(keptPlace ? SiteCommentsMotion.inPlace : SiteCommentsMotion.reflow) {
             if let index = self.threads.firstIndex(where: { $0.id == root }) {
                 if isReply {
                     // A page of replies that arrived meanwhile may hold it already.
                     if !self.threads[index].replies.contains(where: { $0.id == stored.id }) {
                         self.threads[index].replies.insert(stored, at: min(place, self.threads[index].replies.count))
-                        self.threads[index].root.replyCount += 1
+                        if counted { self.threads[index].root.replyCount += 1 }
                     }
                 } else {
                     // "Deleted comment" turns back into the comment; its sub-thread as it is now.
@@ -1699,7 +1707,7 @@ public struct SiteCommentPerson: Identifiable {
             }
             let keepsPlace = parent == nil && (keepingPlace || comment.replyCount > 0)
             if deletingCopies[comment.id] == nil {
-                deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace)
+                deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace, false)
             }
             guard keepsPlace else { continue }
             var deleted = comment
@@ -1722,7 +1730,7 @@ public struct SiteCommentPerson: Identifiable {
         if isTarget { deletingTarget = nil }
         if let copy = deletingCopies.removeValue(forKey: id) {
             let isReply = copy.thread != id
-            putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace)
+            putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace, counted: copy.counted)
             if isTarget { showsGoneNotice = false }
         } else if isTarget, position(of: id) == nil {
             run { [weak self] in await self?.restoreTarget(id) }

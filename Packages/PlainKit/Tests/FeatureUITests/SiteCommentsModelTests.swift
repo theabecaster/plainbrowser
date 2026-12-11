@@ -483,6 +483,47 @@ import Testing
         model.close()
     }
 
+    /// Row 52b3: the refused card comment's read answers that the thread is off. The sheet shows
+    /// the off state alone.
+    @Test func row52b3_aRefusedCardCommentsReadThatIsOffShowsTheOffState() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [sam])]
+        client.oneFound = (leo, ana)
+        let deleting = Deleting([leo.id])
+        let model = model(client, openAt: leo.id)
+        model.isDeleting = { deleting.ids.contains($0) }
+        await model.load()
+        #expect(model.showsGoneNotice)
+        client.oneError = .off(.optedOut)
+        deleting.ids = []
+        #expect(model.deleteRefused(leo.id))
+        await until { model.phase == .off(.optedOut) }
+        #expect(model.phase == .off(.optedOut))
+        #expect(!model.showsGoneNotice)
+        model.close()
+    }
+
+    /// Row 52b3: a reply a read left out while Messages deleted it comes back on a refusal without
+    /// adding to its thread's count (the server's count had it all along).
+    @Test func row52b3_aReplyAReadLeftOutComesBackWithoutAddingToTheCount() async {
+        let client = Client()
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "first", created: Date(), replyCount: 2)
+        client.pages = [nil: SiteCommentsPage(comments: [parent])]
+        client.replyPages = [nil: SiteCommentsPage(comments: [leo, sam])]
+        let deleting = Deleting([leo.id])
+        let model = model(client)
+        model.isDeleting = { deleting.ids.contains($0) }
+        await model.load()
+        model.toggleReplies(of: parent.id)
+        await until { model.threads.first?.didLoadReplies == true }
+        #expect(model.threads.first?.replies.map(\.id) == [sam.id])
+        deleting.ids = []
+        #expect(model.deleteRefused(leo.id))
+        #expect(model.threads.first?.replies.map(\.id) == [leo.id, sam.id])
+        #expect(model.threads.first?.root.replyCount == 2, "still the server's count")
+        model.close()
+    }
+
     @Test func theComposerFollowsTheAccount() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana])]

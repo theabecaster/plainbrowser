@@ -15285,7 +15285,15 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   new text, width or trait and once at the widening's start, makes one line bitmap (about 200 KB
   at 3x) and copies it. The label draws again on every trait that changes its pixels, its
   unwinding drawings with it, and its pixels at rest are a stock label's in every script and
-  direction (`HostLabelDrawingTests`). The shared drawing and the leads that stand in for the
+  direction (`HostLabelDrawingTests`), within rounding, except where a residual below perception
+  is bounded, not chased (the lead's ruling of 2026-12-11: the bar must look and move right, not
+  match UILabel byte for byte; strips beside dev's, at 2x and 3x, light and dark, Latin, Arabic
+  and emoji hosts, went to the lead to judge by eye). The bounds are each test's worst in run 16
+  plus a margin: an emoji's color glyph image resampled (0.27 at a pixel, its place equal) and
+  one Arabic mark's pixels (0.79) at rest; the fade's place at 2x by the ink ratio (0.84 pt early,
+  a pure Core Graphics gradient in the same context lies within 0.015 pt, the on-glass places
+  equal); a column's ink near the fade's end mid-crossover (0.11 to 0.17, the crossover's frames
+  only; at either rest the rounding tolerance holds). The shared drawing and the leads that stand in for the
   two labels (`restingLead`, `wideLead`) show only while a crossover runs: at either rest (no
   widening, the crossover not yet begun, or all of it done, the collapsed bar) one label alone
   shows, whole, the resting one or the small pill's, so a resting bar is the plain label by

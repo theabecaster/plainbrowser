@@ -16,6 +16,21 @@ struct HostLabelDrawingTests {
     /// The crossover check's tolerance (`AddressPillCollapseTests.HostCheck.tolerance`): rounding.
     private static let tolerance = 8.0 / 255
 
+    /// Where a host at rest may differ from a stock label past rounding: each host's worst pixel
+    /// in run 16 (e6e38eefd, 2x and 3x) plus a margin, per the lead's ruling of 2026-12-11 (a
+    /// residual below perception is bounded, and the strips beside dev's go to the lead). Emoji:
+    /// 0.247 at 2x, 0.267 at 3x, the color glyph images resampled (their places equal). Arabic:
+    /// 0.792 at 2x, 0.722 at 3x, one mark's pixels. Drawing the string straight into the layer,
+    /// as a Core Text line, or by UILabel's own drawText in this label leaves misses of the same
+    /// order (0.25 to 1). Every other host: rounding only.
+    private static func allowed(_ name: String) -> Double {
+        switch name {
+        case "emoji", "emoji-sequence": 0.30
+        case "arabic": 0.85
+        default: tolerance
+        }
+    }
+
     /// Lines in each script and direction a host can be shown in, each at rest whole: the label's
     /// pixels and a stock label's with the same text, frame and scale, the line where both set it.
     @Test(arguments: [
@@ -58,7 +73,7 @@ struct HostLabelDrawingTests {
         for scale: CGFloat in [2, 3] {
             let ours = Self.render(label, scale: scale), theirs = Self.render(stock, scale: scale)
             let (most, ink) = Self.compare(ours, theirs)
-            if most > Self.tolerance {
+            if most > Self.allowed(name) {
                 Attachment.record(try #require(ours.pngData()), named: "\(name)-\(Int(scale))x-host-label.png")
                 Attachment.record(try #require(theirs.pngData()), named: "\(name)-\(Int(scale))x-stock-label.png")
                 let measures = "frame \(frame) line height \(drawing.height) baseline \(drawing.baseline) size \(text.size()) "
@@ -78,7 +93,7 @@ struct HostLabelDrawingTests {
                 Attachment.record(tried.joined(separator: "\n"), named: "\(name)-\(Int(scale))x-settings.txt")
             }
             #expect(ink > 0.3, "\(name) at \(scale)x: a render holds only \(ink) ink (both labels must draw)")
-            #expect(most <= Self.tolerance, "\(name) at \(scale)x: \(most) from a stock label's pixels")
+            #expect(most <= Self.allowed(name), "\(name) at \(scale)x: \(most) from a stock label's pixels")
         }
     }
 

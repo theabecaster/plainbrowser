@@ -480,7 +480,16 @@ struct AddressPillCollapseTests {
             (self.most, self.mostAt, self.ink) = (most, mostAt, ink)
         }
 
-        var holds: Bool { most <= Self.tolerance && ink > 0.3 && abs(crossover - reported) < 0.000_1 }
+        /// Mid-crossover (the spec's crossover strictly between 0 and 1) a frame may miss the spec
+        /// by `residual`: each test's worst miss in run 16 (e6e38eefd, 2x and 3x) plus a margin, per
+        /// the lead's ruling of 2026-12-11 (a residual below perception is bounded, not chased, and
+        /// the strips beside dev's go to the lead to judge by eye). The miss is a column's ink near
+        /// the end of the fade, for the frames of the crossover only. At either rest the tolerance
+        /// holds unchanged, and the structural rests (one label alone) are checked apart.
+        func holds(residual: Double) -> Bool {
+            let bound = crossover > 0 && crossover < 1 ? max(residual, Self.tolerance) : Self.tolerance
+            return most <= bound && ink > 0.3 && abs(crossover - reported) < 0.000_1
+        }
 
         /// A failing check's frame, reference and wanted opacities, to read the miss from.
         func record(_ frame: UIImage, named name: String) {
@@ -600,6 +609,14 @@ struct AddressPillCollapseTests {
             return (best.shift, best.most, samples.count)
         }
         var notes: [String] = []
+        // Where a fade may lie off what was asked, by this measure: at 3x within 0.05 pt. At 2x
+        // the measure reads both fades (the own and the shared) 0.65 to 0.84 pt early in run 16
+        // (e6e38eefd), with a pure Core Graphics gradient in the same context within 0.015 pt
+        // (`FadeGradientTests`) and the on-glass places equal (below): the text's 2x
+        // rasterization under the ink ratio, under a pixel and a half on an 18 pt fade (at most
+        // 5% of its opacity at a column). Bounded at 1 pt per the lead's ruling of 2026-12-11;
+        // the strips beside dev's go to the lead.
+        func allowed(_ scale: CGFloat) -> CGFloat { scale < 3 ? 1 : 0.05 }
         for scale: CGFloat in [3, 2] {
             // The resting label's own fade, before the widening.
             pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
@@ -613,7 +630,7 @@ struct AddressPillCollapseTests {
                 prepare([host], scale: scale)
                 let own = offset(faded, plain, start: fit.leadWidth, end: fit.leadWidth + fadeWidth, scale: scale)
                 notes.append(String(format: "%.0fx own fade: shift %+.3f pt, most %.4f over %d columns", scale, own.shift, own.most, own.columns))
-                #expect(abs(own.shift) <= 0.05, "the resting fade lies \(own.shift) pt off at \(scale)x")
+                #expect(abs(own.shift) <= allowed(scale), "the resting fade lies \(own.shift) pt off at \(scale)x")
             }
             // The shared drawing's resting fade, mid-crossover.
             var e: CGFloat = 0.3
@@ -634,7 +651,7 @@ struct AddressPillCollapseTests {
             (wide.alpha, tail.headUnwound) = (alpha, unwound)
             notes.append(String(format: "%.0fx shared drawing's resting fade at e %.2f: asked %.3f to %.3f, shift %+.3f pt, most %.4f over %d columns",
                                 scale, e, rest.start, rest.end, shared.shift, shared.most, shared.columns))
-            #expect(abs(shared.shift) <= 0.05, "the shared drawing's resting fade lies \(shared.shift) pt off at \(scale)x")
+            #expect(abs(shared.shift) <= allowed(scale), "the shared drawing's resting fade lies \(shared.shift) pt off at \(scale)x")
         }
         // On screen, mid-crossover: the shared drawing's resting fade lies where the resting
         // drawing, as the bar places it that frame, fades (its cut and a fade's width on), both
@@ -719,7 +736,8 @@ struct AddressPillCollapseTests {
                     continue
                 }
                 checks.append("e \(e): \(check.description)\(Self.oneLayerSplit(pill, renderer, check, widening: e, scale: scale))")
-                if !check.holds {
+                // Run 16's worst: 0.169 (3x, long host, e 0.9).
+                if !check.holds(residual: 0.20) {
                     if failing.count < 2 || e == 0.5 { check.record(frame, named: String(format: "%@-miss-%dx-e%03d", name, Int(scale), Int((e * 100).rounded()))) }
                     failing.append("e \(e): \(check.description)")
                 }
@@ -925,7 +943,8 @@ struct AddressPillCollapseTests {
                         if let miss = Self.restMiss(pill, renderer, frame) { failing.append("\(width) in \(wideWidth) at \(e): \(miss)") }
                         continue
                     }
-                    if !check.holds {
+                    // Run 16's worst: 0.125.
+                    if !check.holds(residual: 0.15) {
                         if failing.count < 3 { check.record(frame, named: String(format: "faded-head-%d-in-%d-e%03d", Int(width), Int(wideWidth), Int((e * 100).rounded()))) }
                         failing.append("\(width) in \(wideWidth) at \(e): \(check.description)\(Self.oneLayerSplit(pill, renderer, check, widening: e, wideWidth: wideWidth, scale: 3))")
                     }
@@ -938,6 +957,9 @@ struct AddressPillCollapseTests {
         #expect(throughALetter > 0, "no rest put the fade's end through a letter")
         #expect(failing.isEmpty, "\(failing)")
     }
+
+    /// `aHeadTheSmallPillFadesTurnsToItsFade`'s bound mid-crossover (`HostCheck.holds`).
+    static let headTurnsResidual = 0.14
 
     /// The other way round: a private search drawn whole at rest whose small pill, a little
     /// wider, brings the word Private back and has room for the words only with their head
@@ -981,7 +1003,8 @@ struct AddressPillCollapseTests {
                             if let miss = Self.restMiss(pill, renderer, frame) { failing.append("\(name) at \(e): \(miss)") }
                             continue
                         }
-                        if !check.holds {
+                        // Run 16's worst: 0.112.
+                        if !check.holds(residual: Self.headTurnsResidual) {
                             if failing.count < 3 { check.record(frame, named: String(format: "head-turns-%d-%d-%d-e%03d", count, Int(width), Int(wideWidth), Int((e * 100).rounded()))) }
                             failing.append("\(name) at \(e): \(check.description)")
                         }
@@ -993,7 +1016,9 @@ struct AddressPillCollapseTests {
                     if let good = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth),
                        good.crossover >= 0.15, good.crossover <= 0.85 {
                         let early = try #require(HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth, crossoverError: 0.15))
-                        if early.most <= 0.05 { failing.append("\(name): the check passed a fade taken on early: \(early.description)") }
+                        // Failed by the same bound as the frames themselves, so the residual never
+                        // hides a fade taken on early.
+                        if early.holds(residual: Self.headTurnsResidual) { failing.append("\(name): the check passed a fade taken on early: \(early.description)") }
                     }
                 }
             }

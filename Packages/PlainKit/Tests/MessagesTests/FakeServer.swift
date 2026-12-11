@@ -213,13 +213,24 @@ actor FakeServer: MessagesTransport {
     private var heldSenders: Set<String> = []
     func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
     /// Requests whose path contains a held key (from that account's devices, when named) wait,
-    /// unanswered, until it is released.
+    /// unanswered, until it is released, or until the task that made one is cancelled (it then
+    /// fails, as a real request does: an engine's close ends it).
     private var heldPaths: [String: String?] = [:]
-    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var waiting: [String: [(id: UUID, done: CheckedContinuation<Void, Never>)]] = [:]
+    /// Waits cancelled before they were listed.
+    private var cancelledWaits: Set<UUID> = []
     func hold(_ path: String, of name: String? = nil) { heldPaths[path] = name }
     func release(_ path: String) {
         heldPaths[path] = nil
-        for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
+        for w in waiting.removeValue(forKey: path) ?? [] { w.done.resume() }
+    }
+
+    private func cancelWait(_ key: String, _ id: UUID) {
+        guard let index = waiting[key]?.firstIndex(where: { $0.id == id }) else {
+            cancelledWaits.insert(id)
+            return
+        }
+        waiting[key]?.remove(at: index).done.resume()
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
@@ -509,7 +520,15 @@ actor FakeServer: MessagesTransport {
         requests.append("\(method) \(path)")
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
-            await withCheckedContinuation { waiting[key, default: []].append($0) }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    if cancelledWaits.remove(id) != nil { c.resume() } else { waiting[key, default: []].append((id, c)) }
+                }
+            } onCancel: {
+                Task { await self.cancelWait(key, id) }
+            }
+            if Task.isCancelled { throw URLError(.cancelled) }
         }
         // The bucket's own URLs: no session, the signed URL is the permission.
         if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {

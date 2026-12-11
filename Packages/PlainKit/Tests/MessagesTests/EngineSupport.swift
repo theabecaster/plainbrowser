@@ -109,35 +109,12 @@ extension MessagesEngine {
             && accountDataSyncs == 0
     }
 
-    /// Nothing started off a path is under way: the loops' own work, the side work
-    /// (`sideWorkRunning`), every upload and download, and the publish rounds, read in one step.
+    /// Nothing started off a path is under way, read in one step: the loops' own work, and no
+    /// task of the engine's that ends by itself (`EngineTasks`: one-shot work such as a request
+    /// recheck or a queue batch, an upload or a download, a publish round). The loops, and the
+    /// wakes that wait for their time, run on.
     var workEnded: Bool {
-        loopsWorkEnded && sideWorkRunning == 0 && uploadTasks.isEmpty && loadTasks.isEmpty && publishPump == nil
-    }
-
-    /// Plain closed, in one step: the loops and transfers stopped. Returns their tasks (the
-    /// stream, the outbox, every upload and download), taken in the same step, since stopping
-    /// them also forgets them; and an enrollment or sign-out under way, which may hold a store
-    /// it opened and has not handed over yet.
-    func stopForShutDown() -> [Task<Void, Never>] {
-        var running = [streamTask, outboxTask, signOutTask, leavingTask].compactMap { $0 }
-        running += Array(uploadTasks.values) + Array(loadTasks.values)
-        if let enrolling = enrollTask { running.append(Task { _ = try? await enrolling.value }) }
-        active = false
-        stopLoops()
-        return running
-    }
-
-    /// Shut down: no loop runs again (a `setActive(true)` that waited for the boot starts them
-    /// anew) and nothing started off a path is under way.
-    var shutDownEnded: Bool { streamTask == nil && outboxTask == nil && workEnded }
-
-    /// In one step: when nothing is under way, the transfers' wake for a later retry is taken
-    /// away too, so nothing can start after it. False while something still runs.
-    func disarmIfShutDown() -> Bool {
-        guard shutDownEnded else { return false }
-        stopTransfers()
-        return true
+        loopsWorkEnded && tasks.none(of: [.work, .transfer, .pump])
     }
 }
 
@@ -219,41 +196,28 @@ struct TestDevice: Sendable {
         return TestDevice(engine: engine, probe: probe, secrets: secrets)
     }
 
-    /// Plain closed, and everything it started ended, in this order: the boot (it opens the
-    /// store before the engine holds it); then, in one step, the loops and transfers stopped and
-    /// their tasks taken, with an enrollment or sign-out under way (stopping them forgets them);
-    /// then those tasks and all the side work they started. `setActive(true)` opens Plain again.
-    /// Every step runs even when one before it timed out; a timeout is recorded as an issue and
-    /// the result is false.
+    /// Plain closed: every task the engine started cancelled and ended, and none starts until
+    /// `open` (`MessagesEngine.close`, the one way, so a test never lists tasks itself). Bounded:
+    /// a task that does not end is recorded as an issue and the result is false.
     @discardableResult
     func close() async -> Bool {
         let engine = engine
-        var clean = true
-        func step(_ what: String, _ condition: @Sendable () async -> Bool) async {
-            do { try await eventually(what, condition) } catch {
-                clean = false
-                Issue.record(error)
-            }
-        }
-        let booted = Flag()
+        let closed = Flag()
         Task {
-            await engine.boot()
-            booted.set()
+            await engine.close()
+            closed.set()
         }
-        await step("the boot to end") { booted.isSet }
-        let running = await engine.stopForShutDown()
-        // Bounded: a call the server holds must not hang the run.
-        let joined = Flag()
-        Task {
-            for task in running { await task.value }
-            joined.set()
+        do {
+            try await eventually("every task the engine started to end") { closed.isSet }
+            return true
+        } catch {
+            Issue.record(error)
+            return false
         }
-        await step("the loops and transfers to end") { joined.isSet }
-        // A due-transfers pass that ran meanwhile may have set a wake for a later retry: it is
-        // taken away in the same step that finds nothing under way.
-        await step("the work under way to end") { await engine.disarmIfShutDown() }
-        return clean
     }
+
+    /// Plain open again after `close`: tasks start again; `setActive(true)` starts the loops.
+    func open() async { await engine.reopen() }
 
     /// Plain closed (`close`) and its store shut, before a test removes the folder the store
     /// lives in (or opens another engine on it). A folder removed under an open store unlinks
@@ -268,8 +232,8 @@ struct TestDevice: Sendable {
         await probe.stop()
         var clean = await close()
         // Its close error, which `MessagesStore.close` drops, decides too: a connection left open
-        // keeps the folder.
-        if let store = await engine.store {
+        // keeps the folder. Not while a task may still use it.
+        if clean, let store = await engine.store {
             do { try store.writer.close() } catch {
                 clean = false
                 Issue.record(error)
@@ -369,7 +333,14 @@ struct Pair {
     static let base = URL(string: "https://fake.invalid")!
 
     /// `requests`: the server's 2026-12-07 rule, a new DM is a request for Ben until he accepts.
-    static func make(activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false) async throws -> Pair {
+    /// `clockFollowsSleeps` false: the engines' waits still return at once, but the clock no
+    /// longer jumps by them. A wait that must not pass by itself does not (a link card waits up
+    /// to `messagesCardUploadWait` for its picture's upload; the outbox's own wait for that time
+    /// jumped the clock past it in 5 ms, and the card went without its picture whenever the
+    /// upload took longer: ShareSendTests and PendingRequestSendTests on loaded Macs).
+    static func make(
+        activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false, clockFollowsSleeps: Bool = true
+    ) async throws -> Pair {
         let server = FakeServer()
         if requests { await server.setDMRequestsAtCreate(true) }
         let sleeps = Sleeps()
@@ -377,7 +348,7 @@ struct Pair {
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             sleeps.record(seconds)
-            clock.advance(seconds)
+            if clockFollowsSleeps { clock.advance(seconds) }
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared)

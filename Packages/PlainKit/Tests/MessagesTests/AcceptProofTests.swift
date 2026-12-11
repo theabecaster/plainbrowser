@@ -10,8 +10,8 @@ extension MessagesEngine {
     func setAcceptProofFrom(_ ms: UInt64) { acceptProofFrom = ms }
 
     /// Connected, and nothing a connect or a row started is still under way, read in one step.
-    /// The step that marks the stream connected also counts that connect's `didConnect` in
-    /// `sideWorkRunning`, and every new try marks it `connecting` first.
+    /// The step that marks the stream connected also registers that connect's `didConnect` as a
+    /// task (`spawn`), and every new try marks it `connecting` first.
     var idleOnline: Bool { connection == .connected && workEnded }
 }
 
@@ -46,14 +46,16 @@ extension MessagesEngine {
         return d
     }
 
+    /// Plain open (again, after `closed`) and connected.
     private func connect(_ d: TestDevice) async throws {
+        await d.open()
         await d.engine.setActive(true)
         try await eventually("connected", seconds: 30) { await d.probe.connection == .connected }
     }
 
-    /// Plain closed on `d`, and nothing it started still runs (`TestDevice.close`: the loops,
-    /// uploads and downloads joined, then the side work): what the test puts in place next is
-    /// not picked up meanwhile.
+    /// Plain closed on `d`, and nothing it started still runs (`TestDevice.close`: every task
+    /// the engine started cancelled and ended, none started until `connect`): what the test puts
+    /// in place next is not picked up meanwhile.
     private func closed(_ d: TestDevice) async throws {
         try #require(await d.close())
     }

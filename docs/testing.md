@@ -116,8 +116,13 @@ and what replaced them (lane flaky-load):
   2026-12-10). A test of the late case keeps the real window and a delay well past it.
 - **"Nothing happened" waits for the engine to settle.** Messages' AcceptProofTests check a
   negative after `settled`: a marker row queued after everything came through, the stream is
-  up, and no side task (`startSideWork`, counted in `sideWorkRunning`), upload or download
-  runs. A sleep there failed on a 3-core runner (CI run 29).
+  up, and no task of the engine's that ends by itself runs (`EngineTasks`: one-shot work, an
+  upload or download, a publish round). A sleep there failed on a 3-core runner (CI run 29).
+- **Close the engine, never list its tasks.** Every task the Messages engine starts registers
+  with one owner (`EngineTasks`, through `spawn`); `TestDevice.close()` calls
+  `MessagesEngine.close()`, which refuses new tasks, cancels every task and waits until none
+  is left. A test that changes a store under a phone closes it first and `open()`s it after.
+  Ten review rounds found a missed task each time a barrier listed tasks by name.
 - **Shut a store before its folder goes.** A folder removed under an open SQLite store makes
   every engine still using it log "vnode unlinked while in use" and "disk I/O error in PRAGMA
   schema_version" for the rest of the run, in whatever test runs then. Call

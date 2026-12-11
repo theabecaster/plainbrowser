@@ -1680,7 +1680,22 @@ disagree, the model says what Plain does, and the prose is fixed.
   step 3, and room, §13.4 row 9: `CR.reminderBudget`, `CR.extraLocalCardsEnded`); a second pushed
   card (unreachable: one start per device, row 14); the server's channel pool, repairs, quotas,
   locks and rollback (§13.5: the `GO` tests); words and edits (G9, G10: `CR`, `CV`); retention
-  times (G12).
+  times (G12). Round 9 (lead 2026-12-11), each with the code test that covers it instead:
+  - Population: three extensions (the model allows 1; `CR.lateStoredThenExtended` and the code
+    property test's extension sequences); more than two phones of an account
+    (`CE.countdownFlowsThroughTheEngine`, three devices).
+  - iOS timing the model folds into one tick: the delivered list showing a ring late, an
+    `activityStateUpdates` or `contentUpdates` event arriving late, a removal or end slower than a
+    tick. The code property test (`CountdownEffectsPropertyTests`, product code piece 5) drives
+    `CountdownEffects.reconcile` against a fake notification centre and a fake ActivityKit that
+    delay, reorder within one queue, and drop each of these, and asserts the model's properties.
+  - Presentation and system settings: Focus, Low Power, Background App Refresh off, banner and
+    grouping. They change how a ring shows, never whether it was scheduled: local notifications
+    do not need the app to run (`CN.fallbackHasNoButtons`, and the code property test with
+    Background App Refresh off: no pass between taps).
+  - Push tokens: rotation, null and environment (`GO.tokenLifecycle`, `GO.rotatedTokenRetargeted`,
+    `GO.nullTokenClears`, `GO.tokenFollowsEnvironment`).
+  - The widget's render timing on screen wake (C15, device-dependent; the model assumes no redraw).
 - **The search.** `ExplorerTests`: every interleaving to the stated depth, depth-first with
   states deduplicated by the whole state (equality, not a hash, so no two states merge) and
   deepened one level at a time until a state cap; every state is checked against the always and

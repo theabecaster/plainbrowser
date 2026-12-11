@@ -678,7 +678,10 @@ final class ChatMessageCell: UICollectionViewCell {
         for (bubble, label) in editBubbles { waiting += [bubble, label] }
         holdContent(waiting)
         clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
-        if captionView != nil, let target = layout?.contentFrame, !(carried && captionComingIn) {
+        // Carried: a caption already coming in keeps its fade when its words still lie inside the
+        // outline as drawn; one the change made longer waits for the outline again (Codex round 47).
+        if captionView != nil, let target = layout?.contentFrame,
+           !(carried && captionComingIn && coverView.frame.insetBy(dx: -1, dy: -1).contains(captionLines(in: textLabel.frame))) {
             holdCaptionWords(opening: coverView.frame, to: placed(target))
         }
         // It comes in where it stands once the outline has reached it (the spring's perceptual

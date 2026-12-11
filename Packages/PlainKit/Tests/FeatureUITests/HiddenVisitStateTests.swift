@@ -108,6 +108,34 @@ import Testing
         #expect(!visit.shown.contains(photo))
     }
 
+    /// A quote here of a message the gallery says is hidden reads "Hidden message" while this
+    /// visit does not show it, whatever the history's copy of the quote says yet (Codex round 48).
+    @Test func aQuoteOfAMessageTheGallerySaysIsHiddenIsCovered() {
+        let target = UUID()
+        var reply = Self.text("re", hidden: false)
+        reply.quote = ChatQuote(messageID: target, author: "Ana", text: "the words", isHidden: false)
+        var visit = HiddenVisit()
+        visit.noteElsewhere([(target, true, false)])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        visit.confirm()
+        visit.showElsewhere([target: (true, false)])
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+    }
+
+    /// The chat closing the visit itself (nothing hidden left in it) says `.closed`, not that the
+    /// user left (Codex round 48).
+    @Test func theChatEndingItsOwnVisitSaysClosed() {
+        let state = HiddenVisitState()
+        var visit = HiddenVisit()
+        visit.confirm()
+        let gone = Self.text("gone")
+        visit.show([gone.id], in: [gone])
+        state.record(visit, hidesMedia: false)
+        visit.endIfNothingHidden([Self.text("plain", hidden: false)], hidesMedia: false)
+        state.record(visit, hidesMedia: false)
+        #expect(state.lastChange == .closed)
+    }
+
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {
         let loaded = [Self.text("b"), Self.text("c")]
         let state = HiddenVisitState()

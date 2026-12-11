@@ -9312,7 +9312,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Privada, Busca o escribe una dirección"
+            "value" : "Privada, Busca o escribe un sitio"
           }
         }
       }
@@ -10421,7 +10421,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Busca o escribe una dirección"
+            "value" : "Busca o escribe un sitio"
           }
         }
       }
@@ -10431,7 +10431,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Busca o escribe una dirección. Mantén presionado para ver las acciones de la página."
+            "value" : "Busca o escribe un sitio. Mantén presionado para ver las acciones de la página."
           }
         }
       }

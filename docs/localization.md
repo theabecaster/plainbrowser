@@ -40,7 +40,7 @@ More rules:
 ## Spanish: how Plain writes it
 
 - One Spanish for every Spanish-speaking region (`es`), written in neutral Latin American Spanish.
-- Informal "tú": "Busca o escribe una dirección", "Tus pestañas abiertas aparecen aquí".
+- Informal "tú": "Busca o escribe un sitio", "Tus pestañas abiertas aparecen aquí".
 - Written as Spanish, not word for word. Short, as the English is. Labels in sentence case
   (Spanish does not title-case: "Nueva pestaña privada", not "Nueva Pestaña Privada"), except the
   names in the "Stays in English" list.
@@ -123,6 +123,7 @@ applelocalization.com (bundles named per row).
 | Post View | Vista de publicación | Plain |
 | Split Tabs, Close Split | Dividir pestañas, Cerrar división | Plain |
 | Report (noun) | reporte | Plain: matches "Reportar" |
+| Search or enter address (the address bar's placeholder) | Busca o escribe un sitio | owner, 2026-12-11 (fits the SE's bar; "una dirección" was cut) |
 | AI Answers (Plain Team chat switch), Answers with AI (its header label) | Respuestas de IA, Responde con IA | spanish lane, 2026-12-11: controls are translated like every other; to confirm at the team-friend-design merge |
 | Pop-ups row value Allowed / Blocked | Permitidas / Bloqueadas | Plain: agrees with "ventanas emergentes" |
 

@@ -73,12 +73,14 @@ import Testing
         // The account's record can't be reached: the change stays pending on the phone.
         await pair.server.fail("/account/settings", times: 1_000)
         #expect(await pair.ben.engine.setHidesMedia(true, conversationID: c))
-        // The record as a caller that read the pending list before the change would apply it.
-        await pair.ben.engine.applySettings([:])
         let store = try #require(await pair.ben.engine.store)
         let server = try #require(ID16(uuidString: c)).uuidString
+        let before = try await store.read { db in try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [server]) }
+        let pending = await pair.ben.engine.pendingSettings()
+        // The record as a caller that read the pending list before the change would apply it.
+        await pair.ben.engine.applySettings([:])
         let hides = try await store.read { db in try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [server]) }
-        #expect(hides == 1)
+        #expect(hides == 1, "before \(String(describing: before)), pending \(pending)")
         await pair.stop()
     }
 

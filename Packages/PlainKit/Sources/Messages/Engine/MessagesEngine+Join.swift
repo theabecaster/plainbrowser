@@ -318,7 +318,10 @@ extension MessagesEngine {
             session?.joinCheckpointVersion = payload.checkpoint.version
             session?.joinCheckpointHash = payload.checkpoint.listHash.hex
             session?.joinCheckpointKey = key.publicKey.hex
-            saveSession()
+            // On disk before the key lands, or not at all: a key kept while its checkpoint is only
+            // in memory goes as an orphan after a restart, with this device already enrolled
+            // (review adv26). The answer stays on the server and is tried again.
+            guard saveSession() else { return nil }
             try keepAsideBeforeReplacing(account, with: key)
             try config.secrets.storeJoined(key, account: account)
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
@@ -639,8 +642,12 @@ extension MessagesEngine {
     /// (review final29).
     private func joinedKeysToForget() throws -> Set<String> {
         guard let url = forgetJoinedKeyURL else { return joinedToForgetInMemory }
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return Set(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init))
+        // Read, never asked whether it exists: a folder that cannot be searched says "no file",
+        // and only a file that surely is not there means no notes (review final32).
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        return Set(text.split(separator: "\n").map(String.init))
     }
 
     private func writeJoinedKeysToForget(_ accounts: Set<String>) throws {

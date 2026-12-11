@@ -93,6 +93,16 @@ struct StoredSession: Codable, Sendable, Equatable {
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
+
+    /// The server ended the session that scanned (this device removed, or the key replaced), or
+    /// the session is gone without a word: a key a scan brought has nothing left to serve, and
+    /// without its checkpoint no later session of the account takes it up again (it goes as an
+    /// orphan at the next setup), whatever happened to the note that deletes it.
+    mutating func dropJoinCheckpoint() {
+        joinCheckpointVersion = nil
+        joinCheckpointHash = nil
+        joinCheckpointKey = nil
+    }
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -491,22 +501,26 @@ actor MessagesEngine: MessagesBackend {
     /// Tests without a folder keep the session here.
     private var memorySession: Data?
 
-    func saveSession() {
+    /// Writes the session to disk. False when it could not: a caller that must not go on before
+    /// the session is on disk (a session's end, before its token goes) checks it.
+    @discardableResult
+    func saveSession() -> Bool {
         guard let session else {
             memorySession = nil
-            if let sessionURL { try? FileManager.default.removeItem(at: sessionURL) }
-            return
+            guard let sessionURL, FileManager.default.fileExists(atPath: sessionURL.path) else { return true }
+            return (try? FileManager.default.removeItem(at: sessionURL)) != nil
         }
-        guard let data = try? JSONEncoder().encode(session) else { return }
+        guard let data = try? JSONEncoder().encode(session) else { return false }
         memorySession = data
-        guard let sessionURL, let directory = config.directory else { return }
+        guard let sessionURL, let directory = config.directory else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: sessionURL, options: [.atomic])
+        guard (try? data.write(to: sessionURL, options: [.atomic])) != nil else { return false }
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: sessionURL.path
         )
         #endif
+        return true
     }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and
@@ -525,7 +539,9 @@ actor MessagesEngine: MessagesBackend {
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         endNotice = session?.ended
-        let raw = (try? config.secrets.read(.session)).flatMap { $0 }
+        // Read apart from a failure: only a token that is surely gone says the session is over.
+        let read = Result { try config.secrets.read(.session) }
+        let raw = (try? read.get()).flatMap { $0 }
         let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { pendingSignOutIDs().contains($0) } ?? false
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
@@ -539,7 +555,17 @@ actor MessagesEngine: MessagesBackend {
         }
         // An ended session's token is never used again (a reset proof may still sit there).
         token = session?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
-        if token == nil { session?.invalid = true }
+        if token == nil {
+            // A session whose token is gone though nothing marked its end (an erase that could
+            // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
+            // brought never serves a later sign-in on its word (review adv24).
+            if case .success(nil) = read, session?.invalid != true {
+                session?.dropJoinCheckpoint()
+                session?.invalid = true
+                saveSession()
+            }
+            session?.invalid = true
+        }
         // The ask was on screen when Plain last ran: it is there again at once.
         if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
         if session?.enrolled == true { await openEnrolledStore() }
@@ -723,6 +749,10 @@ actor MessagesEngine: MessagesBackend {
                 }
                 if reason == .replaced { try? config.secrets.dropSettledLocalCopy(account) }
             }
+            // A key a scan brought serves no later session of the account once the server
+            // removed this device or replaced the key: its checkpoint goes now, whether or not
+            // its note or its delete above worked (a locked phone, a full disk: review adv24).
+            if reason == .replaced || reason == .removed { session?.dropJoinCheckpoint() }
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -742,12 +772,13 @@ actor MessagesEngine: MessagesBackend {
                 }
                 do { try vault.keepCheck(raw) } catch { Self.logFailure("messages.endedSession", error) }
             }
-            saveSession()
-            // The token is deleted only if it is still the one that failed (auth §7.3): `used`
-            // above, or a call that did not say, in which case the one token this process holds.
-            if recorded { try? config.secrets.delete(.session) }
+            // The end is on disk before the token goes: a session file that could not be written
+            // still holds the session as it was, and the token kept beside it makes the next
+            // start hear the same answer again and finish this. The token is deleted only if it
+            // is still the one that failed (auth §7.3): `used` above, or a call that did not
+            // say, in which case the one token this process holds; and only once the vault has it.
+            if saveSession(), recorded { try? config.secrets.delete(.session) }
             token = nil
-            saveSession()
             stopLoops()
             emitAccount()
         case "account_banned":

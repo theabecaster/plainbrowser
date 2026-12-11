@@ -502,7 +502,12 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    Keychain holds the same key, the list is refused.
    The checkpoint stays with the session either way, kept with the key it came for, and is
    checked whenever enrollment signs with that key, however it came; only a newer scan replaces
-   it. Enrollment builds on no list it cannot check: a head not signed by the key it names, or
+   it. A removal or a replacement elsewhere drops it at once, before the key's own delete, which
+   a locked phone cannot do yet: without its checkpoint a joined key serves no later sign-in
+   (setup deletes it as an orphan), whatever became of its note. The session's end is written
+   before its token goes; when it cannot be (a full disk), the token stays, so the next start
+   hears the same answer and finishes it. A session found without its token and without a
+   recorded end drops its checkpoint too. Enrollment builds on no list it cannot check: a head not signed by the key it names, or
    for another account, is refused before any key signs a successor to it. Under a checkpoint
    the account has a list: a server showing none is refused, and no
    first list is signed. An enrollment whose answer was lost takes a list with this device in

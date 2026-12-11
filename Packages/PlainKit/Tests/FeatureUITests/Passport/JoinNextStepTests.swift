@@ -122,6 +122,19 @@ import Testing
         #expect(!coordinator.showsScanner)
     }
 
+    /// A ban that lands while a join question is up: the question goes, and a Scan Again on its
+    /// way opens nothing over the notice (review final33).
+    @Test func aBanClosesTheJoinQuestion() {
+        let coordinator = PassportCoordinator(service: PassportFixtureService.signedIn(), authorizer: ScriptedAuthorizer(), environment: .dev)
+        coordinator.joinAllow = JoinAllowSheet(phase: .refused(.expired))
+        coordinator.scanAgain()
+        coordinator.joinAllow = JoinAllowSheet(phase: .refused(.expired))
+        coordinator.showBanNotice()
+        #expect(coordinator.joinAllow == nil)
+        coordinator.joinAllowDismissed()
+        #expect(!coordinator.showsScanner, "the scanner opened over the ban notice")
+    }
+
     /// Done and OK close the question and open nothing.
     @Test func doneOpensNothing() {
         let coordinator = PassportCoordinator(service: PassportFixtureService.signedIn(), authorizer: ScriptedAuthorizer(), environment: .dev)

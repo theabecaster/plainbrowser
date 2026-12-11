@@ -4,7 +4,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -410,17 +412,26 @@ func TestJoinRegistrationsAtOnce(t *testing.T) {
 	ana, _ := e.emailPerson("ana@example.com", "ana")
 	tok := e.freshSignIn("ana@example.com")
 	var wg sync.WaitGroup
+	var ok atomic.Int32
 	for i := 0; i < 6; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 1, "commit": b64u(rnd(32))})
+			r := e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 1, "commit": b64u(rnd(32))})
+			if r.Status == http.StatusCreated {
+				ok.Add(1)
+			}
 		}()
 	}
 	wg.Wait()
-	if n := e.count(`SELECT count(*) FROM device_joins`); n > 2 {
-		t.Fatalf("%d live joins for one sign-in", n)
+	// Each registration is taken (a third deletes the oldest), and two stay live.
+	if n := ok.Load(); n != 6 {
+		t.Fatalf("%d of 6 registrations taken", n)
 	}
+	if n := e.count(`SELECT count(*) FROM device_joins`); n != 2 {
+		t.Fatalf("%d live joins for one sign-in, want 2", n)
+	}
+	var enrolled resp
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -430,9 +441,13 @@ func TestJoinRegistrationsAtOnce(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		ana.enrollWith(tok, true)
+		_, enrolled = ana.enrollWith(tok, true)
 	}()
 	wg.Wait()
+	// The enrollment took: its session is bound, so the check below covers its joins.
+	if enrolled.Status != 200 {
+		t.Fatalf("enrollment: %d", enrolled.Status)
+	}
 	if n := e.count(`SELECT count(*) FROM device_joins WHERE session_id IN (SELECT id FROM sessions WHERE device_id IS NOT NULL)`); n != 0 {
 		t.Fatalf("%d joins outlived their enrollment", n)
 	}

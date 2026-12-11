@@ -127,11 +127,12 @@ extension XCTestCase {
     /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
-                      answer: Bool = false, alertAtLargeText: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+                      answer: Bool = false, alertAtLargeText: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
-        // A question too tall to sit beside its control at the accessibility text sizes (Start
-        // Fresh's) is a centered alert there; anywhere else an alert is the bug.
+        // At the accessibility text sizes every question (Start Fresh, Sign Out, Delete Account)
+        // is a centered alert: a popover there is a narrow column over its own control
+        // (`AccessibleQuestion`). At other sizes an alert is the bug (the title's height says which).
         let alert = app.alerts.firstMatch
         if alert.exists, alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
             XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)

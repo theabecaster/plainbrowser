@@ -282,6 +282,8 @@ import UIKit
         let fitted = field.stripHeight()
         #expect(fitted > before, "the rows grew with the text")
         #expect(model.stripHeight == fitted, "the container is as tall as the card: nothing clipped")
+        field.stripContainer.layoutIfNeeded()
+        #expect(field.strip.bounds.height == fitted, "the card itself measured its rows at the new size")
         // And back: the container shrinks with the card.
         field.stripContainer.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
         field.stripContainer.updateTraitsIfNeeded()
@@ -290,6 +292,35 @@ import UIKit
             model.stripHeight == before,
             "back: fitted now \(field.stripHeight()), strip \(field.strip.bounds.size), \(field.strip.traitCollection.preferredContentSizeCategory.rawValue)"
         )
+        field.stripContainer.layoutIfNeeded()
+        #expect(field.strip.bounds.height == before, "and the card itself shrank")
+    }
+
+    /// Lead, 2026-12-11 (c5_2's tier 1 failure): a text size change made while the strip opens,
+    /// in the same turn as the `@`, before the open has played. The card measures its rows at the
+    /// new size and the container follows, both ways.
+    @Test func c5_2b_aTextSizeChangeWhileTheStripOpensResizesItsContainer() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        let opened = model.stripHeight
+        field.stripContainer.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        field.stripContainer.updateTraitsIfNeeded()
+        let large = field.stripHeight()
+        #expect(large > opened, "the card's rows took the new size at once: \(large) after \(opened)")
+        await until { model.stripHeight == large }
+        #expect(model.stripHeight == large, "the container is as tall as the card at the new size")
+        field.stripContainer.layoutIfNeeded()
+        #expect(field.strip.bounds.height == large)
+        field.stripContainer.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+        field.stripContainer.updateTraitsIfNeeded()
+        let small = field.stripHeight()
+        #expect(small < large, "the rows went back to the smaller text")
+        await until { model.stripHeight == small }
+        #expect(model.stripHeight == small)
+        field.stripContainer.layoutIfNeeded()
+        #expect(field.strip.bounds.height == small)
     }
 
     /// The 2026-12-11 matrix (row 48's UI test): a closed strip's rows stayed in the accessibility

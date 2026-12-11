@@ -56,7 +56,13 @@ final class ComposerMentionList: UIView {
             height,
         ])
         accessibilityIdentifier = "chat.mention.list"
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in view.fit() }
+        // A text size reaches the card before its rows' labels (the 2026-12-11 tier 1 measured
+        // their old fonts both ways): the card gives its rows their fonts for the new size, then
+        // measures them, in the same pass.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in
+            for row in view.rows.arrangedSubviews { (row as? MentionRow)?.setTextSize(view.traitCollection) }
+            view.fit()
+        }
     }
 
     @available(*, unavailable)
@@ -73,7 +79,7 @@ final class ComposerMentionList: UIView {
         for row in existing { byID[row.person.id] = row }
         for row in existing where !people.contains(where: { $0.id == row.person.id }) { row.removeFromSuperview() }
         for (index, person) in people.enumerated() {
-            let row = byID[person.id] ?? MentionRow(person)
+            let row = byID[person.id] ?? MentionRow(person, traits: traitCollection)
             row.update(person)
             row.onTap = { [weak self] in self?.onPick(person) }
             if rows.arrangedSubviews.firstIndex(of: row) != index {
@@ -117,8 +123,6 @@ final class ComposerMentionList: UIView {
 
     /// The card's height for its rows at `width`: up to the limit, never past `maxHeight`.
     func fittedHeight(width: CGFloat) -> CGFloat {
-        // A text size change reaches the card before its rows: their fonts first.
-        rows.updateTraitsIfNeeded()
         // Only the rows that show are measured: a 31-person group costs four.
         let rowHeights = rows.arrangedSubviews.prefix(FixedChoices.messagesMentionRows).map {
             $0.systemLayoutSizeFitting(CGSize(width: width, height: 0)).height
@@ -147,17 +151,15 @@ private final class MentionRow: UIControl {
         didSet { if isKeyHighlighted != oldValue { setHighlightLook() } }
     }
 
-    init(_ person: ChatPerson) {
+    /// - Parameter traits: the card's, for the text size (`setTextSize`).
+    init(_ person: ChatPerson, traits: UITraitCollection) {
         self.person = person
         super.init(frame: .zero)
         let side = CGFloat(FixedChoices.messagesMentionAvatar)
         avatar.layer.cornerRadius = side / 2
-        name.font = .preferredFont(forTextStyle: .body)
-        name.adjustsFontForContentSizeCategory = true
         name.textColor = Palette.ink
-        handle.font = .preferredFont(forTextStyle: .footnote)
-        handle.adjustsFontForContentSizeCategory = true
         handle.textColor = Palette.inkSecondary
+        setTextSize(traits)
         for label in [name, handle] { label.numberOfLines = 1 }
         let text = UIStackView(arrangedSubviews: [name, handle])
         text.axis = .vertical
@@ -187,6 +189,13 @@ private final class MentionRow: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The fonts for the card's text size. The card sets them when the size changes, before it
+    /// measures, so a measure never reads the old size (the labels do not adjust on their own).
+    func setTextSize(_ traits: UITraitCollection) {
+        name.font = .preferredFont(forTextStyle: .body, compatibleWith: traits)
+        handle.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traits)
+    }
 
     func update(_ person: ChatPerson) {
         self.person = person

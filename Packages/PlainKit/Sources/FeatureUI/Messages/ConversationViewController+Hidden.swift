@@ -28,7 +28,7 @@ extension ConversationViewController {
         }
         hiddenVisit.settle(raw)
         let stored = summary?.hiddenMessageIDs ?? []
-        hiddenVisit.noteHiding(marks: stored, hidesMedia: hidesMedia)
+        hiddenVisit.noteHiding(marks: stored, in: raw, hidesMedia: hidesMedia)
         // A Show All whose ask is still open: its reach follows the marks too (Codex round 33).
         if let reach = showAllReachAsking { showAllReachAsking = hiddenVisit.noting(reach, marks: stored, hidesMedia: hidesMedia) }
         hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
@@ -167,26 +167,23 @@ extension ConversationViewController {
     /// its place; from the header the history keeps its (`apply`).
     func showAllHidden(at anchor: UUID? = nil) {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
-        guard !hiddenAsking, !showAllTaking else { return }
-        let raw = model.messages(in: conversationID), hidesMediaAtTap = hidesMedia, generation = hiddenVisit.generation
-        showAllTaking = true
-        Task { [weak self] in
+        guard !hiddenAsking else { return }
+        let raw = model.messages(in: conversationID)
+        // Show All's reach as it stands at the tap, before any ask: what is in this phone's store
+        // now and hidden now (Codex rounds 30 to 35). It follows the chat's marks while the ask is
+        // open (`showAllReachAsking`, `hiddenModelChanged`).
+        showAllReachAsking = hiddenVisit.reachAtTap(raw, marks: summary?.hiddenMessageIDs ?? [], hidesMedia: hidesMedia)
+        withOwner(always: false) { [weak self] in
             guard let self else { return }
-            // Show All's reach as it stands at the tap, before any ask: every hidden message of
-            // the chat by id, loaded or not, from the store (Codex rounds 30 to 34). It follows
-            // the chat's marks while the ask is open (`showAllReachAsking`, `hiddenModelChanged`).
-            let found = await self.model.hiddenMessageIDs(in: self.conversationID)
-            self.showAllTaking = false
-            guard generation == self.hiddenVisit.generation, self.isShowing, !self.hiddenAsking else { return }
-            self.showAllReachAsking = self.hiddenVisit.reachAtTap(found: found, loaded: raw, hidesMedia: hidesMediaAtTap)
-            self.withOwner(always: false) { [weak self] in
-                guard let self, let reach = self.showAllReachAsking else { return }
-                self.showAllReachAsking = nil
-                // Loaded at the tap and still within the reach: one that lost its mark during the
-                // ask (and maybe got it back) is not (Codex round 34).
-                let ids = raw.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) && reach.contains($0.id) }.map(\.id)
-                self.reveal(ids, at: anchor, all: true, reach: reach)
-            }
+            let reach = self.showAllReachAsking
+            self.showAllReachAsking = nil
+            // What is loaded now and within the reach (one that lost its mark during the ask is
+            // not, one loaded during it from before the tap is); with no store rows known, what was
+            // hidden here at the tap.
+            let now = self.model.messages(in: self.conversationID)
+            let ids = reach.map { reach in now.filter { reach.contains($0) }.map(\.id) }
+                ?? raw.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id)
+            self.reveal(ids, at: anchor, all: true, reach: reach)
         }
     }
 
@@ -199,7 +196,8 @@ extension ConversationViewController {
         HiddenTrace.begin("hide", target: id, in: self)
         #endif
         hiddenVisit.hide(id)
-        hiddenVisit.closeIfNothingShows(model.messages(in: conversationID), hidesMedia: hidesMedia)
+        // Hiding the last shown message ends the unlock, whatever else Show All reached (owner).
+        hiddenVisit.closeIfNothingShows(model.messages(in: conversationID), hidesMedia: hidesMedia, reachKeepsOpen: false)
         lastCovered.insert(id)
         revoke([id], animated: true)
         coverMoves[id] = true
@@ -242,7 +240,7 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         // Show All from where nothing loaded is covered (the gallery): its reach still opens.
-        guard !covered.isEmpty || (all && reach.map { !$0.ids.subtracting(raw.lazy.map(\.id)).isEmpty } == true) else {
+        guard !covered.isEmpty || (all && reach?.beyond(raw, hidesMedia: hidesMedia) == true) else {
             // What was asked for went during the ask (unsent, deleted): the answer opens nothing,
             // so the chat stays covered and the next show asks (Codex UX round 1).
             hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia)

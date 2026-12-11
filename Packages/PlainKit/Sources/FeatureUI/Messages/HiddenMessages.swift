@@ -39,6 +39,7 @@ nonisolated enum HiddenMessages {
         )
         cover.notDeliveredTo = message.notDeliveredTo
         cover.isHidden = message.isHidden
+        cover.storeOrder = message.storeOrder
         // Who has read it says nothing about what it holds: the faces stay (group-seen).
         cover.seenBy = message.seenBy
         cover.isCovered = true
@@ -66,21 +67,36 @@ nonisolated struct HiddenVisit: Equatable {
     private(set) var mayShow = false
     /// Hidden messages shown in this visit (a tap, Show All, the user's own sends here).
     private(set) var shown: Set<UUID> = []
-    /// Show All's reach: every hidden message of the chat at the tap, loaded or not, by id (the
-    /// store's whole set, `MessagesUIModel.hiddenMessageIDs`, with what is loaded and this visit's
-    /// own marks), read later wherever it is (an older page of the history, the chat's gallery).
-    /// What arrives after the tap (a new message, one the new phone's history brings in later) is
-    /// not in it and stays covered; so does one hidden only after the tap, and one that lost its
-    /// mark since (`noteHiding`: a Hide of it afterwards is new). Nil before Show All and once the
-    /// visit ends or nothing shows.
+    /// Show All's reach: every message that was in this phone's store at the tap
+    /// (`ChatMessage.storeOrder` up to the newest loaded then) and hidden then (marked, by the
+    /// store's whole set of the chat's marks, or carrying media while the chat hid media), read
+    /// later wherever it is (an older page of the history, the chat's gallery). What comes in
+    /// after the tap (a new message, an older one the new phone's history brings in) has a later
+    /// row and stays covered; so does one hidden only after the tap, and one that lost its mark
+    /// or its chat's Hide Media since (`noteHiding`: a Hide afterwards is new). Taken at the tap,
+    /// before any ask. Nil before Show All and once the visit ends or closes.
     struct Reach: Equatable {
+        /// The newest store row loaded at the tap: rows up to it were here then.
+        var upTo: Int64
         /// Marked at the tap, and marked ever since.
         var marked: Set<UUID>
-        /// Carrying media in the chat while it hid media at the tap, and ever since.
-        var media: Set<UUID>
+        /// The chat hid media at the tap, and ever since.
+        var media: Bool
 
-        func contains(_ id: UUID) -> Bool { marked.contains(id) || media.contains(id) }
-        var ids: Set<UUID> { marked.union(media) }
+        func contains(_ id: UUID, storeOrder: Int64, carriesMedia: Bool) -> Bool {
+            storeOrder > 0 && storeOrder <= upTo && (marked.contains(id) || (media && carriesMedia))
+        }
+
+        func contains(_ message: ChatMessage) -> Bool {
+            contains(message.id, storeOrder: message.storeOrder, carriesMedia: HiddenMessages.carriesMedia(message))
+        }
+
+        /// It may hold messages not among `messages` (an older page, the gallery's): marked ones it
+        /// knows by id, or media while the chat hides media. `except`: covered again since.
+        func beyond(_ messages: [ChatMessage], hidesMedia: Bool, except: Set<UUID> = []) -> Bool {
+            if media, hidesMedia { return true }
+            return !marked.subtracting(except).subtracting(messages.lazy.map(\.id)).isEmpty
+        }
     }
     private(set) var reach: Reach?
     /// Within Show All's reach but covered again since (a Hide here or from another device).
@@ -109,12 +125,17 @@ nonisolated struct HiddenVisit: Equatable {
         isHidden(message, hidesMedia: hidesMedia) && !isShown(message)
     }
 
-    func isShown(_ message: ChatMessage) -> Bool { isShown(message.id) }
+    func isShown(_ message: ChatMessage) -> Bool {
+        isShown(message.id, storeOrder: message.storeOrder, carriesMedia: HiddenMessages.carriesMedia(message))
+    }
 
-    /// The visit shows the message `id` if it is hidden: shown by a tap, Show All or a send here,
-    /// or within Show All's reach (`reach`) and not covered again since.
-    func isShown(_ id: UUID) -> Bool {
-        shown.contains(id) || (reach?.contains(id) == true && !outOfReach.contains(id))
+    /// The visit shows the message `id` (at `storeOrder`, carrying media or not) if it is hidden:
+    /// shown by a tap, Show All or a send here, or within Show All's reach and not covered again
+    /// since.
+    func isShown(_ id: UUID, storeOrder: Int64, carriesMedia: Bool) -> Bool {
+        if shown.contains(id) { return true }
+        guard let reach, !outOfReach.contains(id) else { return false }
+        return reach.contains(id, storeOrder: storeOrder, carriesMedia: carriesMedia)
     }
 
     /// The history as the conversation shows it: covered messages as their covers, quotes of
@@ -165,50 +186,63 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
-    /// Show All's reach as it stands at the tap, before any ask: `found` the store's hidden
-    /// messages then (`MessagesUIModel.hiddenMessageIDs`), `messages` the history loaded then, this
-    /// visit's own Hide and Unhide on top.
-    func reachAtTap(found: (marked: Set<UUID>, media: Set<UUID>), loaded messages: [ChatMessage], hidesMedia: Bool) -> Reach {
-        var marked = found.marked.union(messages.lazy.filter { $0.isHidden && HiddenMessages.canHide($0) }.map(\.id))
+    /// Show All's reach as it stands at the tap, before any ask: `messages` the history loaded
+    /// then, `stored` the chat's marks then (the store's whole set, loaded or not), this visit's
+    /// own Hide and Unhide on top. Nil when nothing loaded has a store row.
+    func reachAtTap(_ messages: [ChatMessage], marks stored: Set<UUID>, hidesMedia: Bool) -> Reach? {
+        guard let upTo = messages.lazy.map(\.storeOrder).max(), upTo > 0 else { return nil }
+        var marked = stored.union(messages.lazy.filter(\.isHidden).map(\.id))
         for (id, mark) in marks { if mark { marked.insert(id) } else { marked.remove(id) } }
-        let media = hidesMedia ? found.media.union(messages.lazy.filter { HiddenMessages.isHiddenByChat($0, hidesMedia: true) }.map(\.id)) : []
-        return Reach(marked: marked, media: media)
+        return Reach(upTo: upTo, marked: marked, media: hidesMedia)
     }
 
-    /// Show All: `ids` (the hidden messages loaded at the tap, within `reach`) show now, and what
-    /// `reach` (taken at the tap, `reachAtTap`, followed since) holds shows when it is read later.
+    /// Show All: `ids` (the hidden messages loaded now and within `reach`) show now, and what
+    /// `reach` (taken at the tap, followed since) holds shows when it is read later. Everything
+    /// covered again since an earlier Show All is hidden at this tap too, so it shows again.
     mutating func showAll(_ ids: some Sequence<UUID>, in messages: [ChatMessage], hidesMedia: Bool, reach: Reach) {
         show(ids, in: messages, hidesMedia: hidesMedia)
-        // What this tap found hidden shows again, whatever an earlier cover of it said.
-        outOfReach.subtract(reach.ids)
+        outOfReach = []
         if let old = self.reach {
-            self.reach = Reach(marked: old.marked.union(reach.marked), media: old.media.union(reach.media))
+            self.reach = Reach(upTo: max(old.upTo, reach.upTo), marked: old.marked.union(reach.marked), media: old.media || reach.media)
         } else {
             self.reach = reach
         }
     }
 
-    /// The chat's marks now, loaded or not (`stored`: the store's whole set, the chat summary's),
-    /// and its Hide Media: a message that lost its mark since the tap, or media once Hide Media
-    /// went off, leaves the reach for good, so a Hide of it afterwards (here or on another device,
-    /// read here or in the gallery) is new and covers (Codex rounds 32 and 33). The loaded
-    /// history's own marks are not asked: they can lag the store's. This visit's own Hide and
-    /// Unhide count before the store has them.
-    mutating func noteHiding(marks stored: Set<UUID>, hidesMedia: Bool) {
-        guard let reach else { return }
-        let noted = noting(reach, marks: stored, hidesMedia: hidesMedia)
-        if noted != reach { self.reach = noted }
+    /// The chat's marks now (`stored`: the store's whole set, the chat summary's) and its Hide
+    /// Media. A message whose hiding ended since it was shown (its mark gone, or its chat's Hide
+    /// Media off) is shown no more by this visit, loaded or not, so a Hide of it afterwards (here
+    /// or on another device, read here or in the gallery) is new and covers (Codex rounds 32 to
+    /// 35). The loaded history's own marks are not asked: they can lag the store's. This visit's
+    /// own Hide and Unhide count before the store has them.
+    mutating func noteHiding(marks stored: Set<UUID>, in messages: [ChatMessage], hidesMedia: Bool) {
+        let marked = marking(stored)
+        if let reach {
+            let noted = noting(reach, marks: stored, hidesMedia: hidesMedia)
+            if noted != reach { self.reach = noted }
+        }
+        let ended = messages.lazy.filter { self.shown.contains($0.id) && !marked.contains($0.id) && !HiddenMessages.isHiddenByChat($0, hidesMedia: hidesMedia) }
+            .map(\.id)
+        if !ended.isEmpty {
+            shown.subtract(ended)
+            for id in ended { shownWasHidden[id] = nil }
+        }
     }
 
     /// `reach` (one taken at a tap whose ask is still open, or the visit's own) after the chat's
     /// marks and Hide Media now (`noteHiding`).
     func noting(_ reach: Reach, marks stored: Set<UUID>, hidesMedia: Bool) -> Reach {
         var reach = reach
+        reach.marked.formIntersection(marking(stored))
+        if !hidesMedia { reach.media = false }
+        return reach
+    }
+
+    /// The store's marks with this visit's own Hide and Unhide on top.
+    private func marking(_ stored: Set<UUID>) -> Set<UUID> {
         var marked = stored
         for (id, mark) in marks { if mark { marked.insert(id) } else { marked.remove(id) } }
-        reach.marked.formIntersection(marked)
-        if !hidesMedia { reach.media = [] }
-        return reach
+        return marked
     }
 
     /// The user's own messages sent in this visit stay shown here: they just chose them.
@@ -264,10 +298,11 @@ nonisolated struct HiddenVisit: Equatable {
         return again
     }
 
-    /// The chat holds no hidden message any more: nothing is left that a show could be for.
+    /// The chat holds no hidden message any more, loaded or within Show All's reach: nothing is
+    /// left that a show could be for.
     mutating func endIfNothingHidden(_ messages: [ChatMessage], hidesMedia: Bool) {
-        guard mayShow || !shown.isEmpty else { return }
-        if !messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) { end() }
+        guard mayShow || showsAny else { return }
+        if !messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }), !reachesBeyond(messages, hidesMedia: hidesMedia) { end() }
     }
 
     /// A hidden message shows now (not covered): the chat is open.
@@ -277,19 +312,23 @@ nonisolated struct HiddenVisit: Equatable {
 
     /// Nothing hidden shows any more (the last shown one was hidden again, unsent or deleted): the
     /// next show asks, as at the start of the visit. An ask already under way keeps its answer.
-    mutating func closeIfNothingShows(_ messages: [ChatMessage], hidesMedia: Bool) {
-        guard mayShow || reach != nil, !showsHidden(messages, hidesMedia: hidesMedia), !reachesBeyond(messages) else { return }
+    /// - Parameter reachKeepsOpen: Show All's reach beyond what is loaded keeps the chat open (a
+    ///   change that came in: its gallery may show them). False for the user's own Hide of the
+    ///   last shown message, which ends the unlock whatever else the reach holds (owner,
+    ///   2026-12-10).
+    mutating func closeIfNothingShows(_ messages: [ChatMessage], hidesMedia: Bool, reachKeepsOpen: Bool = true) {
+        guard mayShow || reach != nil, !showsHidden(messages, hidesMedia: hidesMedia),
+              !(reachKeepsOpen && reachesBeyond(messages, hidesMedia: hidesMedia)) else { return }
         // Closed, Show All's reach goes too: an older page read later asks again.
         mayShow = false
         reach = nil
         outOfReach = []
     }
 
-    /// Show All's reach holds messages not loaded here (an older page, the gallery's): the chat
-    /// stays open for them while nothing loaded shows.
-    func reachesBeyond(_ messages: [ChatMessage]) -> Bool {
-        guard let reach else { return false }
-        return !reach.ids.subtracting(outOfReach).subtracting(messages.lazy.map(\.id)).isEmpty
+    /// Show All's reach may hold messages not loaded here (an older page, the gallery's): marked
+    /// ones it knows by id, or media while the chat hides media.
+    func reachesBeyond(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
+        reach?.beyond(messages, hidesMedia: hidesMedia, except: outOfReach) ?? false
     }
 
     /// The header's one word for hidden messages (docs/research/hidden-rework.md): the way out of
@@ -348,9 +387,9 @@ final class HiddenVisitState {
 
     /// The hidden messages shown by id (a tap, Show All, a send here).
     var shownIDs: Set<UUID> { visit.shown }
-    /// Show All's reach: the hidden messages of the chat at its tap, loaded or not, that show
-    /// wherever they are read (`isCovered(id:isHidden:carriesMedia:)` applies it).
-    var showAllReach: Set<UUID> { visit.reach.map { $0.ids.subtracting(visit.outOfReach) } ?? [] }
+    /// Show All's reach is open: what was hidden in the chat at its tap shows wherever it is read
+    /// (`isCovered(id:storeOrder:isHidden:carriesMedia:)` applies it).
+    var showsAllReach: Bool { visit.reach != nil }
     /// A show needs no ask now.
     var mayShow: Bool { visit.mayShow }
 
@@ -359,14 +398,14 @@ final class HiddenVisitState {
         visit.isCovered(message, hidesMedia: hidesMedia)
     }
 
-    /// For what is read without its whole message (a gallery item): the message `id`, marked
-    /// hidden or not (`isHidden`, as the store has it), carrying a photo, video, file or card
-    /// (`carriesMedia`), shows as a cover in this visit. A Hide or Unhide made here before the
-    /// store has it counts.
-    func isCovered(id: UUID, isHidden: Bool, carriesMedia: Bool) -> Bool {
+    /// For what is read without its whole message (a gallery item): the message `id`, its row
+    /// in this phone's store (`storeOrder`: `message.id`), marked hidden or not (`isHidden`, as
+    /// the store has it), carrying a photo, video, file or card (`carriesMedia`), shows as a cover
+    /// in this visit. A Hide or Unhide made here before the store has it counts.
+    func isCovered(id: UUID, storeOrder: Int64, isHidden: Bool, carriesMedia: Bool) -> Bool {
         let marked = visit.marks[id] ?? isHidden
         guard marked || (hidesMedia && carriesMedia) else { return false }
-        return !visit.isShown(id)
+        return !visit.isShown(id, storeOrder: storeOrder, carriesMedia: carriesMedia)
     }
 
     /// The conversation's visit after a change (`end`: why it ended, when it did).
@@ -380,7 +419,8 @@ final class HiddenVisitState {
             lastChange = .ended(end ?? .left)
         } else if old.mayShow, !new.mayShow {
             lastChange = .closed
-        } else if !old.shown.isSubset(of: new.shown) || !(old.reach?.ids ?? []).isSubset(of: new.reach?.ids ?? [])
+        } else if !old.shown.isSubset(of: new.shown) || (old.reach != nil && new.reach == nil)
+                    || !(old.reach?.marked ?? []).isSubset(of: new.reach?.marked ?? []) || (old.reach?.media == true && new.reach?.media != true)
                     || !new.outOfReach.isSubset(of: old.outOfReach)
                     || (newHidesMedia && !oldHidesMedia) || new.marks.contains(where: { $0.value && old.marks[$0.key] != true }) {
             lastChange = .coveredAgain

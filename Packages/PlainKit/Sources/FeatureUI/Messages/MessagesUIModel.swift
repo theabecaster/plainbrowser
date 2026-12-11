@@ -362,6 +362,10 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide).
     public var isHidden = false
+    /// Its row in this phone's store: a message that came in later (a new one, or an older one
+    /// the new phone's history brought in) has a larger one, whatever its date or place in the
+    /// chat. 0 when not known. Show All's reach (`HiddenVisit.Reach`).
+    public var storeOrder: Int64 = 0
     /// What the conversation shows is the cover, not the message: every field of its content is
     /// empty (`HiddenMessages.covered`), so no view can show what is not there.
     public var isCovered = false
@@ -572,9 +576,6 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func setHidesMedia(_ on: Bool, for conversation: UUID)
     /// Marks a message hidden on every device of the account, or takes the mark away.
     func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID)
-    /// The chat's hidden messages now, loaded or not: its marks, and with Hide Media on its
-    /// messages carrying a photo, video, file or card. Show All's reach, taken at its tap.
-    func hiddenMessageIDs(in conversation: UUID) async -> (marked: Set<UUID>, media: Set<UUID>)
     func delete(_ conversation: UUID)
 
     /// A DM with one person (the existing one when there is one) or a new group. Nil when it

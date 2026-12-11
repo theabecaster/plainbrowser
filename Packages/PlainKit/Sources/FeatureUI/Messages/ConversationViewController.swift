@@ -178,8 +178,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     let hiddenState = HiddenVisitState()
     /// Show All's reach taken at its tap while the ask is open (`showAllHidden`).
     var showAllReachAsking: HiddenVisit.Reach?
-    /// Show All is reading the chat's hidden messages from the store, before its ask.
-    var showAllTaking = false
         /// Why the visit is ending, while `endHiddenVisit` ends it.
     var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.

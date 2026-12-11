@@ -1471,7 +1471,8 @@ newer unsettled tap stays shown, whatever order the writes ran in.
 
 **Every tap is settled.** A journaled tap that the steps below do not turn into an answer is
 settled **ignored** in the action log (not an answer action: it is never L, never pending, never
-clears a stop); a Can't that is ignored as an answer keeps its local stop.
+clears a stop); a Can't that is ignored only because it came after the end keeps its local stop,
+and one that answers nothing (void, cancelled, not answerable) clears it, as above.
 
 In, Late and Can't answer the countdown **as it is now**. A button in the background first reads
 the queue to its end, bounded by `replyWait` as Reply does (§5.2), so a late extension already
@@ -1721,9 +1722,10 @@ This section says what closes each without the process, and what is left, with i
 **Hide acts at once (model round 3).** Hide is a person's action, so it acts before anything
 else, like a stop: it removes a pending request with words without the effect lock (the pass adds
 it again redacted), removes a delivered row with words, rewrites the App Group record redacted,
-and then redraws the cards one call each. **Residual R4:** Plain killed between Hide and the card
-redraws leaves a card showing the message's words on the Lock Screen until a channel update
-redraws it (from the redacted record), Plain runs, or the card ends. A ring with words after Hide
+and then redraws the cards one call each. **Residual R4:** Plain killed or suspended between Hide
+and the card redraws leaves a card showing the message's words on the Lock Screen until a redraw
+takes effect (a channel update, from the redacted record, or Plain's own once it runs) or the card
+ends. A ring with words after Hide
 only happens inside R1 ordering (1) (the removal reached iOS after the fire moment).
 
 **Rings: no system mechanism makes a scheduled local notification conditional.** iOS fires a

@@ -974,12 +974,14 @@ extension World {
                 } else {
                     // Judged at the tap's own moment, against a fold read to the head after the
                     // tap (§13.2), never at the drain's time or against a fold missing a +5.
-                    let valid = answerable(p, cfg) && (moment.map { $0 < f.end } ?? true)
+                    let answers = answerable(p, cfg)
+                    let valid = answers && (moment.map { $0 < f.end } ?? true)
                     if !valid {
                         a.sent = .ignored
                         cov.hit("13.7.ignored")
-                        // A Can't that answers nothing (void, not answerable) leaves no stop.
-                        if phones[p].stopLc == e.lc {
+                        // A Can't that answers nothing (void, not answerable) leaves no stop; one
+                        // that is only late keeps it (§13.7, "Every tap is settled").
+                        if !answers, phones[p].stopLc == e.lc {
                             phones[p].stopLc = nil
                             phones[p].stopMark = false
                             phones[p].stopRemoveOpen = false

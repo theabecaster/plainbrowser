@@ -105,6 +105,23 @@ func TestHiddenCharactersNeverReachTheProvider(t *testing.T) {
 	}
 }
 
+// What the person wrote stays theirs: only hidden characters, compatibility
+// forms, quotes and spaces change; " dot " is not made a dot (that is the
+// link check's, Normalize).
+func TestProviderTextKeepsTheWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"where is the 3 dot menu":          "where is the 3 dot menu",
+		"my site is foo dot com":           "my site is foo dot com",
+		"he said \u201chi\u201d \u2014 ok": "he said \"hi\" - ok",
+		"line one\nline two":               "line one line two",
+		"ﬁnd on page in Plain 1.3":         "find on page in Plain 1.3",
+	} {
+		if got := providerText(in); got != want {
+			t.Errorf("providerText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // The order matters: masked first, then normalized, the address split by a
 // zero-width space would leave whole.
 func TestNormalizeComesBeforeTheMask(t *testing.T) {

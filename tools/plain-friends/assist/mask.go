@@ -98,12 +98,13 @@ func unmasked(text string) string {
 }
 
 // providerText is text as it may leave for a provider: normalized first
-// (Normalize: NFKC, and no zero-width, tag or variation selector
-// characters), then masked. The order matters: a zero-width space inside an
-// address ("ana\u200b@example.com") or full-width digits would hide it from
-// the mask (docs/decisions.md, "Hidden characters").
+// (plainText, Normalize without the link check's undotting: NFKC, and no
+// zero-width, tag or variation selector characters), then masked. The order
+// matters: a zero-width space inside an address ("ana\u200b@example.com") or
+// full-width digits would hide it from the mask (docs/decisions.md, "Hidden
+// characters").
 func providerText(text string) string {
-	return maskPersonal(Normalize(text))
+	return maskPersonal(plainText(text))
 }
 
 // maskTurns returns turns with their text as it may leave (providerText).

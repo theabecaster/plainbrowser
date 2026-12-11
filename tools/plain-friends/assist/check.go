@@ -213,13 +213,20 @@ var (
 // look for (it’s, “Abe”), so a curly apostrophe cannot hide "I’m Abe".
 var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "․", ".", "。", ".", "﹒", ".")
 
-// Normalize makes the text the checks read: compatibility forms folded
-// (full-width letters and signs become plain ones), invisible characters
-// removed (hiddenRune: zero-width spaces and joiners, soft hyphens, tag
-// characters, variation selectors), quotes and dashes made plain, and runs
-// of spaces made one. What goes to a provider is normalized too
-// (providerText, mask.go).
+// Normalize makes the text the checks read: plainText, and an obfuscated
+// link's dots made dots (undotLinks), so the link check sees it.
 func Normalize(text string) string {
+	return undotLinks(plainText(text))
+}
+
+// plainText is text with compatibility forms folded (full-width letters and
+// signs become plain ones), invisible characters removed (hiddenRune:
+// zero-width spaces and joiners, soft hyphens, tag characters, variation
+// selectors), quotes and dashes made plain, and runs of spaces made one.
+// What goes to a provider is plainText (providerText, mask.go): it keeps
+// the person's " dot " ("the 3 dot menu"), which only the link check needs
+// made a dot.
+func plainText(text string) string {
 	t := norm.NFKC.String(text)
 	t = strings.Map(func(r rune) rune {
 		if hiddenRune(r) {
@@ -231,8 +238,7 @@ func Normalize(text string) string {
 		return r
 	}, t)
 	t = quotes.Replace(t)
-	t = strings.Join(strings.Fields(t), " ")
-	return undotLinks(t)
+	return strings.Join(strings.Fields(t), " ")
 }
 
 // hiddenRune reports a character that shows nothing and can carry hidden

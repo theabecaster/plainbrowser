@@ -390,7 +390,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private func endOpenInterval() {
         guard let openInterval, tabs[selectedTab]?.loaded == true else { return }
-        Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(selectedTab.rawValue)")
+        let tab = selectedTab
+        Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(tab.rawValue)")
         self.openInterval = nil
     }
 
@@ -719,7 +720,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             var snapshot = self.dataSource.snapshot()
             if snapshot.indexOfItem(.gallery(id)) != nil {
                 snapshot.reconfigureItems([.gallery(id)])
-                self.dataSource.apply(snapshot, animatingDifferences: false)
+                self.dataSource.apply(snapshot, animatingDifferences: false, completion: nil)
             }
         }
         return nil

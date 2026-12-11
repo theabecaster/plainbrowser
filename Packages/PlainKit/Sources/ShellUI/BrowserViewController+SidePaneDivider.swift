@@ -780,7 +780,8 @@ extension BrowserViewController {
     ///
     /// Inside the window, Messages' own coverings need no other door: the surface covers every
     /// control that could ask and owns the keys (`allowsShortcut`; one that asks for a page comes
-    /// here), and the post viewer goes with any other tab (`show`) or address (`load`).
+    /// here) and the window's undo (`browserUndoWillAct`: a shake, the Edit menu, three fingers),
+    /// and the post viewer goes with any other tab (`show`) or address (`load`).
     /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
     /// say ("The page with the pane over the whole width"): that rule is not this function's.
     ///

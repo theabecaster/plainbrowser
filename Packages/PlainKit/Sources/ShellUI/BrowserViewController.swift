@@ -373,6 +373,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         NotificationCenter.default.addObserver(
             self, selector: #selector(settleMessagesSurface), name: UIApplication.didEnterBackgroundNotification, object: nil
         )
+        // The window's undo brings tabs back whichever way it was asked (`browserUndoWillAct`).
+        for name in [NSNotification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(browserUndoWillAct), name: name, object: gestureUI.closeUndo)
+        }
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).
         NotificationCenter.default.addObserver(

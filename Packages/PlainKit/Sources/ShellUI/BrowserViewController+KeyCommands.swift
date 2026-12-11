@@ -281,6 +281,16 @@ extension BrowserViewController {
         claimKeyFocusIfFree()
     }
 
+    /// The window's undo manager is about to undo or redo (a tab's close, a split's change),
+    /// however it was asked: ⌘Z or ⇧⌘Z (`perform`), the Edit menu, a shake, three fingers. What
+    /// it brings back is a page asked for, so Messages over the window gives way first, as it
+    /// does for a key that asks for a page. The rule sits on the undo, not on each way to it:
+    /// the keys' gate alone let a shake's Undo Close Tab reopen the tab under Messages (second
+    /// round 21).
+    @objc func browserUndoWillAct() {
+        if messagesOwnsTheKeys { givePageItsRoom(for: .outside) }
+    }
+
     /// A shake while a web view holds the keys: its own undo manager (empty outside a form) is
     /// the one the system asks, so no "Undo Close Tab" would show. The browser offers it then,
     /// in the system's words.

@@ -4,9 +4,9 @@ import Foundation
 import Testing
 
 /// Another entry than the one asked about, on the wire.
-private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false}"#
 /// The entry asked about, with no appeal.
-private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false}"#
 /// Acknowledgment answers naming an entry not asked for, and one entry twice.
 private let strayAcknowledgments: [String] = [
     #"{"notices":["# + otherEntry + "]}",
@@ -44,7 +44,7 @@ private let mismatchedAnswers: [(Int, String)] = [
          "basis":null,"at":1796342400000,"changed_at":1796346000000,"host":"example.com","text":"the comment",
          "state":"active","restored":null,"outcome":null,
          "appeal":{"state":"upheld","at":1796342500000,"answered_at":1796342600000,"answer":"context","note":"A note."},
-         "can_appeal":false,"appeal_until":1804118400000,"seen":true,"toast":false,"future_member":1}
+         "can_appeal":false,"appeal_until":1804118400000,"seen":true,"toast":false,"claimed":false,"future_member":1}
         """
         let wire = try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8))
         let notice = NoticesWire.value(wire)
@@ -246,8 +246,8 @@ private let mismatchedAnswers: [(Int, String)] = [
             let apiBaseURL = URL(string: "https://api.example")!
             let clientHeader = "ios/1/1"
             func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
-                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false}"#
+                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false}"#
                 let body = Data(("{\"notices\":[" + one + "," + other + "],\"unseen\":0,\"next\":null}").utf8)
                 return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }
@@ -272,6 +272,23 @@ private let mismatchedAnswers: [(Int, String)] = [
         // The contract's own answer is used.
         let fine = NoticesClient(transport: Answer(body: "{\"notices\":[" + sameEntry + "]}"), now: { Self.now })
         #expect(try await fine.seen([.init(id: "r1", rev: 1)]).map(\.id) == ["r1"])
+    }
+
+    /// An entry without `seen`, `toast` or `claimed` (always sent) is not used: a missing
+    /// `claimed` never lets a second phone show the toast (review 110-3).
+    @Test(arguments: ["seen", "toast", "claimed"])
+    func anEntryWithoutAMemberItAlwaysHasIsNotUsed(member: String) async {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let entry = sameEntry.replacingOccurrences(of: #","\#(member)":"#, with: #","dropped":"#)
+        let client = NoticesClient(transport: Answer(body: #"{"notices":["# + entry + #"],"unseen":0,"next":null}"#), now: { Self.now })
+        await #expect(throws: NoticesError.server) { try await client.list() }
     }
 
     /// A page without its `next` member is not complete (§12b sends `null` on the last page):
@@ -321,7 +338,7 @@ private let mismatchedAnswers: [(Int, String)] = [
     /// leaves every seen entry this phone's, as before.
     @Test func claimedIsReadAndDefaultsToThisPhone() throws {
         func decode(_ extra: String) throws -> ModerationNotice {
-            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false"# + extra + "}"
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false"# + extra + "}"
             return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
         }
         #expect(try decode("").claimed)

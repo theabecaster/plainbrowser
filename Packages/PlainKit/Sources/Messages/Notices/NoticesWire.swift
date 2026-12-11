@@ -21,9 +21,12 @@ enum NoticesWire {
         var appeal: Appeal?
         var can_appeal: Bool?
         var appeal_until: Double?
-        var seen: Bool?
-        var toast: Bool?
-        var claimed: Bool?
+        // Always sent (api §12b): an answer without them is not used (review 110-3), so a
+        // missing `claimed` never lets a second phone show the toast, nor a missing `seen`
+        // make a row drawable.
+        var seen: Bool
+        var toast: Bool
+        var claimed: Bool
     }
 
     struct Appeal: Codable, Sendable {
@@ -91,8 +94,8 @@ enum NoticesWire {
             auto: wire.auto ?? false, basis: wire.basis.map(basis), at: date(wire.at), changedAt: wire.changed_at.map(date),
             host: wire.host, text: wire.text, state: state(wire.state), restored: wire.restored,
             outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal ?? false,
-            appealUntil: wire.appeal_until.map(date), seen: wire.seen ?? false, toast: wire.toast ?? false,
-            claimed: wire.claimed ?? true
+            appealUntil: wire.appeal_until.map(date), seen: wire.seen, toast: wire.toast,
+            claimed: wire.claimed
         )
     }
 

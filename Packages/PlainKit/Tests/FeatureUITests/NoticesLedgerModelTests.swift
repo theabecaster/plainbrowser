@@ -33,6 +33,8 @@ private let modelSeeds: [UInt64] = Array(1...32)
         let second = NoticesModel(seed: 7)
         await second.run()
         #expect(!first.trace.isEmpty && first.trace == second.trace)
+        // And the same requests, in the same order, with the same answers.
+        #expect(!first.requests.isEmpty && first.requests == second.requests)
     }
 
     @Test func randomSchedulesKeepTheInvariants() async {
@@ -150,6 +152,8 @@ private final class NoticesModel {
     private var claims = 0
     /// Revisions told: by a toast, or by a row drawn.
     private var told: Set<ModerationNotice.Key> = []
+    /// Toasts shown, each once.
+    private var toasted: Set<ModerationNotice.Key> = []
     /// Entries the person wrote an appeal for.
     private var drafts: Set<String> = []
     /// Answers the app has had a whole step to apply.
@@ -159,6 +163,8 @@ private final class NoticesModel {
     private var notes: [String] = []
     /// Every step taken, for the replay test.
     private(set) var trace: [String] = []
+    /// Every request the server answered (route, entries asked, answer), for the replay test.
+    private(set) var requests: [String] = []
     private var failed = false
     private var nextID = 0
     private var stepNumber = 0
@@ -187,6 +193,7 @@ private final class NoticesModel {
         // A schedule that stopped early leaves nothing waiting at the server.
         for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: []) }
         await server.releaseSeen()
+        requests = await server.exchanges.map { "\($0.id) \($0.route) \($0.asked) \($0.status) \($0.present.map { "\($0.id)@\($0.rev)" })" }
     }
 
     // MARK: Steps
@@ -311,6 +318,10 @@ private final class NoticesModel {
         claims -= 1
         guard let toast else { return }
         note("toast \(toast.id)@\(toast.rev) shows")
+        // L4: a toast shows once (review 110-4).
+        if !toasted.insert(.init(id: toast.id, rev: toast.rev)).inserted {
+            fail("L4: the toast for \(toast.id)@\(toast.rev) showed twice")
+        }
         told.insert(.init(id: toast.id, rev: toast.rev))
     }
 
@@ -422,6 +433,13 @@ private final class NoticesModel {
             }
             if known.absentAt > told.presentAt {
                 fail("L1: \(entry.id) shows after the server's newer word that it is gone")
+            }
+            // At the same revision the facts only add (review 110-4): what an answer said is
+            // seen, appealed or windowed is never shown without it.
+            if entry.rev == known.newestRev {
+                if known.seenAtNewest && !entry.seen { fail("L1: \(entry.id)@\(entry.rev) lost its seen") }
+                if known.appealAtNewest && entry.appeal == nil { fail("L1: \(entry.id)@\(entry.rev) lost its appeal") }
+                if known.windowAtNewest && entry.appealUntil == nil { fail("L1: \(entry.id)@\(entry.rev) lost its window") }
             }
         }
         // L2: an entry someone still sees (in view, on screen, or under its open field) leaves only
@@ -538,6 +556,10 @@ private final class NoticesModel {
 private struct ModelFacts {
     /// The newest revision any answer held.
     var newestRev = 0
+    /// At that revision, whether any answer said it was seen, had its appeal, or its window.
+    var seenAtNewest = false
+    var appealAtNewest = false
+    var windowAtNewest = false
     var presentAt = -1
     var absentAt = -1
 
@@ -547,7 +569,15 @@ private struct ModelFacts {
                 presentAt = max(presentAt, exchange.id)
                 // A later page's revision is a fact as well (review 104-5): a stale first page
                 // never takes the list back below it.
-                newestRev = max(newestRev, key.rev)
+                if key.rev > newestRev {
+                    newestRev = key.rev
+                    (seenAtNewest, appealAtNewest, windowAtNewest) = (false, false, false)
+                }
+                if key.rev == newestRev {
+                    seenAtNewest = seenAtNewest || exchange.seen.contains(id)
+                    appealAtNewest = appealAtNewest || exchange.appealed.contains(id)
+                    windowAtNewest = windowAtNewest || exchange.windowed.contains(id)
+                }
             } else if exchange.route == "seen", exchange.status == 200, exchange.asked.contains(id) {
                 absentAt = max(absentAt, exchange.id)
             } else if exchange.route == "one" || exchange.route == "appeal", exchange.status == 404, exchange.asked == [id] {

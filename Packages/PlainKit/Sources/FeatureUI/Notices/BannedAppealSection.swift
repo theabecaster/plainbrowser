@@ -26,6 +26,9 @@ struct BannedAppealSection: View {
     /// Delete Account below move with it (a strip showed them step 27 pt in one frame under a
     /// value-scoped `.animation`, 2026-12-10).
     @State private var listed = false
+    /// The section is in the scroll view's visible part: the ban's entry is acknowledged only
+    /// then, and asked again when it scrolls back in (review 110-1, L3).
+    @State private var inView = true
 
     var body: some View {
         VStack(spacing: Spacing.m) {
@@ -82,6 +85,7 @@ struct BannedAppealSection: View {
         .crossfadesUnderReduceMotion(
             "\(String(describing: notices.ban?.key))|\(String(describing: notices.ban.map { notices.appeals[$0.id] }))|\(listed)"
         )
+        .onScrollVisibilityChange(threshold: 0.5) { inView = $0 }
         .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
             guard listed == empty else { return }
             // The first look sets it as it is; a change after it moves on the curve. Under
@@ -97,7 +101,7 @@ struct BannedAppealSection: View {
         // is the one acknowledged. A read that brought the entry restarts it with the entry
         // held, so it is not forced twice. Leaving the screen cancels it: nothing off screen is
         // acknowledged.
-        .task(id: BanAsk(ban: standingBan?.key, retry: retries)) {
+        .task(id: BanAsk(ban: standingBan?.key, retry: retries, inView: inView)) {
             if !asked {
                 await notices.refresh(force: standingBan == nil)
                 guard !Task.isCancelled else { return }
@@ -115,6 +119,7 @@ struct BannedAppealSection: View {
     private struct BanAsk: Equatable {
         var ban: ModerationNotice.Key?
         var retry: Int
+        var inView: Bool
     }
 
     /// The standing ban's entry as held, drawn or not.
@@ -125,7 +130,8 @@ struct BannedAppealSection: View {
     /// True when the ban's entry is drawn, or there is none.
     private func acknowledgeBan() async -> Bool {
         guard let ban = standingBan, !notices.isDrawable(ban) else { return true }
-        return await notices.acknowledge([ban])
+        // Only while the section is in view, checked as each acknowledgment leaves.
+        return await notices.acknowledge([ban], stillShown: { _ in inView })
     }
 
     /// Asked and not answered yet: the server may still turn the link into the appeal.

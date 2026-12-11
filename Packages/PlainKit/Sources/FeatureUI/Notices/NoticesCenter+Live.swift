@@ -13,7 +13,7 @@ extension NoticesCenter {
         #endif
         return NoticesCenter(
             client: NoticesClient(transport: messages), isOnline: { PassportReachability.shared.isOnline },
-            inFront: { UIApplication.shared.applicationState != .background }, defaults: TestIsolation.defaults
+            inFront: { UIApplication.shared.applicationState == .active }, defaults: TestIsolation.defaults
         )
     }
 
@@ -28,7 +28,7 @@ extension NoticesCenter {
         guard let scenario = NoticesFixtures.requested else { return nil }
         let transport = NoticesFixtureTransport(scenario: scenario)
         let center = NoticesCenter(
-            client: NoticesClient(transport: transport), inFront: { UIApplication.shared.applicationState != .background }
+            client: NoticesClient(transport: transport), inFront: { UIApplication.shared.applicationState == .active }
         )
         fixtureCenter = center
         // The made-up server hears Plain leave the front (an answer "at the next open").

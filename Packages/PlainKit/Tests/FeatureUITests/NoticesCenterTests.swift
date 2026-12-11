@@ -1396,7 +1396,7 @@ import Testing
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
         let box = CenterBox()
-        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}]}"#.utf8)
+        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false}]}"#.utf8)
         let transport = Stale(server: server, seen: stale, box: box)
         let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
@@ -1573,6 +1573,32 @@ import Testing
         center.clearDrafts()
         #expect(center.drafts.isEmpty && center.appeals["r1"] == .editing)
         #expect(Self.relaunch(server, defaults).drafts.isEmpty)
+    }
+
+    /// The window closed while the appeal was sent: the words stay, still naming the decision
+    /// they were written for. The comment is then removed (a new decision): the field opens with
+    /// those words, and the send is told the decision changed, never spent on the removal
+    /// (review 111-1).
+    @Test func wordsLeftByAClosedWindowAreNeverSpentOnTheNextDecision() async throws {
+        let clock = MovingClock(Self.now)
+        let server = NoticesFixtureServer(now: { clock.now })
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, at: Self.now,
+                                          host: "example.com", text: "Buy now"), seen: true)
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { clock.now }), now: { clock.now })
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.drafts["h1"] = "It was my own shop, not spam."
+        clock.advance(by: 91 * 86_400)
+        await center.sendAppeal("h1")
+        #expect(center.appeals["h1"] == nil && center.drafts["h1"] == "It was my own shop, not spam.")
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6; $0.auto = false }
+        await center.refresh(force: true)
+        await center.acknowledgeAll()
+        #expect(center.notice("h1")?.canAppeal == true)
+        center.startAppeal("h1")
+        await center.sendAppeal("h1")
+        #expect(await server.entry("h1")?.appeal == nil, "the old words were spent on the removal")
+        #expect(center.drafts["h1"] == "It was my own shop, not spam.")
     }
 
     /// Sent, the words are not kept.
@@ -2282,6 +2308,26 @@ import Testing
 }
 
 @MainActor
+/// A clock a test moves on.
+private final class MovingClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ start: Date) { value = start }
+
+    var now: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func advance(by seconds: TimeInterval) {
+        lock.lock()
+        value = value.addingTimeInterval(seconds)
+        lock.unlock()
+    }
+}
+
 private final class CenterBox {
     var center: NoticesCenter?
     var release = false

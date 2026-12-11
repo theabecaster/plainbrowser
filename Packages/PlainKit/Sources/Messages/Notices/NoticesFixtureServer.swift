@@ -130,6 +130,11 @@ public actor NoticesFixtureServer: NoticesTransport {
         public let present: [ModerationNotice.Key]
         /// A list answer that ends the list (no `next`).
         public let complete: Bool
+        /// Of the entries the answer holds: those it says are seen, those with an appeal, and
+        /// those whose appeal window started (the facts a same revision only adds to).
+        public var seen: Set<String> = []
+        public var appealed: Set<String> = []
+        public var windowed: Set<String> = []
     }
     /// Every answer that reached the app, in the order it left.
     public private(set) var exchanges: [Exchange] = []
@@ -274,8 +279,15 @@ public actor NoticesFixtureServer: NoticesTransport {
         case "appeal": asked = [((path as NSString).deletingLastPathComponent as NSString).lastPathComponent]
         default: asked = []
         }
-        return Exchange(id: number, route: route, later: later, status: answer.1.statusCode, asked: asked, present: present,
-                        complete: route == "list" && answer.1.statusCode == 200 && json["next"] is NSNull)
+        func ids(_ holds: ([String: Any]) -> Bool) -> Set<String> {
+            Set(items.filter(holds).compactMap { $0["id"] as? String })
+        }
+        var exchange = Exchange(id: number, route: route, later: later, status: answer.1.statusCode, asked: asked, present: present,
+                                complete: route == "list" && answer.1.statusCode == 200 && json["next"] is NSNull)
+        exchange.seen = ids { $0["seen"] as? Bool == true }
+        exchange.appealed = ids { $0["appeal"] is [String: Any] }
+        exchange.windowed = ids { $0["appeal_until"] is NSNumber }
+        return exchange
     }
 
     // MARK: Routes

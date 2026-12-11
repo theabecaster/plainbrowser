@@ -729,7 +729,9 @@ public final class NoticesCenter {
                 for key in batch {
                     said[key.id] = byID[key.id]
                     guard let now = byID[key.id], let local = ledger.entry(key.id) else { continue }
-                    if now.rev == key.rev, local.rev == key.rev {
+                    // Counted only when the answer says it is seen at that revision (review
+                    // 110-3): one that says otherwise is asked again, then Try Again.
+                    if now.rev == key.rev, local.rev == key.rev, now.seen {
                         acknowledged.insert(key)
                     } else if !isDrawable(local) {
                         // Moved on, in this answer or a read meanwhile, or an answer older than
@@ -1131,7 +1133,10 @@ public final class NoticesCenter {
                     // and the arrow asks again (the server answers `changed` until it is shown).
                     appeals[id] = .failed(.couldNotSend)
                 } else {
-                    targets[id] = nil
+                    // The words stay, still naming the decision they were written for: a later
+                    // field opens with them against it, so the server says `changed` before they
+                    // are spent on another decision (review 111-1).
+                    if (drafts[id] ?? "").isEmpty { targets[id] = nil }
                     appeals[id] = nil
                 }
             case .appealExists(let entry):
@@ -1143,7 +1148,8 @@ public final class NoticesCenter {
                 drafts[id] = nil
                 appeals[id] = nil
             case .appealClosed(let entry):
-                targets[id] = nil
+                // The words stay with the decision they were written for (as above).
+                if (drafts[id] ?? "").isEmpty { targets[id] = nil }
                 apply(.entry(entry), at: started)
                 await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }

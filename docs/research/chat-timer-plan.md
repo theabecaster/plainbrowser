@@ -1616,7 +1616,7 @@ disagree, the model says what Plain does, and the prose is fixed.
   a late accept; an unread action on a countdown that turns out void or not answerable is ignored
   and its stop cleared; opening the chat removes the delivered row; the answer oracle reads only
   history; a ring is exempt only with a witness of an R1 ordering; Plain can be suspended at any
-  moment.
+  moment; a tap still in the journal at sign-out answers nothing.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -1652,6 +1652,43 @@ above:
   undrawn; it is retried now. Four were the checker's own errors: a removal call modelled as able
   to stall; the wall-clock check moving values an unsampled phone never derived; convergence
   checked for a send the server never accepted; a history gap appearing with no Plain running.
+
+**Results, round 3 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
+explorer clean in 35 minutes).** Every property held. Ten scenario configurations, four seeds
+each (nothing held, held, p0 In, both In), a cap of 4 million states per depth, every interleaving
+searched completely to these depths:
+- Answers: 8, 9, 7 and 7.
+- Reminders: 8, 8, 7 and 7.
+- Cards: 8, 8, 7 and 7, with C14 (f) both ways.
+- People: 9, 9, 8 and 8, both ways (8 from nothing held when C14 (f) fails).
+- Members, failures and suspension: 7 from every seed, both ways.
+- The sender's phone: 9, 10, 8 and 8.
+- Void: 12 from every seed (the whole space, 0.7 to 1.7 million states).
+
+The depths are one or two lower than round 2's because round 3 has more events (removals applied
+later, chat open, crashes between a read and its removal, clock samples of 2) and the cap is the
+same: 0.99 to 3.7 million distinct states per seed, every one checked, with a completion check on
+about one in 31. Random walks: 20,000 walks of 60 events from each seed, every event family, three
+ways (C14 (f) holds, it fails, with S's phone): 1.2 million states per seed. `tablesMatchPlan` and
+`coverage` pass, with coverage walks on each scenario's own events as well as on all of them.
+
+Counterexamples the explorer found in round 3, each fixed in the model and then in the prose above:
+- The removal iOS applies later was not enabled on a phone with the limited events (a checker
+  error).
+- An add whose redaction was read at the intent showed words after a Hide: redaction is read at
+  the call. An add landed during a ring re-added the reminder: the add's second check removes it
+  when a delivered row exists, and reconcile reads a pending request before an unfinished
+  removal's decision.
+- An unread entry drained after its read skipped validation; an ignored Can't kept its stop; a
+  valid tap was judged at the drain's time against a fold missing a +5: taps are judged by their
+  own moment after a read to the head that began after them, and the queue read stays enabled
+  until then (a livelock otherwise).
+- A late action with no moment hid an earlier In: it answers nothing now. A row of an account not
+  signed in stayed: Plain removes it. Opening the chat did not remove the delivered row.
+- A tap still in the journal at sign-out was lost: stated in §13.3 (Sign-out).
+- The oracle's own errors: it trusted the reducer's actions, used the true server time for a
+  phone with no sample, picked taps after the end, judged a tap against a +5 sent after it, and
+  treated a tap made while the sender was blocked as live after the unblock.
 
 ### 13.9 When no Plain process runs at the moment that matters (2026-12-10)
 

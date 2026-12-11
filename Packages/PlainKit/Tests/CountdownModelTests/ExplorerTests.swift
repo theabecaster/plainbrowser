@@ -136,8 +136,9 @@ struct ExplorerTests {
     /// Owner, 2026-12-11: "after a Can't, no countdown card may appear on that person's Lock
     /// Screen". The property `noCardAfterCant` on three designs, from every seed, the bounded
     /// search and random walks: 0, round 4 as it was (it must fail); 1, design (b) with local
-    /// cards only (tier A: it must hold); 2, design (b) with the server's push-to-start (tier B:
-    /// it fails, and only through a push-to-start, since 1 differs from 2 only by tier B's pushes).
+    /// cards only (tier A: it must hold); 2, design (b) with the server's push-to-start (tier B: it
+    /// must hold with R5's bound, owner-accepted 2026-12-11: a pushed card that lands after the
+    /// Can't is ended by the first finished pass of Plain).
     @Test("R5: no card after Can't, three designs", arguments: 0..<3)
     func noCardAfterCant(_ variant: Int) {
         var cfg = Config()
@@ -170,11 +171,7 @@ struct ExplorerTests {
         #expect(others.isEmpty, "other properties failed: \(others)")
         switch variant {
         case 0: #expect(!traces.isEmpty, "round 4 should fail noCardAfterCant")
-        case 1: #expect(traces.isEmpty, "design (b), local cards only: \(traces)")
-        default:
-            #expect(!traces.isEmpty)
-            // The card came from a push-to-start (in the trace, or in the completion that follows it).
-            #expect(traces.allSatisfy { $0.hasPrefix("a push-to-start card appeared") }, "\(traces)")
+        default: #expect(traces.isEmpty, "design (b), variant \(variant): \(traces)")
         }
     }
 

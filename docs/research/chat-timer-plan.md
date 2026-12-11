@@ -515,11 +515,14 @@ launch.
   random-looking hash) in the clear and, through the shared channel, which devices got the same countdown: the
   chat's membership among Plain users with Live Activities on. **Never** the label, any name, or
   which answer anyone gave.
-- **Privacy policy sentence:** "So that a countdown can appear on your friends' Lock Screens,
-  Plain keeps a Live Activity token for your phone, and when you start one, Plain's server learns
-  which message it is, when it ends and when you change it; Apple's push service learns its end,
-  its changes and which phones show it. They never learn what the countdown says or what anyone
-  answered."
+- **Privacy policy sentence (owner-approved 2026-12-11, in both copies of the policy):**
+  "Countdowns on the Lock Screen: to show a countdown on your friends' Lock Screens, Plain's server
+  and Apple's push service learn which message it is, when it ends and when it changes, never what
+  it says or what anyone answered. The server deletes this 8 hours after the countdown starts, or,
+  when you delete your account, at once except an anonymous record of its end, which goes at those
+  8 hours." The policy's push-token sentence now says "push tokens", for notifications and
+  countdown cards (the Live Activity token is the second one). Terms, item 6 (owner-approved): "A
+  countdown puts a card on your friends' Lock Screens: use it only for plans you share with them."
 - **Retention.** A `countdowns` row is deleted 8 h after the start; when its sender's account is
   deleted, its sender, conversation and targets go at once and an anonymous teardown record (key, expiry,
   channel leases, published content, repairs) stays until the start + 8 h (§13.5 row 9), when the
@@ -1609,15 +1612,15 @@ disagree, the model says what Plain does, and the prose is fixed.
   requests and applies the notification calls already made, ends live cards at a reboot and at Live
   Activities off, and rings nothing with notifications off. Not assumed: a redraw at the
   `staleDate` (§9.1 P2c refuted it; C15).
-- **Residuals R1 to R4 (stated, not property failures), and `noCardAfterCant`:** exact windows and what the person sees
+- **Residuals R1 to R5 (stated, not property failures):** exact windows and what the person sees
   in §13.9. A wrong ring is counted apart only with the witness of its ordering: a removal
   submitted less than a tick before and not yet applied (R1 (1), `lateRemovalRings`), a request
   whose add iOS applied after Plain died or was suspended with no Plain run since (R1 (2),
   `Request.checked`), a process that read the change and died before its removal (R1 (3),
   `orphaned`); rings for changes the phone never got, an NSE killed before its first removal
   included (R1 (4)), are counted apart too (`unknownChangeRings`). Any other wrong ring fails.
-  A card after a Can't always fails (`noCardAfterCant`, no exemption): it fails today only through
-  the server's push-to-start, which is open with the owner (§13.9). Tests: `CR.stopRemovalAfterCrashOnRelaunch`, `CN.markRemovalAfterExtensionDeath`.
+  A card after a Can't fails `noCardAfterCant`, except a pushed card until the first finished pass
+  of Plain after it appears (R5, owner-accepted, §13.9). Tests: `CR.stopRemovalAfterCrashOnRelaunch`, `CN.markRemovalAfterExtensionDeath`.
 - **Outside the model**, each covered elsewhere: S's phone's system calls (the same code as R's
   phones, whose call lifetimes the model proves; `SenderPhone` checks only S's own rules: names,
   the provisional card, leave and block); several countdowns (the reminder budget, §13.3
@@ -1844,16 +1847,18 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   length); when it is taken, its first step ends every card of the countdown without the lock,
   before its journal append, like its first removal; an end is the system's once made and cannot
   fail (`end` does not throw). A tap that waits and whose process is killed before it is taken is
-  lost, like any tap killed before its intake (R1b): no Can't was shown, so no stop holds. With
-  cards only from Plain (tier A) the property holds in every state the explorer reaches. **Open
-  with the owner:** the server's push-to-start cannot be stopped this way. iOS starts the card from
+  lost, like any tap killed before its intake (R1b): no Can't was shown, so no stop holds. For
+  cards Plain starts, the property holds in every state the explorer reaches. **Residual R5
+  (owner-accepted 2026-12-11: "Keep, accept the flash").** The server's push-to-start cannot be
+  stopped this way, so for it the property is bounded: a pushed card that appears after the Can't
+  is being ended once the first pass of a running Plain has finished (model `Card.checked`). iOS starts the card from
   the push before Plain runs ("When the system receives the ActivityKit push notification on a
   device, it starts a new Live Activity, wakes up your app", ActivityKit documentation), and APNs
   "may reorder notifications" and store them (UserNotifications documentation), so the one start
   the server sends at the countdown's creation can reach the phone after the person answered Can't
   there. The card then shows until Plain, woken by it, ends it (about a second, §9.1), longer if
-  that wake is killed or the phone is locked since a restart. Closing it needs tier B without
-  push-to-start (Plain starts the card in the foreground and subscribes it to the channel).
+  that wake is killed or the phone is locked since a restart (then until Plain next runs, or the
+  first unlock). Closing it would need tier B without push-to-start; the owner keeps push-to-start.
 - **A change the phone never got** (no network and no push, or a lost push) rings at the old end
   too. That is not R1: no process on this phone knew it (model `unknownChangeRings`).
 - **Option B (not chosen; the owner accepted R1, 2026-12-10): the server rings.** The server would send the reminder as an alert

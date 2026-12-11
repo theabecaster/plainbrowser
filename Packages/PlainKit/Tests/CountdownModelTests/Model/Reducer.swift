@@ -904,7 +904,9 @@ extension World {
         phones[p].cards.append(Card(id: id, pushed: true, a: .r, content: content, stamp: content.w,
                                     drawn: renderCard(p, staleWall: content.e), drawnWall: server.now + phones[p].wallOffset,
                                     staleWall: content.e, wallAtWrite: 0, missedContent: missed, checked: false))
-        if phones[p].stopLc != nil { phones[p].cardAfterCant = phones[p].cardAfterCant ?? "a push-to-start card appeared after the Can't" }
+        // R5, owner-accepted 2026-12-11 ("keep, accept the flash"): a push-to-start may land after
+        // a Can't (APNs reorders); the first finished pass of Plain, which this push wakes, ends
+        // it. Bounded, not forbidden: `noCardAfterCant` checks the bound (`checked`).
         // A push-to-start wakes Plain in the background for a moment (§9.1 prototype).
         wake(p)
         cov.hit("13.4#1")

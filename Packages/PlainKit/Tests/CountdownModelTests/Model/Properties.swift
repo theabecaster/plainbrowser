@@ -52,7 +52,9 @@ extension World {
             }
             if ph.stopLc != nil {
                 let ending = Set(ph.aCalls.compactMap { if case .end(let id, _) = $0 { id } else { nil } })
-                for c in cardsOfR(p) where !ending.contains(c.id) {
+                // R5 (owner-accepted): a pushed card that appeared after the Can't may stay only
+                // until the first pass of a running Plain finishes (`checked`); then it is ending.
+                for c in cardsOfR(p) where !ending.contains(c.id) && !(c.pushed && !c.checked) {
                     out.append(Failure(property: "noCardAfterCant", phone: p, detail: "card \(c.id) is live, not being ended, after the Can't"))
                 }
             }

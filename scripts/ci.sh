@@ -245,13 +245,26 @@ cleanup_remote() {
   # --keep (or a run not found, or not done in 7 h) keeps the branch and the run, never cancelling
   # it; its flaky tests and verdict are still recorded.
   if (( keep )); then
-    if [[ -n ${run:-} ]]; then
+    [[ -n ${run:-} ]] || find_run 6 || true
+    if [[ -n $run ]]; then
       note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
       record_tier2 || print -u2 "ci: could not record run $run in plain-check.log"
+      print -u2 "ci: kept: https://github.com/$repo/actions/runs/$run"
+      print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
+    else
+      print -u2 "ci: no run found for ${commit:0:10}; kept $branch (check: gh run list -R $repo --branch $branch)"
     fi
     return 0
   fi
   (( passed )) || { keep_failed; return 0; }
+  # Deleted only on a verdict read now: a run rerun meanwhile (from its page) may have failed.
+  local now
+  now=$(gh run view $run -R $repo --json status,conclusion -q '"\(.status) \(.conclusion)"' 2>/dev/null) || now=""
+  if [[ $now != "completed success" ]]; then
+    # Never cancelled here: it is someone's rerun, or the lookup failed.
+    print -u2 "ci: run $run no longer reads as passed (${now:-lookup failed}); kept: https://github.com/$repo/actions/runs/$run"
+    return 0
+  fi
   # Passed: its flaky tests and verdict recorded, saved first when it had a flaky test, then
   # deleted with its branch. Kept whenever one of those steps fails.
   local flaky=0
@@ -296,6 +309,8 @@ keep_failed() {
     done
   fi
   note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
+  # A tier-2 run that passed (ci.sh interrupted after its end) still counts for check.sh --status.
+  record_tier2 || print -u2 "ci: could not record run $run in plain-check.log"
   save_run || print -u2 "ci: could not save run $run's logs or artifacts here; they are on its page"
   print -u2 "ci: the run did not pass; kept: https://github.com/$repo/actions/runs/$run"
   print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"

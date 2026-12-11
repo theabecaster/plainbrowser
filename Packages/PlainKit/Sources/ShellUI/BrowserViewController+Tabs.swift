@@ -519,7 +519,14 @@ extension BrowserViewController {
                 guard let self, let new, session.tabs.entry(new.id) != nil else { return }
                 show(new)
             }
+            // The person put a tab behind the page: the taught swipe up's one moment.
+            switcherHint.personOpenedTab()
         }
+    }
+
+    /// The page's link menu is one of the menus things that start on their own wait for.
+    public func tab(_ tab: Tab, linkMenuShown shown: Bool) {
+        if shown { MenuPresence.opened(tab) } else { MenuPresence.ended(tab) }
     }
 
     public func tab(_ tab: Tab, didComplete action: LinkMenuItem, succeeded: Bool) {

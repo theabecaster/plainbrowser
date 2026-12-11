@@ -349,6 +349,9 @@ public protocol LinkMenuPresenter: AnyObject {
     /// An action the engine ran has finished: for a confirmation (haptic or toast) or an error
     /// message. Default: nothing.
     func tab(_ tab: Tab, didComplete action: LinkMenuItem, succeeded: Bool)
+    /// The link menu showed (`true`) or went away (`false`), so things that start on their own
+    /// wait for it. Default: nothing.
+    func tab(_ tab: Tab, linkMenuShown shown: Bool)
 }
 
 extension LinkMenuPresenter {
@@ -373,6 +376,8 @@ extension LinkMenuPresenter {
     }
 
     public func tab(_ tab: Tab, didComplete action: LinkMenuItem, succeeded: Bool) {}
+
+    public func tab(_ tab: Tab, linkMenuShown shown: Bool) {}
 }
 
 /// Everything the shell implements for the engine. `LinkMenuPresenter`, `SignInPresenter`,

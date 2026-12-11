@@ -92,9 +92,10 @@ extension BrowserViewController: GalleryHost {
     /// Opens the gallery: the page zooms into its card (docs/plan.md, motion table, "Open tab
     /// gallery"). With `interactive`, a finger drives it through the returned transition
     /// (`update(progress:)`, `finish(at:)`); nil when there is no page to zoom (the gallery fades
-    /// in instead) or the gallery is already up.
+    /// in instead) or the gallery is already up. `keepsToast`: the toast stays over it (the
+    /// taught swipe up, which answers the toast's act and never opens the switcher).
     @discardableResult
-    func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
+    func presentGallery(source: StaticString, interactive: Bool = false, keepsToast: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
@@ -143,7 +144,7 @@ extension BrowserViewController: GalleryHost {
         // The field closes at once into the switcher: the sheet and its frost leave with no
         // motion of their own, and the page (or its resting start screen) zooms as from rest.
         if wasEditing { closeFieldForSwitcher() }
-        tabsUI.toast.hide(animated: false)
+        if !keepsToast { tabsUI.toast.hide(animated: false) }
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
         tabsUI.spareGallery = nil
         dropModeCrossfades()
@@ -931,8 +932,6 @@ extension BrowserViewController: GalleryHost {
         offerArchiveNotice()
         duo.sidebar?.reloadTabs()
         duo.strip?.reloadTabs()
-        // A second card for the switcher may be the moment to show the swipe up (`SwitcherHint`).
-        switcherHint.tabsChanged()
         // A tab closed or archived elsewhere may have left the other pane, or ended a split.
         settlePanesWithStore()
         updateStartScreen()

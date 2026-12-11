@@ -362,15 +362,17 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let browser, hint == nil, preLift == nil, mode == .none, preLiftAllowed(browser),
               browser.view.window != nil else { return false }
         let interval = Signposts.signposter.beginInterval(Signposts.switcherHint)
-        guard let transition = browser.presentGallery(source: "hint", interactive: true) else {
+        // The toast of the act (Opened in background) stays: the motion answers it.
+        guard let transition = browser.presentGallery(source: "hint", interactive: true, keepsToast: true) else {
             Signposts.signposter.endInterval(Signposts.switcherHint, interval, "no switcher")
             return false
         }
         galleryTransition = transition
         galleryLatch.reset()
         transition.onProgress = { [weak browser] in browser?.setChromeGalleryProgress($0) }
-        // A tap on the moving page is a touch that ends the lesson, never a way into the switcher.
-        transition.onTapWhileMoving = { [weak self] in self?.hintTouched() }
+        // A touch on the moving page is the page's (`yieldHint`, from `BrowserRootView` before the
+        // touch is hit-tested); this is the backstop, never a way into the switcher.
+        transition.onTapWhileMoving = { [weak self] in self?.yieldHint() }
         mode = .gallery
         BarLog.record("hint")
         let link = CADisplayLink(target: self, selector: #selector(hintFrame(_:)))
@@ -405,15 +407,24 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         releaseGallery(velocity: .zero)
     }
 
-    /// A finger during the lesson: the lift lets go at once, and a touch on the way back lands
-    /// the page where it is going, at once, so the touch after it is the page's.
-    private func hintTouched() {
-        guard let hint else { return }
+    /// A touch is landing while the taught motion plays (lead, 2026-12-11: it never costs a
+    /// touch). Called before UIKit picks the touch's view (`BrowserRootView`): the page is back at
+    /// rest, the switcher gone and the bar whole in this frame, so the touch reaches the page (a
+    /// hold on a link opens its menu) as if nothing had played.
+    func yieldHint() {
+        guard var hint else { return }
+        BarLog.record("hint-touch-\(Int((CACurrentMediaTime() - hint.start) * 1000))")
         if hint.released == nil {
-            releaseHint(reason: "touch")
-        } else {
-            hint.transition.cancel()
+            hint.released = "touch"
+            self.hint = hint
         }
+        if galleryTransition === hint.transition { galleryTransition = nil }
+        if mode == .gallery { mode = .none }
+        galleryLatch.reset()
+        // The bar whole first, so the gallery's end finds it shown and fades nothing in.
+        UIView.performWithoutAnimation { browser?.setChromeGalleryProgress(0) }
+        hint.transition.land(at: .page)
+        finishHint()
     }
 
     /// The page is back and the switcher gone: the lesson's end, logged and signposted here.

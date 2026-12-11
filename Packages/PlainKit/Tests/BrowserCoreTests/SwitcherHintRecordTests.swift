@@ -41,3 +41,25 @@ struct SwitcherHintRecordTests {
         #expect(SwitcherHintRecord.load(from: defaults).isRetired)
     }
 }
+
+/// The taught swipe up's moment: it starts only on a quiet screen, and anything else skips it.
+struct SwitcherHintMomentTests {
+    @Test func startsOnAQuietScreen() {
+        #expect(SwitcherHintMoment().skip == nil)
+    }
+
+    @Test func eachRuleSkipsIt() {
+        #expect(SwitcherHintMoment(quietSettings: true).skip == .settings)
+        #expect(SwitcherHintMoment(samePage: false).skip == .navigated)
+        #expect(SwitcherHintMoment(fingerDown: true).skip == .finger)
+        #expect(SwitcherHintMoment(scrolling: true).skip == .scrolling)
+        #expect(SwitcherHintMoment(covered: true).skip == .covered)
+        #expect(SwitcherHintMoment(barAtRest: false).skip == .bar)
+        #expect(SwitcherHintMoment(pageLoaded: false).skip == .loading)
+    }
+
+    @Test func theFirstRuleThatAppliesIsTheReason() {
+        #expect(SwitcherHintMoment(fingerDown: true, scrolling: true, covered: true).skip == .finger)
+        #expect(SwitcherHintMoment(quietSettings: true, samePage: false).skip == .settings)
+    }
+}

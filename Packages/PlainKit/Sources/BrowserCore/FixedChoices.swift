@@ -1529,11 +1529,13 @@ public enum FixedChoices {
     public static let switcherHintProgress: Double = 0.16
     /// The lift's rise, from rest to the top, on an ease out: a finger's pace, not a jump.
     public static let switcherHintRise: Double = 0.32
-    /// After the moment that arms it (a tab added while a page shows), the hint runs once the
-    /// screen has been calm this long: the page loaded, the bar expanded, no finger, no toast.
-    public static let switcherHintCalm: Double = 0.8
-    /// The moment passes after this long: a hint later than this would come from nowhere.
-    public static let switcherHintWindow: Double = 10
+    /// The taught motion's one moment: this long after the menu that carried the act (Open in
+    /// Background) has gone, so the page is alone and still for a beat first and the motion reads
+    /// as the answer to that act (lead, 2026-12-11: right after the act, never on a later timer).
+    public static let switcherHintSettle: Double = 0.3
+    /// The longest the act's menu may take to go before the moment is lost (its dismissal takes
+    /// about 0.4 s): later than this the motion would come from nowhere, so it skips.
+    public static let switcherHintWindow: Double = 1.5
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

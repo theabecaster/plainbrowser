@@ -394,6 +394,16 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         return await pool.contextMenuConfiguration(for: elementInfo.linkURL, in: tab)
     }
 
+    func webView(_ webView: WKWebView, contextMenuWillPresentForElement elementInfo: WKContextMenuElementInfo) {
+        guard let tab, let pool else { return }
+        pool.host?.tab(tab, linkMenuShown: true)
+    }
+
+    func webView(_ webView: WKWebView, contextMenuDidEndForElement elementInfo: WKContextMenuElementInfo) {
+        guard let tab, let pool else { return }
+        pool.host?.tab(tab, linkMenuShown: false)
+    }
+
     func webView(
         _ webView: WKWebView, contextMenuForElement elementInfo: WKContextMenuElementInfo,
         willCommitWithAnimator animator: any UIContextMenuInteractionCommitAnimating

@@ -352,6 +352,15 @@ public final class TabGalleryTransition {
         return end
     }
 
+    /// Ends at once at `end`, with no animation, wherever it was heading: a touch takes the
+    /// screen from a run no finger drives (the taught swipe up).
+    public func land(at end: End) {
+        guard !isFinished else { return }
+        generation += 1
+        destination = end
+        complete(at: end)
+    }
+
     /// Ends at once where it is heading, with no animation (the gallery is going away).
     public func cancel() {
         guard !isFinished else { return }

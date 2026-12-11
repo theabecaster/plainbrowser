@@ -109,6 +109,7 @@
         "Packages/PlainKit/Sources/ShellUI/BarGrabber.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Grabber.swift",
         "Packages/PlainKit/Sources/ShellUI/SwitcherHint.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserRootView.swift",
         "Packages/PlainKit/Sources/BrowserCore/SwitcherHintRecord.swift",
         "Packages/PlainKit/Sources/PerfSignposts/Signposts+PhoneBar.swift",
         "Packages/PlainKit/Sources/BrowserCore/ControlRules.swift"

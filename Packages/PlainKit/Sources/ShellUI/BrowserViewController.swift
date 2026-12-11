@@ -153,6 +153,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var phoneBarPillInputs: [CGFloat] = []
     /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
     let barTouches = BarTouchTracker()
+    /// Fingers anywhere on this screen: the taught swipe up never starts under one.
+    let screenTouches = ScreenTouchTracker()
     /// The phone bar's tabs slot: the grabber over the pill, and its touch zone (`+Grabber`).
     let grabber = BarGrabber()
     let grabberTouchZone = GrabberZone()
@@ -197,6 +199,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var crossfades = 0
     /// Where a running Reduce Motion crossfade takes the bar.
     private var crossfadeTarget: CGFloat?
+    /// The bar is on its way to a rest (a snap, or its Reduce Motion crossfade).
+    var isChromeSnapping: Bool { snap.isRunning || crossfadeTarget != nil }
     private var pullTracker = PullToRefreshTracker()
     /// The pull's haptics are readied for this pull (once, past half the threshold).
     private var pullHapticPrepared = false
@@ -230,6 +234,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     // MARK: Building
+
+    override public func loadView() {
+        let root = BrowserRootView()
+        // Before a touch is hit-tested: the taught swipe up gives the page back (`SwitcherHint`).
+        root.touchLanding = { [weak self] in self?.switcherHint.touchLanding() }
+        view = root
+    }
 
     override public func viewDidLoad() {
         super.viewDidLoad()
@@ -266,6 +277,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         barTouches.onDown = { [weak self] in self?.tabsUI.swipe.barTouchDown($0) }
         barTouches.onMove = { [weak self] in self?.tabsUI.swipe.barTouchMoved($0) }
         chromeGlass.contentView.addGestureRecognizer(barTouches)
+        view.addGestureRecognizer(screenTouches)
         installPanes()
         installSidePane()
         prepareLaunch()

@@ -280,13 +280,19 @@ on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of
 
 - **Cap:** at most `FixedChoices.switcherHintMaxShows` (3) times in all, once per launch, and never
   again once a swipe up has opened the switcher (`SwitcherHintRecord`).
-- **When:** armed when another tab opens while a page shows; run once the screen has been calm for
-  `switcherHintCalm` (0.8 s): the page loaded, the bar expanded and at rest, no finger on the bar,
-  the toast gone, no sheet, field or switcher. If the moment passes first (a scroll, the field,
-  another page, `switcherHintWindow` of 10 s) it is skipped, never shown late.
-- **Never:** under Reduce Motion or VoiceOver, while a finger is down (a touch ends it at once and
-  the page settles back), while the bar collapses or is collapsed, during a load, over a sheet; in
-  UI tests and perf runs unless `-PlainSwitcherHint`.
+- **When (lead, 2026-12-11: never at a moment the person did not choose):** only right after the
+  person's own act, a tab they put behind the page (Open in Background). Tabs restored at launch,
+  synced or opened by a page never arm it. Its one moment is `switcherHintSettle` (0.3 s) after
+  the act's menu has gone (the menu has `switcherHintWindow`, 1.5 s, to go). It starts then only
+  on a quiet screen (`SwitcherHintMoment`): no finger anywhere on the screen, no scroll or glide,
+  no sheet, menu, keyboard or switcher, the bar expanded and still, the page loaded. Otherwise it
+  skips, and never waits to start later: the next tab the person opens is the next try. A touch
+  between the act and the moment skips it. The act's toast stays on screen over it.
+- **Never costs a touch:** a touch while it plays lands the page at rest, takes the switcher away
+  and brings the bar back whole in that frame, before UIKit picks the touch's view
+  (`BrowserRootView`, `TabSwipe.yieldHint`). The touch is the page's as if nothing had played: a
+  hold on a link opens the link's menu, from the motion's first frame to its last.
+- **Never:** under Reduce Motion or VoiceOver; in UI tests and perf runs unless `-PlainSwitcherHint`.
 - Signposts: `tab.switcherHint` (the run), `tab.switcherHintSkip` (why one did not run); the
   switcher's own `gallery.show` and `gallery.showFirstFrame` (source `hint`) measure the hitch of
   building it behind the page.

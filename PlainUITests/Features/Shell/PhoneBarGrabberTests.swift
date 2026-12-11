@@ -270,8 +270,9 @@ final class PhoneBarGrabberTests: XCTestCase {
 
     // MARK: The taught swipe up
 
-    /// It shows when a second tab arrives while a page shows, once the toast has gone: at most
-    /// three times, once a launch. The test store keeps the count across relaunches.
+    /// It shows right after the person puts a tab behind the page: at most three times, once a
+    /// launch. The test store keeps the count across relaunches, and the tabs a relaunch restores
+    /// never start it (the next hold on a link still opens its menu).
     func testTheTaughtSwipeUpShowsAtMostThreeTimes() throws {
         var shown = 0
         for launchIndex in 0..<4 {
@@ -285,11 +286,15 @@ final class PhoneBarGrabberTests: XCTestCase {
                 app.waitForPage("Page A")
             }
             let log = log(app)
+            if !first {
+                // Restored tabs are no act of the person's: nothing starts on its own.
+                XCTAssertFalse(waitUntil(timeout: 3) { self.events(log, since: 0).contains("hint") },
+                               "launch \(launchIndex + 1): restored tabs started it: \(events(log, since: 0))")
+            }
             let before = count(log)
             openBInBackground(app)
-            // The toast's time, the calm before it and the motion: nothing reports a hint that
-            // never comes, so the wait is the window's (FixedChoices.switcherHintWindow, 10 s).
-            let came = waitUntil(timeout: 12) { self.events(log, since: before).contains("rest-shown") }
+            // The menu's dismissal, the settle (0.3 s) and the motion (about 0.65 s).
+            let came = waitUntil(timeout: 5) { self.events(log, since: before).contains("rest-shown") }
             if came { shown += 1 }
             XCTAssertEqual(came, launchIndex < 3, "launch \(launchIndex + 1): \(events(log, since: before))")
             assertNothingLeftLifted(events(log, since: before))
@@ -297,7 +302,7 @@ final class PhoneBarGrabberTests: XCTestCase {
                 // Once a launch: another background tab shows nothing more.
                 let again = count(log)
                 openBInBackground(app)
-                XCTAssertFalse(waitUntil(timeout: 12) { self.events(log, since: again).contains("hint") }, "once a launch")
+                XCTAssertFalse(waitUntil(timeout: 4) { self.events(log, since: again).contains("hint") }, "once a launch")
             }
             app.terminate()
         }
@@ -316,8 +321,74 @@ final class PhoneBarGrabberTests: XCTestCase {
         let log = log(app)
         let before = count(log)
         openBInBackground(app)
-        // Proving it does not come: the window's wait (FixedChoices.switcherHintWindow, 10 s).
-        XCTAssertFalse(waitUntil(timeout: 12) { self.events(log, since: before).contains("hint") }, "retired by the swipe")
+        XCTAssertFalse(waitUntil(timeout: 4) { self.events(log, since: before).contains("hint") }, "retired by the swipe")
+    }
+
+    /// A touch between the act and its moment (here a drag on the page) skips it, and it never
+    /// starts later on its own; the next tab the person opens is the next try. The settle is
+    /// stretched to 3 s so the drag lands before the moment.
+    func testATouchBeforeTheMomentSkipsItUntilTheNextTab() throws {
+        let app = try launch(["-PlainSwitcherHint", "-PlainUITestNoMenuDrag", "-PlainSwitcherHintSettle", "3"])
+        try open(app, "/a", "Page A")
+        let log = log(app)
+        let before = count(log)
+        openBInBackground(app)
+        app.webViews.firstMatch.swipeUp(velocity: .slow)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.events(log, since: before).contains("hint-skip-touch") },
+                      "the touch skipped it: \(events(log, since: before))")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertFalse(waitUntil(timeout: 5) { self.events(log, since: before).contains("hint") },
+                       "never later on its own: \(events(log, since: before))")
+        let next = count(log)
+        openBInBackground(app)
+        XCTAssertTrue(waitUntil(timeout: 7) { self.events(log, since: next).contains("rest-shown") },
+                      "the next tab is the next try: \(events(log, since: next))")
+    }
+
+    /// It never costs a touch: a hold on a link that lands 50, 150 or 300 ms into the motion is
+    /// the page's, and opens the link's menu. The app logs where in the motion each touch landed
+    /// (`hint-touch-<ms>`); the test aims each hold from the last landing until one is within
+    /// 40 ms of its mark. Every hold, on the mark or not, must open the menu.
+    func testAHoldDuringTheTaughtMotionIsThePages() throws {
+        var landings: [String] = []
+        for target in [50.0, 150.0, 300.0] {
+            // The tap on Open in Background returns about as the menu goes; the settle is 1 s.
+            var delay = 0.95 + target / 1000
+            var hit = false
+            for _ in 0..<5 where !hit {
+                let app = try launch(["-PlainSwitcherHint", "-PlainUITestNoMenuDrag", "-PlainSwitcherHintSettle", "1"])
+                try open(app, "/a", "Page A")
+                let log = log(app)
+                let link = app.webViews.links["Go to B"]
+                XCTAssertTrue(link.waitFor(timeout: 5))
+                let frame = link.frame
+                let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+                let before = count(log)
+                openBInBackground(app)
+                Thread.sleep(forTimeInterval: max(0, delay))
+                point.press(forDuration: 1.2)
+                let opened = app.buttons["linkMenu.openInBackground"].waitFor(timeout: 4)
+                let seen = events(log, since: before)
+                let landed = seen.compactMap { $0.hasPrefix("hint-touch-") ? Double($0.dropFirst("hint-touch-".count)) : nil }.first
+                landings.append("aim \(Int(target)) ms, waited \(Int(delay * 1000)) ms: \(landed.map { "landed \(Int($0)) ms" } ?? "no landing") \(seen)")
+                XCTAssertTrue(opened, "a hold on the link opens its menu (\(landings.last ?? ""))")
+                assertNothingLeftLifted(seen)
+                if let landed {
+                    hit = abs(landed - target) <= 40
+                    delay += (target - landed) / 1000
+                } else if seen.contains("rest-shown") {
+                    delay -= 0.25
+                } else {
+                    delay += 0.2
+                }
+                app.terminate()
+            }
+            XCTAssertTrue(hit, "a hold \(Int(target)) ms into the motion: \(landings)")
+        }
+        let note = XCTAttachment(string: landings.joined(separator: "\n"))
+        note.name = "holds during the taught motion"
+        note.lifetime = .keepAlways
+        add(note)
     }
 
     /// Page A's "Go to B" link, opened in the background: a second tab, the hint's moment.

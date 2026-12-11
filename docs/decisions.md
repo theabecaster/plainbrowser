@@ -15390,6 +15390,15 @@ the iPad.
   3. **The taught swipe up** (docs/ui-motion.md §4.6): the swipe's own transition shown a few
      times at a calm moment, the switcher showing behind the page as it lifts (a bare gap taught
      nothing, lead 2026-12-11), never again once a swipe has opened the switcher.
+     **Its moment, revised (lead, 2026-12-11):** it may start only right after the person's own
+     act (a tab put behind the page), at one moment, on a quiet screen; otherwise it skips and
+     tries at the next tab they open, never on a later timer. A touch while it plays lands the
+     page at rest before the touch is hit-tested, so the touch is the page's. Why: it armed on
+     any rise in the tab count and waited up to 10 s for calm, so after a relaunch the restored
+     tabs armed it and it started under a hold on a link, which then opened no menu (every
+     variant B run of the taught test). A motion that can land anywhere, or take a touch, breaks
+     "page touches are never delayed or taken". This supersedes "armed when another tab opens
+     while a page shows; run once the screen has been calm".
   The swipe up itself now answers the finger from 3 pt of travel (before the pan's own ~10 pt
   start), so the first movement shows where it leads.
 - **The grabber's touch zone covers no live page.** The lead's rule: no patch of live page may stop

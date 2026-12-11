@@ -227,6 +227,11 @@ as `<lane>(ci)`), so `scripts/check.sh --status` sees it; with these limits:
 - `scripts/check.sh` copies them to `build/check/<time>/` (`build/check/latest`): `summary.txt`,
   the logs, and the result bundles when something failed. Otherwise the bundles stay on the test
   Mac in `~/plain-lanes/<lane>/build/test/`.
+- Every run that FAILED or was FLAKY also keeps its bundles and logs in `build/test-kept/` (outside
+  `build/test`, which the next run clears), the newest `PLAIN_KEEP_FAILED` (default 5): a loop of
+  repeats keeps each failure's screenshots and recording. `check.sh` brings them back to
+  `build/check/<time>/kept/` and removes them from the test Mac; a job of your own finds them in
+  the lane folder's `build/test-kept/`.
 - A tier-2 or tier-3 result for a committed, clean tree goes into `plain-check.log` in the
   repository's shared git folder, so every worktree on this Mac sees it.
 - `scripts/check.sh --status [rev]` says whether a commit has a green tier-2 result: a passing

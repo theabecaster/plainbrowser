@@ -178,6 +178,11 @@ excl=(--exclude '*.xcresult')
 (( rc )) && excl=()
 rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
+# Failing and FLAKY runs' kept evidence (scripts/test.sh keep_failed): brought back, then removed there.
+if rsync -az --remove-source-files "$ssh_host:plain-lanes/$lane/build/test-kept/" "$out/kept/" 2>/dev/null; then
+  ssh "$ssh_host" "find plain-lanes/$lane/build/test-kept -mindepth 1 -type d -empty -delete" 2>/dev/null || true
+  [[ -n $(ls $out/kept 2>/dev/null) ]] && print "check.sh: failure evidence in $out/kept/" || rmdir $out/kept 2>/dev/null
+fi
 ln -sfn ${out:t} build/check/latest
 if [[ -s $out/flaky.txt ]]; then
   sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" $out/flaky.txt >> build/flaky.log

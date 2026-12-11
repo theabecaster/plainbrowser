@@ -178,6 +178,25 @@ if [[ $swift != none ]]; then
   fi
 fi
 
+# keep_failed <bundle or log...>: a run that failed or was FLAKY keeps its evidence (result bundles
+# with their screenshots and recording, and logs) in build/test-kept/<time>-<pid>-<name>/, outside
+# build/test, which the next run here and every check.sh clear: a loop of repeats keeps each
+# failure's evidence (a DarkPages bar-swipe failure, 1 of 15, lost its screenshots that way,
+# 2026-12-11). The newest PLAIN_KEEP_FAILED (default 5) are kept (bundles are large); check.sh
+# brings them back and removes them from the test Mac.
+keep_failed() {
+  local n=${PLAIN_KEEP_FAILED:-5} src dest=build/test-kept/$(date +%Y%m%d-%H%M%S)-$$-${1:t:r}
+  [[ $n == <-> ]] || n=5
+  mkdir -p $dest || return 0
+  for src in "$@"; do
+    [[ -e $src ]] && cp -R $src $dest/ 2>/dev/null
+  done
+  local kept=(build/test-kept/*(N/On))
+  (( ${#kept} > n )) && rm -rf ${kept[$((n + 1)),-1]}
+  print -r -- "  kept for evidence: $dest"
+  return 0
+}
+
 # run_tests <label> <xcresult> <log> <xcodebuild args...>: the run, a second try for the
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
 run_tests() {
@@ -201,6 +220,7 @@ run_tests() {
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
     grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    keep_failed $bundle $log
     return
   fi
   # A second try of the failures alone is fair only when the first run reached every test.
@@ -217,12 +237,14 @@ run_tests() {
     failed=1
     note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early ($bundle)"
     print -l -- ${fails/#/  } | tee -a $summary
+    keep_failed $bundle $log
     return
   fi
   if (( ! retry )); then
     failed=1
     note "FAIL $label: $f failed, $p passed ($bundle)"
     print -l -- ${fails/#/  } | tee -a $summary
+    keep_failed $bundle $log
     return
   fi
   # Only the failures, once. The args that chose tests go; these ids choose instead.
@@ -241,10 +263,12 @@ run_tests() {
     failed=1
     note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
     print -l -- ${${again:-$fails}/#/  } | tee -a $summary
+    keep_failed $bundle ${bundle:r}-rerun.xcresult $log ${log:r}-rerun.log
   else
     note "FLAKY $label: $f failed, then passed alone ($bundle)"
     print -l -- ${fails/#/  } | tee -a $summary
     print -l -- $fails | sed "s/^/$plan /" >> build/test/flaky.txt
+    keep_failed $bundle $log ${log:r}-rerun.log
   fi
 }
 

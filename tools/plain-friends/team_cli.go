@@ -516,11 +516,12 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 // it to that policy's date in the same commit; the sentences must carry
 // chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
 // three together). A var only so tests can set it.
-var chatReadPolicy = ""
+var chatReadPolicy = "2026-12-11"
 
-// chatReadMarker is a phrase the owner's reading-log sentences carry. If the
-// approved wording uses other words, change the marker with chatReadPolicy.
-const chatReadMarker = "reading log"
+// chatReadMarker is a phrase the owner's reading-log sentences carry (approved
+// 2026-12-11: "... go encrypted to Plain Team, kept 30 days for him."). If the
+// wording changes, change the marker with chatReadPolicy.
+const chatReadMarker = "kept 30 days for him"
 
 // chatReadFromEnv is PLAIN_TEAM_CHAT_READ. Off needs nothing. On, the dev bot
 // (PLAIN_TEAM_ENV=dev, for Plain Dev testing; TestFlight builds use

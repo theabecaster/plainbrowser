@@ -246,10 +246,11 @@ railway run --environment production --service plain-server -- go run ./cmd/plai
 cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
 ```
 
-**Hard gate, Plain Team:** production stays off (`PLAIN_TEAM_CHAT_READ` unset) until the owner's
-reading-log policy sentences are in both policy copies and the build's `chatReadPolicy` names that
-policy's date; then set `PLAIN_TEAM_CHAT_READ_POLICY` to it (section 11). Dev is not gated by this
-checklist.
+**Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
+they are in both policy copies, and the build's `chatReadPolicy` is `2026-12-11`. To read chats in
+production, set `PLAIN_TEAM_CHAT_READ=on` and `PLAIN_TEAM_CHAT_READ_POLICY=2026-12-11` (section 11)
+only after the policy with those sentences is deployed. The bot refuses to start with reading on
+and any other date. Dev is not gated by this checklist.
 
 The tests pin production at 0015 (`prodVersion` and `productionSums` in
 `server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
@@ -482,7 +483,7 @@ shut (step 9), it never calls a provider.
    all it says `warning`. `plain-server team status` flags a switch that is on for a provider with
    no name.
 | `PLAIN_TEAM_CHAT_READ` | Production: unset (`off`). `on` lets the owner read and answer chats (`docs/moderation-cli.md`); in production the bot refuses to start with it until a policy version that describes the reading log is approved and shipped (`PLAIN_TEAM_CHAT_READ_POLICY`). The dev service (`PLAIN_TEAM_ENV=dev`) may set `on` for testing with Plain Dev, with no policy variable (TestFlight builds use the production server) |
-| `PLAIN_TEAM_CHAT_READ_POLICY` | Production, with `PLAIN_TEAM_CHAT_READ=on`: the `Updated` date (`YYYY-MM-DD`) of the approved policy that holds the owner's reading-log sentences, which the build names in `chatReadPolicy` (`team_cli.go`; empty until those sentences land, so production cannot read before). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. Dev: not needed |
+| `PLAIN_TEAM_CHAT_READ_POLICY` | Production, with `PLAIN_TEAM_CHAT_READ=on`: the `Updated` date (`YYYY-MM-DD`) of the approved policy that holds the owner's reading-log sentences, which the build names in `chatReadPolicy` (`team_cli.go`; `2026-12-11`, the policy the owner approved them in). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. Dev: not needed |
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,

@@ -189,6 +189,57 @@ final class BarScrollMotionTests: XCTestCase {
         }
     }
 
+    /// The check itself on stalls a loaded test Mac recorded (`BarScrollMotionStalls`): models the
+    /// bar set and the probe never sampled, drawn in a late sample or the frame after it, and a
+    /// step over a long stall, each passed by its allowance and by nothing else (the check's two
+    /// mutations still fail on these frames). No app: the frames are read as the attachments
+    /// wrote them, through the same rules `check` applies.
+    func testTheCheckReadsRecordedStalls() throws {
+        var relaxed = 0, lateSteps = 0
+        for run in BarScrollMotionStalls.runs {
+            setModels = []
+            for gesture in run.gestures {
+                let lines = gesture.frames.split(separator: "\n")
+                let frames = lines.compactMap { Self.sample(fromReport: String($0)) }
+                XCTAssertEqual(frames.count, lines.count, "\(run.name) \(gesture.name): a line not read")
+                learn(frames)
+                let judged = judge(frames)
+                XCTAssertTrue(judged.steps.isEmpty, "\(run.name) \(gesture.name): \(judged.steps.prefix(8).joined(separator: "; "))")
+                relaxed += judged.relaxed
+                lateSteps += judged.lateSteps
+            }
+        }
+        // Try 1's frames 15 and 18 and try 2's frame 16 on the curve; try 1's frame 22 over its stall.
+        XCTAssertGreaterThanOrEqual(relaxed, 3, "the recorded models drawn between two samples")
+        XCTAssertGreaterThanOrEqual(lateSteps, 1, "the recorded step over a stall")
+    }
+
+    /// A frame as `attach` writes it, or nil.
+    private static func sample(fromReport line: String) -> Sample? {
+        guard let quote = line.firstIndex(of: "'") else { return nil }
+        let words = line[..<quote].split(separator: " ").map(String.init)
+        func after(_ key: String, _ count: Int = 1) -> [Double]? {
+            guard let at = words.firstIndex(of: key), at + count < words.count else { return nil }
+            let values = words[(at + 1)...(at + count)].compactMap { Double($0) }
+            return values.count == count ? values : nil
+        }
+        let quoted = line[quote...].split(separator: "'", omittingEmptySubsequences: false).map(String.init)
+        guard let time = Double(words.first ?? ""), let offset = after("off"), let tracking = after("trk"), let progress = after("p"),
+              let drawn = after("drawn", 4), let model = after("model", 4), let anim = after("anim"), let inset = after("inset"),
+              let host = after("host", 3), let wide = after("wide", 3),
+              let barAt = words.firstIndex(of: "bar"), barAt + 1 < words.count, quoted.count >= 5 else { return nil }
+        let bar = words[barAt + 1].split(separator: "/").compactMap { Double($0) }
+        guard bar.count == 2, let animAt = words.firstIndex(of: "anim"), let insetAt = words.firstIndex(of: "inset") else { return nil }
+        func rect(_ v: [Double]) -> CGRect { CGRect(x: v[0], y: v[1], width: v[2], height: v[3]) }
+        // The host's place across only (as noted): its height is the glass's, for the pop check's ratios.
+        return Sample(time: time, offset: offset[0], tracking: tracking[0] == 1, progress: progress[0], drawn: rect(drawn), model: rect(model),
+                      barTop: bar[0], barAlpha: bar[1], animations: Int(anim[0]), inset: inset[0],
+                      keys: words[(animAt + 2)..<insetAt].joined(separator: " "),
+                      host: CGRect(x: host[0], y: 0, width: host[1], height: drawn[3]), hostAlpha: host[2],
+                      wideHost: CGRect(x: wide[0], y: 0, width: wide[1], height: drawn[3]), wideHostAlpha: wide[2],
+                      hostText: quoted[1], wideHostText: quoted[3], morphing: quoted[4].contains("morph 1"))
+    }
+
     /// Runs `gesture`, waits for the bar and the page to rest, and checks every frame drawn
     /// meanwhile. `reaches`: the collapse progress the gesture must get to, so its frames cover the
     /// motion they are meant to check (1 the small pill, past the widening; 2 hidden). `returns`:
@@ -211,6 +262,60 @@ final class BarScrollMotionTests: XCTestCase {
         attach(frames, named: name)
         learn(frames)
 
+        let judged = judge(frames)
+        let steps = judged.steps
+        let span = (frames.last?.time ?? 0) - (frames.first?.time ?? 0)
+        if holdsMidway {
+            // The finger held still with the bar between expanded and the pill: the bar holds
+            // still too, for most of the hold (no spring toward either end under the finger).
+            // The hold: the longest run of touching frames whose page stays within half a point
+            // of where the run began (a slow drag that creeps adds up and ends the run), found
+            // without looking at the bar.
+            var best: ArraySlice<Sample> = []
+            var start = 0
+            for i in frames.indices {
+                if !frames[i].tracking || (i > start && abs(frames[i].offset - frames[start].offset) >= 0.5) {
+                    start = frames[i].tracking ? i : i + 1
+                    continue
+                }
+                if i + 1 - start > best.count { best = frames[start...i] }
+            }
+            let span = (best.last?.time ?? 0) - (best.first?.time ?? 0)
+            XCTAssertGreaterThan(span, 0.5, "\(name): the finger never held still for half a second")
+            // The drawn rect is a frame behind: its first two frames may still show the drag.
+            best = best.dropFirst(2)
+            XCTAssertTrue(best.allSatisfy { $0.progress > 0.02 && $0.progress < 0.98 }, "\(name): the hold was not midway")
+            let ps = best.map(\.progress), ws = best.map(\.drawn.width), xs = best.map(\.drawn.minX), ys = best.map(\.drawn.minY)
+            func range(_ v: [Double]) -> Double { (v.max() ?? 0) - (v.min() ?? 0) }
+            XCTAssertLessThan(range(ps), 0.005, "\(name): the bar moved under a still finger (progress)")
+            XCTAssertLessThan(max(range(ws.map { Double($0) }), range(xs.map { Double($0) }), range(ys.map { Double($0) })), 1,
+                              "\(name): the bar moved under a still finger (drawn)")
+        }
+        if notesInterruption {
+            // A touch that began while the bar or the page still moved.
+            let interrupted = frames.indices.dropFirst(2).contains { i in
+                frames[i].tracking && !frames[i - 1].tracking
+                    && (frames[i - 1].progress != frames[i - 2].progress || frames[i - 1].offset != frames[i - 2].offset)
+            }
+            summaries.append("\(name): the second touch came \(interrupted ? "while the bar or the page moved" : "at rest")")
+        }
+        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d; drawn on the bar's curve between two samples around a missed tick %d; steps allowed over a missed tick %d",
+                                name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, judged.largest, judged.largestTracking,
+                                judged.largestFinger, judged.pops, judged.relaxed, judged.lateSteps))
+        XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
+    }
+
+    /// What a gesture's frames show, judged frame by frame (`check`, and the recorded stalls'
+    /// replay): the frames that fail, and the gesture's numbers.
+    private struct Judgement {
+        var steps: [String] = []
+        var relaxed = 0, lateSteps = 0, pops = 0
+        var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
+    }
+
+    /// Every frame-by-frame rule over a gesture's frames, its own two mutations included; the
+    /// bar's curve (`setModels`) must already hold them (`learn`).
+    private func judge(_ frames: [Sample]) -> Judgement {
         // Drawn as set, every frame (`drawnAsSet`), and the check itself, twice: the same frames
         // with the bar drawn a frame later than the check allows fail it wherever the bar moved,
         // and the same frames with a missed tick made and the bar drawn 2 pt off its curve in it
@@ -309,44 +414,8 @@ final class BarScrollMotionTests: XCTestCase {
                 steps.append(String(format: "frame %d: the pill's width turned (%.1f to %.1f)", index, last.drawn.width, s.drawn.width))
             }
         }
-        let span = (frames.last?.time ?? 0) - (frames.first?.time ?? 0)
-        if holdsMidway {
-            // The finger held still with the bar between expanded and the pill: the bar holds
-            // still too, for most of the hold (no spring toward either end under the finger).
-            // The hold: the longest run of touching frames whose page stays within half a point
-            // of where the run began (a slow drag that creeps adds up and ends the run), found
-            // without looking at the bar.
-            var best: ArraySlice<Sample> = []
-            var start = 0
-            for i in frames.indices {
-                if !frames[i].tracking || (i > start && abs(frames[i].offset - frames[start].offset) >= 0.5) {
-                    start = frames[i].tracking ? i : i + 1
-                    continue
-                }
-                if i + 1 - start > best.count { best = frames[start...i] }
-            }
-            let span = (best.last?.time ?? 0) - (best.first?.time ?? 0)
-            XCTAssertGreaterThan(span, 0.5, "\(name): the finger never held still for half a second")
-            // The drawn rect is a frame behind: its first two frames may still show the drag.
-            best = best.dropFirst(2)
-            XCTAssertTrue(best.allSatisfy { $0.progress > 0.02 && $0.progress < 0.98 }, "\(name): the hold was not midway")
-            let ps = best.map(\.progress), ws = best.map(\.drawn.width), xs = best.map(\.drawn.minX), ys = best.map(\.drawn.minY)
-            func range(_ v: [Double]) -> Double { (v.max() ?? 0) - (v.min() ?? 0) }
-            XCTAssertLessThan(range(ps), 0.005, "\(name): the bar moved under a still finger (progress)")
-            XCTAssertLessThan(max(range(ws.map { Double($0) }), range(xs.map { Double($0) }), range(ys.map { Double($0) })), 1,
-                              "\(name): the bar moved under a still finger (drawn)")
-        }
-        if notesInterruption {
-            // A touch that began while the bar or the page still moved.
-            let interrupted = frames.indices.dropFirst(2).contains { i in
-                frames[i].tracking && !frames[i - 1].tracking
-                    && (frames[i - 1].progress != frames[i - 2].progress || frames[i - 1].offset != frames[i - 2].offset)
-            }
-            summaries.append("\(name): the second touch came \(interrupted ? "while the bar or the page moved" : "at rest")")
-        }
-        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d; drawn on the bar's curve between two samples around a missed tick %d; steps allowed over a missed tick %d",
-                                name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, largest, largestTracking, largestFinger, pops, relaxed, lateSteps))
-        XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
+        return Judgement(steps: steps, relaxed: relaxed, lateSteps: lateSteps, pops: pops,
+                         largest: largest, largestTracking: largestTracking, largestFinger: largestFinger)
     }
 
     /// The glass as the bar set it, by collapse progress, from every gesture so far (never a drawn

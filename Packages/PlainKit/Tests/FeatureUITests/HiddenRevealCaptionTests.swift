@@ -218,6 +218,40 @@ struct HiddenRevealCaptionTests {
         #expect(cell(photo.id, controller)?.message?.isCovered == false, "the photo shows")
     }
 
+    /// A new message and an edit during a reveal: the new row waits for the move, and the edited
+    /// row's outline still goes on to its new size in the same motion (Codex round 55).
+    @Test func aNewMessageAndAnEditDuringARevealStillOpenTheOutline() async throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
+        let (controller, model, window) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let photo = try #require(model.messages(in: conversation).first { !$0.text.isEmpty && !$0.media.isEmpty })
+        controller.hiddenVisit.confirm()
+        window.layer.speed = 0.1
+        controller.showHidden(photo.id)
+        let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
+        try await until("the outline is opening") {
+            guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
+            return drawn.height > before.height / 3
+        }
+        let rowsBefore = controller.collectionView.numberOfItems(inSection: 0)
+        _ = model.send(text: "on my way", mentions: [], card: nil, replyingTo: nil, in: conversation)
+        _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
+        try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
+        #expect(controller.collectionView.numberOfItems(inSection: 0) == rowsBefore, "the new row waits for the move")
+        let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
+        var last: CGRect?
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while clock.now < end {
+            guard let outline = cell(photo.id, controller)?.debugRevealOutline().outline else { break }
+            last = outline
+            try await tick()
+        }
+        let reached = try #require(last, "the outline was seen after the edit")
+        #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target)")
+        try await until("the new row comes once the move has ended") { controller.collectionView.numberOfItems(inSection: 0) > rowsBefore }
+    }
+
     /// Hide Again while a reveal still opens: the cover closes from the outline as drawn, never
     /// snapping out to the whole message first (Codex round 50).
     @Test func hideAgainDuringARevealClosesFromWhereTheOutlineIs() async throws {

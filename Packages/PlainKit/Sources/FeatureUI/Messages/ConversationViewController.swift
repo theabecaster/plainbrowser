@@ -597,6 +597,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // While a cover moves no row comes or goes either: a reload would hand its cell to another
         // row and snap the move to its end (Codex round 54); they come when it has ended.
         if menuHoldsRows || coverMovesRunning > 0, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+            // Under a move, not a menu: the rows that stay take their change now, inside the
+            // move (an edit, Hide Again: carried, `carryMove`); only rows that come or go wait
+            // (Codex round 55).
+            if !menuHoldsRows {
+                var byID: [ChatTimeline.RowID: ChatRowLayout] = [:]
+                for row in new { byID[row.id] = byID[row.id] ?? row }
+                apply(rows.map { byID[$0.id] ?? $0 })
+            }
             rowsAfterMenu = new
             return
         }

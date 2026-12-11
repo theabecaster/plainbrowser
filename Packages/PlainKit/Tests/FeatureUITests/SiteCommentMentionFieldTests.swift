@@ -17,6 +17,28 @@ import UIKit
     static let leoID = "00000000-0000-7000-8000-000000000004"
     static let page = "https://www.nytimes.com/2026/12/09/tech/x.html?page=2"
 
+    /// Holds whoever waits until opened.
+    actor Hold {
+        private var opened = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            if opened { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            opened = true
+            for waiter in waiters { waiter.resume() }
+            waiters = []
+        }
+    }
+
+    /// The account the sheet's `ownAccountID` reports, changed by a test.
+    final class Owner {
+        var id: String? = SiteCommentMentionFieldTests.me
+    }
+
     /// Answers from its settings, and keeps what it was asked.
     final class Client: SiteCommentsClient, @unchecked Sendable {
         struct Post {
@@ -33,6 +55,10 @@ import UIKit
         var page = SiteCommentsPage(comments: [], mentionsOn: true)
         var postFailure: SiteCommentsPostFailure?
         var removeFails = false
+        /// Holds each Remove My Name until opened.
+        var removeHold: Hold?
+        private var _removesAnswered = 0
+        var removesAnswered: Int { lock.withLock { _removesAnswered } }
         var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
         var posts: [Post] { lock.withLock { _posts } }
         var removed: [UUID] { lock.withLock { _removed } }
@@ -73,6 +99,8 @@ import UIKit
 
         func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
             lock.withLock { _removed.append(comment) }
+            if let removeHold { await removeHold.wait() }
+            lock.withLock { _removesAnswered += 1 }
             if removeFails { throw .offline }
         }
 
@@ -627,6 +655,39 @@ import UIKit
         #expect(model.removeNameFailed, "Couldn't remove your name., with OK")
         #expect(model.threads.first?.root.mentions == [mine], "the item stays")
         model.close()
+    }
+
+    /// Review C4, class C: a Remove My Name answered after the sheet's account changed is not
+    /// the new account's. Robin signed in meanwhile: her own name stays (it is still public), and
+    /// a failure after a Sign Out shows no line.
+    @Test func row51d_c4_anAnswerForAnotherAccountLeavesTheSheetAlone() async {
+        for fails in [false, true] {
+            let client = Client()
+            client.removeFails = fails
+            let hold = Hold()
+            client.removeHold = hold
+            let comment = comment(mentioning: [mine, robinMention])
+            client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+            let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+            let owner = Owner()
+            model.ownAccountID = { owner.id }
+            await model.load()
+            model.removeMyName(from: comment)
+            await until { client.removed.count == 1 }
+            if fails {
+                owner.id = nil
+                model.accountChanged(.signedOut)
+            } else {
+                owner.id = Self.robinID
+                model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
+            }
+            await hold.open()
+            await until { client.removesAnswered == 1 }
+            await settle()
+            #expect(model.threads.first?.root.mentions == [mine, robinMention], "no name went (failing: \(fails))")
+            #expect(!model.removeNameFailed, "no failure line (failing: \(fails))")
+            model.close()
+        }
     }
 
     @Test func row51a_row51b_row51c_theCardsMenuOffersRemoveMyNameOnlyOnAnIncomingMentionCard() async throws {

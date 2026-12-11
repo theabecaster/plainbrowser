@@ -1420,16 +1420,27 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
+    /// The account a Remove My Name answer belongs to: its id (else its handle); nil signed out.
+    private var removeMyNameAsker: String? {
+        if account == .signedOut { return nil }
+        if let own = ownAccountID() { return own.lowercased() }
+        if case .signedIn(let handle, _) = account { return "@" + handle.lowercased() }
+        return nil
+    }
+
     /// Remove My Name (design §1.4): in the menu of a visible comment that mentions this account.
     public func canRemoveMyName(_ comment: SiteComment) -> Bool {
         isSignedIn && comment.state == .visible && !comment.isPending && comment.mentions.contains { isOwnMention($0) }
     }
 
     /// Removes this account's mention from the comment, for good: its name turns back into the
-    /// plain words `@handle` (the change is the answer). A failure says so, with OK.
+    /// plain words `@handle` (the change is the answer). A failure says so, with OK. The answer
+    /// belongs to the account that asked: once another account (or none) is signed in, it
+    /// changes nothing in the sheet, neither the names nor a failure line.
     public func removeMyName(from comment: SiteComment) {
         guard canRemoveMyName(comment) else { return }
         let id = comment.id
+        let asker = removeMyNameAsker
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         run { [weak self] in
@@ -1441,7 +1452,7 @@ public struct SiteCommentPerson: Identifiable {
                 failed = true
             }
             signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(failed ? "failed" : "removed", privacy: .public)")
-            guard !self.isClosed else { return }
+            guard !self.isClosed, self.removeMyNameAsker == asker else { return }
             if failed {
                 self.removeNameFailed = true
                 return

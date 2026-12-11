@@ -3054,7 +3054,11 @@ final class HostLabel: UILabel {
         let space: CGColorSpace
 
         init?(label: HostLabel, target: CGContext) {
-            device = target.userSpaceToDeviceSpaceTransform
+            // The context's CTM: a bitmap's own mapping, rows from the bottom, as a bitmap of our
+            // own has. A layer's backing reports a device space flipped from it by a whole number
+            // of rows (`userSpaceToDeviceSpaceTransform`), the same pixels the other way up; a
+            // canvas built on that one drew the line upside down and put it back 1.5 points high.
+            device = target.ctm
             box = label.bounds.applying(device).integral
             width = Int(box.width)
             height = Int(box.height)

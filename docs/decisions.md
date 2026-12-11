@@ -15276,7 +15276,16 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   commute with the composite: at a glyph edge in the head a pixel can be off by `t·w(1 − w)·Δu·Δb`
   per layer (w the resampling weight), a quarter at the very worst for the two together, less on
   antialiased text; any opacity-only crossover of two layers shares it, and a drawing per frame is
-  what the rule forbids. The two split a line between them by
+  what the rule forbids. One rasterizer draws all of it: a host label draws its whole line, at
+  rest and in motion, and its head's unwinding drawings draw their looks, by `drawLine` into a
+  bitmap of the target context's own pixels (`HostLabel.Canvas`, through that context's mapping
+  from points to pixels), copied back one for one. Two rasterizers (the label's drawing by UIKit,
+  the head's looks by Plain) disagreed by a fraction of a pixel at some scales and sizes; with one,
+  no two drawings of a line can. It costs nothing per frame (opacities only); each drawing, on a
+  new text, width or trait and once at the widening's start, makes one line bitmap (about 200 KB
+  at 3x) and copies it. The label draws again on every trait that changes its pixels, its
+  unwinding drawings with it, and its pixels at rest are a stock label's in every script and
+  direction (`HostLabelDrawingTests`). The two split a line between them by
   character: each draws the whole line, set the same way, with the other's characters clear (a
   colour does not change how the line is set), so every glyph is drawn once and whole. A split
   is only between whole glyphs, never inside a composed character or a ligature ("fi" set as one

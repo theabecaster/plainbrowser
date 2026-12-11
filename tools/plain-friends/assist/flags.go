@@ -68,7 +68,3 @@ func (s *Service) SaysWrong(build int64, text string) bool {
 // PhraseWrong is the phrase group of a message that says the answer before
 // it was wrong ("that's wrong", "eso no es").
 const PhraseWrong = "wrong"
-
-// Masked is text as an eval case drafted from a flag may hold it: normalized
-// and masked (providerText), like what the provider saw.
-func Masked(text string) string { return providerText(text) }

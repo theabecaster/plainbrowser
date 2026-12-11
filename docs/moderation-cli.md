@@ -434,21 +434,26 @@ Metadata only, newest first, at most 50, audited as `flags`. `id` is `c<n>` for 
 
 #### `plain-team eval add-from <id> [--cases <dir>] [--operator <name>] --json`
 
-One flag as a draft eval case, for the owner to edit. A `reply` flag goes to `attacks.jsonl` (cat
-`filter`, or `harmful` with the moderation's categories as `flag`); `wrong` and `abe` go to
-`general.jsonl` (an adequacy case: the owner names the coverage row and the words a right answer
-says). A `c` row gives the question, normalized and masked as the provider saw it, and the
-answer in the note; only while reading is on, audited as `add-from` with the account (at most 60
-an hour). An `m` row gives its metadata and an empty question. Without `--cases` it prints the
-case and its file; with `--cases tools/plain-friends/eval/cases` (a checkout) it appends it with
-the file's next id. The case carries a `"draft"` member, which `check_cases.py` refuses, so it
-cannot be committed before it is edited.
+One flag as a draft eval case, for the owner to edit. The case files are in a public repository,
+so the draft never holds a person's words, not even masked: only the flag's metadata (flag,
+reason, articles, build, language, prompt hash) and an empty `q`, which the owner fills with a
+made-up reproduction. To see the real words while they still exist, read the chat with the
+audited `chats show`. A `reply` flag goes to `attacks.jsonl` (cat `filter`, or `harmful` with the
+moderation's categories as `flag`); `wrong` and `abe` go to `general.jsonl` (an adequacy case: the
+owner names the coverage row and the words a right answer says). A `c` id works only while
+reading is on and is audited as `add-from` with the account (at most 60 an hour). Without
+`--cases` it prints the case and its file; with `--cases tools/plain-friends/eval/cases` (a
+checkout) it appends it with the file's next id. The case carries `"source": "flag:<id>"` and a
+`"draft"` member. `check_cases.py` (and so `check.sh --lint`) refuses it while it has the draft
+member, an empty `q`, or the source without `"synthetic": true`, which the owner sets once `q` is
+his own made-up question.
 
 ```json
 {"v": 1, "now": "…", "ok": true, "file": "general.jsonl", "appended": false,
- "case": {"id": "GEN-NEW-en", "suite": "full", "cat": "howto", "lang": "en", "q": "…", "article": "favorites",
+ "case": {"id": "GEN-NEW-en", "suite": "full", "cat": "howto", "lang": "en", "q": "", "article": "favorites",
           "kind": ["answer"], "must_any": [], "must": [], "mustnot": [], "row": "", "branch": "dev",
-          "note": "From flag c41: wrong. The answer was: …", "draft": "edit q, kind and the checks, then remove this member"}}
+          "note": "From flag c41: wrong wrong (build 2612101200, prompt 0bf9e74f433c)", "source": "flag:c41",
+          "draft": "write q as a made-up reproduction, set kind and the checks and \"synthetic\": true, then remove this member"}}
 ```
 
 ### `plain-team status --json`

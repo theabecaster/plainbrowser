@@ -36,6 +36,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/proto"
 )
 
@@ -111,8 +112,11 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	defer db.Close()
 	gate := aiGate(getenv)
+	// The commands read chats only under the approved policy, as the bot
+	// (chatReadFromEnv); otherwise reading counts as off.
+	chatRead, _ := chatReadFromEnv(getenv)
 	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off" || gate.gated(), ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
-		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}, ChatRead: getenv("PLAIN_TEAM_CHAT_READ") == "on"}, db, nil, nil, nil)
+		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}, ChatRead: chatRead}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {
 	case "status":
@@ -505,6 +509,46 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 	return nil
 }
 
+// chatReadPolicy is the "Updated" date of the first privacy policy version
+// that holds the owner's reading-log sentences, as YYYY-MM-DD; "" while none
+// does, and then production can never read chats. When the owner's
+// sentences land in docs/privacy.md and server/internal/web/privacy.md, set
+// it to that policy's date in the same commit; the sentences must carry
+// chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
+// three together). A var only so tests can set it.
+var chatReadPolicy = ""
+
+// chatReadMarker is a phrase the owner's reading-log sentences carry. If the
+// approved wording uses other words, change the marker with chatReadPolicy.
+const chatReadMarker = "reading log"
+
+// chatReadFromEnv is PLAIN_TEAM_CHAT_READ. Off needs nothing. On, the dev bot
+// (PLAIN_TEAM_ENV=dev, for Plain Dev testing; TestFlight builds use
+// production) reads as it is; production reads only under an approved
+// policy version, with PLAIN_TEAM_CHAT_READ_POLICY naming its date
+// (docs/messages-prod-deploy.md §11).
+func chatReadFromEnv(getenv func(string) string) (bool, error) {
+	switch getenv("PLAIN_TEAM_CHAT_READ") {
+	case "", "off":
+		return false, nil
+	case "on":
+	default:
+		return false, errors.New("PLAIN_TEAM_CHAT_READ is on or off")
+	}
+	if assist.IsDevEnv(getenv("PLAIN_TEAM_ENV")) {
+		return true, nil
+	}
+	if chatReadPolicy == "" {
+		return false, errors.New("PLAIN_TEAM_CHAT_READ=on: no policy version this build ships with describes the reading " +
+			"log yet, so production cannot read chats (only the dev bot, PLAIN_TEAM_ENV=dev, can)")
+	}
+	if p := strings.TrimSpace(getenv("PLAIN_TEAM_CHAT_READ_POLICY")); p != chatReadPolicy {
+		return false, fmt.Errorf("PLAIN_TEAM_CHAT_READ=on needs PLAIN_TEAM_CHAT_READ_POLICY=%s, the date of the approved "+
+			"policy that describes the reading log (got %q)", chatReadPolicy, p)
+	}
+	return true, nil
+}
+
 // teamConfigFromEnv reads the host variables (docs/messages-prod-deploy.md,
 // "Plain Team"). Values are never printed.
 func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, error) {
@@ -554,12 +598,8 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 	if cfg.OffStorefronts, err = parseOffStorefronts(getenv("PLAIN_TEAM_AI_OFF_STOREFRONTS")); err != nil {
 		return cfg, err
 	}
-	switch getenv("PLAIN_TEAM_CHAT_READ") {
-	case "", "off":
-	case "on":
-		cfg.ChatRead = true
-	default:
-		return cfg, errors.New("PLAIN_TEAM_CHAT_READ is on or off")
+	if cfg.ChatRead, err = chatReadFromEnv(getenv); err != nil {
+		return cfg, err
 	}
 	if v := replicaMetrics(getenv); v != "" {
 		if !strings.HasPrefix(v, "http://127.0.0.1:") && !strings.HasPrefix(v, "http://localhost:") {

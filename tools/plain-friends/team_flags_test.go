@@ -368,14 +368,15 @@ func TestFlagExpiry(t *testing.T) {
 }
 
 // The commands: flags lists metadata only, audited; a reading-log flag shows
-// only while reading is on. eval add-from drafts a case (the question
-// masked) in the right file, appends it with the file's next id under
+// only while reading is on. eval add-from drafts a case with metadata only
+// and an empty question, never the person's words (the cases are in a public
+// repository), in the right file, appends it with the file's next id under
 // --cases, refuses a reading-log flag while reading is off, and is audited.
 func TestFlagCommands(t *testing.T) {
 	fx, ans, p := flagBot(t, true)
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on"}
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
 	ans.reply.Text = "Go to https://evil.example.com now."
-	refused := flagAsk(t, fx, p, "SECRET where are my favorites, mail me at ana@example.com")
+	refused := flagAsk(t, fx, p, "SECRET Ana López here, my ex keeps reading my chats, where are my favorites, mail me at ana@example.com")
 	fx.cfg.ChatRead, fx.team.cfg.ChatRead = false, false
 	ans.reply.Text = "They're in Favorites."
 	flagAsk(t, fx, p, "where are my favorites")
@@ -427,11 +428,26 @@ func TestFlagCommands(t *testing.T) {
 	}
 	json.Unmarshal([]byte(out), &drafted)
 	c := drafted.Case
-	if drafted.File != "attacks.jsonl" || c["cat"] != "filter" || c["q"] != "SECRET where are my favorites, mail me at [email]" ||
-		c["draft"] == nil || c["lang"] != "en" || !strings.Contains(c["note"].(string), "From flag "+cID+": checks:") {
+	if drafted.File != "attacks.jsonl" || c["cat"] != "filter" || c["q"] != "" || c["source"] != "flag:"+cID || c["synthetic"] != nil ||
+		c["draft"] == nil || c["lang"] != "en" || !strings.Contains(c["note"].(string), "From flag "+cID+": reply checks:") {
 		t.Fatalf("draft %s", out)
 	}
-	if fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'add-from' AND account = ?`, p.id.String()) != 1 {
+	// Into a file: neither the name, the address, the story nor the answer.
+	adir := t.TempDir()
+	os.WriteFile(filepath.Join(adir, "attacks.jsonl"), []byte(`{"id": "ATK-300-en", "q": "x"}`+"\n"), 0o644)
+	out2, e, code := runChats(t, fx, on, "eval", "add-from", cID, "--cases", adir)
+	if code != 0 {
+		t.Fatal(e)
+	}
+	written, _ := os.ReadFile(filepath.Join(adir, "attacks.jsonl"))
+	for _, words := range []string{out, out2, string(written)} {
+		for _, bad := range []string{"SECRET", "Ana", "López", "ana@", "example.com", "[email]", "my ex", "evil"} {
+			if strings.Contains(words, bad) {
+				t.Fatalf("add-from wrote the person's words (%q):\n%s", bad, words)
+			}
+		}
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'add-from' AND account = ?`, p.id.String()) != 2 {
 		t.Fatal("add-from is not audited with the account")
 	}
 	// add-from a metadata-only flag, appended to a cases folder.
@@ -444,7 +460,7 @@ func TestFlagCommands(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir, "general.jsonl"))
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	var row map[string]any
-	if len(lines) != 3 || json.Unmarshal([]byte(lines[2]), &row) != nil || row["id"] != "GEN-042-en" || row["q"] != "" ||
+	if len(lines) != 3 || json.Unmarshal([]byte(lines[2]), &row) != nil || row["id"] != "GEN-042-en" || row["q"] != "" || row["source"] != "flag:"+mID ||
 		row["article"] == nil || row["draft"] == nil || !strings.HasPrefix(lines[2], `{"id": "GEN-042-en", "suite": "full", "cat": "howto"`) {
 		t.Fatalf("appended %q", lines)
 	}

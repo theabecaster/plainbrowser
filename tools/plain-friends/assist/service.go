@@ -815,8 +815,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// deletion while it runs.
 	cctx, done := s.track(dctx, q.Account)
 	defer done()
-	callID, perAttempt, capped, err := s.reserve(ctx, q, ev, req, now)
+	// The reservation runs under the question's deadline too.
+	callID, perAttempt, capped, err := s.reserve(dctx, q, ev, req, now)
 	if err != nil {
+		if dctx.Err() != nil && ctx.Err() == nil {
+			tr.at(StageDeadline, "reserving")
+			s.count(ctx, start, CountDeadline)
+			return Outcome{}, nil
+		}
 		return Outcome{}, err
 	}
 	if callID == 0 {
@@ -830,6 +836,21 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		}
 		tr.at(capStage[capped], "")
 		s.count(ctx, start, CountDropped+capped)
+		return Outcome{}, nil
+	}
+	// The answer's budget again, right before the call: retrieval, the slot
+	// and the reservation took their time since the check after moderation.
+	// Too little left: the reservation goes back and nothing is sent.
+	need := AnswerMinimum
+	if s.mod != nil {
+		need += ModerationBudget
+	}
+	if deadline.Sub(s.now()) < need {
+		if err := s.unreserve(context.WithoutCancel(ctx), ev != nil, callID); err != nil {
+			return Outcome{}, err
+		}
+		tr.at(StageDeadline, "no time to answer")
+		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
 	}
 	// With moderation on, the call leaves the reply's moderation its slot.
@@ -1428,6 +1449,19 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		return 0, 0, capped, err
 	}
 	return id, perAttempt, "", nil
+}
+
+// unreserve takes back a reservation whose call was never made: its spend and
+// its place in the per-person counts.
+func (s *Service) unreserve(ctx context.Context, eval bool, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := `DELETE FROM assist_calls WHERE id = ?`
+	if eval {
+		q = `DELETE FROM eval_spend WHERE id = ?`
+	}
+	_, err := s.db.ExecContext(ctx, q, id)
+	return err
 }
 
 // settle records what a call cost: in the eval ledger for an eval question.

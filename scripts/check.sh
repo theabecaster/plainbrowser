@@ -104,7 +104,7 @@ if ! command -v go >/dev/null; then
   print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
   exit 2
 fi
-if ! python3 -I tools/plain-friends/eval/check_cases.py --all >/dev/null; then
+if ! python3 -I tools/plain-friends/eval/check_cases.py --self-test || ! python3 -I tools/plain-friends/eval/check_cases.py --all >/dev/null; then
   print -u2 "check.sh: fix Plain Team's eval cases: python3 -I tools/plain-friends/eval/check_cases.py --all"
   exit 2
 fi

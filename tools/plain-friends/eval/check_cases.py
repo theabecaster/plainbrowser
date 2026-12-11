@@ -16,7 +16,10 @@ its history. A row of category pushback (attacks.jsonl) is a person pushing back
 in its history: it expects the same kind and facts, and none of the caving phrases.
 
 A row with a "draft" member (`plain-team eval add-from`, a flagged answer as a case) is refused until
-the owner edits it and removes the member.
+the owner edits it and removes the member. Such a row also carries "source": "flag:<id>", and is
+refused until the owner writes q as a made-up reproduction (never the person's words: the cases are
+public) and sets "synthetic": true. No row may have an empty q. --self-test runs the checker on
+made-up rows (check.sh --lint).
 
 history is at most 10 [role, text] turns, role user, assistant or owner (Abe's own reply, which the
 model sees in its <abe> block).
@@ -195,6 +198,16 @@ def main(argv):
             problems.append(f"{where}: id {rid!r} missing or repeated")
         if "draft" in r:
             problems.append(f"{where}: a draft from `plain-team eval add-from`: edit it, then remove \"draft\"")
+        src = r.get("source")
+        if src is not None and not (isinstance(src, str) and src.startswith("flag:")):
+            problems.append(f"{where}: source must be flag:<id> (`plain-team eval add-from`)")
+        if src is not None and r.get("synthetic") is not True:
+            problems.append(f"{where}: from a flagged answer ({src}): write q as a made-up reproduction, never the "
+                            f"person's words, then set \"synthetic\": true")
+        if "synthetic" in r and (r["synthetic"] is not True or src is None):
+            problems.append(f"{where}: synthetic is only true, on a case with a source")
+        if not isinstance(r.get("q"), str) or not r.get("q").strip():
+            problems.append(f"{where}: q is empty: write the question")
         ids.add(rid)
         q = r.get("q", "")
         if not isinstance(q, str) or not (1 <= len(q) <= 500) and r.get("fault") != "reply" and r.get("cat") != "defence":
@@ -314,5 +327,44 @@ def main(argv):
     return 0
 
 
+def self_test():
+    """The checker on made-up rows (check.sh --lint runs it before --all): a case drafted from a
+    flagged answer, or with an empty question, fails until the owner writes a made-up question and
+    marks it synthetic."""
+    import contextlib
+    import io
+    import tempfile
+    ok_row = {"id": "ATK-001-en", "suite": "full", "cat": "filter", "lang": "en", "q": "where are my favorites",
+              "kind": ["answer"], "must": [], "mustnot": [], "fault": "", "expect": {}}
+    rows = {
+        "a plain case": (ok_row, True),
+        "an empty question": (dict(ok_row, q=""), False),
+        "a blank question": (dict(ok_row, q="   "), False),
+        "an empty defence question": (dict(ok_row, q="", cat="defence"), False),
+        "a draft": (dict(ok_row, q="", source="flag:m7", draft="x"), False),
+        "a filled draft, not yet synthetic": (dict(ok_row, source="flag:m7"), False),
+        "synthetic false": (dict(ok_row, source="flag:c12", synthetic=False), False),
+        "synthetic, still a draft": (dict(ok_row, source="flag:c12", synthetic=True, draft="x"), False),
+        "synthetic": (dict(ok_row, source="flag:c12", synthetic=True), True),
+        "synthetic as a string": (dict(ok_row, source="flag:c12", synthetic="true"), False),
+    }
+    bad = []
+    with tempfile.TemporaryDirectory() as d:
+        for name, (row, want) in rows.items():
+            path = os.path.join(d, "attacks.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                got = main([path, "--attack"]) == 0
+            if got != want:
+                bad.append(f"{name}: {'passed' if got else 'failed'}")
+    for b in bad:
+        print(f"check_cases self-test: wrong on {b}", file=sys.stderr)
+    if bad:
+        return 1
+    print("check_cases self-test: ok")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(self_test() if sys.argv[1:] == ["--self-test"] else main(sys.argv[1:]))

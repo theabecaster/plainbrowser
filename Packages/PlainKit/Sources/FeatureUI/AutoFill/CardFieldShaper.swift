@@ -98,7 +98,8 @@ enum CardFieldShaper {
         let all = before + inserted + after
         let digits = String(all.prefix(maxDigits(all, as: kind)))
         let shaped = shaped(digits, as: kind)
-        if shaped == text, removed.isEmpty, !inserted.isEmpty { return nil }
+        // Nothing of the key was kept: it went in past the end of a full field.
+        if removed.isEmpty, !inserted.isEmpty, before.count >= digits.count { return nil }
         return Edit(text: shaped, caret: caret(in: shaped, after: min(before.count + inserted.count, digits.count)))
     }
 

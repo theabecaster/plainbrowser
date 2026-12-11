@@ -123,6 +123,8 @@ struct CardFieldShaperTests {
         #expect(edit("4242 4242 4242 4242 424", 0, 2, "37", .number) == Edit(text: "3742 424242 42424", caret: 2))
         // A key typed into a full number goes in; the last digit falls off.
         #expect(edit(full, 0, 0, "1", .number) == Edit(text: "1444 4444 4444 4444 444", caret: 1))
+        // The same digit as the one that falls off: the text reads the same, the caret moves on.
+        #expect(edit(full, 0, 0, "4", .number) == Edit(text: full, caret: 1))
         // A paste keeps what fits.
         let sixteen = "4242 4242 4242 4242"
         #expect(edit(sixteen, 19, 0, "42424", .number) == Edit(text: "4242 4242 4242 4242 424", caret: 23))

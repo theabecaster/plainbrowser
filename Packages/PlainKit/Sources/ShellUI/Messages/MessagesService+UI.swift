@@ -29,7 +29,10 @@ final class MessagesServiceModel: MessagesUIModel {
     /// changed converts only the items that are new or changed: they are matched by place, from
     /// where the last window's first item went, with no hashing (chat-send-scroll lane: a message
     /// that comes in costs the main thread what it changed, not the 3,000 messages read).
-    @ObservationIgnored private var converted: [UUID: (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?)] = [:]
+    @ObservationIgnored private var converted: [UUID: Kept] = [:]
+    /// A window's conversion kept for the next read, with the newest join or leave line in it
+    /// (`members(of:)`), found with the conversion: off the main actor for a read.
+    private typealias Kept = (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?)
     /// Whether the history last returned holds a hidden message or quote, when known from the read
     /// (`holdsHidden(in:)`).
     @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
@@ -224,14 +227,14 @@ final class MessagesServiceModel: MessagesUIModel {
         } else if let derived = thread.derived, sameStorage(derived.items, items), let made = derived.output as? Converted {
             messages = made.messages
             anyHidden = made.anyHidden
-            keepConverted((items, made.messages, made.each, made.anyHidden), for: conversation)
+            keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange), for: conversation)
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
             // back to one page): made here, from the last.
             let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
             messages = each.compactMap(\.self)
             anyHidden = nil
-            keepConverted((items, messages, each, nil), for: conversation)
+            keepConverted((items, messages, each, nil, Self.memberChange(items)), for: conversation)
         }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
@@ -257,8 +260,8 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversion kept for the next read. The one it replaces, and those of threads no longer
     /// kept, are as long as their histories: they are let go off the main actor, so a message
     /// coming in never frees a history's worth of messages on it (Codex review on 3ed2fb811).
-    private func keepConverted(_ entry: (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?), for conversation: UUID) {
-        var gone = [(items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?)]()
+    private func keepConverted(_ entry: Kept, for conversation: UUID) {
+        var gone = [Kept]()
         for key in Array(converted.keys) where threads[key] == nil {
             if let old = converted.removeValue(forKey: key) { gone.append(old) }
         }
@@ -273,13 +276,31 @@ final class MessagesServiceModel: MessagesUIModel {
         let each: [ChatMessage?]
         /// A hidden message or a hidden quote among them (`HiddenVisit.touches`).
         let anyHidden: Bool
+        /// The newest join or leave line's id (`members(of:)`).
+        let memberChange: String?
+    }
+
+    /// The newest join or leave line in a window, from its end.
+    nonisolated static func memberChange(_ items: [MessageItem]) -> String? {
+        items.last { item in
+            if case .notice(let notice) = item.content {
+                switch notice {
+                case .added, .removed, .left, .created: return true
+                case .renamed, .photoChanged, .keyChanged: return false
+                }
+            }
+            return false
+        }?.id
     }
 
     nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
         let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
         let each = convert(items, reusing: previous)
         let messages = each.compactMap(\.self)
-        return Converted(messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true })
+        return Converted(
+            messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true },
+            memberChange: memberChange(items)
+        )
     }
 
     /// Each item's message, the last window's reused where its item is the same in the same place
@@ -314,16 +335,19 @@ final class MessagesServiceModel: MessagesUIModel {
         let cached = memberLists[conversation]
         let row = service.conversations.first { $0.id == Self.string(conversation) }
         // The newest join or leave line of the history on screen: a swap of one member for
-        // another leaves the row's size alone, but adds these lines.
-        let change = threads[conversation]?.messages.last { item in
-            if case .notice(let notice) = item.content {
-                switch notice {
-                case .added, .removed, .left, .created: return true
-                case .renamed, .photoChanged, .keyChanged: return false
-                }
+        // another leaves the row's size alone, but adds these lines. Found with the window's
+        // conversion (off the main actor for a read), so a message coming in never walks a long
+        // history here (Codex review on d01f5bc30).
+        let change: String?
+        if let items = threads[conversation]?.messages {
+            if let kept = converted[conversation], sameStorage(kept.items, items) {
+                change = kept.memberChange
+            } else {
+                change = Self.memberChange(items)
             }
-            return false
-        }?.id
+        } else {
+            change = nil
+        }
         let mark = row.map { MemberMark($0, change: change) }
         if cached == nil || (mark != nil && memberMarks[conversation] != mark) {
             if let mark { memberMarks[conversation] = mark }

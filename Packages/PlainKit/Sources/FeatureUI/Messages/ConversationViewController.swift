@@ -194,6 +194,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
     private var pending: PendingMove?
     #if DEBUG
+    /// Tests: plans for a long history (over `FixedChoices.messagesMeasureWindow` rows) worked out
+    /// on the main thread. None should be: they are made with the measure, off it.
+    private(set) var longPlansMadeHereForTests = 0
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
@@ -838,10 +841,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // The last measure's cache, as long as the history, is freed off the main thread too.
                 Self.retire(self.measureCache)
                 self.measureCache = cache
-                self.shownGeneration = generation
-                self.apply(plan)
-                // A Retry that settled changes its footer: measured again below.
-                if self.settleWatched(found, retrying: retryingAsOf, failedAgain: failedAgainAsOf) { self.measureQueued = true }
+                if plan.basis != self.rowsVersion, plan.rows.count > FixedChoices.messagesMeasureWindow {
+                    // Other rows showed since this plan was made against those before them: it is
+                    // made again with a measure from the cache just kept, off the main thread, never
+                    // here, where it would walk the history (Codex review on d01f5bc30).
+                    Self.retire(plan)
+                    self.measureQueued = true
+                } else {
+                    self.shownGeneration = generation
+                    self.apply(plan)
+                    // A Retry that settled changes its footer: measured again below.
+                    if self.settleWatched(found, retrying: retryingAsOf, failedAgain: failedAgainAsOf) { self.measureQueued = true }
+                }
             } else {
                 Self.retire((plan.rows, cache))
             }
@@ -862,6 +873,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// plan is worked out on the main thread.
     /// - Parameter expanded: the piles of photos measured open (none known: rows a menu held).
     private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = []) {
+        #if DEBUG
+        if new.count > FixedChoices.messagesMeasureWindow { longPlansMadeHereForTests += 1 }
+        #endif
         var plan = ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion)
         plan.expanded = expanded
         apply(plan)
@@ -875,6 +889,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Worked out against rows that changed since (a cover put in place): worked out again.
         var plan = plan
         if plan.basis != rowsVersion {
+            #if DEBUG
+            if plan.rows.count > FixedChoices.messagesMeasureWindow { longPlansMadeHereForTests += 1 }
+            #endif
             let expanded = plan.expanded
             plan = ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
             plan.expanded = expanded
@@ -2401,7 +2418,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         menuPhase = .none
         guard let held = rowsAfterMenu else { return }
         rowsAfterMenu = nil
-        apply(held)
+        // A long history's rows are measured again off the main thread, from the cache, against
+        // the rows shown now: a plan for the held ones made here would walk the history on the
+        // main thread, and a measure under way would find its own out of date and make it again
+        // (Codex review on d01f5bc30).
+        if held.count > FixedChoices.messagesMeasureWindow {
+            Self.retire(held)
+            measure(shownMessages(), width: columnWidth)
+        } else {
+            apply(held)
+        }
     }
 
     /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).

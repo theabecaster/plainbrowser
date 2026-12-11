@@ -936,6 +936,39 @@ import UIKit
         #expect(!screen.controller.followsNewest && screen.distanceFromEnd > 200, "a message took the view back to the end: \(describe(screen))")
     }
 
+    /// A message comes in under a message's menu in a long history, and the menu closes: the rows
+    /// held meanwhile show from a measure off the main thread, never from a plan for the whole
+    /// history made on it (Codex review on d01f5bc30: the close made one, and the measure under way
+    /// then made its own again there).
+    @Test func rowsHeldUnderAMenuShowWithoutAPlanMadeOnTheMainThread() async throws {
+        let screen = try await open(history(260))
+        let list = screen.list
+        // A press on a message's bubble lifts it (UIKit calls this on the long press).
+        var configuration: UIContextMenuConfiguration?
+        search: for cell in list.visibleCells.compactMap({ $0 as? ChatMessageCell }) {
+            guard let indexPath = list.indexPath(for: cell) else { continue }
+            for x in stride(from: cell.frame.minX + 20, to: cell.frame.maxX - 20, by: 20) {
+                let point = CGPoint(x: x, y: cell.frame.midY)
+                if let found = screen.controller.collectionView(list, contextMenuConfigurationForItemsAt: [indexPath], point: point) {
+                    configuration = found
+                    break search
+                }
+            }
+        }
+        let menu = try #require(configuration, "no message could be pressed")
+        let before = screen.controller.longPlansMadeHereForTests
+        var window = screen.model.messages(in: conversation)
+        window.append(incoming(50))
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen) { $0.controller.rowsAfterMenu != nil }
+        screen.controller.collectionView(list, willEndContextMenuInteraction: menu, animator: nil)
+        try await settle(screen, until: lastRowIs(MessagesFixtureModel.id(70_050)))
+        #expect(
+            screen.controller.longPlansMadeHereForTests == before,
+            "a plan for the whole history was made on the main thread: \(screen.controller.longPlansMadeHereForTests - before)"
+        )
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).

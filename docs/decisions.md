@@ -15514,7 +15514,12 @@ and performant bad message scrolling shows bad quality right off the bat."
   changed (an earlier page asked for, the earlier pages let go) never shows. A read whose compare
   and conversion began from a window that another read or a send has replaced since makes them
   again, off the main actor (Codex review on 9931d0444). A key change's Accept looks up only the
-  rows accepted, from a table the measure builds, not every key change loaded. What
+  rows accepted, from a table the measure builds, not every key change loaded. The newest join or
+  leave line (the members list's mark) is found with the read's conversion, off the main actor.
+  Rows held under a message's menu in a long history are measured again when it closes (from
+  the cache, off the main thread), and a measure whose plan other rows have overtaken is made
+  again the same way: no plan for a long history is made on the main thread (Codex review on
+  d01f5bc30). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

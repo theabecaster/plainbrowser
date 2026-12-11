@@ -50,6 +50,16 @@ struct MessagesAdapterCostTests {
                 #expect(each.count == count && each.last??.id.uuidString == newcomer.id)
             }
             print("COST adapter.slide n=\(count) ms=\(String(format: "%.2f", slides.sorted()[2]))")
+            // The newest join or leave line, even far up, comes with the read's conversion (off the
+            // main actor), so `members(of:)` never walks the window for it on each message
+            // (Codex review on d01f5bc30).
+            var withJoin = items
+            withJoin[5] = MessageItem(
+                id: "join", conversationID: "c0000000-0000-0000-0000-000000000001", sender: ana,
+                sentAt: withJoin[5].sentAt, content: .notice(.added([ana])), reactions: [], delivery: nil
+            )
+            let made = MessagesServiceModel.derive(withJoin, last: nil) as? MessagesServiceModel.Converted
+            #expect(made?.memberChange == "join", "the join line was not found with the conversion")
         }
     }
 }

@@ -23,6 +23,10 @@ public struct ResetProofVault: Sendable {
 
     let secrets: any SecretStore
 
+    /// The account a token is kept under when this phone no longer knows whose it was (a pending
+    /// sign-out, a reinstall's old session): the server's answer names it.
+    public static let unknownAccount = ID16(Data(repeating: 0, count: 16))!
+
     public init(_ secrets: any SecretStore) { self.secrets = secrets }
 
     // MARK: Ended tokens
@@ -37,12 +41,12 @@ public struct ResetProofVault: Sendable {
             break
         case .proof(let account):
             if !names.contains(where: { $0.kind == .proof && $0.account == account && $0.id == id }) {
-                try add(token, ResetProofName(.proof, account: account, keptAtMs: nowMs, id: id), among: names)
+                try add(token, ResetProofName(.proof, account: account, keptAtMs: Self.next(after: names, nowMs: nowMs), id: id), among: names)
             }
         case .unknown(let account):
             // A token the server already named a proof needs no asking.
             if names.contains(where: { $0.id == id }) { return }
-            try add(token, ResetProofName(.toAsk, account: account, keptAtMs: nowMs, id: id), among: names)
+            try add(token, ResetProofName(.toAsk, account: account, keptAtMs: Self.next(after: names, nowMs: nowMs), id: id), among: names)
         }
         // Answered now: nothing is left to ask about it.
         if case .unknown = verdict { return }
@@ -63,7 +67,11 @@ public struct ResetProofVault: Sendable {
     /// Deletes every proof and token to ask about but the account's (nil: all of them): another
     /// account signed in, or Delete Account.
     public func forget(except account: ID16?) throws {
-        for name in try secrets.resetProofNames() where name.account != account { try secrets.delete(.resetProof(name)) }
+        // A token whose account is not known yet stays until the server names it, except on
+        // Delete Account (nil), which leaves nothing.
+        for name in try secrets.resetProofNames() where name.account != account && (account == nil || name.account != Self.unknownAccount) {
+            try secrets.delete(.resetProof(name))
+        }
     }
 
     // MARK: The check credential (review N15)
@@ -75,6 +83,12 @@ public struct ResetProofVault: Sendable {
     public func dropCheck() throws { try secrets.delete(.endedSession) }
 
     // MARK: Private
+
+    /// The order a new name takes: after every name kept, whatever the clock says (a clock set back
+    /// would have put the newest proof last, out of the eight read; review rx-adv5).
+    static func next(after names: [ResetProofName], nowMs: UInt64) -> UInt64 {
+        max(nowMs, (names.map(\.keptAtMs).max() ?? 0) + 1)
+    }
 
     /// Every name kept. Age is never read here: the time a name was kept only orders the room.
     private func live(nowMs: UInt64) throws -> [ResetProofName] {

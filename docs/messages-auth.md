@@ -940,7 +940,19 @@ account's before the first of them, and someone who has only the email inbox mus
     is not one, as the oldest past 8, on Delete Account, or when another account signs in; never
     on the phone's clock, which can be set wrong and then right (past the server's 90 days the
     server answers that it is no proof). A failed lookup on the server answers 503, never a bare
-    `session_invalid`, so the phone keeps the token and asks again. Until the vault has
+    `session_invalid`, so the phone keeps the token and asks again.
+  - **The vault first, and the only index** (review rx-adv4/rx-code5/rx-adv5). Every token
+    that may have ended goes into the vault before any other copy may go: Sign Out records it
+    before the erase (a pending sign-out is only the way to finish the sign-out, listed in a
+    file a reinstall deletes); a pending sign-out's token leaves only into the vault (the server
+    answers a sign-out 204 for a session a Start Fresh ended a moment before); a reinstall's old
+    session goes into the vault before anything else. A token whose account the phone no longer
+    knows is kept under a placeholder until the server names it. A live answer keeps a token to
+    ask again. A new install whose old session cannot be handed on yet reads and writes no secret
+    until it can: a sign-in then fails with "Couldn't sign in. Try again." under the same
+    buttons, and the same tap tries again (`SignedOutPassportTests`). The vault orders its
+    tokens by the order it kept them (after every kept one, whatever the clock), so the newest is
+    always among the eight it sends. Until the vault has
     recorded it, the token stays where it was (the session's item, or a pending sign-out); a
     vault that cannot record it throws, and the caller keeps it there. A Keychain error is
     never read as "no proof".

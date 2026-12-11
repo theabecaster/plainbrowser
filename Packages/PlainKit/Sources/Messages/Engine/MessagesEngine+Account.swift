@@ -1292,13 +1292,19 @@ extension MessagesEngine {
             leftovers = await accountDataLeftovers()
         }
         let removal = leftovers == nil ? deviceRemoval(key: joinedKey) : nil
-        let kept = held.map(keepPendingSignOut) ?? true
-        // A token the Keychain or the disk could not keep as a pending sign-out is tried once
-        // from memory (below); the server may have ended it unheard, so the vault keeps it first,
-        // to ask about (auth §7.8). If the vault cannot either, Sign Out fails before the erase.
-        if !kept, let held, let raw = Base64URL.decode(held), let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
-            do { try vault.record(raw, .unknown(account), nowMs: nowMs) } catch { throw MessagesError.server(code: "keychain") }
+        // The vault first, always (auth §7.8): the server may have ended this session unheard, and
+        // a pending sign-out is only the way to finish it, kept in a list the app's folder holds,
+        // which a reinstall empties (review rx-code5/rx-adv5). The vault's items are the one index
+        // that outlives the app. If it cannot keep the token, Sign Out fails before the erase.
+        if let held, let raw = Base64URL.decode(held) {
+            let account = session.flatMap { ID16(uuidString: $0.accountID) }
+            do { try vault.record(raw, .unknown(account ?? ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
+                throw MessagesError.server(code: "keychain")
+            }
         }
+        // A token the Keychain or the disk could not keep as a pending sign-out is tried once
+        // from memory (below); the vault has it already.
+        let kept = held.map(keepPendingSignOut) ?? true
         var unsaved: SignOutLeftovers?
         if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
             if joinedKey == nil {
@@ -1702,6 +1708,15 @@ extension MessagesEngine {
             let done: Bool
             if let raw { done = await finishSignOut(token: Base64URL.encode(raw)) } else { done = true }
             guard done else { continue }
+            // It leaves only into the vault: the server answers a sign-out 204 for a session a Start
+            // Fresh ended a moment before, which says nothing of a proof (review rx-code5). The next
+            // start asks.
+            if let raw {
+                do { try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
+                    Self.logFailure("messages.resetProof", error)
+                    continue
+                }
+            }
             try? config.secrets.delete(.signOutToken(id))
             saveLeftovers(nil, id: id)
             try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
@@ -1763,8 +1778,8 @@ extension MessagesEngine {
             let error: APIError
             do {
                 let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(raw))
-                // A live session answers: it was never an ended one, nor a proof.
-                try? vault.record(raw, .notProof, nowMs: now)
+                // A live session answers: not ended yet (a Sign Out still on its way). It stays to
+                // ask again: a Start Fresh may still end it first.
                 continue
             } catch let failure {
                 error = failure

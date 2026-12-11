@@ -48,8 +48,12 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
         }
     }
 
-    private func checkInstall() {
-        Self.lock.withLock {
+    /// Throws while the deleted install's items cannot be handed on: nothing of this install reads
+    /// or writes a secret until then, so a sign-in never writes over the old session's token before
+    /// the vault has it (review rx-adv5). Each later use tries again; the person sees the step that
+    /// needed it fail with its usual line ("Couldn't sign in. Try again.") and tries again.
+    private func checkInstall() throws {
+        try Self.lock.withLock {
             guard !defaults.bool(forKey: Self.installedKey) else { return }
             // An update from a build before the mark: the session and keys are this install's.
             if hasInstallFiles {
@@ -57,25 +61,29 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
                 return
             }
             // Only marked once the items are gone: a failure tries again next time.
-            do {
-                try keepOldSession()
-                // A "Sign in again" check credential belongs to the deleted install's data. Never
-                // a proof's only copy (`ResetProofVault`): the vault's items stay.
-                try ResetProofVault(base).dropCheck()
-                try base.deleteDeviceItems()
-                // The deleted install's own copy of an account key, where nothing needs it: a
-                // key a scan brought leaves a borrowed phone with nothing. A key only this
-                // phone holds stays for that account's next sign-in here (protocol §6A rule 6).
-                for account in try base.localAccountKeyAccounts() { try base.dropSettledLocalCopy(account) }
-                defaults.set(true, forKey: Self.installedKey)
-            } catch {}
+            try keepOldSession()
+            // A "Sign in again" check credential belongs to the deleted install's data. Never
+            // a proof's only copy (`ResetProofVault`): the vault's items stay.
+            try ResetProofVault(base).dropCheck()
+            try base.deleteDeviceItems()
+            // The deleted install's own copy of an account key, where nothing needs it: a
+            // key a scan brought leaves a borrowed phone with nothing. A key only this
+            // phone holds stays for that account's next sign-in here (protocol §6A rule 6).
+            for account in try base.localAccountKeyAccounts() { try base.dropSettledLocalCopy(account) }
+            defaults.set(true, forKey: Self.installedKey)
         }
     }
 
-    /// The deleted install's session token, kept as a pending sign-out (above). Without a folder
-    /// to list it in (tests without one) it is left to the deletion.
+    /// The deleted install's session token: into the vault first (to ask whether it is a proof),
+    /// then a pending sign-out (above). Without a folder to list it in (tests without one) the
+    /// vault alone keeps it.
     private func keepOldSession() throws {
-        guard let directory, let raw = try base.read(.session), let id = PendingSignOuts.id(of: raw) else { return }
+        guard let raw = try base.read(.session) else { return }
+        // The vault first: a Start Fresh may have ended it unheard, and its items are what a
+        // later reinstall still finds (auth §7.8, review rx-adv5). Whose it was is the server's to
+        // say.
+        try ResetProofVault(base).record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: UInt64(Date().timeIntervalSince1970 * 1000))
+        guard let directory, let id = PendingSignOuts.id(of: raw) else { return }
         try base.write(.signOutToken(id), raw)
         var ids = PendingSignOuts.read(in: directory)
         if !ids.contains(id) { ids.append(id) }
@@ -83,49 +91,49 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
     }
 
     func read(_ item: SecretItem) throws -> Data? {
-        checkInstall()
+        try checkInstall()
         return try base.read(item)
     }
 
     func write(_ item: SecretItem, _ value: Data) throws {
-        checkInstall()
+        try checkInstall()
         try base.write(item, value)
     }
 
     func delete(_ item: SecretItem) throws {
-        checkInstall()
+        try checkInstall()
         try base.delete(item)
     }
 
     func prekeyIDs() throws -> [ID16] {
-        checkInstall()
+        try checkInstall()
         return try base.prekeyIDs()
     }
 
     func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
-        checkInstall()
+        try checkInstall()
         return try base.syncedAccountKeyIDs(account)
     }
 
     func localAccountKeyAccounts() throws -> [ID16] {
-        checkInstall()
+        try checkInstall()
         return try base.localAccountKeyAccounts()
     }
 
     func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
-        checkInstall()
+        try checkInstall()
         return try base.keptAccountKeyIDs(account)
     }
 
     /// Reset proofs stay through a reinstall: they say this phone was the account's before a
     /// run of Start Freshes, which a reinstall does not change (auth §7.8).
     func resetProofNames() throws -> [ResetProofName] {
-        checkInstall()
+        try checkInstall()
         return try base.resetProofNames()
     }
 
     func deleteDeviceItems() throws {
-        checkInstall()
+        try checkInstall()
         try base.deleteDeviceItems()
     }
 }

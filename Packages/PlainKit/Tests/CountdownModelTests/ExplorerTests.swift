@@ -249,6 +249,8 @@ struct ExplorerTests {
                 hits.formUnion(r.coverage.hits)
             }
         }
+        // Every tag reached, so a restructure can show it kept them all (round 10).
+        print("coverage reached: " + hits.sorted().joined(separator: " "))
         // Round 8: the orderings Codex round 7 found unreachable are reached.
         let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero",
                                              "13.3.dueWindow", "13.7.rowActionAnsweredNothing", "13.4.startRetriedAtForeground",

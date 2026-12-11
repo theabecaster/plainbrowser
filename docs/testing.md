@@ -130,7 +130,11 @@ first (owner, 2026-12-10; docs/ui-reference.md, "Wording"). It fails when a prov
 a string literal of `Packages/PlainKit/Sources`, the app's text resources (the shipped `help.json`
 among them; not ContentBlocking's filter lists), `docs/help` (release notes and pending articles
 included) or the bot's `help-dev.json`. Server code, `docs/privacy.md`, the server's privacy
-template and research docs are out of its scope: the policy names the provider.
+template and research docs are out of its scope: the policy names the provider. The same lint
+fails on the list's `[words]`, "AI provider" and its Spanish ("proveedor de IA"): the app says
+Plain's AI (owner, 2026-12-10). It skips what a person may type and the app never shows: the
+help's `keys:` and `asks:` and the compiled `keys`, `asks` and `phrases`. Plain Team's answer check
+refuses a reply with those words too.
 - The names are one list, `tools/plain-friends/assist/provider_names.txt`: OpenAI, ChatGPT, GPT
   followed by a digit or a dash, Anthropic, Claude, Gemini, Mistral, Llama (with its version, or
   "Meta Llama", or "LLaMA": "llama" alone is everyday Spanish), Grok, xAI, DeepSeek, Cohere,

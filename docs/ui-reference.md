@@ -497,8 +497,10 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - No AI provider's name anywhere the app shows or ships (owner, 2026-12-10: "dont mention
   anythgin about or llm provider in the UI as that cold change int he future"): not on a card,
   in a setting, in VoiceOver, in the help or the release notes, and not in Plain Team's answers.
-  The words are "an AI provider"; the privacy policy names it, and the consent card links the
-  policy. The search engines ChatGPT and Perplexity are search engines, not the provider, and
+  The app calls it Plain's AI and never says "AI provider" (owner, 2026-12-10: "don't mention an
+  AI provider, it's just our own internal AI agent"). It stays true: where the app says a question
+  goes out, it says the Privacy Policy says who processes it; the policy names the processor, and
+  the consent card links it. The search engines ChatGPT and Perplexity are search engines, not the provider, and
   keep their names. `scripts/provider-name-lint.py` enforces it (docs/testing.md).
 - A feature that is off reads "<Feature> is off for Plain"; one Screen Time blocks reads
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,

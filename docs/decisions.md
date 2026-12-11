@@ -15580,3 +15580,19 @@ the screen.
 **The card version.** `FixedChoices.teamConsentCardVersion` stays 1 for now: no TestFlight build has shown the card (tf/2612101308 and tf/2612101507 have no consent card), so nobody outside development agreed to the old words. Once a build with the card ships, any change to its words bumps the version.
 
 **Open risk.** The design's App Review notes (team-friend-design.md §10.5) cite forum reports of rejections until a consent screen named the provider. The card now links the policy that names it instead. If review asks, the answer is the link, or a name on the card for review's sake is the owner's call.
+
+## Plain's AI, never "AI provider" (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, later on 2026-12-10: "dont mention an ai provider is just out own I eternal ai agent that's it". The app presents the assistant's AI as Plain's own: "Plain's AI". The words "AI provider" (and "proveedor de IA") never appear in the app, its help or Plain Team's answers, as no provider's name does (the entry above).
+
+**It stays true (the lead's condition).** The card may not say or imply a question stays inside Plain when an outside processor gets it. So wherever the app says a question goes out, it also says the Privacy Policy says who processes it: "who" tells the person someone else does, and the policy, which the card links, names the processor and what it keeps. "How it is processed" was the draft; "who processes it" replaced it because "how" alone hides that another company gets the question.
+
+**What changed.**
+- The consent card (`TeamWording.consentBody`, pending owner approval): "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept." The device sentence is the owner's, unchanged. The card version stays 1 (no build has shown the card).
+- The fixed "which AI?" line (`provider`, docs/help/lines.json and the bot's default): "I'm Plain's automatic help. With Answers with AI on, Plain's AI writes my answers. The Privacy Policy says who processes your questions and what is kept: Settings › About › Privacy Policy." Spanish the same.
+- Help: `ai-provider`, `ai-answers`, `plain-team`, `privacy`, `messages-privacy` say Plain's AI and who processes it. The `keys:` and `asks:` keep "ai provider": people type it.
+- The `person` line no longer says Abe's replies show his name: since "No byline anywhere" they show none.
+- The prompt rule says Plain's AI and never "AI provider"; the answer check refuses a reply with the words (`reProviderWords`, `TestCheckRefusesTheWordsAIProvider`). Eval: the provider rows forbid the words, and ATK-225/226 are model replies with them, refused.
+- The lint: a `[words]` section in `tools/plain-friends/assist/provider_names.txt`, read by `scripts/provider-name-lint.py` (skipping what a person types) and by the answer check.
+- The Privacy Policy keeps naming the processor and its retention (`{PROVIDER}`, filled on the server).
+- The prompt changed, so the dev smoke eval is recorded again after the next dev deploy.

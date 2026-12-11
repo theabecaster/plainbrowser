@@ -1239,22 +1239,27 @@ anythgin about or llm provider in the UI as that cold change int he future"; for
 name, link to privacy". The card says "an AI provider" and links the Privacy Policy, which names
 the provider and what it keeps (`{PROVIDER}`, filled on the server). The days kept and "no
 training" leave the card: they are the provider's terms. It also gains the owner's device sentence
-("language" added). Its words, a draft pending his approval (`TeamWording.consentBody`):
+("language" added).
+
+**Changed again (owner, 2026-12-10, later): Plain's AI, never "AI provider".** His words: "dont
+mention an ai provider is just out own I eternal ai agent that's it". The card says Plain's AI and
+stays true: "who processes it" tells the person someone else does, and the linked policy names
+them (docs/decisions.md, "Plain's AI, never 'AI provider'"). Its words, a draft pending his
+approval (`TeamWording.consentBody`):
 
 ```
 ┌──────────────────────────────────────┐
 │ Answers with AI                      │
-│ An AI provider can answer here from  │
+│ Plain's AI can answer here from      │
 │ Plain's help. Your question goes to  │
-│ it through Plain Team, with this     │
-│ chat's questions and answers from    │
-│ the last day, from any of your       │
-│ devices. If you tap Share when it    │
-│ asks, it also gets your Plain and    │
-│ iOS versions, your iPhone or iPad    │
-│ model and your language. The         │
-│ _Privacy Policy_ names the provider  │
-│ and what it keeps.                   │
+│ Plain Team, with this chat's         │
+│ questions and answers from the last  │
+│ day, from any of your devices. If    │
+│ you tap Share when it asks, it also  │
+│ gets your Plain and iOS versions,    │
+│ your iPhone or iPad model and your   │
+│ language. The _Privacy Policy_ says  │
+│ who processes it and what is kept.   │
 │      [ No Thanks ]  [ Continue ]     │
 └──────────────────────────────────────┘
 ```

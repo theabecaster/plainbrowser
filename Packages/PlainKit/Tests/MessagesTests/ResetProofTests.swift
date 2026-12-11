@@ -433,6 +433,9 @@ struct ResetProofTests {
 
     /// A pending sign-out's answer that left before Delete Account emptied the vault and lands
     /// after it (review rx-code7): it never brings the token back.
+    /// A sign-in waits for any sign-out pass under way (its enrollment runs one first), so no
+    /// answer is held across it: the passes until then get no answer, and the pass that races
+    /// Delete Account starts after the sign-in.
     @Test func aPendingSignOutsLateAnswerNeverRefillsAnEmptiedVault() async throws {
         let server = FakeServer()
         let (old, new) = try await phones(server)
@@ -441,14 +444,20 @@ struct ResetProofTests {
         try await new.engine.replaceAccountKey()
         await server.setProofOnReplace(false)
         let push = "/v1/devices/me/push"
-        await server.holdAnswers(push)
+        await server.fail(push, times: 100_000)
         try await old.engine.signOut()
-        try await eventually("the sign-out on its way") { await server.answersWaiting(push) > 0 }
+        await old.engine.leavingTask?.value
         try await old.engine.signInForDevelopment(name: "ana")
+        #expect(await old.engine.pendingSignOutIDs().count == 1, "the sign-out was meant to wait")
+        // Held first, then answered: no pass gets its answer unheld.
+        await server.holdAnswers(push)
+        await server.fail(push, times: 0)
+        let pass = Task { await old.engine.retryPendingSignOut() }
+        try await eventually("the sign-out's answer on its way") { await server.answersWaiting(push) > 0 }
         try await old.engine.deleteAccount()
         #expect(try old.secrets.resetProofNames().isEmpty)
         await server.releaseAnswers(push)
-        await old.engine.leavingTask?.value
+        await pass.value
         #expect(try old.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
     }
 
@@ -653,45 +662,59 @@ struct ResetProofTests {
         #expect(try old.secrets.read(.endedSession) == oldToken, "the check went though the vault never took its answer")
     }
 
-    /// Ana signs out on her one phone and the server takes the sign-out, but its 204 is held on
-    /// the way back: the vault has her token to ask about meanwhile.
-    func signOutAnswerHeld(_ server: FakeServer) async throws -> TestDevice {
+    /// A confirmed sign-out's answer that left before another account signed in and lands after
+    /// (review rx-code6 to rx-code8): the sign-in cleared Ana's token, and the 204 never brings
+    /// it back. The sign-in runs on its own task and the answer is released once the token went,
+    /// so the test never waits on a sign-in while an answer is held (a sign-in can wait for the
+    /// sign-out pass under way).
+    @Test func anotherAccountsSignInStopsALateSignOutAnswer() async throws {
+        let server = FakeServer()
         let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
+        // Ana signs out and the server takes it, but its 204 is held on the way back: the vault
+        // has her token to ask about meanwhile.
         let signOut = "/v1/auth/sign-out"
         await server.holdAnswers(signOut)
         try await phone.engine.signOut()
         try await eventually("the sign-out's answer on its way") { await server.answersWaiting(signOut) > 0 }
         #expect(try phone.secrets.resetProofNames().count == 1)
-        return phone
-    }
-
-    /// A confirmed sign-out's answer that left before another account signed in and lands after
-    /// (review rx-code6 to rx-code8): the sign-in cleared Ana's token, and the 204 never brings
-    /// it back.
-    @Test func anotherAccountsSignInStopsALateSignOutAnswer() async throws {
-        let server = FakeServer()
-        let phone = try await signOutAnswerHeld(server)
-        try await phone.engine.signInForDevelopment(name: "ben")
-        #expect(try phone.secrets.resetProofNames().isEmpty, "Ben's sign-in kept Ana's token")
-        await server.releaseAnswers("/v1/auth/sign-out")
+        let signingIn = Task { try await phone.engine.signInForDevelopment(name: "ben") }
+        try await eventually("Ben's sign-in cleared Ana's token") { (try? phone.secrets.resetProofNames().isEmpty) == true }
+        await server.releaseAnswers(signOut)
+        try await signingIn.value
         await phone.engine.leavingTask?.value
         #expect(await phone.engine.pendingSignOutIDs().isEmpty, "the sign-out's answer never landed")
         #expect(try phone.secrets.resetProofNames().isEmpty, "a late answer brought Ana's token back")
     }
 
     /// A confirmed sign-out's answer that left before Delete Account emptied the vault and lands
-    /// after it (review rx-code7): the 204 never brings the token back.
+    /// after it (review rx-code7): the 204 never brings the token back. Delete Account needs a
+    /// session, and a sign-in waits for any sign-out pass under way, so the pending sign-out is
+    /// another live session of Ana's (a deleted install's, say) on a phone signed in already: its
+    /// own token, signed out and signed in again, could be ended by that sign-in's enrollment
+    /// (a returning phone drops its old entry), and its answer would no longer be a 204.
     @Test func aConfirmedSignOutsLateAnswerNeverRefillsAnEmptiedVault() async throws {
         let server = FakeServer()
-        let phone = try await signOutAnswerHeld(server)
-        try await phone.engine.signInForDevelopment(name: "ana")
-        try await phone.engine.deleteAccount()
-        #expect(try phone.secrets.resetProofNames().isEmpty)
-        await server.releaseAnswers("/v1/auth/sign-out")
-        await phone.engine.leavingTask?.value
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty, "the sign-out's answer never landed")
-        #expect(try phone.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (old, new) = try await Self.phones(server, directory: directory)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let token = try #require(try new.secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: token))
+        try old.secrets.write(.signOutToken(id), token)
+        try PendingSignOuts.write([id], in: directory)
+        try ResetProofVault(old.secrets).record(token, .unknown(account), nowMs: 1)
+        let signOut = "/v1/auth/sign-out"
+        await server.holdAnswers(signOut)
+        let pass = Task { await old.engine.retryPendingSignOut() }
+        // Held at the sign-out: the push before it was answered 2xx, so the outcome is a 204.
+        try await eventually("the sign-out's answer on its way") { await server.answersWaiting(signOut) > 0 }
+        try await old.engine.deleteAccount()
+        #expect(try old.secrets.resetProofNames().isEmpty)
+        await server.releaseAnswers(signOut)
+        await pass.value
+        #expect(try old.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
     }
 
     /// Signed in again while Sign Out's flush waits on the network (review rx-adv9): Sign Out

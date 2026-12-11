@@ -163,6 +163,21 @@ func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 	if ev.Kind == modevents.KindReport {
 		return n, nil
 	}
+	// A toast tells the decision's change as the target stands now. One
+	// whose target changed since (the account banned again after an unban
+	// the person has not seen, a restored comment held again) is no longer
+	// its target's (modevents.Lock's rule): no toast is asked for, and none
+	// is claimed, so no app says "open again" to a banned person. The
+	// outbox drops its push and email by the same rule.
+	if n.Toast || n.Claimed {
+		current, err := modevents.Current(ctx, q, ev.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !current {
+			n.Toast, n.Claimed = false, false
+		}
+	}
 	ap, err := modevents.AppealOf(ctx, q, ev.ID, ev.AppealPhase(), false)
 	if err != nil {
 		return nil, err

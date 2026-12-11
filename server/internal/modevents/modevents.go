@@ -230,6 +230,17 @@ func Lock(ctx context.Context, tx pgx.Tx, id ids.ID) (*Event, error) {
 	return checked(lock(ctx, tx, `e.id = $1`, id))
 }
 
+// Current says, without a lock, whether a decision is still its target's
+// (the rule Lock applies); false for one that does not exist.
+func Current(ctx context.Context, q db.Querier, id ids.ID) (bool, error) {
+	var current bool
+	err := q.QueryRow(ctx, `SELECT `+currentSQL+fromTarget+`WHERE e.id = $1`, id).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return current, err
+}
+
 // LockSend locks one event for the outbox, which drops the notices of one
 // whose target changed since (current false) instead of refusing.
 func LockSend(ctx context.Context, tx pgx.Tx, id ids.ID) (ev *Event, current bool, err error) {

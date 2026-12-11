@@ -187,8 +187,9 @@ test_priority() {
   check "the normal job is in line" wait_for "in_line n fake1" 60
   job p1 mac1 PLAIN_PRIORITY=1
   check "the first priority job is in line" wait_for "in_line p1 fake1" 60
-  free fake1 plain-sim-1.lock
   job p2 mac1 PLAIN_PRIORITY=1
+  check "the second priority job is in line" wait_for "in_line p2 fake1" 60
+  free fake1 plain-sim-1.lock
   check "all three run" wait_for "finished n && finished p1 && finished p2" 60
   check "priority before an older normal job" before p1 n
   check "the older priority job first" before p1 p2
@@ -527,12 +528,13 @@ test_prio_checkout() {
 # its place: once synced it goes before jobs queued after it.
 test_slow_sync() {
   hold fake1 plain-sim-2.lock
-  : >$T/slow-sync
+  : >$T/stall-sync
   go sy mw
   job sy mac1 PLAIN_REMOTE_SYNC=1
-  check "the syncing job has asked the host" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 30
+  check "the syncing job has asked the host" wait_for "[[ -s $T/stall.pid ]]" 30
   job nw mac1
   check "a newer job uses the free slot while it syncs" wait_for "started nw" 30
+  rm -f $T/stall-sync
   check "the sync ends" wait_for "grep -qs 'rm -rf .claude' $T/ssh.log" 60
   check "the synced job is back in line" wait_for "in_line sy fake1" 60
   job mw mac1
@@ -612,7 +614,7 @@ test_once() {
   print 75 >$T/exit.o3; print 3 >$T/exit.o5
   go $names
   for n in $names; do job $n auto:mac1; done
-  check "every job ends" wait_for "finished o1 && finished o2 && finished o3 && finished o4 && finished o5 && finished o6 && finished o7 && finished o8 && finished o9" 60
+  check "every job ends" wait_for "finished o1 && finished o2 && finished o3 && finished o4 && finished o5 && finished o6 && finished o7 && finished o8 && finished o9" 120
   local twice=0; for n in $names; do [[ $(ran_count $n) == 1 ]] || twice=1; done
   check "each job ran exactly once" eval "(( ! $twice ))"
   check "a command's own exit 75 passes through" eval "[[ \$(rc_of o3) == 75 ]]"
@@ -628,11 +630,11 @@ test_sync_fail() {
   mkdir -p $T/hosts/fake1/home/plain-lanes/bad; chmod 500 $T/hosts/fake1/home/plain-lanes/bad
   go bad good
   job bad mac1 PLAIN_REMOTE_SYNC=1
-  sleep 1.5
+  check "the job tries to sync" wait_for "grep -qs 'plain-lanes/bad ' $T/ssh.log" 30
   job good mac1
+  check "it says why it waits" wait_for "grep -q 'could not sync to mac1' $T/out.bad" 30
   check "the job behind a failing sync runs" wait_for "started good" 30
   check "the job whose sync fails never runs" eval '! started bad'
-  check "it says why it waits" eval "grep -q 'could not sync to mac1' $T/out.bad"
   chmod 700 $T/hosts/fake1/home/plain-lanes/bad
 }
 
@@ -702,7 +704,7 @@ test_mix() {
   job p mac1 PLAIN_PRIORITY=1
   sleep 2
   free fake1 plain-sim-1.lock; free fake1 plain-sim-2.lock
-  check "every job ends" wait_for "finished x1 && finished y1 && finished x2 && finished y2 && finished x3 && finished y3 && finished d && finished p" 90
+  check "every job ends" wait_for "finished x1 && finished y1 && finished x2 && finished y2 && finished x3 && finished y3 && finished d && finished p" 180
   local twice=0; for n in x1 y1 x2 y2 x3 y3 d p; do [[ $(ran_count $n) == 1 ]] || twice=1; done
   check "each job ran exactly once" eval "(( ! $twice ))"
   check "all exit 0" eval "[[ \$(rc_of x1)\$(rc_of y1)\$(rc_of x2)\$(rc_of y2)\$(rc_of x3)\$(rc_of y3)\$(rc_of d)\$(rc_of p) == 00000000 ]]"

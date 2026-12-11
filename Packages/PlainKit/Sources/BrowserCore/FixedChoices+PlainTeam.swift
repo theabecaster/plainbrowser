@@ -50,8 +50,10 @@ extension FixedChoices {
     /// How many help-chat entries this phone keeps (the local help log, §10.1). Enough to scroll
     /// back through a long conversation; old answers belong to old builds anyway.
     public static let teamHelpLogLimit = 200
-    /// The consent card's version (§10.5): a new wording asks again.
-    public static let teamConsentCardVersion = 1
+    /// The consent card's version (§10.5): a new wording asks again. 2 (2026-12-11): the card names
+    /// who processes the questions ("Processed by <company>.", App Review 5.1.2(i)). A yes given on
+    /// version 1 never saw that line, so it no longer counts: the person sees the new card once.
+    public static let teamConsentCardVersion = 2
     /// How often the chat reads `team_assist` from the account status (§8.6): the kill switch
     /// needs no release, and an hour is quick enough for a switch nobody expects to flip daily.
     public static let teamAssistCheckInterval: TimeInterval = 3600

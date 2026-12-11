@@ -288,7 +288,7 @@ struct ChatInfoView: View {
     /// AI Answers (design §10.5): On asks again at the next question; Off stops at once and has
     /// Plain Team delete this person's AI thread.
     private func aiAnswersRow(_ team: TeamChat) -> some View {
-        Toggle(isOn: Binding(get: { team.consent?.yes == true }, set: { on in
+        Toggle(isOn: Binding(get: { team.aiAnswersOn }, set: { on in
             if let card = team.setAIAnswers(on) { onShowCard?(card) }
         })) {
             Label(TeamWording.aiAnswers, systemImage: "sparkles").foregroundStyle(Style.ink)

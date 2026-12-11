@@ -715,7 +715,8 @@ final class TeamConsentCardView: UIView {
             changes()
         }
         no.isEnabled = open
-        yes.isEnabled = open
+        // Sure needs the line that says who processes the questions: a card with none takes no yes.
+        yes.isEnabled = open && card.processor != nil
         // The link right after the words it is under, then who processes them, then the buttons:
         // VoiceOver reaches each.
         let note: [UIView] = card.processor == nil ? [] : [processor]

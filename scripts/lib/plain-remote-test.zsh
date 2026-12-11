@@ -317,6 +317,20 @@ test_sim_cap() {
   check "a kind other than sim or build is refused" eval "( cd $T/repo && PLAIN_REMOTE_KIND=ui zsh $queue mac2 x true 2>/dev/null ); [[ \$? == 2 ]]"
 }
 
+# With one simulator slot, a job running in the build-only slot that does not say it is a build job
+# (a queue copy from before 2026-12-10 says no kind) counts as a simulator: no simulator job starts
+# beside it.
+test_sim_cap_old() {
+  export PLAIN_SIM_SLOTS="mac2=1"
+  hold fake2 plain-sim-2.lock
+  go so
+  job so mac2
+  sleep 3
+  check "a simulator job does not start beside a job of unknown kind" eval '! started so'
+  free fake2 plain-sim-2.lock
+  check "it starts once that job ends" wait_for "finished so && [[ \$(rc_of so) == 0 ]]" 10
+}
+
 # With one simulator slot, a build job whose first try (the build-only slot) an older build job
 # needs takes the simulator slot instead, in the same try: no slot stays idle while both wait.
 test_build_backfill() {
@@ -586,7 +600,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older sim_cap build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older sim_cap sim_cap_old build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

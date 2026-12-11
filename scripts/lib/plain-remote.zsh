@@ -84,7 +84,8 @@
 # Settings (the environment, else the main checkout's scripts/local.env):
 #   PLAIN_SIM_SLOTS="mac2=1"  how many of a host's slots run simulator jobs (alias=1 or 2; local is
 #                          this Mac). A host it does not name: all of them. With 1, the second slot
-#                          runs build jobs only.
+#                          runs build jobs only, and a simulator job starts only while no other
+#                          job runs there that is not a build job (one of an older queue copy too).
 set -uo pipefail
 zmodload zsh/datetime
 src=$(git rev-parse --show-toplevel 2>/dev/null) || src=""
@@ -246,13 +247,16 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 # (s a simulator slot, b a build-only one, w both), the answer that decides: the same rule, with
 # that slot counted as free and as this job's. A go is so never used after the line changed: a job
 # that got go and was held up, or an older job that lined up again meanwhile, is seen there.
+# $7 with $6: the lock of the slot it holds. On a host with a cap ($5 under its slots), a simulator
+# job also needs the cap not used up by the jobs running there (a job that says it is a build job,
+# <lock>.build, does not use it; any other does, a queue copy's from before 2026-12-10 too).
 # Tickets are read before the slots: a job that takes a slot in between is counted twice (as a
 # ticket and as a taken slot), never not at all; when that makes the answer wait, the gate reads
 # the line again at once instead of leaving the slot idle for a round.
 # No lock is needed around it: a gate that removes as dead a ticket refreshed in the same moment
 # (its job was held up for $3 seconds) only costs that job one round, as its next gate puts the
 # ticket back under the same name. PLAIN_REMOTE_GATE_HOOK is for the queue's tests only.
-gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 pool=$2 stale=$3 colock=${4:-} cap=${5:-2} hk=${6:-}; q=$t/plain-queue
+gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 pool=$2 stale=$3 colock=${4:-} cap=${5:-2} hk=${6:-} own=${7:-}; q=$t/plain-queue
 case $pool in local*) q=$q/local ;; esac
 num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
 # Sets p, w (queued), u (random), n (need), l (lane) from a ticket name; false for any other file.
@@ -312,19 +316,31 @@ v=wait
 for try in 1 2 3; do
   ahead=$(line)
   [ -n "${PLAIN_REMOTE_GATE_HOOK:-}" ] && /bin/sh -c "$PLAIN_REMOTE_GATE_HOOK" hook "$try$hk" "$me" </dev/null >/dev/null 2>&1
-  # Free slots: fs of the first $cap (simulator slots), fb of the rest (build-only).
-  fs=0 fb=0 i=0
-  for k; do i=$((i + 1)); /usr/bin/lockf -s -t 0 -k "$k" true || continue; if [ $i -le "$cap" ]; then fs=$((fs + 1)); else fb=$((fb + 1)); fi; done
+  # Free slots: fs of the first $cap (simulator slots), fb of the rest (build-only). sims: the
+  # simulator jobs the host may still start (its cap less those running), when it has a cap. A taken
+  # slot holds a simulator job unless a live build job of this version says otherwise (<lock>.build,
+  # its pid): queue copies from before 2026-12-10 say no kind, so their jobs count as simulators.
+  fs=0 fb=0 i=0 sims=$all
+  for k; do
+    i=$((i + 1))
+    if /usr/bin/lockf -s -t 0 -k "$k" true; then if [ $i -le "$cap" ]; then fs=$((fs + 1)); else fb=$((fb + 1)); fi; continue; fi
+    [ "$cap" -lt "$all" ] || continue
+    [ "$k" = "$own" ] && continue
+    bp=$(cat "$k.build" 2>/dev/null) && num "$bp" && kill -0 "$bp" 2>/dev/null && continue
+    sims=$((sims - 1))
+  done
+  [ "$cap" -lt "$all" ] && sims=$((cap - (all - sims)))
   case $hk in s) fs=$((fs + 1)) ;; b) fb=$((fb + 1)) ;; w) fs=$cap fb=$((all - cap)) ;; esac
   for n in $(echo "$ahead" | cut -d" " -f4); do
     case $n in
-      s) [ $fs -gt 0 ] && fs=$((fs - 1)) ;;
+      s) [ $fs -gt 0 ] && [ $sims -gt 0 ] && fs=$((fs - 1)) sims=$((sims - 1)) ;;
       b) if [ $fb -gt 0 ]; then fb=$((fb - 1)); elif [ $fs -gt 0 ]; then fs=$((fs - 1)); fi ;;
       w) fs=0 fb=0 ;;
     esac
   done
+  # This job: on the slot it holds ($6), else on any it may use; a simulator job needs one of sims.
   case ${hk:-$mn} in
-    s) [ $fs -gt 0 ] && v=go ;;
+    s) [ $fs -gt 0 ] && { [ "$mn" != s ] || [ $sims -gt 0 ]; } && v=go ;;
     b) if [ -n "$hk" ]; then [ $fb -gt 0 ] && v=go; else [ $((fs + fb)) -gt 0 ] && v=go; fi ;;
     w) [ $fs -eq "$cap" ] && [ $fb -eq $((all - cap)) ] && v=go ;;
   esac
@@ -361,13 +377,21 @@ case $slot in local|local-2) pool=/local ;; *) pool="" ;; esac
 # The go of the gate came from before this slot was held; the answer that decides is asked now,
 # from inside the slot (the gate in the environment, plain_gate, with plain_pool and plain_cap):
 # when an older job needs this slot now, nothing runs (<$6>.stale, exit 77) and the job asks again.
+t=${PLAIN_REMOTE_TMP:-/tmp}
+case $slot in local) own=$t/plain-local.lock ;; local-2) own=$t/plain-local-2.lock ;; 1|2) own=$t/plain-sim-$slot.lock ;; *) own="" ;; esac
 if [ -n "$ticket" ] && [ -n "${plain_gate:-}" ]; then
   case $slot in 1+2) hk=w ;; local) hk=1 ;; local-2) hk=2 ;; *) hk=$slot ;; esac
   [ "$hk" = w ] || { if [ "$hk" -gt "${plain_cap:-2}" ]; then hk=b; else hk=s; fi; }
-  v=$(/bin/sh -c "$plain_gate" gate "$ticket" "${plain_pool:-sim}" "${stale:-90}" "" "${plain_cap:-2}" "$hk")
+  v=$(/bin/sh -c "$plain_gate" gate "$ticket" "${plain_pool:-sim}" "${stale:-90}" "" "${plain_cap:-2}" "$hk" "$own")
   [ "$v" = go ] || { touch "$ran.stale"; exit 77; }
 fi
-unset plain_gate plain_pool plain_cap
+# A build job says so beside its slot lock while it runs (<lock>.build, this pid), so a host with a
+# simulator cap does not count it as a simulator (see the gate).
+build=""
+if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
+  echo $$ >"$own.build.$$" && mv -f "$own.build.$$" "$own.build" && build=$own.build
+fi
+unset plain_gate plain_pool plain_cap plain_kind
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
@@ -386,6 +410,7 @@ release() {
 }
 done_job() {
   release
+  [ -n "$build" ] && [ "$(cat "$build" 2>/dev/null)" = $$ ] && rm -f "$build"
   end=$(date +%s); h=$label
   mkdir -p "${log%/*}" 2>/dev/null
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
@@ -555,7 +580,7 @@ run_local() {
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
@@ -688,7 +713,7 @@ while true; do
     running_traps
     # A record name of its own for every try: an answer is only ever read for the try it is about.
     ran=plain-queue-rec.$lane.$queued.$$.$(( ++tries ))
-    ssh -o ConnectTimeout=30 "$h" "stale=$stale plain_cap=${cap[$h]} plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
+    ssh -o ConnectTimeout=30 "$h" "stale=$stale plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
     if (( r == 75 )); then

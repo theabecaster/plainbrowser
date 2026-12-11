@@ -67,8 +67,8 @@ func cleanNote(raw string, own string) (*string, error) {
 	return &n, nil
 }
 
-// noteWarning is printed with an answer that carries a note, once the
-// answer went through and before the note leaves (design §5).
+// noteWarning goes to stderr with the note, before an answer that carries
+// one is sent (design §5, review 90-1).
 const noteWarning = "Shown to the person. Never name anyone or quote anyone else."
 
 // appealsRun dispatches `appeals ...`.
@@ -588,6 +588,12 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		}
 		return e.logRowIn(ctx, tx, "appeals "+verb, account, nil, logRule, logNote)
 	}
+	// The note's warning and the note as the person will read it, on
+	// stderr before the answer is sent (review 90-1): seen while it can still
+	// be stopped, and seen on a refusal too, whose stdout stays empty.
+	if note != nil {
+		e.warnf("%s\nNote as the person will read it: %s\n", noteWarning, devices.Safe(*note))
+	}
 	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: e.Clock.Now(), Log: audit}
 	line := ""
 	switch {
@@ -640,10 +646,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		}
 	}
 	// Printed only once the answer went through: a refused command leaves
-	// stdout empty (docs/moderation-cli.md), its note's warning included.
-	if note != nil {
-		e.printf("%s\n", noteWarning)
-	}
+	// stdout empty (docs/moderation-cli.md).
 	e.printf("%s\n", line)
 	return nil
 }

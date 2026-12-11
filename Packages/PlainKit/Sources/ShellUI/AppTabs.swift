@@ -63,6 +63,7 @@ public final class AppTabs {
         self.now = now
         privateTabs = PrivateTabsKeeper(database: database)
         store = TabStore(session: TabSession(windows: []), now: now)
+        freshProfileNames = Dictionary(uniqueKeysWithValues: store.profiles.map { ($0.id, $0.name) })
         // A fresh store has one empty window no scene asked for; claims replace it.
         unclaimedPlaceholder = store.windows.first?.id
         wireStore()
@@ -73,6 +74,10 @@ public final class AppTabs {
     let privateTabs: PrivateTabsKeeper
     /// Private tabs came back from the last launch (the lock closes over them).
     var onPrivateTabsRestored: (() -> Void)?
+
+    /// The profiles' names in the fresh store, before the session is in: one that differs at load
+    /// was renamed meanwhile.
+    private let freshProfileNames: [ProfileID: String]
 
     /// The empty window a fresh in-memory store starts with, until a scene claims its own.
     private var unclaimedPlaceholder: WindowID?
@@ -203,7 +208,7 @@ public final class AppTabs {
         guard !isLoaded else { return }
         let isRetry = isLoadDone
         let task = Task {
-            await performLoad()
+            await performLoad(isRetry: isRetry)
             isLoadDone = true
             loading = nil
             // The windows whose restore ended without the session take it now.
@@ -223,7 +228,11 @@ public final class AppTabs {
         await load()
     }
 
-    private func performLoad() async {
+    /// `isRetry`: an earlier read failed, so each scene has saved its in-memory window's id with
+    /// itself (`SceneDelegate`, on leaving) and the app may be ended before it saves again. A
+    /// saved window such a window takes then takes its id, not the other way round, so the scene's
+    /// record stays right.
+    private func performLoad(isRetry: Bool = false) async {
         guard let database = await database() else { return }
         // A read that failed leaves the saved session alone: a write would replace it with what
         // the store holds, losing every saved tab it never got. The store keeps this launch's tabs
@@ -237,6 +246,8 @@ public final class AppTabs {
         let current = store
         var session = saved
         var remapped: [WindowID: WindowID] = [:]
+        // Saved windows that took an in-memory window's id (`isRetry`).
+        var renamed: [WindowID: WindowID] = [:]
         // Windows another open scene session names wait for that session.
         var taken = sessionWindowIDs?() ?? []
         // Windows that connected with a saved id keep theirs.
@@ -252,8 +263,13 @@ public final class AppTabs {
                 target = session.windows.firstIndex { !taken.contains($0.id) }
             }
             if let target {
-                let id = session.windows[target].id
+                var id = session.windows[target].id
                 taken.insert(id)
+                if isRetry, id != window.id {
+                    renamed[id] = window.id
+                    session.windows[target].id = window.id
+                    id = window.id
+                }
                 if id != window.id { remapped[window.id] = id }
                 if hasTabs {
                     // The user's tabs join the saved window and stay on screen.
@@ -273,6 +289,15 @@ public final class AppTabs {
             }
         }
         session.tabs += current.session.tabs
+        // Saved tabs closed in a window that took another id reopen there.
+        if !renamed.isEmpty {
+            for batch in session.recentlyClosed.indices {
+                for index in session.recentlyClosed[batch].tabs.indices {
+                    let window = session.recentlyClosed[batch].tabs[index].windowID
+                    session.recentlyClosed[batch].tabs[index].windowID = renamed[window] ?? window
+                }
+            }
+        }
         // Tabs closed before the read (after a failed one, a whole stretch of use) stay reopenable
         // in the window they closed in, and a profile made meanwhile keeps its tabs.
         let before = current.session
@@ -285,6 +310,14 @@ public final class AppTabs {
         }
         let madeProfiles = before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
         session.profiles += madeProfiles
+        // A profile renamed meanwhile keeps its new name: the user's latest word.
+        var renamedProfiles = false
+        for profile in before.profiles where freshProfileNames[profile.id].map({ $0 != profile.name }) ?? false {
+            guard let index = session.profiles.firstIndex(where: { $0.id == profile.id }),
+                  session.profiles[index].name != profile.name else { continue }
+            session.profiles[index].name = profile.name
+            renamedProfiles = true
+        }
         self.remapped = remapped
         claimed = Set(claimed.map { remapped[$0] ?? $0 })
         let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
@@ -292,13 +325,15 @@ public final class AppTabs {
         wireStore()
         // A profile made meanwhile with a saved one's name gets a numbered name, as a synced one
         // does (writes when it renames).
-        if !madeProfiles.isEmpty { loaded.applyRemoteProfiles([]) }
+        if !madeProfiles.isEmpty || renamedProfiles { loaded.applyRemoteProfiles([]) }
         // Empty tabs come back like any tab (state rules, principle 7).
         // Private tabs opened before the session loaded stay (the store never saves them), with
         // their splits.
         for window in current.windows {
             loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id)
         }
+        // A list's fallback tab (the empty tab Plain made, docs/state-rules.md) stays one.
+        for id in current.fallbackTabIDs { loaded.markFallback(id) }
         isLoaded = true
         unbound = []
         if !discardedBeforeLoad.isEmpty {
@@ -310,7 +345,10 @@ public final class AppTabs {
         if let first = claimedWindows.first { adoptOrphans(into: first) }
         // Tabs opened (or closed, or a profile made) before the load are in the store now; written
         // at once, since no change may follow (the app left, or ended, right after them).
-        if !openedBeforeLoad.isEmpty || !before.recentlyClosed.isEmpty || !madeProfiles.isEmpty { store.save() }
+        if !openedBeforeLoad.isEmpty || !before.recentlyClosed.isEmpty || !madeProfiles.isEmpty || renamedProfiles
+            || !renamed.isEmpty {
+            store.save()
+        }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
     }

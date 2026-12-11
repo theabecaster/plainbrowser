@@ -63,7 +63,7 @@ import WebKit
         }
         // The save reaches its wait for the write after the load (bounded: a save that never
         // gets there fails here, and the gate still opens below).
-        for _ in 0..<10_000 where app.flushWaiters < 1 { await Task.yield() }
+        await until { app.flushWaiters >= 1 }
         #expect(app.flushWaiters == 1)
         let write = app.flushAfterLoad
         #expect(write != nil)
@@ -75,7 +75,7 @@ import WebKit
             await app.flush()
             again.isSet = true
         }
-        for _ in 0..<10_000 where app.flushWaiters < 2 && !again.isSet { await Task.yield() }
+        await until { app.flushWaiters >= 2 || again.isSet }
         #expect(app.flushWaiters == 2)
         #expect(app.flushAfterLoad == write)
         #expect(!again.isSet)
@@ -106,13 +106,13 @@ import WebKit
             await app.flush()
             ended.isSet = true
         }
-        for _ in 0..<10_000 where app.flushWaiters < 1 { await Task.yield() }
+        await until { app.flushWaiters >= 1 }
         #expect(app.flushWaiters == 1)
         let write = app.flushAfterLoad
         // The system's background time ran out (`BrowserSession.saveTabs` cancels its save): the
         // save stops waiting while the read is still held.
         save.cancel()
-        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        await until { ended.isSet }
         #expect(ended.isSet)
         #expect(app.flushWaiters == 0)
         // The write after the read still goes once it is in.
@@ -271,7 +271,8 @@ import WebKit
         #expect(saved.tabs.map(\.id) == [kept])
         let batch = try #require(saved.recentlyClosed.last)
         #expect(batch.tabs.map(\.entry.id) == [closed], "written though no tab was open")
-        #expect(batch.tabs.map(\.windowID) == [savedWindow], "it reopens in the window it closed in")
+        #expect(batch.tabs.map(\.windowID) == [window], "it reopens in the window it closed in")
+        #expect(saved.windows.map(\.id) == [window], "the saved window \(savedWindow) took the scene's window id")
     }
 
     @Test func aProfileMadeWhileUnreadWithASavedNameIsNumbered() async throws {
@@ -319,6 +320,57 @@ import WebKit
         #expect(saved.recentlyClosed.flatMap { $0.tabs.map(\.entry.id) }.contains(kept))
     }
 
+    @Test func theSavedWindowTakesTheScenesWindowIDOnALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        // The scene has no saved window; while the session is unread it saves this one's id with
+        // itself each time the app leaves (`SceneDelegate`).
+        let window = app.claim(saved: nil)
+        await app.load()
+        let tab = app.store.open(URL(string: "https://example.com/after"), in: window)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.resolved(window) == window, "the scene's window keeps its id")
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(saved.windows.map(\.id) == [window])
+        #expect(saved.windows.first?.tabIDs == [kept, tab])
+    }
+
+    @Test func aFallbackTabStaysOneAfterALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        let fallback = app.store.openFallback(in: window, private: false)
+        let privateFallback = app.store.openFallback(in: window, private: true)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.isFallback(fallback))
+        #expect(app.store.isFallback(privateFallback))
+    }
+
+    @Test func aProfileRenamedWhileUnreadKeepsItsNewName() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        _ = app.claim(saved: nil)
+        await app.load()
+        #expect(app.store.renameProfile(Profile.defaultID, to: "Home"))
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.store.profiles.first { $0.id == Profile.defaultID }?.name == "Home")
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(saved.profiles.first { $0.id == Profile.defaultID }?.name == "Home")
+    }
+
     @Test func aSaveWhoseTimeRanOutStopsWaitingForASlowWrite() async throws {
         let database = try AppDatabase.inMemory()
         let app = AppTabs(database: { database })
@@ -344,7 +396,7 @@ import WebKit
         // The system's background time runs out (`BrowserSession.saveTabs` cancels its save),
         // whether the save has reached its wait yet or not: it ends while the write is held.
         save.cancel()
-        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        await until { ended.isSet }
         #expect(ended.isSet, "the save stops waiting")
         release.signal()
         // The write still goes, with nothing else asking for it.
@@ -376,7 +428,7 @@ import WebKit
         await gate.waitForArrival()
         // The write is under way and held: the time runs out.
         save.cancel()
-        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        await until { ended.isSet }
         #expect(ended.isSet, "the save stops waiting for the write")
         await gate.open()
         await keeper.lastWrite?.value
@@ -404,7 +456,7 @@ import WebKit
         await gate.waitForArrival()
         // A private tab was opened during launch and the app leaves while the file is being read.
         let save = Task { await keeper.saveNow() }
-        for _ in 0..<10_000 where !keeper.isSaveWaitingForRead { await Task.yield() }
+        await until { keeper.isSaveWaitingForRead }
         #expect(keeper.isSaveWaitingForRead)
         await gate.open()
         await save.value
@@ -432,10 +484,10 @@ import WebKit
                 await keeper.saveNow()
                 ended.isSet = true
             }
-            for _ in 0..<10_000 where !keeper.isSaveWaitingForRead { await Task.yield() }
+            await until { keeper.isSaveWaitingForRead }
             #expect(keeper.isSaveWaitingForRead)
             save.cancel()
-            for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+            await until { ended.isSet }
             #expect(ended.isSet)
             #expect(!keeper.isSaveWaitingForRead)
         }
@@ -449,6 +501,14 @@ import WebKit
             try db.execute(sql: #"INSERT INTO "\#(Schema.profile)" (id, name, position) VALUES ('unreadable', 'X', 99)"#)
         }
         await #expect(throws: (any Error).self) { try await database.loadTabSession() }
+    }
+
+    /// Waits until `isDone` holds, looking every 10 ms for at most 10 s (a hang guard): what it
+    /// waits on is a task on the main actor reaching a point, never a guess at how long it takes.
+    private func until(_ isDone: () -> Bool) async {
+        for _ in 0..<1_000 where !isDone() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     /// Reads the saved session until `isWritten` holds, for at most 10 s (a hang guard).

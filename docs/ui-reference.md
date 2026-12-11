@@ -616,9 +616,9 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
   the words promise only what it does. The ask's reason line (Touch ID, the passcode): "Show
   hidden messages." Show All on a cover's menu has the subtitle "Until you leave", so it reads
   apart from Unhide, which lasts: Unhide's subtitle is "On all your devices", and its ask says
-  "Stop hiding this message." Under the Hide Media switch, one line: "Photos, videos, files
-  and links in this chat stay covered until you show them." No other explanation, tip or intro:
-  the cover arriving in place says what Hide did.
+  "Stop hiding this message." Nothing under the Hide Media switch: no hints under settings rows
+  (owner, 2026-12-09; its line was removed 2026-12-11). No explanation, tip or intro: the cover
+  arriving in place says what Hide did.
 - **The cover** is a bubble, not a card: one fixed size (a one-line bubble's height at the text
   size in use, 2.2 times as wide), `eye.slash` in the secondary ink, in the sender's bubble
   color. Every covered message looks the same, so nothing about it shows.

@@ -69,6 +69,8 @@ func (t *Team) onForget(ctx context.Context, f *Friend, in *Incoming) error {
 		return t.fail(f, "team_forget", err)
 	}
 	defer tx.Rollback()
+	// Every chat_log row of the account goes, whatever columns it carries
+	// (moderation flag rows too). A row with no account is no one's chat.
 	for _, s := range []struct {
 		q    string
 		args []any

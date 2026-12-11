@@ -389,12 +389,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if let limit = windows[conversation], limit > Self.windowPage { windows[conversation] = Self.windowPage }
     }
 
-    public func observeHistory(in conversation: UUID) {
-        _ = history[conversation]
-        _ = windows[conversation]
-        _ = summary(conversation)?.hidesMedia
-    }
-
     public func messages(in conversation: UUID) -> [ChatMessage] {
         var messages = history[conversation] ?? []
         if let limit = windows[conversation], messages.count > limit { messages = Array(messages.suffix(limit)) }

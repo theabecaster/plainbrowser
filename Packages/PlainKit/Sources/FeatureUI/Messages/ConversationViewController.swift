@@ -124,12 +124,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The quoted message an animated jump is going to: rows that change under it, or room that
     /// changes, send it on to where that message is now.
     private var jumpTarget: UUID?
-    /// The model changed under the person's scroll: the history is read when it rests (reading
-    /// it converts the whole loaded window on the main thread), an earlier page aside.
-    private var historyWaits = false
-    /// An earlier page is asked for and has not shown yet: the history is read at once for it,
-    /// also under the finger.
-    private var earlierWanted = false
+    /// A pile of photos opened as a grid: once its rows show (measured off the main thread in a
+    /// long chat), the view brings its top into sight.
+    private var pendingReveal: UUID?
     #if DEBUG
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
@@ -458,9 +455,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard visible != isVisible else { return }
         isVisible = visible
         model.setVisible(visible, conversation: conversationID)
-        // A scroll whose end UIKit never reported (the screen left under the finger): over now,
-        // and the rows it held show.
-        if userScrolls, !collectionView.isDragging, !collectionView.isDecelerating { endUserScroll() }
+        // Off screen, a scroll is over (UIKit may never report its end): the rows it held show.
+        // Back on screen, one whose end UIKit never reported is over too.
+        if userScrolls, !visible || (!collectionView.isDragging && !collectionView.isDecelerating) { takeOverScroll() }
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
     }
@@ -546,15 +543,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         typingChanged(summary.isReadOnly ? [] : summary.typing)
-        // Under the person's scroll the history waits for it to rest (an earlier page aside): its
-        // read converts the whole loaded window, which a fling through a long busy chat can't
-        // afford. The history stays observed, so its next change comes here too.
-        if userScrolls, hasShownFirstRows, !earlierWanted {
-            model.observeHistory(in: conversationID)
-            historyWaits = true
-            return
-        }
-        historyWaits = false
         let messages = hiddenModelChanged()
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
@@ -964,7 +952,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         lastSeenDistance = distanceFromEnd
         // Back at the newest message by a Jump to Latest the rows cut short.
         if jumpCut { backAtNewest() }
-        if earlierWanted, Self.addsEarlier(old: old, new: new) { earlierWanted = false }
         if let earlierInterval, newIDs.first != oldIDs.first {
             self.earlierInterval = nil
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
@@ -974,6 +961,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             scroll(to: pendingJump, flash: true)
         } else if let quoteJump, indexByMessage[quoteJump] != nil {
             scroll(to: quoteJump, flash: false)
+        }
+        if let pendingReveal, !expandedStacks.isEmpty {
+            self.pendingReveal = nil
+            reveal(pendingReveal)
         }
     }
 
@@ -1337,7 +1328,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if scrollView.contentOffset.y < CGFloat(FixedChoices.messagesLoadEarlierDistance), !loadingEarlier,
            hasShownFirstRows, model.hasEarlier(in: conversationID) {
             loadingEarlier = true
-            earlierWanted = true
             let interval = Signposts.signposter.beginInterval(Signposts.messagesLoadEarlier)
             let before = measuredMessages.first?.id
             let firstRow = rows.first?.id
@@ -1350,7 +1340,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let nothingCame = self.shownMessages().first?.id == before
                 if nothingCame || self.rows.first?.id != firstRow {
                     // Nothing came, or it shows already.
-                    if nothingCame { self.earlierWanted = false }
                     Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, interval)
                 } else {
                     self.earlierInterval.map { Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, $0) }
@@ -1368,14 +1357,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private var isNearEnd: Bool { distanceFromEnd < CGFloat(FixedChoices.messagesFollowDistance) }
 
-    /// The scroll's hold is over: the history that changed meanwhile is read, and the rows held
-    /// show.
+    /// The scroll's hold is over: the rows held show.
     private func releaseScrollHold() {
         guard !userScrolls else { return }
-        if historyWaits {
-            historyWaits = false
-            modelChanged()
-        }
         if let held = heldRows, !menuHoldsRows {
             heldRows = nil
             apply(held)
@@ -1516,7 +1500,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
         guard !loadingEarlier else { return }
         loadingEarlier = true
-        earlierWanted = true
         Task { [weak self] in
             guard let self else { return }
             var found: UUID?
@@ -1527,10 +1510,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if found != nil { break }
             }
             self.loadingEarlier = false
-            guard let found else {
-                self.earlierWanted = false
-                return notFound()
-            }
+            guard let found else { return notFound() }
             // The rows are measured off the main thread: the jump lands once they are in.
             if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pendingJump = found }
         }
@@ -2288,10 +2268,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A pile of photos opens as a grid, in full view.
     private func openStack(_ id: UUID) {
         Signposts.signposter.emitEvent(Signposts.messagesStack, "expand")
+        takeOverScroll()
         expandedStacks.insert(id)
         animateNextLayout = true
+        // Revealed when its grid's rows show: here and now in a short chat, a moment later in a
+        // long one (`apply`).
+        pendingReveal = id
         measure(shownMessages(), width: columnWidth)
-        reveal(id)
     }
 
     #if DEBUG
@@ -2306,7 +2289,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let top = collectionView.contentOffset.y
         guard frame.minY < top + Spacing.s else { return }
         let target = max(0, frame.minY - Spacing.s)
-        takeOverScroll()
         stopOwnScroll()
         Motion.animate(Motion.content, crossfading: collectionView) { self.collectionView.contentOffset.y = target }
         // The grid is what the person looks at now: the view follows the newest message only if

@@ -15352,11 +15352,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   message's top when what comes after it is taller than the view (the user's messages still
   waiting to be stored stay last, so a send or an arrival lands before them): that message is
   never pushed above the header, through every later change. Under the finger (a drag and its
-  coast) the history is not read and the rows do not change: every change waits for the scroll
-  to rest, but an earlier page, which the scroll is going up into (told by messages, not by the
-  time line at the top, which moves with them). So nothing moves under the finger, and a fling
-  through a long busy chat does no history work on the main thread (the read converts the whole
-  loaded window). A jump, a quote's jump or a photo grid opening while a throw still coasts ends
+  coast) the rows do not change: every change waits for the scroll to rest, but an earlier page,
+  which the scroll is going up into (told by messages, not by the time line at the top, which
+  moves with them). So nothing moves under the finger, and a fling through a long busy chat does
+  no row work (layout, rows shown) on the main thread. A jump, a quote's jump or a photo grid opening while a throw still coasts ends
   the throw and shows what waited. A quote's jump that rows or room change under goes on to
   where its message is then. A grid opened at the end that is taller than the view leaves the
   view on the grid, not following. A keyboard dragged down or springing back
@@ -15404,8 +15403,11 @@ and performant bad message scrolling shows bad quality right off the bat."
   Measuring every change off the main thread: the send would show a frame or more later.
 - **Not proven.** With 3,000 rows loaded (read far up), a message that comes in while the history
   rests still costs its main thread about 20 ms in Debug (the adapter's conversion, the rows'
-  index and layout grow with the window); during a scroll it waits (its read too), and back at
-  the newest message the window is one page again. These are Debug numbers on a Mac; the device's Release number,
+  index and layout grow with the window); during a scroll the rows wait and only the read runs
+  (the adapter's conversion: 4.2 ms at 3,000 in Debug, 0.8 at 600), and back at the newest
+  message the window is one page again. Not chosen: leaving the read for the scroll's rest too. A
+  Hide or Hide Media from another device or window must cover what it hides at once, and the
+  read is what tells the screen; other readers (mentions, transfers) read it as well. These are Debug numbers on a Mac; the device's Release number,
   and the long chat's hitch ratio at 120 Hz, come from
   `PerfTests.testLongChatScrollHitches` (budget `chatScrollHitchMsPerS`, device only) in the
   device pass.

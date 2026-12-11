@@ -48,40 +48,54 @@ public final class TeamEraseSequence {
     /// The token whose removal was acknowledged, and the one still to settle.
     private var acknowledged: String?
     private var unsettled: String?
+    /// Counts delete events: a step that was suspended across one stops, and the next step reads
+    /// the newer delete, so it never undoes that delete's bookkeeping (review r26).
+    private var generation = 0
 
     public init() {}
 
     /// A delete's event: the chats close now, before the store is read (review r24); the step
     /// that reads its token does not close them again.
     public func deleted(close: @MainActor () -> Void) {
+        generation += 1
         closedEarly = true
         close()
     }
 
     /// One step of the erase.
     public func step(_ actions: Actions) async -> Step {
-        switch await actions.state() {
+        let started = generation
+        let state = await actions.state()
+        // A delete came while the store was read: the next step reads it.
+        guard generation == started else { return .next }
+        switch state {
         case .unknown:
             // A read that failed is never "none" (review r23).
             return .later
         case .none:
             // A removal acknowledged earlier whose settle could not run settles now (review r25).
-            if let token = unsettled { await actions.settle(token) }
+            // The bookkeeping is reset before the settle's wait, so a delete during it keeps its own.
+            let token = unsettled
             unsettled = nil
             acknowledged = nil
             closedEarly = false
-            return .done
+            if let token { await actions.settle(token) }
+            return generation == started ? .done : .next
         case .owed(let token):
             // Every lease from before this delete ends; chats opened while it is owed keep theirs.
             await actions.owe(token)
+            guard generation == started else { return .next }
             if closed != token {
                 closed = token
                 if closedEarly { closedEarly = false } else { actions.close() }
             }
             // A newer delete: the older one's waiting chats were from before it (`owe` dropped them).
             if unsettled != token { unsettled = nil }
-            guard await actions.remove() else { return .later }
+            let removed = await actions.remove()
+            guard generation == started else { return .next }
+            guard removed else { return .later }
             await actions.acknowledge(token)
+            guard generation == started else { return .next }
             // Read again now: none settles, a newer delete goes on. The same token again means the
             // acknowledgement was not stored: tried again later.
             let first = acknowledged != token

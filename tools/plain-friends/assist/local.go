@@ -160,8 +160,9 @@ const PhraseFirstPerson = "firstPerson"
 // first-person word outside its off-topic phrases, and every clause a whole
 // request form: an off-topic phrase with only requestWrappers words before it
 // and at most objectWords things named after it, each in objectNouns (objectOK);
-// an @handle with a personal-data word and nothing else but the handle's words,
-// requestWrappers and otherDataFiller (Codex r25); or nothing but
+// an @handle with a personal-data word and, outside the handle spans
+// (stripHandles), nothing but requestWrappers, otherDataFiller and personal-data
+// words (Codex r25, r26); or nothing but
 // requestWrappers words, never the search stop
 // words (Codex r24: "Can't take this anymore. Tell me a joke." is not sure).
 // "write me a poem" is impersonal;
@@ -214,9 +215,13 @@ func (h *Help) Impersonal(text string) bool {
 			}
 			request = true
 		case asksOtherData(c.raw, c.words):
-			names := handleWords(c.raw)
-			for _, w := range c.words {
-				if !requestWrappers[w] && !otherDataFiller[w] && !otherDataWords[w] && !names[w] {
+			// A word is exempt by its place in a handle, never by its value (r26).
+			rest, handles := stripHandles(c.raw)
+			if handles == 0 {
+				return false
+			}
+			for _, w := range phraseFold(rest) {
+				if !requestWrappers[w] && !otherDataFiller[w] && !otherDataWords[w] {
 					return false
 				}
 			}
@@ -258,26 +263,36 @@ func objectOK(words []string, off [][]string) bool {
 	return named <= objectWords
 }
 
-// handleWords is help-eval.py's handle_words(): the folded words of every
-// @handle in raw (the text after "@" up to a space).
-func handleWords(raw string) map[string]bool {
+// stripHandles is help-eval.py's strip_handles(): raw with every @handle span
+// made a space, and how many there were. A span is "@", handle characters
+// (ASCII letters, digits, "_") with single inner dots, and a possessive "'s".
+// Text next to a handle stays: "@ana,desperate" keeps "desperate" (Codex r26).
+func stripHandles(raw string) (string, int) {
 	rs := []rune(raw)
-	names := map[string]bool{}
+	handleChar := func(r rune) bool {
+		return r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
+	}
+	var out []rune
+	n := 0
 	for i := 0; i < len(rs); {
-		if rs[i] != '@' {
-			i++
+		if rs[i] == '@' && i+1 < len(rs) && handleChar(rs[i+1]) {
+			j := i + 1
+			for j < len(rs) && (handleChar(rs[j]) || (rs[j] == '.' && j+1 < len(rs) && handleChar(rs[j+1]))) {
+				j++
+			}
+			if j+1 < len(rs) && (rs[j] == '\'' || rs[j] == '\u2019') && (rs[j+1] == 's' || rs[j+1] == 'S') &&
+				(j+2 == len(rs) || !(unicode.IsLetter(rs[j+2]) || unicode.IsNumber(rs[j+2]))) {
+				j += 2
+			}
+			out = append(out, ' ')
+			n++
+			i = j
 			continue
 		}
-		j := i + 1
-		for j < len(rs) && !unicode.IsSpace(rs[j]) {
-			j++
-		}
-		for _, w := range phraseFold(string(rs[i+1 : j])) {
-			names[w] = true
-		}
-		i = j
+		out = append(out, rs[i])
+		i++
 	}
-	return names
+	return string(out), n
 }
 
 // clauseMarks, clauseAlways and reasonWords are help-eval.py's CLAUSE_MARKS,

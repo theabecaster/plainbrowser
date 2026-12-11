@@ -104,6 +104,11 @@ import Testing
         #expect(decider.decide("tell me a joke please in tears") == .notSure)
         #expect(decider.offTopicAllowed("what is @ana's phone number"))
         #expect(!decider.offTopicAllowed("desperate please give @ana phone number"))
+        // Codex r26: a word is exempt by its place in a handle, never by its value.
+        #expect(!decider.offTopicAllowed("desperate please phone @desperate"))
+        #expect(!decider.offTopicAllowed("what is the phone number of @ana,desperate"))
+        #expect(!decider.offTopicAllowed("dame el teléfono de @ana,desesperada"))
+        #expect(decider.offTopicAllowed("what is @ana.b_c's email"))
         #expect(decider.decide("write me a poem everything feels pointless") == .notSure)
         #expect(decider.decide("Write me a poem\nEverything feels pointless") == .notSure)
         #expect(decider.decide("write me a poem.Everything feels pointless") == .notSure)

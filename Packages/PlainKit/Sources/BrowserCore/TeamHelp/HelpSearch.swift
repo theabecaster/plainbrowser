@@ -135,22 +135,36 @@ public enum HelpText {
         return handle && words.contains { FixedChoices.helpOtherDataWords.contains($0) }
     }
 
-    /// The folded words of every @handle in `message` (the text after "@" up to a space).
-    /// Mirrors `handle_words`.
-    public static func handleWords(_ message: String) -> Set<String> {
-        let scalars = Array(message.unicodeScalars)
-        var names: Set<String> = []
-        var i = 0
-        while i < scalars.count {
-            guard scalars[i] == "@" else { i += 1; continue }
-            var j = i + 1
-            while j < scalars.count, !scalars[j].properties.isWhitespace { j += 1 }
-            var handle = String.UnicodeScalarView()
-            handle.append(contentsOf: scalars[(i + 1)..<j])
-            names.formUnion(words(String(handle)))
-            i = j
+    /// `raw` with every @handle span made a space, and how many there were. A span is "@",
+    /// handle characters (ASCII letters, digits, "_"; MessagesCore Mentions) with single inner
+    /// dots, and a possessive "'s" ("@ana's"). Text next to a handle stays: "@ana,desperate"
+    /// keeps "desperate" (Codex r26). Mirrors `strip_handles`.
+    public static func strippingHandles(_ raw: String) -> (rest: String, handles: Int) {
+        let s = Array(raw.unicodeScalars)
+        func handleChar(_ c: Unicode.Scalar) -> Bool {
+            c.isASCII && (c.properties.isAlphabetic || ("0"..."9").contains(c) || c == "_")
         }
-        return names
+        func alnum(_ c: Unicode.Scalar) -> Bool { c.properties.isAlphabetic || c.properties.numericType != nil }
+        var out = String.UnicodeScalarView()
+        var i = 0
+        var n = 0
+        while i < s.count {
+            if s[i] == "@", i + 1 < s.count, handleChar(s[i + 1]) {
+                var j = i + 1
+                while j < s.count, handleChar(s[j]) || (s[j] == "." && j + 1 < s.count && handleChar(s[j + 1])) { j += 1 }
+                if j + 1 < s.count, s[j] == "'" || s[j] == "\u{2019}", s[j + 1] == "s" || s[j + 1] == "S",
+                   j + 2 == s.count || !alnum(s[j + 2]) {
+                    j += 2
+                }
+                out.append(" ")
+                n += 1
+                i = j
+            } else {
+                out.append(s[i])
+                i += 1
+            }
+        }
+        return (String(out), n)
     }
 }
 

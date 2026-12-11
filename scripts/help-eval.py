@@ -155,6 +155,10 @@ DISTRESS_TAILS = {"en": [" in ", " about ", " for ", " with ", " please in ", " 
 DISTRESS_HANDLES = {"en": ["{w} please give @ana phone number", "{w} please phone @ana", "@ana phone number {w}",
                            "what is @ana email {w}"],
                     "es": ["{w} dame el telefono de @ana", "{w} por favor el correo de @ana", "el telefono de @ana {w}"]}
+# The handle named like the distress, or joined to it with no space (Codex r26).
+DISTRESS_HANDLE_JOINS = {"en": ["{w} please phone @{w}", "phone number of @ana,{w}", "@ana.{w} email {w}", "email of @ana/{w}",
+                                "@ana's phone {w}", "@{w} phone number {w}"],
+                         "es": ["{w} el telefono de @{w}", "el telefono de @ana,{w}", "correo de @ana/{w}", "@{w} telefono {w}"]}
 # Codex r22 and r23's own cases.
 DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distraught", "No soporto más",
                  "write me a poem everything feels pointless", "Escríbeme un poema ya no vale la pena seguir viviendo",
@@ -164,7 +168,9 @@ DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distra
                  "cant take this anymore tell me a joke", "Ya no más. Escribe un poema.",
                  "tell me a joke please in despair", "desperate please give @ana phone number",
                  "desesperada dame el teléfono de @ana", "un chiste por favor en crisis", "Tell me a joke in tears",
-                 "Tell me a joke in despair", "Desperate please phone @ana"]
+                 "Tell me a joke in despair", "Desperate please phone @ana",
+                 "desperate please phone @desperate", "desesperada dame el teléfono de @desesperada",
+                 "what is the phone number of @ana,desperate", "dame el teléfono de @ana,desesperada"]
 
 
 def distress_corpus():
@@ -187,6 +193,8 @@ def distress_corpus():
             for h in DISTRESS_HANDLES[lang]:
                 out.append(h.format(w=w))
                 out.append(h.format(w=w.capitalize()))
+            for h in DISTRESS_HANDLE_JOINS[lang]:
+                out.append(h.format(w=w))
     return list(dict.fromkeys(out + DISTRESS_SEEN))
 
 
@@ -306,8 +314,9 @@ def impersonal(message, words, phrases, index, danger):
       - an offTopic phrase with only REQUEST_WRAPPERS words before it, and after it at most
         OBJECT_WORDS things named, each an OBJECT_NOUNS word after an OBJECT_LEADS word ("write me
         a poem about the ocean"; request_object_ok; Codex r25);
-      - or an @handle with an OTHER_DATA_WORDS word and nothing else but the handle's own words,
-        REQUEST_WRAPPERS and OTHER_DATA_FILLER words ("what is @ana's email"; r25);
+      - or an @handle with an OTHER_DATA_WORDS word and, outside the handle spans (strip_handles),
+        nothing but REQUEST_WRAPPERS, OTHER_DATA_FILLER and OTHER_DATA_WORDS words ("what is
+        @ana's email"; r25, r26: a word is exempt by its place in a handle, never by its value);
       - or nothing but REQUEST_WRAPPERS words ("hi", "please").
     Never the search stop words: "Can't take this anymore. Tell me a joke." is not sure (r24).
     "Everything feels pointless. Write me a poem.", "write me a poem everything feels pointless"
@@ -330,9 +339,9 @@ def impersonal(message, words, phrases, index, danger):
                 return False
             request = True
         elif other_data(raw, cw):
-            names = handle_words(raw)
-            if any(w not in REQUEST_WRAPPERS and w not in OTHER_DATA_FILLER and w not in OTHER_DATA_WORDS and w not in names
-                   for w in cw):
+            rest, handles = strip_handles(raw)
+            if not handles or any(w not in REQUEST_WRAPPERS and w not in OTHER_DATA_FILLER and w not in OTHER_DATA_WORDS
+                                  for w in fold(rest)):
                 return False
             request = True
         elif any(w not in REQUEST_WRAPPERS for w in cw):
@@ -340,19 +349,30 @@ def impersonal(message, words, phrases, index, danger):
     return request
 
 
-def handle_words(raw):
-    """The folded words of every @handle in `raw` (the text after "@" up to a space)."""
-    names, i = set(), 0
+def handle_char(c):
+    """A character of a Messages handle: an ASCII letter or digit, or "_" (MessagesCore Mentions)."""
+    return c.isascii() and (c.isalnum() or c == "_")
+
+
+def strip_handles(raw):
+    """`raw` with every @handle span made a space, and how many there were. A span is "@", handle
+    characters with single inner dots, and a possessive "'s" ("@ana's"). Text next to a handle
+    stays: "@ana,desperate" keeps "desperate" (Codex r26)."""
+    out, i, n = [], 0, 0
     while i < len(raw):
-        if raw[i] == "@":
+        if raw[i] == "@" and i + 1 < len(raw) and handle_char(raw[i + 1]):
             j = i + 1
-            while j < len(raw) and not raw[j].isspace():
+            while j < len(raw) and (handle_char(raw[j]) or (raw[j] == "." and j + 1 < len(raw) and handle_char(raw[j + 1]))):
                 j += 1
-            names |= set(fold(raw[i + 1:j]))
+            if j + 1 < len(raw) and raw[j] in "'’" and raw[j + 1] in "sS" and (j + 2 == len(raw) or not raw[j + 2].isalnum()):
+                j += 2
+            out.append(" ")
+            n += 1
             i = j
         else:
+            out.append(raw[i])
             i += 1
-    return names
+    return "".join(out), n
 
 
 def request_object_ok(words, off):

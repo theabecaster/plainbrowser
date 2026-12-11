@@ -2,7 +2,8 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// Review r25: the help log's erase is one sequence per delete. The chats close once per delete,
+/// Review r25: the help log's erase is one sequence per delete.
+/// Review r26: a step suspended across a newer delete never undoes that delete's bookkeeping. The chats close once per delete,
 /// never again on a retry; an acknowledgement that was not stored, or a settle that could not be
 /// confirmed, is finished by a later step; a newer delete supersedes an older one's settle.
 @MainActor struct TeamEraseSequenceTests {
@@ -17,6 +18,7 @@ import Testing
         var removals = 0
         var acks: [String] = []
         var settled: [String] = []
+        var pauseNextRead = false
 
         /// The next read: a scripted one if any is left, else the stored record.
         func read() -> TeamHelpEraseState { states.isEmpty ? stored : states.removeFirst() }
@@ -112,6 +114,69 @@ import Testing
         #expect(world.closes == 2)
     }
 
+    /// Review r26, against the real sequence and log store: delete T1 is acknowledged; the step
+    /// that reads "none" is suspended while delete T2 comes, the person reopens the chat and
+    /// writes. The old step must not settle over T2, drop T2's waiting chat, or close it again.
+    @Test func aStepSuspendedAcrossANewerDeleteKeepsThatDeletesChat() async throws {
+        struct Log: Codable, Equatable { var text: String }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-erase-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "log.json")
+        try JSONEncoder().encode(Log(text: "deleted chat")).write(to: file)
+        let world = World()
+        world.stored = .owed("t1")
+        let store = TeamLogStore(eraseState: { await MainActor.run { world.stored } }, openRetries: [.milliseconds(1)])
+        let gate = Gate()
+        let actions = TeamEraseSequence.Actions(
+            state: {
+                let state = await MainActor.run { world.read() }
+                if await MainActor.run(body: { world.pauseNextRead }) {
+                    await MainActor.run { world.pauseNextRead = false }
+                    await gate.pass()
+                }
+                return state
+            },
+            owe: { await store.owe(file, token: $0) },
+            close: { world.closes += 1 },
+            remove: { await store.removeOwed(file) },
+            acknowledge: { token in await MainActor.run { if world.stored == .owed(token) { world.stored = .none } } },
+            settle: { token in
+                await store.settle(file, token: token)
+                await MainActor.run { world.settled.append(token) }
+            }
+        )
+        let sequence = TeamEraseSequence()
+        #expect(await sequence.step(actions) == .next)
+        #expect(world.closes == 1)
+
+        world.pauseNextRead = true
+        let suspended = Task { await sequence.step(actions) }
+        var spins = 0
+        while !(await gate.reached), spins < 200_000 {
+            spins += 1
+            await Task.yield()
+        }
+        #expect(await gate.reached)
+        // Delete T2 arrives: the chats close, their leases end; the person reopens and writes.
+        world.stored = .owed("t2")
+        sequence.deleted { world.closes += 1 }
+        await store.revoke(file)
+        let (old, lease) = await store.open(file)
+        #expect(old == nil)
+        await store.write(Log(text: "after t2"), to: file, lease: lease, revision: 1)
+        await gate.open()
+        _ = await suspended.value
+
+        var last = TeamEraseSequence.Step.next
+        for _ in 0..<10 where last != .done { last = await sequence.step(actions) }
+        #expect(last == .done)
+        #expect(world.closes == 2, "the reopened chat was closed again with no new delete")
+        #expect(world.settled == ["t2"], "the older delete settled over the newer one")
+        let saved = try? JSONDecoder().decode(Log.self, from: Data(contentsOf: file))
+        #expect(saved == Log(text: "after t2"), "the newer delete's waiting chat lost its entries")
+    }
+
     @Test func anUnreadableStoreWaitsAndNeverReadsAsNone() async {
         let world = World()
         world.states = [.unknown]
@@ -121,5 +186,21 @@ import Testing
         #expect(world.removals == 0 && world.closes == 0)
         #expect(await run(sequence, world) == .done)
         #expect(world.settled == ["t1"])
+    }
+}
+
+/// Holds one suspended call until the test opens it.
+private actor Gate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private(set) var reached = false
+
+    func pass() async {
+        reached = true
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func open() {
+        waiter?.resume()
+        waiter = nil
     }
 }

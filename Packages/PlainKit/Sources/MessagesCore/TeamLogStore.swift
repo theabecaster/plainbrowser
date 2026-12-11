@@ -109,8 +109,23 @@ public actor TeamLogStore {
             if let token = files[url]?.pending[lease] { files[url]?.held[token] = data }
             return
         }
-        guard case .none = await current(), files[url]?.valid.contains(lease) == true, isNewest(files[url]) else { return }
-        Self.save(data, to: url)
+        // While the engine cannot say, the write waits (review r26): it lands once the engine says
+        // no erase is owed, unless a delete ends its lease or a newer save replaces it first.
+        var waits = openRetries[...]
+        while true {
+            let state = await current()
+            guard files[url]?.valid.contains(lease) == true, isNewest(files[url]) else { return }
+            switch state {
+            case .none:
+                Self.save(data, to: url)
+                return
+            case .owed:
+                return
+            case .unknown:
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: waits.popFirst() ?? openRetries.last ?? .seconds(5))
+            }
+        }
     }
 
     /// Writes the bytes, the folder left out of device backups: the log is this phone's only (§10.1).
@@ -173,10 +188,11 @@ public actor TeamLogStore {
     /// one of them made meanwhile is saved.
     public func settle(_ url: URL, token: String) {
         var leases = files[url] ?? Leases()
+        // Only this delete's chats: a newer delete's waiting chats keep their leases (review r26).
         leases.valid.formUnion(leases.pending.filter { $0.value == token }.keys)
-        leases.pending = [:]
+        leases.pending = leases.pending.filter { $0.value != token }
         let held = leases.held[token]
-        leases.held = [:]
+        leases.held[token] = nil
         files[url] = leases
         changes += 1
         // The latest write of a chat opened while this erase was owed (r24).

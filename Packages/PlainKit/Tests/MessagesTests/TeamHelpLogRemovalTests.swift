@@ -123,6 +123,20 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "new chat"), "the chat opened during the erase never saves")
     }
 
+    /// Review r26: a save while the engine cannot say waits and lands once it can, so the last
+    /// exchange is never lost to a read that failed for a moment.
+    @Test func aSaveWhileTheEngineCannotSayLandsOnceItCan() async throws {
+        let folder = try folder()
+        defer { clean(folder) }
+        let file = folder.appending(path: "a.json")
+        let engine = FakeEngine()
+        let store = TeamLogStore(eraseState: { await engine.state() }, openRetries: [.milliseconds(1)])
+        let (_, lease) = await store.open(file)
+        await engine.failNext(3)
+        await store.write(Log(text: "answer"), to: file, lease: lease, revision: 1)
+        #expect(read(file) == Log(text: "answer"), "a save during an unknown read was dropped")
+    }
+
     /// Review r25: one chat's saves reach the owner out of order; an older one never lands after
     /// a newer one, also when it waited for the engine.
     @Test func anOlderSaveNeverLandsAfterANewerOne() async throws {

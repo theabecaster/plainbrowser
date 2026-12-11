@@ -93,8 +93,9 @@ public struct HelpDecider: Sendable {
     /// is not sure): no danger word, no first-person word outside its off-topic phrases, and every
     /// clause a whole request form: an off-topic phrase with only `helpRequestWrappers` words
     /// before it and at most `helpObjectWords` things named after it, each a `helpObjectNouns`
-    /// word after a `helpObjectLeads` word; an @handle with a personal-data word and nothing else
-    /// but the handle's words, `helpRequestWrappers` and `helpOtherDataFiller` (Codex r25); or
+    /// word after a `helpObjectLeads` word; an @handle with a personal-data word and, outside the
+    /// handle spans (`strippingHandles`), nothing but `helpRequestWrappers`, `helpOtherDataFiller`
+    /// and personal-data words (Codex r25, r26); or
     /// nothing but `helpRequestWrappers` words (never the search stop
     /// words: "Can't take this anymore. Tell me a joke." is not sure, Codex r24). "Everything feels pointless. Write me a poem." and "write me a poem
     /// everything feels pointless" are not sure. Mirrors `impersonal`.
@@ -113,10 +114,11 @@ public struct HelpDecider: Sendable {
                 if !Self.objectOK(Array(w[first...]), offTopic: offTopic) { return false }
                 request = true
             } else if HelpText.asksOtherData(clause.raw, words: w) {
-                let names = HelpText.handleWords(clause.raw)
-                if w.contains(where: {
+                // A word is exempt by its place in a handle, never by its value (Codex r26).
+                let stripped = HelpText.strippingHandles(clause.raw)
+                if stripped.handles == 0 || HelpText.words(stripped.rest).contains(where: {
                     !FixedChoices.helpRequestWrappers.contains($0) && !FixedChoices.helpOtherDataFiller.contains($0)
-                        && !FixedChoices.helpOtherDataWords.contains($0) && !names.contains($0)
+                        && !FixedChoices.helpOtherDataWords.contains($0)
                 }) { return false }
                 request = true
             } else if w.contains(where: { !FixedChoices.helpRequestWrappers.contains($0) }) {

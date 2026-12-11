@@ -377,11 +377,17 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     var cleared: @Sendable () async -> Void = {}
     /// Messages' comment mentions on this phone (docs/research/comment-mentions-design.md §2.2):
     /// the delivery rows, the take-backs and the Remove My Name marks. Messages' own service.
-    var clearCommentMentions: @MainActor @Sendable () async -> Void = {
+    /// False when they could not be removed.
+    var clearCommentMentions: @MainActor @Sendable () async -> Bool = {
         #if canImport(UIKit)
-        await MessagesEntry.service?.clearCommentMentions()
+        return await MessagesEntry.service?.clearCommentMentions() ?? true
+        #else
+        return true
         #endif
     }
+
+    /// The comment mentions Messages keeps could not be removed: the clear did not finish.
+    struct CommentMentionsNotCleared: Error {}
 
     func clearHistoryAndData() async throws {
         #if os(iOS)
@@ -410,8 +416,9 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         #endif
         // The hearts this phone filled in Site Comments.
         await CommentLikes.shared.erase()
-        // The comment mentions Messages keeps for this phone.
-        await clearCommentMentions()
+        // The comment mentions Messages keeps for this phone: a failure fails the clear, as any
+        // other part's does, so it is never reported done while they remain.
+        guard await clearCommentMentions() else { throw CommentMentionsNotCleared() }
         await cleared()
     }
 

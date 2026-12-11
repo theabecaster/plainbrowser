@@ -58,7 +58,8 @@ protocol MessagesBackend: Sendable {
     /// A fresh catch-up for a mention row's tap: the queue, the block list, the settings and the
     /// history log, read now. False when the server could not be reached.
     func commentMentionCatchUp() async -> Bool
-    func clearCommentMentions() async
+    /// False when the rows could not be removed.
+    func clearCommentMentions() async -> Bool
 
     /// The API host of this build's environment, and the `Plain-Client` header value.
     var apiBaseURL: URL { get }
@@ -225,5 +226,5 @@ extension MessagesBackend {
 
     func commentMentionCatchUp() async -> Bool { true }
 
-    func clearCommentMentions() async {}
+    func clearCommentMentions() async -> Bool { true }
 }

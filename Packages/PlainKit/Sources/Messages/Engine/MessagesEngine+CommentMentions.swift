@@ -612,21 +612,27 @@ extension MessagesEngine {
         let store = session.store
         let key = Self.commentKey(id)
         let sentAt = nowMs
-        // The row, and when this request leaves, are written before it goes: a kill while it is
-        // on its way never leaves an older time for `/mine` to settle against.
-        let written: Void? = await store.attempt("messages.commentRetraction") { db -> Void in
+        // The row, when this request leaves, and that it may have left (`unknown`), are written
+        // before it goes: a kill, or an answer lost while nothing can be written, never leaves
+        // an older time for `/mine` to settle against, nor a row that forgot a request may have
+        // landed. What an earlier request left is read first: only a first request's definite
+        // failure brings the comment back.
+        let earlier: Bool? = await store.attempt("messages.commentRetraction") { db -> Bool in
             try db.execute(
                 sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, ?)",
                 arguments: [key, host, Int64(tap)]
             )
+            let earlier = try db.int("SELECT unknown FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key]) == 1
+            try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [key])
             try Self.recordDeleteSent(key, at: sentAt, in: db)
+            return earlier
         }
-        guard written != nil else { return .notDeleted(.server) }
+        guard let earlier else { return .notDeleted(.server) }
         publishCommentsDeleting()
         commentDeletesInFlight.insert(key)
         let result = await sendCommentDelete(id)
         commentDeletesInFlight.remove(key)
-        let outcome = await settleDelete(key, id: id, result: result, sentAt: sentAt, session: session)
+        let outcome = await settleDelete(key, id: id, result: result, sentAt: sentAt, earlierUnknown: earlier, session: session)
         // A Delete not yet definite, a confirmation or a take-back that failed: still owed.
         if isCurrent(session) { scheduleCommentUpkeep() }
         return outcome
@@ -645,33 +651,30 @@ extension MessagesEngine {
     }
 
     /// Applies one DELETE's result to its retraction row, in the store the request was sent from.
+    /// `earlierUnknown`: a request before this one may have landed (read before this one was
+    /// marked as possibly sent).
     private func settleDelete(
-        _ key: String, id: UUID, result: CommentDeleteResult, sentAt: UInt64, session: CommentWorkSession
+        _ key: String, id: UUID, result: CommentDeleteResult, sentAt: UInt64, earlierUnknown: Bool, session: CommentWorkSession
     ) async -> CommentDeleteOutcome {
         // Signed out or another account meanwhile: the row went with the old store, as below.
         guard isCurrent(session) else { return result == .deleted ? .deleted : .pending }
         let store = session.store
-        let unknownBefore = ((try? await store.read { db in
-            try db.int("SELECT unknown FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key])
-        }) ?? nil)
+        let pending = ((try? await store.read { db in
+            try db.int("SELECT 1 FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key])
+        }) ?? nil) != nil
         // The row ended meanwhile (another request confirmed it, or the account's data went).
-        guard let unknownBefore else { return result == .deleted ? .deleted : .pending }
+        guard pending else { return result == .deleted ? .deleted : .pending }
         switch result {
         case .deleted:
             await confirmRetraction(key, id: id, session: session)
             return .deleted
         case .unknown:
-            await store.attempt("messages.commentRetractionUnknown") { db -> Void in
-                try db.execute(
-                    sql: "UPDATE comment_retraction SET unknown = 1, last_sent_at = max(coalesce(last_sent_at, 0), ?) WHERE comment_id = ? AND phase = 0",
-                    arguments: [Int64(sentAt), key]
-                )
-            }
+            // Marked before it left: nothing to write.
             return .pending
         case .notSent, .refused:
             var error = CommentsError.offline
             if case .refused(let e) = result { error = e }
-            if unknownBefore == 0 {
+            if !earlierUnknown {
                 // The first request: definite. The comment comes back, the cards stay. A row
                 // that could not be ended is still `deleting`: the upkeep sends the DELETE again,
                 // so the comment stays hidden rather than come back and go later.
@@ -748,7 +751,8 @@ extension MessagesEngine {
                     await self.markDeleteInFlight(key, true)
                     let result = await self.sendCommentDelete(id)
                     await self.markDeleteInFlight(key, false)
-                    return await self.settleDelete(key, id: id, result: result, sentAt: sentAt, session: session)
+                    // The row's earlier request, whatever became of it, may have landed.
+                    return await self.settleDelete(key, id: id, result: result, sentAt: sentAt, earlierUnknown: true, session: session)
                 }
                 guard isCurrent(session) else { return }
             }
@@ -888,12 +892,16 @@ extension MessagesEngine {
         if reopened || owed { scheduleCommentUpkeep() }
     }
 
-    /// The comments whose Delete is still being repeated, for the sheet.
-    /// Each publication is bound to the store it read and to its place in line: one begun
-    /// before a Sign Out, a switch of account or a Clear, or overtaken by a later one, is dropped.
+    /// The comments whose Delete is still being repeated, for every sheet. The one way they are
+    /// published: each publication is bound to the store it read and to its place in line, so
+    /// one begun before a Sign Out, a switch of account or a Clear, or overtaken by a later one,
+    /// is dropped. A read that fails says nothing: the last word stands (never "nothing is
+    /// pending", which would show a comment whose Delete may have landed), and the upkeep,
+    /// armed for it, reads again.
     func publishCommentsDeleting() {
         commentsDeletingGeneration += 1
         guard let store else {
+            commentsDeletingKnown = nil
             emit(.commentsDeleting([]))
             return
         }
@@ -901,22 +909,49 @@ extension MessagesEngine {
         commentsDeletingUnderWay += 1
         Task {
             defer { self.commentsDeletingUnderWay -= 1 }
-            let ids = await self.commentsDeleting(in: store)
-            if let work = self.commentsDeletingAfterRead { await work() }
+            let ids = await self.readCommentsDeleting(store)
             guard generation == self.commentsDeletingGeneration, self.store === store else { return }
+            guard let ids else {
+                self.commentsDeletingStale = true
+                self.scheduleCommentUpkeep()
+                return
+            }
+            self.commentsDeletingStale = false
+            self.commentsDeletingKnown = (store, ids)
             self.emit(.commentsDeleting(ids))
         }
     }
 
-    /// The comments whose Delete is still being repeated, as stored: a new subscriber has them
-    /// before the account (a restart's reopened thread keeps them hidden from its first read).
-    func commentsDeleting() async -> Set<UUID> {
-        guard let store else { return [] }
-        return await commentsDeleting(in: store)
+    /// For a new subscriber, before the account (a restart's reopened thread keeps them hidden
+    /// from its first read): the last word published for the store signed in now, else a read
+    /// that no Sign Out, switch, Clear or later publication overtook. Nil when none could be had;
+    /// a publication follows once the upkeep reads again.
+    func commentsDeletingForSubscriber() async -> Set<UUID>? {
+        for _ in 0 ..< 3 {
+            guard let store else { return [] }
+            if let known = commentsDeletingKnown, known.store === store { return known.ids }
+            let generation = commentsDeletingGeneration
+            let ids = await readCommentsDeleting(store)
+            guard generation == commentsDeletingGeneration, self.store === store else { continue }
+            guard let ids else {
+                commentsDeletingStale = true
+                scheduleCommentUpkeep()
+                return nil
+            }
+            commentsDeletingKnown = (store, ids)
+            return ids
+        }
+        return nil
     }
 
-    private func commentsDeleting(in store: MessagesStore) async -> Set<UUID> {
-        let keys = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0") }) ?? []
+    /// The pending Deletes as stored; nil when they could not be read.
+    private func readCommentsDeleting(_ store: MessagesStore) async -> Set<UUID>? {
+        if let fail = commentsDeletingReadFails, await fail() { return nil }
+        let keys = try? await store.read({ db in
+            try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0")
+        })
+        if let work = commentsDeletingAfterRead { await work() }
+        guard let keys else { return nil }
         return Set(keys.compactMap(UUID.init(uuidString:)))
     }
 
@@ -927,6 +962,8 @@ extension MessagesEngine {
     func commentMentionsUpkeep() async {
         guard !commentUpkeepRunning, store != nil, token != nil else { return }
         commentUpkeepRunning = true
+        // The pending Deletes could not be read last time: read and publish them again.
+        if commentsDeletingStale { publishCommentsDeleting() }
         await pruneCommentMentions()
         await reconcileCommentMentions()
         await settleCommentRetractions()
@@ -953,7 +990,7 @@ extension MessagesEngine {
         }
         commentUpkeepRecheck = false
         commentUpkeepRun += 1
-        let run = commentUpkeepRun, sleep = config.sleep, lateOwed = commentLateTakeBackOwed
+        let run = commentUpkeepRun, sleep = config.sleep, lateOwed = commentLateTakeBackOwed || commentsDeletingStale
         let check = commentOwedCheck ?? Self.commentWorkOwed
         commentUpkeepTask = Task { [weak self] in
             // A read that fails says nothing about the work: it counts as owed, and the run
@@ -1000,19 +1037,32 @@ extension MessagesEngine {
         commentDeletesInFlight = []
         commentDeleteTasks = [:]
         commentsDeletingGeneration += 1
+        commentsDeletingKnown = nil
+        commentsDeletingStale = false
         emit(.commentsDeleting([]))
     }
 
-    /// Clear History and Data: every row of comment mentions goes.
-    func clearCommentMentions() async {
-        await store?.attempt("messages.commentMentionClear") { db -> Void in
+    /// Clear History and Data: every row of comment mentions goes. False when they could not
+    /// be removed: the clear reports it, nothing is said to be gone, and the pending Deletes are
+    /// published as they still stand. Signed out: nothing is held, so it is done.
+    @discardableResult
+    func clearCommentMentions() async -> Bool {
+        guard let store else { return true }
+        let done: Void? = await store.attempt("messages.commentMentionClear") { db -> Void in
             try db.execute(sql: "DELETE FROM comment_mention")
             try db.execute(sql: "DELETE FROM comment_retraction")
             try db.execute(sql: "DELETE FROM comment_mention_removed")
         }
+        guard done != nil, self.store === store else {
+            publishCommentsDeleting()
+            return false
+        }
         commentDeletesInFlight = []
         commentsDeletingGeneration += 1
+        commentsDeletingKnown = (store, [])
+        commentsDeletingStale = false
         emit(.commentsDeleting([]))
+        return true
     }
 
     // MARK: Remove My Name (design §1.4)

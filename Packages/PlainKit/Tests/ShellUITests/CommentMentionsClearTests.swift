@@ -16,8 +16,25 @@ import Testing
         let database = try AppDatabase.inMemory()
         let calls = Calls()
         var clearer = LiveBrowsingDataClearer(database: database, settle: {})
-        clearer.clearCommentMentions = { calls.count += 1 }
+        clearer.clearCommentMentions = {
+            calls.count += 1
+            return true
+        }
         try await clearer.clearHistoryAndData()
         #expect(calls.count == 1)
+    }
+
+    /// Review I5 item 2: the comment mentions that could not be removed were reported cleared.
+    /// The clear fails, as for any other part, and does not say it is done.
+    @Test func i5_2_commentMentionsThatCouldNotBeRemovedFailTheClear() async throws {
+        let database = try AppDatabase.inMemory()
+        let done = Calls()
+        var clearer = LiveBrowsingDataClearer(database: database, settle: {})
+        clearer.clearCommentMentions = { false }
+        clearer.cleared = { await MainActor.run { done.count += 1 } }
+        await #expect(throws: LiveBrowsingDataClearer.CommentMentionsNotCleared.self) {
+            try await clearer.clearHistoryAndData()
+        }
+        #expect(done.count == 0, "never reported done")
     }
 }

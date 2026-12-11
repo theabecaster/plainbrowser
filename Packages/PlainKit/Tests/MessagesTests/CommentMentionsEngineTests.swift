@@ -1347,6 +1347,131 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C8 item 1: a DELETE whose answer was lost while nothing could be written left the
+    /// row saying no request may have landed, so a second tap's refusal ended it and brought the
+    /// comment back while it was gone: its cards were never taken back. Each DELETE is marked
+    /// possibly sent before it leaves; the second tap's refusal proves nothing, and `/mine`
+    /// settles it.
+    @Test func test52f8_c8_1_aLostAnswerWithNothingWrittenAfterItKeepsTheRowUnknown() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let ben = friends[0]
+        remote.script(deletes: [.unknown, .refused(.banned)])
+        let gate = Gate()
+        remote.deleteGate = gate
+        let engine = ana.engine, tap = tapped(clock.now)
+        let first = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        try await eventually("the DELETE is on its way") { remote.count("delete") == 1 }
+        // From here nothing can be written to the row; the answer is lost.
+        try await ana.failWrites(.update, on: "comment_retraction")
+        await gate.open()
+        #expect(await first.value == .pending)
+        try await ana.healWrites(.update, on: "comment_retraction")
+        // A second tap is refused: the first may have landed, so the row stays.
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tap) == .pending)
+        #expect(await retraction(ana, id)?.needsMine == 1)
+        // The comment is gone: `/mine` says so, and the card goes.
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        remote.setMine(false)
+        await engine.commentMentionsUpkeep()
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        await stop([ana, ben.device])
+    }
+
+    /// Review C8 item 2: a new subscriber's pending Deletes were read with no check, so a read
+    /// begun before a switch of account reached it after the switch's "nothing pending". It is
+    /// read again for the account signed in now.
+    @Test func test52b7_c8_2_aNewSubscribersReadOvertakenByASwitchIsReadAgain() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown])
+        let engine = ana.engine
+        // Nothing published is kept: every read fails until the subscriber's.
+        let failing = Counter()
+        await engine.setCommentsDeletingReadFails { await failing.value == 0 }
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        await failing.add()
+        await engine.setCommentsDeletingReadFails(nil)
+        // The subscriber's read comes back after the switch.
+        let read = Gate(), hold = Gate()
+        let held = Counter()
+        await engine.setCommentsDeletingAfterRead {
+            guard await held.value == 0 else { return }
+            await held.add()
+            await read.open()
+            await hold.wait()
+        }
+        let heard = Task {
+            var all: [Set<UUID>] = []
+            for await event in engine.events() {
+                switch event {
+                case .commentsDeleting(let ids): all.append(ids)
+                case .account: return all
+                default: continue
+                }
+            }
+            return all
+        }
+        await read.wait()
+        try await switchToCara(ana)
+        await hold.open()
+        let seen = await heard.value
+        #expect(!seen.contains { $0.contains(id) }, "Ana's pending Delete never reaches Cara's subscriber")
+        await engine.setCommentsDeletingAfterRead(nil)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C8 item 3: a read of the pending Deletes that failed was published as "nothing
+    /// pending", so a reopened thread showed a comment whose Delete may have landed. The last
+    /// word stands, the upkeep is armed, and the scheduler alone publishes them again.
+    @Test func test52b8_c8_3_aFailedReadKeepsTheLastWordAndThePublicationIsRetried() async throws {
+        let ticker = Ticker()
+        let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
+        remote.script(deletes: [.unknown, .unknown])
+        let engine = ana.engine
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        await engine.setCommentUpkeepEvery(Self.every)
+        let fails = Counter()
+        await engine.setCommentsDeletingReadFails { await fails.value == 0 }
+        let heard = try await pendingDeletesHeard(engine) {
+            await engine.publishCommentsDeleting()
+            try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        }
+        #expect(!heard.contains([]), "never \"nothing pending\"")
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        await fails.add()
+        let again = try await pendingDeletesHeard(engine) {
+            await ticker.tick()
+            try await eventually("published again") { await engine.commentsDeletingStale == false }
+            try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        }
+        #expect(again.contains([id]), "the pending Delete is published again")
+        await engine.setCommentsDeletingReadFails(nil)
+        await finish(ticker, [ana, friends[0].device])
+    }
+
+    /// Review I5 item 2: Clear History and Data said it was done when its rows could not be
+    /// removed. It answers false, the rows stay, and the pending Deletes are published as they
+    /// still stand (never "nothing pending").
+    @Test func test46b_i5_2_aClearThatCannotRemoveTheRowsSaysSo() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown])
+        let engine = ana.engine
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        try await ana.failWrites(.delete, on: "comment_mention")
+        let heard = try await pendingDeletesHeard(engine) {
+            #expect(await engine.clearCommentMentions() == false)
+            try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        }
+        #expect(!heard.contains([]), "never \"nothing pending\"")
+        #expect(await retraction(ana, id)?.phase == 0, "the row stays")
+        try await ana.healWrites(.delete, on: "comment_mention")
+        #expect(await engine.clearCommentMentions())
+        #expect(await retraction(ana, id) == nil)
+        await stop([ana, friends[0].device])
+    }
+
     /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
     /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {

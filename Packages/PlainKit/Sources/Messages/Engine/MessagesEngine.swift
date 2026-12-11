@@ -424,6 +424,13 @@ actor MessagesEngine: MessagesBackend {
     /// Which publication of the pending Deletes is the latest: an older read that comes back
     /// later, or one begun before a Sign Out, is never emitted.
     var commentsDeletingGeneration = 0
+    /// The pending Deletes last published, with the store they were read from.
+    var commentsDeletingKnown: (store: MessagesStore, ids: Set<UUID>)?
+    /// The last read of the pending Deletes failed: the upkeep reads and publishes them again.
+    var commentsDeletingStale = false
+    /// Tests: the next reads of the pending Deletes fail while this answers true.
+    var commentsDeletingReadFails: (@Sendable () async -> Bool)?
+    func setCommentsDeletingReadFails(_ fails: (@Sendable () async -> Bool)?) { commentsDeletingReadFails = fails }
     /// Tests: publications begun and not yet ended (emitted or dropped).
     var commentsDeletingUnderWay = 0
     /// Tests run something between a publication's read and its emit.
@@ -480,7 +487,7 @@ actor MessagesEngine: MessagesBackend {
         continuations[key] = continuation
         await boot()
         // Pending Deletes before the account: no comment screen reads a thread without them.
-        continuation.yield(.commentsDeleting(await commentsDeleting()))
+        if let deleting = await commentsDeletingForSubscriber() { continuation.yield(.commentsDeleting(deleting)) }
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))

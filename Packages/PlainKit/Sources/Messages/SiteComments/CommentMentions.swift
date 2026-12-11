@@ -121,8 +121,10 @@ extension MessagesService {
         await backend.commentMentionCatchUp()
     }
 
-    /// Clear History and Data (design §2.2): every row of comment mentions goes.
-    public func clearCommentMentions() async {
+    /// Clear History and Data (design §2.2): every row of comment mentions goes. False when they
+    /// could not be removed (the clear then reports a failure).
+    @discardableResult
+    public func clearCommentMentions() async -> Bool {
         await backend.clearCommentMentions()
     }
 

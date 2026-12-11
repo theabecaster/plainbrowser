@@ -177,6 +177,9 @@ import UIKit
         #expect(controller.listedMedia == 0)
         #expect(controller.decodesStarted == 0)
         #expect(controller.coverListed, "Show All fills the tab")
+        // The visit is told every item loaded, one per message, the chat's marks included.
+        let loadedMessages = Set((await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)).items.map(\.message))
+        #expect(loadedMessages.isSubset(of: Set(host.noted.map(\.message))))
         // One message shown in the chat (a tap on its cover): only its items are listed, Show All
         // above them.
         let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
@@ -211,6 +214,8 @@ import UIKit
             changed?()
         }
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
+        var noted: [ChatGalleryCoverQuery] = []
+        func galleryNote(_ items: [ChatGalleryCoverQuery]) { noted = items }
         func galleryShowInChat(_ message: UUID) {}
         func galleryOpen(_ link: ChatGalleryLink, message: UUID) {}
     }

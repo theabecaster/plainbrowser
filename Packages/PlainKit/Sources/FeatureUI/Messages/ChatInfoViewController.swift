@@ -19,6 +19,10 @@ protocol ChatGalleryHost: AnyObject {
     /// gallery's covered items then; the owner is asked once per visit, as in the chat. Pages
     /// read later come covered.
     func galleryShowAll(_ loaded: Set<UUID>)
+    /// Every item the gallery has loaded, across its tabs (empty when Info closes): the visit
+    /// covers again one it showed that is hidden again or left, and keeps the chat open while
+    /// one shows (hidden-rework, `noteGalleryItems`).
+    func galleryNote(_ items: [ChatGalleryCoverQuery])
     /// Runs `changed` at the visit's one change signal: shown messages changed, Hide Again, the
     /// last shown one hidden again, the background, the chat leaving.
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
@@ -218,6 +222,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard self.tabs[tab]?.generation == generation else { return }
             let changedMeanwhile = self.tabs[tab]?.stale == true
             self.tabs[tab] = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            self.noteItems()
             if tab == self.selectedTab { self.apply(animated: false) }
             if changedMeanwhile, tab == self.selectedTab {
                 self.refresh(tab)
@@ -253,6 +258,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             data.next = page.next
             data.loading = false
             self.tabs[tab] = data
+            self.noteItems()
             if data.stale, tab == self.selectedTab {
                 // The chat changed while the page came: the whole list is read again.
                 self.refresh(tab)
@@ -313,9 +319,42 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
             fresh.stale = changedMeanwhile
             self.tabs[tab] = fresh
+            self.noteItems()
             if tab == self.selectedTab { self.apply(animated: !Motion.prefersCrossfade) }
             self.closeIfGone()
             if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
+        }
+    }
+
+    /// Tells the visit every item loaded, one entry per message: marked by the store or the
+    /// chat's marks, carrying media or not.
+    private func noteItems() {
+        let marks = model.summary(conversation)?.hiddenMessageIDs ?? []
+        var byMessage = [UUID: ChatGalleryCoverQuery]()
+        for data in tabs.values {
+            for item in data.pinned + data.items {
+                var query = ChatGalleryRules.query(item)
+                query.isMarked = query.isMarked || marks.contains(item.message)
+                if let had = byMessage[item.message] {
+                    query.isMarked = query.isMarked || had.isMarked
+                    query.carriesMedia = query.carriesMedia || had.carriesMedia
+                }
+                byMessage[item.message] = query
+            }
+        }
+        host?.galleryNote(Array(byMessage.values))
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Info closing (not the members screen pushed over it): the gallery holds nothing.
+        var ancestor: UIViewController? = self
+        while let current = ancestor {
+            if current.isBeingDismissed || current.isMovingFromParent {
+                host?.galleryNote([])
+                return
+            }
+            ancestor = current.parent
         }
     }
 

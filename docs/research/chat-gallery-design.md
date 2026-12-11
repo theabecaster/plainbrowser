@@ -336,6 +336,10 @@ visit, opening a link in a tab does), and the visit answers per message, never w
    on one closes, as does an open item menu; a menu action chosen after its item covered does
    nothing.
 
+5. The gallery tells the visit every item it has loaded, across its tabs, after each read, and
+   nothing once Info closes (`noteGalleryItems`): an item the visit showed that is hidden again
+   or gone covers again, and shown gallery items keep the chat open (Hide Again in its header).
+
 The visit is lane hidden-rework's (docs/state-rules.md, "Who else reads the visit"): the gallery
 reads `ConversationViewController.hiddenState` (`isCovered(id:isHidden:carriesMedia:)`,
 `revision`) through `ChatGalleryBridge`, and never changes it. Hide Media with some

@@ -459,6 +459,10 @@ final class ChatGalleryBridge: ChatGalleryHost {
 
     func galleryShowAll(_ loaded: Set<UUID>) { conversation?.showAllHidden(at: nil, alsoLoaded: loaded) }
 
+    func galleryNote(_ items: [ChatGalleryCoverQuery]) {
+        conversation?.noteGalleryItems(items.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) })
+    }
+
     /// The visit's one change signal (`HiddenVisitState.revision`).
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) {
         guard let state = conversation?.hiddenState else { return }

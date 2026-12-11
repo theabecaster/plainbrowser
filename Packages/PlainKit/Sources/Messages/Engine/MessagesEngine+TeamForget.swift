@@ -10,6 +10,14 @@ import PlainSQLite
 // server took it or refused it: no connection, a relaunch, or more than the outbox's one day of
 // retries lose nothing. While Plain Team is blocked the server would drop it, so it waits for the
 // unblock. The person's other phones learn of the delete from its sync and send nothing.
+//
+// A block can also lose a notice already sent (review r20): the server drops a post that reaches
+// it after the block, and voids one still waiting in Plain Team's queue, while the post's answer
+// says it was taken. So the record stays for `teamForgetUnsureAfter` after the server took it,
+// and a block of Plain Team in that time, or while it is on its way, gives the notice a new
+// client id in the block's own transaction (`teamForgetBlocked`): the old id's answer, whenever it
+// comes, settles nothing, and the new one goes after the unblock (the server would take the old
+// id as already sent).
 extension MessagesEngine {
     /// The notice owed: its client id, and the DM it goes in.
     struct TeamForget: Codable, Equatable {
@@ -22,26 +30,92 @@ extension MessagesEngine {
     /// In the delete's transaction: when `row` is the DM with Plain Team, a new notice is owed (it
     /// replaces one owed by an earlier delete, whose outbox row the delete removed).
     nonisolated static func oweTeamForget(_ row: Int64, server: ID16, team: ID16?, nowMs: UInt64, in db: Database) throws {
-        guard let team, try db.int(
+        guard try isTeamChat(row, team: team, in: db) else { return }
+        let owed = TeamForget(client: Identifiers.makeClientID(nowMs: nowMs).uuidString, conversation: server.uuidString)
+        try db.setEngineValue(teamForgetKey, try JSONEncoder().encode(owed))
+    }
+
+    /// Whether conversation `row` is the DM with Plain Team.
+    nonisolated static func isTeamChat(_ row: Int64, team: ID16?, in db: Database) throws -> Bool {
+        guard let team else { return false }
+        return try db.int(
             """
             SELECT 1 FROM conversation c JOIN member m ON m.conversation_id = c.id JOIN contact k ON k.id = m.contact_id
             WHERE c.id = ? AND c.kind = 0 AND k.account_id = ?
             """,
             [row, team.uuidString]
-        ) != nil else { return }
-        let owed = TeamForget(client: Identifiers.makeClientID(nowMs: nowMs).uuidString, conversation: server.uuidString)
+        ) != nil
+    }
+
+    // MARK: The help log on this phone, after a delete on another (review r20)
+
+    nonisolated static let teamHelpEraseKey = "team.helpErase"
+
+    /// In the transaction of a delete that came from another phone (its `sync` message or the
+    /// settings record's `cleared`), before it is applied: when it deletes the DM with Plain Team,
+    /// this phone's help log (a file the service keeps, `MessagesService.teamHelpLogURL`) is owed
+    /// an erase. Recorded here, so a relaunch before the file is erased still erases it; true when
+    /// it was. A new token each time: an erase done for an older delete does not clear it.
+    nonisolated static func oweTeamHelpErase(_ row: Int64, through: UInt64, team: ID16?, nowMs: UInt64, in db: Database) throws -> Bool {
+        guard let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row]), UInt64(max(0, cleared)) < through,
+              try isTeamChat(row, team: team, in: db)
+        else { return false }
+        try db.setEngineValue(teamHelpEraseKey, Data(Identifiers.makeClientID(nowMs: nowMs).uuidString.utf8))
+        return true
+    }
+
+    /// The help log's erase owed, if any: its token.
+    func teamHelpEraseOwed() async -> String? {
+        guard let store else { return nil }
+        let data = try? await store.read { db in try db.engineValue(Self.teamHelpEraseKey) }
+        return (data ?? nil).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// The help log was erased for `token`: owed no more, unless a newer delete owes it again.
+    func teamHelpErased(_ token: String) async {
+        guard let store else { return }
+        _ = await store.attempt("messages.teamHelpErased") { db -> Void in
+            if let data = try db.engineValue(Self.teamHelpEraseKey), String(decoding: data, as: UTF8.self) == token {
+                try db.setEngineValue(Self.teamHelpEraseKey, nil)
+            }
+        }
+    }
+
+    /// The client id of the notice still owed, if any: not once the server took or refused it.
+    func pendingTeamForget() async -> String? {
+        guard let store else { return nil }
+        let client = try? await store.read { db -> String? in
+            guard let data = try db.engineValue(Self.teamForgetKey), let owed = try? JSONDecoder().decode(TeamForget.self, from: data),
+                  let id = ID16(uuidString: owed.client)
+            else { return nil }
+            return try db.int("SELECT 1 FROM team_send WHERE client_id = ?", [id.bytes]) == nil ? owed.client : nil
+        }
+        return client ?? nil
+    }
+
+    /// In the transaction that records a block of Plain Team (here, from another phone, or from
+    /// the account's list): a notice on its way, or taken within `teamForgetUnsureAfter`, may be
+    /// lost to the block, so it is owed again under a new client id, and its outbox item goes
+    /// (the unblock queues the new one). One refused, or taken longer ago, is done.
+    nonisolated static func teamForgetBlocked(nowMs: UInt64, in db: Database) throws {
+        guard let data = try db.engineValue(teamForgetKey), var owed = try? JSONDecoder().decode(TeamForget.self, from: data),
+              let client = ID16(uuidString: owed.client)
+        else { return }
+        if let settled = try Row.fetchOne(db, sql: "SELECT state, at FROM team_send WHERE client_id = ?", arguments: [client.bytes]) {
+            let at = UInt64(max(0, settled["at"] as Int64))
+            if (settled["state"] as Int64) != 1 || nowMs >= at + UInt64(FixedChoices.teamForgetUnsureAfter * 1000) {
+                try db.setEngineValue(teamForgetKey, nil)
+                return
+            }
+        }
+        try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [client.bytes])
+        owed.client = Identifiers.makeClientID(nowMs: nowMs).uuidString
         try db.setEngineValue(teamForgetKey, try JSONEncoder().encode(owed))
     }
 
-    /// The client id of the notice still owed, if any.
-    func pendingTeamForget() async -> String? {
-        guard let store else { return nil }
-        let data = try? await store.read { db in try db.engineValue(Self.teamForgetKey) }
-        return (data ?? nil).flatMap { try? JSONDecoder().decode(TeamForget.self, from: $0) }?.client
-    }
-
-    /// The notice owed goes, or waits. Settled (the server took it, or refused it: a key that is
-    /// not the one the app ships), it is no longer owed. Plain Team blocked: it leaves the outbox
+    /// The notice owed goes, or waits. Refused (a key that is not the one the app ships), it is no
+    /// longer owed; taken, it is no longer owed once `teamForgetUnsureAfter` has passed (a block
+    /// before then sends it again, `teamForgetBlocked`). Plain Team blocked: it leaves the outbox
     /// and waits. In the outbox and given up for want of an answer: it goes again, whatever its
     /// age. Not queued yet: it is queued now. Runs after a delete, at each connection, and after
     /// a block or an unblock.
@@ -56,8 +130,11 @@ extension MessagesEngine {
                 try db.setEngineValue(Self.teamForgetKey, nil)
                 return false
             }
-            if try db.int("SELECT 1 FROM team_send WHERE client_id = ?", [client.bytes]) != nil {
-                try db.setEngineValue(Self.teamForgetKey, nil)
+            if let settled = try Row.fetchOne(db, sql: "SELECT state, at FROM team_send WHERE client_id = ?", arguments: [client.bytes]) {
+                let at = UInt64(max(0, settled["at"] as Int64))
+                if (settled["state"] as Int64) != 1 || now >= at + UInt64(FixedChoices.teamForgetUnsureAfter * 1000) {
+                    try db.setEngineValue(Self.teamForgetKey, nil)
+                }
                 return false
             }
             let state = try db.int("SELECT state FROM outbox WHERE client_id = ?", [client.bytes])

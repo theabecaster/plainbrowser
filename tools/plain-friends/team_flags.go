@@ -33,6 +33,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -76,6 +77,7 @@ type recentAnswer struct {
 	meta string // the answer's metadata (assist.FlagMeta, JSON)
 	next bool   // a message came after it: only the first can say "wrong"
 	abe  bool   // a Send to Abe flagged it already
+	gen  int64  // the chat generation it was answered under (team_forget.go)
 }
 
 // recentAnswers holds each account's last AI answer for flagWindow, in
@@ -96,15 +98,18 @@ func (r *recentAnswers) note(account string, a recentAnswer) {
 }
 
 // take runs fn on account's last AI answer while it is within flagWindow of
-// now; past it, the answer is forgotten.
-func (r *recentAnswers) take(account string, now int64, fn func(a *recentAnswer)) {
+// now and from the chat as it is (gen, the account's chat generation now);
+// past the window, or from a chat deleted since, the answer is forgotten. A
+// worker notes its answer after its commit, so a delete can come between:
+// the generation, not the order, decides.
+func (r *recentAnswers) take(account string, now, gen int64, fn func(a *recentAnswer)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := r.m[account]
 	if a == nil {
 		return
 	}
-	if now > a.at+flagWindow.Milliseconds() {
+	if now > a.at+flagWindow.Milliseconds() || a.gen != gen {
 		delete(r.m, account)
 		return
 	}
@@ -181,7 +186,7 @@ func (t *Team) noteAnswer(q AssistQuestion, qid string, out AssistOutcome) {
 	if !out.AI || q.Eval != nil {
 		return
 	}
-	t.recent.note(q.Account, recentAnswer{qid: qid, at: t.ms(), meta: metaJSON(out.Meta)})
+	t.recent.note(q.Account, recentAnswer{qid: qid, at: t.ms(), meta: metaJSON(out.Meta), gen: q.Gen})
 }
 
 // flagWrong is onQuestion's part: the first message after an AI answer, if
@@ -194,8 +199,12 @@ func (t *Team) flagWrong(account string, build int64, text string, at int64) err
 	if at <= 0 {
 		at = t.ms()
 	}
+	gen, err := t.chatGen(context.Background(), t.db, account)
+	if err != nil {
+		return err
+	}
 	var hit *recentAnswer
-	t.recent.take(account, at, func(a *recentAnswer) {
+	t.recent.take(account, at, gen, func(a *recentAnswer) {
 		if !a.next {
 			a.next = true
 			c := *a
@@ -211,8 +220,12 @@ func (t *Team) flagWrong(account string, build int64, text string, at int64) err
 // flagAbe is the report's part, in its transaction: a Send to Abe within
 // flagWindow of an AI answer flags it, once.
 func (t *Team) flagAbe(tx *sql.Tx, account string) error {
+	gen, err := t.chatGen(context.Background(), tx, account)
+	if err != nil {
+		return err
+	}
 	var hit *recentAnswer
-	t.recent.take(account, t.ms(), func(a *recentAnswer) {
+	t.recent.take(account, t.ms(), gen, func(a *recentAnswer) {
 		if !a.abe {
 			a.abe = true
 			c := *a

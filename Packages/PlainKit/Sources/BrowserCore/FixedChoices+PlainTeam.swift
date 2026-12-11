@@ -63,6 +63,13 @@ extension FixedChoices {
     /// answers from its cache at once; with no App Store account it may never answer, and then the
     /// chat goes on without one, which the server and Plain Team read as no cloud answers.
     public static let teamStorefrontReadTimeout: TimeInterval = 2
+    /// A deletion notice the server took this long before Plain Team is blocked goes again, under
+    /// a new id, after the unblock (docs/decisions.md, "Deleting the Plain Team chat deletes Plain
+    /// Team's copy"). A block drops what is on its way and voids what still waits in Plain Team's
+    /// queue, and the phone cannot see whether the bot read it first. Plain Team reads its queue
+    /// in seconds; a day also covers a bot that was down for hours. The cost of a second notice
+    /// is small: it deletes what Plain Team kept of the chat since the first, up to a day of it.
+    public static let teamForgetUnsureAfter: TimeInterval = 24 * 60 * 60
 
     // MARK: Layer 1's decision (§4.3, §18); mirrored in scripts/help-eval.py.
 

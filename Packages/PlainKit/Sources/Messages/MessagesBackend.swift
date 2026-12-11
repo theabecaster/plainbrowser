@@ -34,6 +34,9 @@ enum MessagesBackendEvent: Sendable {
     case typing(conversationID: String, people: [Friend])
     /// Plain Team answered a question this device asked (`team_a`, design §18).
     case teamAnswer(TeamAnswer)
+    /// The DM with Plain Team was deleted on another phone: this phone's help log goes too
+    /// (`teamHelpEraseOwed`).
+    case teamChatCleared
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -200,6 +203,10 @@ protocol MessagesBackend: Sendable {
     /// The cloud provider and its processor while the server lets cloud answers run for this
     /// storefront, else nil.
     func teamAssist(storefront: String?) async -> TeamAssistOffer?
+    /// The erase of this phone's help log owed after a delete on another phone: its token, nil
+    /// for none. `teamHelpErased` once the file is gone.
+    func teamHelpEraseOwed() async -> String?
+    func teamHelpErased(_ token: String) async
 }
 
 extension MessagesBackend {
@@ -207,4 +214,6 @@ extension MessagesBackend {
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { [:] }
     func plainTeamAccountKey() async -> String? { nil }
     func teamAssist(storefront: String?) async -> TeamAssistOffer? { nil }
+    func teamHelpEraseOwed() async -> String? { nil }
+    func teamHelpErased(_ token: String) async {}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"os"
 	"strconv"
 	"strings"
@@ -235,6 +236,11 @@ type Question struct {
 	// the person chose Share or Not Now, and the question the ask was for gets
 	// its one more call. Text is then the stored question's.
 	FollowUp string
+	// Gen is the account's chat generation when the bot core took the
+	// question (ChatGen, read in the transaction that claimed it). A delete of
+	// the chat since (ForgetChatTx) makes it stale: nothing of the question is
+	// kept, sent or given to the provider after that (ChatCurrent).
+	Gen int64
 }
 
 // QuestionLifetime is how long a question lives after the server queued it
@@ -453,7 +459,8 @@ func (s *Service) migrate(ctx context.Context) error {
 			card_v INTEGER NOT NULL,
 			epoch INTEGER NOT NULL,
 			at INTEGER NOT NULL,
-			withdrawn_epoch INTEGER NOT NULL DEFAULT 0)`,
+			withdrawn_epoch INTEGER NOT NULL DEFAULT 0,
+			chat_gen INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS assist_turns (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			account TEXT NOT NULL,
@@ -505,6 +512,15 @@ func (s *Service) migrate(ctx context.Context) error {
 	}
 	if has == 0 {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_consent ADD COLUMN withdrawn_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// And the chat generation (ChatGen), made before deletes were fenced.
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_consent') WHERE name = 'chat_gen'`).Scan(&has); err != nil {
+		return fmt.Errorf("assist: create tables: %w", err)
+	}
+	if has == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_consent ADD COLUMN chat_gen INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("assist: create tables: %w", err)
 		}
 	}
@@ -592,7 +608,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountNoConsent)
 		return Outcome{}, nil
 	}
-	ok, err := s.consented(ctx, q.Account, q.Provider, q.Epoch)
+	ok, err := ChatCurrent(ctx, s.db, q)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -909,7 +925,7 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 	case c.Kind == KindDevice:
 		stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, start)
 	default:
-		stored, err = s.remember(ctx, q.Account, q.Provider, q.Epoch, q.Text, c.Text, start)
+		stored, err = s.remember(ctx, q, q.Text, c.Text, start)
 	}
 	if err != nil {
 		return Outcome{}, err
@@ -999,10 +1015,6 @@ func (s *Service) drop(now time.Time) {
 	s.dropped[day]++
 }
 
-func (s *Service) consented(ctx context.Context, account, provider string, epoch int64) (bool, error) {
-	return ConsentCurrent(ctx, s.db, account, provider, epoch)
-}
-
 // SetConsent records a team_consent body. Epochs are per device (the
 // device's clock, ms), so they are compared only as follows:
 //   - a no or off always becomes the current record, whatever its epoch, and
@@ -1090,25 +1102,68 @@ func (s *Service) ForgetAccount(ctx context.Context, account string) error {
 	return err
 }
 
+// Execer is what ForgetChatTx writes through: the bot core's *sql.Tx.
+type Execer interface {
+	Querier
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // ForgetChat erases an account's AI thread and the device details kept with
 // it, because the person deleted the Plain Team chat (team_forget; owner,
-// 2026-12-10). The consent stays: it is the person's AI choice, not the
-// chat's words. Spend rows stay as they are. Counted as chat:forget.
+// 2026-12-10): ForgetChatTx in its own transaction, then ChatForgotten.
 func (s *Service) ForgetChat(ctx context.Context, account string) error {
-	err := s.writeTx(ctx, func(tx *sql.Conn) error {
-		for _, q := range []string{`DELETE FROM assist_turns WHERE account = ?`, `DELETE FROM assist_asks WHERE account = ?`} {
-			if _, err := tx.ExecContext(ctx, q, account); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	// A call under way answers a chat that is gone.
-	s.cancelCalls(account)
+	err := s.writeTx(ctx, func(tx *sql.Conn) error { return ForgetChatTx(ctx, tx, account) })
 	if err == nil {
-		s.count(ctx, s.now(), CountChatForget)
+		s.ChatForgotten(ctx, account)
 	}
 	return err
+}
+
+// ForgetChatTx is the delete's part in the caller's transaction (the bot
+// core deletes its own copy in the same one): the AI thread and the device
+// details go, and the chat generation moves on, so work that began before
+// the delete (a question taken, a call under way, an answer not yet kept)
+// can no longer write or send anything of the old chat (ChatCurrent, checked
+// in each of their transactions). The consent stays: it is the person's AI
+// choice, not the chat's words. Spend rows stay as they are. The generation
+// is a new random value, not a count, so it says nothing of how many deletes
+// there were. An account with no consent row has nothing to fence: no
+// question of it passes ChatCurrent.
+func ForgetChatTx(ctx context.Context, tx Execer, account string) error {
+	for _, q := range []string{`DELETE FROM assist_turns WHERE account = ?`, `DELETE FROM assist_asks WHERE account = ?`} {
+		if _, err := tx.ExecContext(ctx, q, account); err != nil {
+			return err
+		}
+	}
+	old, err := ChatGen(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	gen := old
+	for gen == old || gen == 0 {
+		gen = rand.Int64()
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE assist_consent SET chat_gen = ? WHERE account = ?`, gen, account)
+	return err
+}
+
+// ChatForgotten runs once the delete committed: calls under way for the
+// account stop (they answer a chat that is gone), and it is counted as
+// chat:forget.
+func (s *Service) ChatForgotten(ctx context.Context, account string) {
+	s.cancelCalls(account)
+	s.count(ctx, s.now(), CountChatForget)
+}
+
+// ChatGen is the account's chat generation: 0 until the chat is first
+// deleted, and for an account with no consent row.
+func ChatGen(ctx context.Context, q Querier, account string) (int64, error) {
+	var gen int64
+	err := q.QueryRowContext(ctx, `SELECT chat_gen FROM assist_consent WHERE account = ?`, account).Scan(&gen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return gen, err
 }
 
 // thread returns the person's AI thread since the last withdrawal, oldest first:
@@ -1161,19 +1216,20 @@ func trimThread(newest []Turn) []Turn {
 }
 
 // remember keeps the answered turn in the AI thread, only while the consent
-// that allowed the question still stands; it reports whether it did. A false
-// means the consent changed or the account was forgotten during the call, and
-// the answer must not be sent.
-func (s *Service) remember(ctx context.Context, account, provider string, epoch int64, question, answer string, now time.Time) (bool, error) {
+// that allowed the question still stands and the chat was not deleted since
+// (ChatCurrent); it reports whether it did. A false means the consent changed,
+// the chat was deleted or the account was forgotten during the call, and the
+// answer must not be sent.
+func (s *Service) remember(ctx context.Context, q Question, question, answer string, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
-		ok, err := ConsentCurrent(ctx, tx, account, provider, epoch)
+		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
 			return err
 		}
 		for _, t := range []Turn{{"user", question}, {"assistant", answer}} {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
-				account, epoch, t.Role, t.Text, now.Unix()); err != nil {
+				q.Account, q.Epoch, t.Role, t.Text, now.Unix()); err != nil {
 				return err
 			}
 		}
@@ -1192,10 +1248,11 @@ type Querier interface {
 // ConsentCurrent reports whether a question with this provider and epoch may
 // be answered: the account's current record is a yes for provider, and epoch
 // is at least the account's last withdrawal epoch (see SetConsent). A forgotten (deleted)
-// account has no consent row, so it is false. The bot core calls it inside
-// the transaction that writes the answer to its outbox, after that
-// transaction's first write, so a revocation or deletion committed during
-// the call stops the answer (see StillAuthorized).
+// account has no consent row, so it is false. ChatCurrent adds the chat
+// generation; the bot core calls that inside the transaction that writes the
+// answer to its outbox, after that transaction's first write, so a
+// revocation or deletion committed during the call stops the answer (see
+// StillAuthorized).
 func ConsentCurrent(ctx context.Context, q Querier, account, provider string, epoch int64) (bool, error) {
 	var p, state string
 	var withdrawn int64
@@ -1209,9 +1266,28 @@ func ConsentCurrent(ctx context.Context, q Querier, account, provider string, ep
 	return state == ConsentYes && p == provider && epoch >= withdrawn, nil
 }
 
-// StillAuthorized is ConsentCurrent for a Question.
+// ChatCurrent is ConsentCurrent for a question, and also false once the
+// chat was deleted after the question was taken (its Gen is not the
+// account's ChatGen). Every write of the question's thread and device
+// details, and every reservation before a provider call, checks it in its own
+// transaction.
+func ChatCurrent(ctx context.Context, q Querier, question Question) (bool, error) {
+	var p, state string
+	var withdrawn, gen int64
+	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch, chat_gen FROM assist_consent WHERE account = ?`, question.Account).
+		Scan(&p, &state, &withdrawn, &gen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return state == ConsentYes && p == question.Provider && question.Epoch >= withdrawn && gen == question.Gen, nil
+}
+
+// StillAuthorized is ChatCurrent, for the bot core's answer transaction.
 func (s *Service) StillAuthorized(ctx context.Context, q Querier, question Question) (bool, error) {
-	return ConsentCurrent(ctx, q, question.Account, question.Provider, question.Epoch)
+	return ChatCurrent(ctx, q, question)
 }
 
 // Maintain deletes what layer 2 must not keep: AI thread turns older than 24
@@ -1292,9 +1368,9 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 	perAttempt = s.attemptWorst(req)
 	worst := perAttempt * MaxAttempts
 	err = s.writeTx(ctx, func(tx *sql.Conn) error {
-		if ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch); err != nil || !ok {
+		if ok, err := ChatCurrent(ctx, tx, q); err != nil || !ok {
 			capped = capConsent
-			return err // withdrawn since the first check: no call
+			return err // withdrawn or the chat deleted since the first check: no call
 		}
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64

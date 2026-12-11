@@ -3,6 +3,7 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
+import MessagesCore
 @testable import ShellUI
 import Testing
 
@@ -35,5 +36,33 @@ struct MessagesAdapterTests {
         await until { states().allSatisfy { $0 != nil && $0 != .sending } }
         #expect(states().allSatisfy { $0 == .sent })
     }
+
+    /// Review r20: the chat with Plain Team deleted on another phone ends the help chat held
+    /// here, as a delete here does, so nothing it holds is shown or written back to its log.
+    @Test func aDeleteOnAnotherPhoneEndsTheHeldHelpChat() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        let log = FileManager.default.temporaryDirectory.appending(path: "plain-adapter-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let chat = TeamChat(
+            conversation: UUID(), transport: StubTeamTransport(), facts: TeamDeviceFacts(version: "1.0", build: 1, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: log, helpData: { nil }
+        )
+        model.teamChats[chat.conversation] = ("account", chat)
+        let cleared = try #require(service.onTeamChatCleared)
+        cleared()
+        #expect(model.teamChats.isEmpty)
+        #expect(chat.isClosed)
+    }
+}
+
+/// A transport that sends nothing.
+@MainActor
+private final class StubTeamTransport: TeamChatTransport {
+    var onAnswer: (@MainActor (TeamAnswer) -> Void)?
+    func isTrusted() async -> Bool { false }
+    func assistProvider() async -> String? { nil }
+    func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String { "" }
+    func states(_ ids: [String]) async -> [String: TeamSendState] { [:] }
 }
 #endif

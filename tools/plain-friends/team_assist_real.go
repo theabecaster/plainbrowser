@@ -56,7 +56,7 @@ func statusOfAssistant(ctx context.Context, db *sql.DB, off bool) (any, error) {
 func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
 	aq := assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
 		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received, Abe: q.Abe,
-		CanDevice: q.CanDevice, FollowUp: q.FollowUp}
+		CanDevice: q.CanDevice, FollowUp: q.FollowUp, Gen: q.Gen}
 	if q.Eval != nil {
 		aq.Eval, _ = decodeEval(q.Eval) // invalid: no eval, an ordinary question
 	}
@@ -164,7 +164,12 @@ func (a assistAdapter) Grade(ctx context.Context, account string, body []byte) (
 func (a assistAdapter) Maintain(ctx context.Context) error { return a.s.Maintain(ctx) }
 
 func (a assistAdapter) StillAuthorized(ctx context.Context, tx *sql.Tx, q AssistQuestion) (bool, error) {
-	return assist.ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch)
+	return assist.ChatCurrent(ctx, tx, assist.Question{Account: q.Account, Provider: q.Provider, Epoch: q.Epoch, Gen: q.Gen})
+}
+
+// ChatGen is the account's chat generation (team_forget.go).
+func (a assistAdapter) ChatGen(ctx context.Context, q assist.Querier, account string) (int64, error) {
+	return assist.ChatGen(ctx, q, account)
 }
 
 func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistConsent) error {
@@ -187,10 +192,15 @@ func (a assistAdapter) ChooseDevice(ctx context.Context, c DeviceChoice) (Device
 // DeviceInvalid counts a team_device dropped before it reached the assistant.
 func (a assistAdapter) DeviceInvalid(ctx context.Context) { a.s.CountDeviceInvalid(ctx) }
 
-// ForgetChat erases the AI thread and device details of a deleted chat
-// (team_forget.go).
-func (a assistAdapter) ForgetChat(ctx context.Context, account string) error {
-	return a.s.ForgetChat(ctx, account)
+// ForgetChatTx erases the AI thread and device details of a deleted chat in
+// the bot core's delete transaction, and moves its generation on
+// (team_forget.go); ChatForgotten runs after the commit.
+func (a assistAdapter) ForgetChatTx(ctx context.Context, tx *sql.Tx, account string) error {
+	return assist.ForgetChatTx(ctx, tx, account)
+}
+
+func (a assistAdapter) ChatForgotten(ctx context.Context, account string) {
+	a.s.ChatForgotten(ctx, account)
 }
 
 func (a assistAdapter) ForgetAccount(ctx context.Context, account string) error {

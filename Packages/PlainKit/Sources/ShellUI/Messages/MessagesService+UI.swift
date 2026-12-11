@@ -46,6 +46,9 @@ final class MessagesServiceModel: MessagesUIModel {
             guard let self else { return }
             if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
         }
+        // Deleted on another phone: the help chat held here ends, as it does for a delete here
+        // (the service erases its log).
+        service.onTeamChatCleared = { [weak self] in self?.closeTeamChats() }
     }
 
     /// Pins this device kept before they belonged to the account go to the account, once it is

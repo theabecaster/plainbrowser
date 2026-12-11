@@ -150,17 +150,12 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	if t.ai == nil || t.cfg.AIOff {
 		return false
 	}
-	var q AssistQuestion
-	var deadline, received, can int64
-	err := t.db.QueryRow(`UPDATE questions SET state = 'asking' WHERE id = (SELECT id FROM questions WHERE state = 'pending'
-		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received, eval, can, follow`).
-		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received, &q.Eval, &can, &q.FollowUp)
-	q.CanDevice = can == 1
-	if errors.Is(err, sql.ErrNoRows) {
-		return false
-	}
+	q, deadline, received, ok, err := t.claimQuestion(ctx)
 	if err != nil {
 		t.fatal(fmt.Errorf("questions: %w", err))
+		return false
+	}
+	if !ok {
 		return false
 	}
 	q.Expires = time.UnixMilli(deadline)
@@ -274,6 +269,33 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	default:
 	}
 	return true
+}
+
+// claimQuestion claims the next waiting question, and reads its account's
+// chat generation in the same transaction: a delete (team_forget.go) either
+// commits first, and the question is gone, or after, and the question carries
+// the generation the delete then moves on.
+func (t *Team) claimQuestion(ctx context.Context) (q AssistQuestion, deadline, received int64, ok bool, err error) {
+	tx, err := t.db.Begin()
+	if err != nil {
+		return q, 0, 0, false, err
+	}
+	defer tx.Rollback()
+	var can int64
+	err = tx.QueryRow(`UPDATE questions SET state = 'asking' WHERE id = (SELECT id FROM questions WHERE state = 'pending'
+		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received, eval, can, follow`).
+		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received, &q.Eval, &can, &q.FollowUp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return q, 0, 0, false, nil
+	}
+	if err != nil {
+		return q, 0, 0, false, err
+	}
+	q.CanDevice = can == 1
+	if q.Gen, err = t.chatGen(ctx, tx, q.Account); err != nil {
+		return q, 0, 0, false, err
+	}
+	return q, deadline, received, true, tx.Commit()
 }
 
 // gatedWaiting reports whether a message waits for the replica (any

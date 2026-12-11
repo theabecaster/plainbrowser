@@ -39,9 +39,7 @@ extension MessagesServiceModel {
     }
 
     /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
-    func teamLogURL(account: String) -> URL? {
-        service.teamHelpDirectory?.appending(path: "\(account).json")
-    }
+    func teamLogURL(account: String) -> URL? { service.teamHelpLogURL(account: account) }
 
     func closeTeamChats() {
         for held in teamChats.values { held.chat.close() }

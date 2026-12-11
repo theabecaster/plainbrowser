@@ -158,16 +158,11 @@ struct ChatInfoMembersRow: View {
         Button {
             state.showsMembers = true
         } label: {
-            // The word keeps its line: the faces go first, four, then two, then none, whichever
-            // lets "Members" fit whole (it broke as "Mem-bers" at AX3 on the SE's and the Duo's
-            // outer widths, captures-3 and -7).
-            let others = members.filter { !$0.isMe }
-            ViewThatFits(in: .horizontal) {
-                if !typeSize.isAccessibilitySize { row(others.prefix(4)) }
-                row(others.prefix(2))
-                row(others.prefix(0))
-            }
-            .contentShape(Rectangle())
+            // At the accessibility sizes the word needs the row: no faces (they are decoration;
+            // the count is read as the value). Two faces still broke it as "Mem-bers" at AX3 on
+            // the Duo's outer screen (captures-7), and a ViewThatFits kept the two (captures-8).
+            row(members.filter { !$0.isMe }.prefix(typeSize.isAccessibilitySize ? 0 : 4))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(MessagesWording.memberCount(members.count))

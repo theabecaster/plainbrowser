@@ -578,7 +578,7 @@ extension MessagesEngine {
             // Signed out while the store was written: a store this enrollment made goes again.
             if opened {
                 store.close()
-                if self.session == nil { removeStoreFiles() }
+                if self.session == nil { Self.removeStoreFiles(in: store.directory) }
             }
             throw error
         }
@@ -1486,11 +1486,11 @@ extension MessagesEngine {
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
         // What follows sends the signed-out state for good.
         hidingAccount = false
-        let old = store, directory = config.directory
+        let old = store, folder = storeFolder
         store = nil
         tasks.closeThen {
             old?.close()
-            Self.removeStoreFiles(in: directory)
+            Self.removeStoreFiles(in: folder)
         }
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.

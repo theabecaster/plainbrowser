@@ -112,6 +112,8 @@ import Testing
         #expect(await phone.engine.session == nil)
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+        // No store folder of the signed-out session is left either (`MessagesEngine.storeFolder`).
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Stores").path)) ?? []).isEmpty)
     }
 
     /// Two resumes at once make one enrollment, not two device keys.
@@ -404,6 +406,11 @@ import Testing
         await after.engine.setActive(true)
         try await eventually("signed out") { await after.probe.account == .signedOut }
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+        // No store folder of the signed-out session is left either (`MessagesEngine.storeFolder`):
+        // it goes once the start's own tasks ended (`EngineTasks.closeThen`).
+        try await eventually("the store folder went") {
+            ((try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Stores").path)) ?? []).isEmpty
+        }
         try await eventually("the server heard") { await after.engine.pendingSignOutIDs().isEmpty }
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         await after.engine.setActive(false)

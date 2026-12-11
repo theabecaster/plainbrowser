@@ -89,6 +89,10 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// stays across returns to Plain and launches: the short wait before it never runs twice for
     /// one sign-in (docs/research/new-device-keys.md §3.1).
     var keyAsked: Bool?
+    /// The folder under `<root>/Stores/` that holds this session's store and its files
+    /// (`MessagesEngine.storeFolder`); nil before its store was made, and for a session written
+    /// by a build that kept the store at the root (moved at the next start, `moveLegacyStore`).
+    var store: String?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -537,6 +541,10 @@ actor MessagesEngine {
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         endNotice = session?.ended
+        // Stores of sessions that ended (a Sign Out whose last task never ended, a crash during
+        // an erase) go now: nothing of a signed-out account outlives a launch.
+        moveLegacyStore()
+        sweepStores()
         guard session != nil else { return }
         let raw = (try? config.secrets.read(.session)).flatMap { $0 }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
@@ -584,17 +592,75 @@ actor MessagesEngine {
         }
     }
 
+    /// Opens the session's store in its own folder (`<root>/Stores/<name>`), naming a new folder
+    /// when the session has none yet: every signed-in session writes only there, so what an
+    /// ended session's work still writes never reaches the next one's.
     func openStore() throws -> MessagesStore {
-        if let directory = config.directory { return try MessagesStore.open(directory: directory) }
-        return try MessagesStore.inMemory()
+        guard config.directory != nil else { return try MessagesStore.inMemory() }
+        if session?.store == nil { session?.store = UUID().uuidString }
+        guard let folder = storeFolder else { return try MessagesStore.inMemory() }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try MessagesStore.open(directory: folder)
     }
 
-    func removeStoreFiles() { Self.removeStoreFiles(in: config.directory) }
+    /// The current session's store folder.
+    var storeFolder: URL? {
+        guard let root = config.directory, let name = session?.store else { return nil }
+        return Self.storesFolder(root).appending(path: name, directoryHint: .isDirectory)
+    }
 
-    nonisolated static func removeStoreFiles(in directory: URL?) {
-        guard let directory else { return }
-        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
-            try? FileManager.default.removeItem(at: directory.appending(path: name))
+    nonisolated static func storesFolder(_ root: URL) -> URL { root.appending(path: "Stores", directoryHint: .isDirectory) }
+
+    /// The store files a build before per-session folders kept at the root.
+    nonisolated static let legacyStoreNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "Transfers"]
+
+    func removeStoreFiles() { Self.removeStoreFiles(in: storeFolder) }
+
+    /// A store folder and everything in it.
+    nonisolated static func removeStoreFiles(in folder: URL?) {
+        guard let folder else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// An upgrade from a build that kept the store at the root: the signed-in session's store,
+    /// files and attachments move into a folder of its own, before the store is first opened
+    /// (closed, on one volume: renames). A move cut short by a crash is finished at the next
+    /// start: each file moves only if it is still at the root.
+    private func moveLegacyStore() {
+        guard let root = config.directory else { return }
+        let fm = FileManager.default
+        let legacy = Self.legacyStoreNames.filter { fm.fileExists(atPath: root.appending(path: $0).path) }
+        guard !legacy.isEmpty else { return }
+        guard session?.enrolled == true else {
+            // Signed out, or never enrolled: nothing at the root is anyone's any more.
+            for name in legacy { try? fm.removeItem(at: root.appending(path: name)) }
+            return
+        }
+        if session?.store == nil {
+            session?.store = UUID().uuidString
+            saveSession()
+        }
+        guard let folder = storeFolder else { return }
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        // The database last, after its WAL: until it moved, the next start finds it at the root
+        // and goes on, and a WAL never sits apart from a database it belongs to for good.
+        let order = ["Attachments", "Transfers", "messages.sqlite-shm", "messages.sqlite-wal", "messages.sqlite"]
+        for name in order where legacy.contains(name) {
+            let to = folder.appending(path: name)
+            if fm.fileExists(atPath: to.path) { try? fm.removeItem(at: to) }
+            do { try fm.moveItem(at: root.appending(path: name), to: to) } catch {
+                Self.logFailure("messages.moveLegacyStore", error)
+            }
+        }
+    }
+
+    /// Every store folder but the current session's goes (`bootOnce`).
+    private func sweepStores() {
+        guard let root = config.directory else { return }
+        let stores = Self.storesFolder(root)
+        let keep = session?.store
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: stores.path)) ?? [] where name != keep {
+            try? FileManager.default.removeItem(at: stores.appending(path: name))
         }
     }
 

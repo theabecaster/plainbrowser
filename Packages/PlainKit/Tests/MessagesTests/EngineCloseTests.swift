@@ -129,13 +129,14 @@ import Testing
     @Test func signOutLetsTheStoreGoOnlyAfterEveryTaskEnded() async throws {
         let folder = StoreFolder("plain-engine-close")
         try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
-        let file = folder.url.appending(path: "messages.sqlite")
-        try await folder.run { try await signOutWaits(folder, file) }
+        try await folder.run { try await signOutWaits(folder) }
     }
 
-    private func signOutWaits(_ folder: StoreFolder, _ file: URL) async throws {
+    private func signOutWaits(_ folder: StoreFolder) async throws {
         let (ana, ben, gate, picks) = try await everyKindUnderWay(in: folder.url)
         _ = folder.add(ana)
+        // The session's store, in its own folder (`MessagesEngine.storeFolder`).
+        let file = try #require(await ana.engine.storeFolder).appending(path: "messages.sqlite")
         _ = picks
         let tasks = ana.engine.tasks
         #expect(FileManager.default.fileExists(atPath: file.path))
@@ -210,13 +211,13 @@ import Testing
     @Test func signOutLetsAStuckTaskGoAtItsBound() async throws {
         let folder = StoreFolder("plain-engine-close")
         try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
-        let file = folder.url.appending(path: "messages.sqlite")
-        try await folder.run { try await stuckTaskAtSignOut(folder, file) }
+        try await folder.run { try await stuckTaskAtSignOut(folder) }
     }
 
-    private func stuckTaskAtSignOut(_ folder: StoreFolder, _ file: URL) async throws {
+    private func stuckTaskAtSignOut(_ folder: StoreFolder) async throws {
         let ana = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: folder.url))
         try await ana.signUp(name: "ana", handle: "ana")
+        let file = try #require(await ana.engine.storeFolder).appending(path: "messages.sqlite")
         await ana.engine.setActive(true)
         try await eventually("connected") { await ana.probe.connection == .connected }
         let engine = ana.engine

@@ -277,7 +277,8 @@ import Testing
         await ana2.engine.flushHistory()
         #expect(await ana.engine.readHistory())
         try await eventually("the card from the log is taken back here", seconds: 30) {
-            await mentionCards(ana, in: dm).isEmpty && unsentCount(ana, in: dm) == 1
+            let shown = await mentionCards(ana, in: dm).count, unsent = await unsentCount(ana, in: dm)
+            return shown == 0 && unsent == 1
         }
         #expect(await unsendsDone(ana, id) == 1)
         await stop([ana, ana2, ben])

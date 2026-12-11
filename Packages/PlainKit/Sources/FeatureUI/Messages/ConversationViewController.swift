@@ -114,6 +114,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
+    #if DEBUG
+    /// This conversation's `plainHiddenState` element and its count of landed menus (`publishHiddenState`).
+    var hiddenStateMark: UIView?
+    var menuLandings = 0
+    #endif
     /// The card picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
     /// Messages sent from this screen that have not left yet.
@@ -369,7 +374,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
-        publishHiddenState(model.messages(in: conversationID))
+        publishHiddenState()
         #endif
     }
 
@@ -421,6 +426,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         model.setVisible(visible, conversation: conversationID)
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
+        #if DEBUG
+        publishHiddenState()
+        #endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -1802,6 +1810,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
+        #if DEBUG
+        defer {
+            menuLandings += 1
+            publishHiddenState()
+        }
+        #endif
         guard let held = rowsAfterMenu else {
             // A change in place applied under the menu (Show All from a cover's menu, the visit
             // already open) may have missed the lifted message's cell: it takes its row now.

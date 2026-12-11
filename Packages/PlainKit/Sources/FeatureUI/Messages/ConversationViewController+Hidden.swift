@@ -279,28 +279,34 @@ extension ConversationViewController {
 
     #if DEBUG
     /// `-PlainHiddenState`, isolated test runs only: how many of the history's messages the visit
-    /// shows and how many it covers, as the value of a hidden accessibility element
-    /// (`plainHiddenState`), so a UI test proves a tap opened exactly one message wherever the
-    /// rows moved (Codex rounds 24 and 25).
-    func publishHiddenState(_ messages: [ChatMessage]) {
-        guard Self.hiddenStateOn, let window = view.window ?? view.superview?.window else { return }
+    /// shows and how many it covers, and how many message menus have landed (`releaseRows`), as
+    /// the value of this conversation's own hidden accessibility element (`plainHiddenState`),
+    /// gone when the conversation leaves the screen. A UI test proves a tap opened exactly one
+    /// message wherever the rows moved, and reads the screen only once the lifted message has
+    /// landed (Codex rounds 24 to 26).
+    func publishHiddenState(_ messages: [ChatMessage]? = nil) {
+        guard Self.hiddenStateOn else { return }
+        guard isShowing, let window = view.window else {
+            hiddenStateMark?.removeFromSuperview()
+            return
+        }
+        let messages = messages ?? model.messages(in: conversationID)
         let hidden = messages.filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }
         let covered = hidden.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.count
-        let mark = Self.hiddenStateMark ?? {
+        let mark = hiddenStateMark ?? {
             let mark = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
             mark.isUserInteractionEnabled = false
             mark.isAccessibilityElement = true
             mark.accessibilityIdentifier = "plainHiddenState"
             mark.accessibilityLabel = "Hidden state"
-            Self.hiddenStateMark = mark
+            hiddenStateMark = mark
             return mark
         }()
         if mark.window !== window { window.addSubview(mark) }
-        mark.accessibilityValue = "shown \(hidden.count - covered) covered \(covered)"
+        mark.accessibilityValue = "shown \(hidden.count - covered) covered \(covered) landed \(menuLandings)"
     }
 
     private static let hiddenStateOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHiddenState")
-    private static weak var hiddenStateMark: UIView?
 
     /// Of `ids`, the one highest on screen, whole or in part (`HiddenTrace`).
     private func firstOnScreen(_ ids: Set<UUID>) -> UUID? {

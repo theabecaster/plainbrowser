@@ -45,14 +45,15 @@ final class HiddenMessagesTests: XCTestCase {
         return visibleCovers(app).count == count
     }
 
-    /// The visit's count of shown and covered hidden messages in the history
-    /// (`-PlainHiddenState`, the hidden element `plainHiddenState`: "shown N covered M").
-    private func hiddenState(_ app: XCUIApplication) -> (shown: Int, covered: Int)? {
+    /// The visit's count of shown and covered hidden messages in the history, and how many message
+    /// menus have landed (`-PlainHiddenState`, the conversation's hidden element
+    /// `plainHiddenState`: "shown N covered M landed K").
+    private func hiddenState(_ app: XCUIApplication) -> (shown: Int, covered: Int, landed: Int)? {
         let mark = app.descendants(matching: .any)["plainHiddenState"].firstMatch
         guard mark.waitFor(timeout: 3), let value = mark.value as? String else { return nil }
         let parts = value.split(separator: " ")
-        guard parts.count == 4, let shown = Int(parts[1]), let covered = Int(parts[3]) else { return nil }
-        return (shown, covered)
+        guard parts.count == 6, let shown = Int(parts[1]), let covered = Int(parts[3]), let landed = Int(parts[5]) else { return nil }
+        return (shown, covered, landed)
     }
 
     /// Taps `cover` and waits for its message to show: no cover is left where it was (the row
@@ -133,6 +134,7 @@ final class HiddenMessagesTests: XCTestCase {
     /// A cover's menu offers Show All and nothing that reads its message; Show All shows them.
     func testShowAllFromACoversMenu() throws {
         let app = launch(answer: "unlock")
+        let landed = try XCTUnwrap(hiddenState(app)?.landed, "the hidden state is published")
         visibleCovers(app)[0].press(forDuration: 0.8)
         let showAll = app.buttons["chat.menu.showAll"].firstMatch
         XCTAssertTrue(showAll.waitFor(timeout: 3), "Show All is in the menu")
@@ -140,17 +142,18 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.menu.save"].exists, "no Save on a cover")
         showAll.tap()
         XCTAssertTrue(waitForCoverCount(app, 0), "every hidden message shows")
-        assertLandedShown(app)
+        assertLandedShown(app, landedBefore: landed)
     }
 
-    /// After Show All from a cover's menu: once the menu has gone and the lifted message has
-    /// landed, no cover is left on screen and the visit covers nothing (Codex round 23: under the
-    /// menu the lifted cell is out of the accessibility tree, so a count of zero alone could be
-    /// read before a stale cover lands).
-    private func assertLandedShown(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the menu goes", file: file, line: line)
-        pause(1.5)
-        XCTAssertEqual(visibleCovers(app).count, 0, "no cover once the message has landed", file: file, line: line)
+    /// After Show All from a cover's menu: once the lifted message has landed (the menu's close
+    /// reported over, `landed` past `before`), no cover is left on screen and the visit covers
+    /// nothing (Codex rounds 23 and 26: under the menu the lifted cell is out of the
+    /// accessibility tree, so a count read earlier could miss a stale cover).
+    private func assertLandedShown(_ app: XCUIApplication, landedBefore before: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let end = Date().addingTimeInterval(8)
+        while (hiddenState(app)?.landed ?? before) <= before, Date() < end { pause(0.2) }
+        XCTAssertGreaterThan(hiddenState(app)?.landed ?? before, before, "the lifted message lands", file: file, line: line)
+        XCTAssertTrue(waitForCoverCount(app, 0), "no cover once the message has landed", file: file, line: line)
         XCTAssertEqual(hiddenState(app)?.covered, 0, "the visit covers nothing", file: file, line: line)
     }
 
@@ -162,12 +165,13 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows")
         let lifted = visibleCovers(app)
         XCTAssertGreaterThan(lifted.count, 0, "a cover is left on screen")
+        let landed = try XCTUnwrap(hiddenState(app)?.landed, "the hidden state is published")
         lifted[0].press(forDuration: 0.8)
         let showAll = app.buttons["chat.menu.showAll"].firstMatch
         XCTAssertTrue(showAll.waitFor(timeout: 3), "Show All is in the menu")
         showAll.tap()
         XCTAssertTrue(waitForCoverCount(app, 0, timeout: 6), "every hidden message shows, the lifted one too")
-        assertLandedShown(app)
+        assertLandedShown(app, landedBefore: landed)
     }
 
     /// The header says the way out of the state the chat is in: Show All while only covers show

@@ -696,6 +696,14 @@ final class EngineTabs {
         return !saved.profiles.contains { $0.id == profile }
     }
 
+    /// The profiles the database lists once what is queued is written: a relaunch brings them
+    /// back, so their data must stay. Nil when it can't be read.
+    func savedProfileIDs() async -> Set<ProfileID>? {
+        await store.flush()
+        guard let database = await database(), let saved = try? await database.savedProfiles() else { return nil }
+        return Set(saved.keys)
+    }
+
     // MARK: Restore
 
     /// Loads the saved session off the main thread and gives the store its persistence. Every
@@ -717,6 +725,18 @@ final class EngineTabs {
         // An empty tab comes back too: it is the tab the user was on (its start screen).
         guard !app.hadTabsBeforeLoad(windowID), let id = selectedID, store.tabs[id] != nil else { return nil }
         return tab(id)
+    }
+
+    /// The saved session came in after this window's restore ended without it (the first read
+    /// failed; `AppTabs.load` read it again): the window's tabs joined it, the tab on screen stays,
+    /// and the lists, the archive and the profile follow.
+    func sessionLoadedLate() {
+        guard app.isLoaded, isRestoreDone, !isSessionLoaded else { return }
+        windowID = app.resolved(windowID)
+        isSessionLoaded = true
+        checkProfile()
+        refreshArchiveState()
+        scheduleChange()
     }
 
     /// Deletes files no tab row names any more: state files left by a crash between two writes,

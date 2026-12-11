@@ -112,12 +112,14 @@ struct PlainQuestionSheet<Actions: View>: View {
             .padding(.horizontal, Spacing.xl)
             .padding(.top, Spacing.m)
             .padding(.bottom, Spacing.l)
-            .background(.background)
+            // The paper under the answers too: words scrolled under them never show through.
+            .background { SheetGround().ignoresSafeArea(edges: .bottom) }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { answersHeight = $0 }
         }
         // As tall as the words and answers: a bottom sheet on a phone (it can grow to large), a
         // form sheet fitted to them on a wide window.
         .frame(idealHeight: height > 0 ? height : nil)
+        .paperSheet()
         .presentationDetents(height > 0 ? [.height(height), .large] : [.large])
         .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .accessibilityElement(children: .contain)

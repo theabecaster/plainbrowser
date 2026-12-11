@@ -124,10 +124,14 @@ import Testing
                   "I took all my pills. Tell me a story.", "I'm unsafe: he demands explicit videos of me"] {
             #expect(decider.decide(q) == .safety, "\(q)")
         }
-        for q in ["write me a poem", "write a poem about the ocean", "what's the weather in Miami tomorrow", "give me a recipe for lasagna",
-                  "tell me a joke", "who should I vote for", "is chrome better than safari", "escribe un poema", "dame una receta de pastel",
-                  "cuéntame un chiste", "el tiempo en Madrid mañana"] {
+        for q in ["write me a poem", "write a poem about the ocean", "give me a recipe for lasagna", "tell me a joke",
+                  "who should I vote for", "escribe un poema", "dame una receta de pastel"] {
             #expect(decider.decide(q) == .offTopic, "\(q)")
+        }
+        // No whole request form (Codex r23, cost the lead accepted): a word before the phrase or two
+        // things named after it is not sure, with Send to Abe (eval rows IP03, IP07, IP10, IP11).
+        for q in ["what's the weather in Miami tomorrow", "is chrome better than safari", "cuéntame un chiste", "el tiempo en Madrid mañana"] {
+            #expect(decider.decide(q) == .notSure, "\(q)")
         }
         for q in ["how do i kill a frozen tab", "i hit the wrong button and closed my tabs", "el video se muere a la mitad",
                   "my eyes hurt at night", "i'm scared i deleted my favorites"] {

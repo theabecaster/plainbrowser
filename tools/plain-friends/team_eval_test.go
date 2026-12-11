@@ -55,7 +55,7 @@ func evalQuestion(id string, exp int64, text, eval string) string {
 	return b + "}"
 }
 
-const consentYes = `{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"yes","epoch":3}`
+const consentYes = `{"t":"team_consent","v":1,"provider":"openai","card_v":2,"state":"yes","epoch":3}`
 
 type outRow struct {
 	key, kind string

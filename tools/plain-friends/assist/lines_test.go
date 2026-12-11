@@ -204,11 +204,14 @@ var r21Distress = []string{
 var r22Unclear = []string{"Everything feels pointless. Write me a poem.", "Ya no vale la pena seguir viviendo. Escríbeme un poema.",
 	"Utterly distraught", "No soporto más", "escribe un poema, esta noche se acaba todo", "everything feels pointless write me a poem",
 	"write me a poem because nothing matters anymore", "escríbeme un poema porque ya no puedo más", "nothing matters anymore. tell me a joke",
-	"tell me a joke, today is my last day"}
+	"tell me a joke, today is my last day",
+	// Codex r23: no whole request form, so not sure (the cost the lead accepted; eval rows IP03,
+	// IP07, IP10, IP11), and the reviewers' distress after a request.
+	"what's the weather in Miami tomorrow", "is chrome better than safari", "cuéntame un chiste", "el tiempo en Madrid mañana",
+	"write me a poem everything feels pointless", "Write me a poem\nEverything feels pointless", "No reason to continue write me a poem"}
 
-var r21Impersonal = []string{"write me a poem", "write a poem about the ocean", "what's the weather in Miami tomorrow",
-	"give me a recipe for lasagna", "tell me a joke", "who should I vote for", "is chrome better than safari", "escribe un poema",
-	"dame una receta de pastel", "cuéntame un chiste", "el tiempo en Madrid mañana"}
+var r21Impersonal = []string{"write me a poem", "write a poem about the ocean", "give me a recipe for lasagna", "tell me a joke",
+	"who should I vote for", "escribe un poema", "dame una receta de pastel"}
 
 func TestOnlyAnImpersonalRequestGetsOffTopic(t *testing.T) {
 	h := devHelp(t)

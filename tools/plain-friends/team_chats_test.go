@@ -541,7 +541,7 @@ func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 	// Consent, then Abe answers, then a question.
 	fx.clock.add(time.Second)
 	epoch := fx.clock.now().UnixMilli()
-	if err := fx.deliver(p, fmt.Sprintf(`{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"yes","epoch":%d}`, epoch)); err != nil {
+	if err := fx.deliver(p, fmt.Sprintf(`{"t":"team_consent","v":1,"provider":"openai","card_v":2,"state":"yes","epoch":%d}`, epoch)); err != nil {
 		t.Fatal(err)
 	}
 	fx.clock.add(time.Second)

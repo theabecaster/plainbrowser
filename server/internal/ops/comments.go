@@ -148,10 +148,26 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 	if mistake && verb != "restore" {
 		return errors.New("--mistake is only for comments restore and unban")
 	}
+	// The comment as read (comments show's incarnation): a hold or removal
+	// never acts on a comment posted again under the id since (lead,
+	// 2026-12-11). Optional for now, with a warning, until the moderation
+	// tool passes it.
+	var incarnation *string
+	if v, ok := flags["incarnation"]; ok {
+		if v == "" {
+			return errors.New("--incarnation <token> (comments show) is needed with the flag")
+		}
+		if verb != "hold" && verb != "remove" {
+			return errors.New("--incarnation is only for comments hold and remove")
+		}
+		incarnation = &v
+	} else if verb == "hold" || verb == "remove" {
+		e.warnf("warning: no --incarnation: the comment is not checked to be the one you read (comments show prints it)\n")
+	}
 	var rule *int
 	// The audit row goes in the move's own transaction: a move is never
 	// committed without it (repeat counts read ops_log).
-	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: now,
+	t := comments.Target{Account: account, Rev: rev, Incarnation: incarnation, By: e.operator(), Now: now,
 		Moved: func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
 			logNote := id.String()
 			switch {
@@ -245,7 +261,7 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		if err != nil {
 			return nil, err
 		}
-		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d\n", label, id, state, devices.Safe(host), age(now, created), likes, replies)
+		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d  incarnation %s\n", label, id, state, devices.Safe(host), age(now, created), likes, replies, comments.Incarnation(created))
 		if expires != nil {
 			e.printf("    expires %s\n", expires.UTC().Format(time.RFC3339))
 		}

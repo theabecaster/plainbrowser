@@ -385,6 +385,9 @@ type commentJSON struct {
 	CreatedAt jtime   `json:"created_at"`
 	ExpiresAt *jtime  `json:"expires_at"`
 	AutoHeld  bool    `json:"auto_held"`
+	// Incarnation: pass it to comments hold|remove --incarnation, so they
+	// never act on a comment posted again under the id (additive, v 1).
+	Incarnation string `json:"incarnation"`
 }
 
 func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) {
@@ -402,6 +405,7 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 		return nil, err
 	}
 	c.ID, c.Host, c.Author, c.CreatedAt, c.ExpiresAt = id, devices.Safe(c.Host), e.acctp(ctx, author), jt(created), jtp(expires)
+	c.Incarnation = comments.Incarnation(created)
 	if body != nil {
 		t := devices.Safe(*body)
 		c.Text = &t

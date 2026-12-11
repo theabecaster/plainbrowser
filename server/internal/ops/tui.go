@@ -32,7 +32,7 @@ import (
 //	history  account history, and the repeat marker
 //	report_rev  a report's "rev", and --rev on reports close (needed)
 //	report_kind --kind on reports show, close and hold (needed when an id names two kinds)
-var Capabilities = []string{"b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev"}
+var Capabilities = []string{"b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation"}
 
 // capabilities is `capabilities [--json]`. "notices" is added while the
 // app's routes are on (PLAIN_MOD_NOTICES): only then is a person told in

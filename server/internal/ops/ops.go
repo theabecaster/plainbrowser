@@ -303,15 +303,6 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 
 func (e *Env) printf(format string, args ...any) { fmt.Fprintf(e.Out, format, args...) }
 
-// warnf writes a warning to Warn (stderr), apart from the command's output.
-func (e *Env) warnf(format string, args ...any) {
-	w := e.Warn
-	if w == nil {
-		w = os.Stderr
-	}
-	fmt.Fprintf(w, format, args...)
-}
-
 // account resolves an account id or an @handle. For a handle the account
 // must exist; an id may name a deleted account.
 func (e *Env) account(ctx context.Context, s string) (ids.ID, error) {
@@ -328,6 +319,15 @@ func (e *Env) account(ctx context.Context, s string) (ids.ID, error) {
 		return id, errors.New("an account id or an @handle is needed")
 	}
 	return id, nil
+}
+
+// warnf writes a warning to Warn (stderr), apart from the command's output.
+func (e *Env) warnf(format string, args ...any) {
+	w := e.Warn
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, format, args...)
 }
 
 func (e *Env) handleOf(ctx context.Context, id ids.ID) string {
@@ -834,7 +834,14 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		}
 	}
 	if given != 1 {
-		return errors.New("exactly one of --report <id>, --comment-report <id> and --reason <text> is needed")
+		return errors.New("exactly one of --report <id>, --comment-report <id> and --reason account|comments is needed")
+	}
+	// Without a report, what Plain saw first-hand, as a code the notice
+	// already says ("on this account", "in comments you posted"), never
+	// words: ops_log keeps no text (docs/privacy.md, lead 2026-12-11). Any
+	// note of the operator's own stays on the operator's machine.
+	if reason != "" && reason != "account" && reason != "comments" {
+		return errors.New("--reason is account or comments (where Plain saw it first-hand); no free text is stored. Nothing changed")
 	}
 	id, err := e.account(ctx, who)
 	if err != nil {
@@ -880,6 +887,8 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		basis = "messages"
 	case commentReport != "":
 		basis = "comments"
+	case reason != "":
+		basis = reason
 	}
 	rev, err := optRev(flags)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,11 @@ type Target struct {
 	// active its last decision's (comments show's target_rev); nil when the
 	// operator saw none.
 	Rev *int
+	// Incarnation is the comment as the operator read it (comments show's
+	// incarnation); nil when not given. An author can delete a comment and
+	// post again under the same id: a hold or removal given the token never
+	// acts on another comment than the one read (lead, 2026-12-11).
+	Incarnation *string
 	// By is who decides (PLAIN_OPERATOR), recorded on the event.
 	By  string
 	Now time.Time
@@ -46,6 +52,21 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 		return nil
 	}
 	return t.Log(ctx, tx)
+}
+
+// Incarnation is a comment's token in comments show: its server-set time
+// of posting, which a comment posted again under the same id never has.
+func Incarnation(created time.Time) string {
+	return strconv.FormatInt(created.UnixMicro(), 36)
+}
+
+// checkIncarnation refuses a move given the token of another comment than
+// the one under the id now. Read under the comment's lock.
+func checkIncarnation(c *row, t Target) error {
+	if t.Incarnation != nil && *t.Incarnation != Incarnation(c.Created) {
+		return errors.New("refused: the comment under this id is not the one you read (it was deleted and posted again); read it again with comments show. Nothing changed")
+	}
+	return nil
 }
 
 // moved runs a move's body under moveGuarded, then its audit rows
@@ -180,6 +201,9 @@ func Hold(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, 
 		if err := checkAccount(c, t); err != nil {
 			return err
 		}
+		if err := checkIncarnation(c, t); err != nil {
+			return err
+		}
 		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
 		if err != nil {
 			return err
@@ -310,6 +334,9 @@ func Remove(ctx context.Context, pool db.Beginner, id ids.ID, t Target, rule int
 		if err := checkAccount(c, t); err != nil {
 			return err
 		}
+		if err := checkIncarnation(c, t); err != nil {
+			return err
+		}
 		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
 		if err != nil {
 			return err
@@ -402,6 +429,9 @@ func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake
 		if err := checkAccount(c, t); err != nil {
 			return err
 		}
+		if err := checkIncarnation(c, t); err != nil {
+			return err
+		}
 		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
 		if err != nil {
 			return err
@@ -446,6 +476,9 @@ func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Res
 	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
 		res = result(c, c.State)
 		if err := checkAccount(c, t); err != nil {
+			return err
+		}
+		if err := checkIncarnation(c, t); err != nil {
 			return err
 		}
 		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)

@@ -305,9 +305,9 @@ struct AddressPillCollapseTests {
                 context.fill(content.bounds)
                 content.layer.render(in: context.cgContext)
                 if lightLetters {
-                    context.cgContext.setBlendMode(.difference)
+                    // (`fill(_:)` alone copies, whatever the context's blend mode.)
                     UIColor.white.setFill()
-                    context.fill(content.bounds)
+                    context.fill(content.bounds, blendMode: .difference)
                 }
             }
             for (label, state) in zip(labels, saved) {
@@ -575,6 +575,11 @@ struct AddressPillCollapseTests {
                 Attachment.record(try #require(endFrame.pngData()), named: "\(name)-end-\(Int(scale))x-frame.png")
                 Attachment.record(try #require(endAlone.pngData()), named: "\(name)-end-\(Int(scale))x-alone.png")
                 Attachment.record(Self.layers(content), named: "\(name)-end-\(Int(scale))x-layers.txt")
+                if let tail = pill.wideHostTailView as? HostLabel {
+                    for (index, image) in Self.ownLayers(tail, scale: scale).enumerated() {
+                        Attachment.record(try #require(image.pngData()), named: "\(name)-end-\(Int(scale))x-tail-layer\(index).png")
+                    }
+                }
             }
             #expect(endMiss <= Self.same, "the end, at \(scale)x")
         }
@@ -1049,6 +1054,25 @@ struct AddressPillCollapseTests {
             Issue.record("a render compared holds no ink over \(region): \(inkA) and \(inkB) (two blank renders compare as equal)", sourceLocation: sourceLocation)
         }
         return most ? largest : (count > 0 ? total / Double(count) : 0)
+    }
+
+    /// A label's own drawing and each drawing laid on it, apart, at its own pixels and opacity 1
+    /// (their stored contents: nothing draws again), to read a composite's parts from.
+    static func ownLayers(_ label: UIView, scale: CGFloat) -> [UIImage] {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let renderer = UIGraphicsImageRenderer(bounds: label.bounds, format: format)
+        let views = label.subviews
+        let saved = views.map { ($0.isHidden, $0.alpha) }
+        defer { for (view, state) in zip(views, saved) { (view.isHidden, view.alpha) = state } }
+        for view in views { view.isHidden = true }
+        var images = [renderer.image { label.layer.render(in: $0.cgContext) }]
+        for view in views {
+            (view.isHidden, view.alpha) = (false, 1)
+            images.append(renderer.image { view.layer.render(in: $0.cgContext) })
+            view.isHidden = true
+        }
+        return images
     }
 
     /// The least ink a render compared must hold at its darkest pixel: any letter holds far more.

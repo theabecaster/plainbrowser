@@ -391,9 +391,9 @@ public struct SiteCommentPerson: Identifiable {
     /// Comments a Delete within the window took out, kept until Messages answers: a refusal puts
     /// one back where it was.
     @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool)] = [:]
-    /// The comment a card opened at that Messages was still deleting, with its parent: a refusal
+    /// The comment a card opened at that Messages was still deleting: a refusal reads it again and
     /// puts it in.
-    @ObservationIgnored private var deletingTarget: (comment: SiteComment, parent: SiteComment?)?
+    @ObservationIgnored private var deletingTarget: UUID?
     /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
     /// nothing (no second line).
     @ObservationIgnored private var refusalsShown: Set<UUID> = []
@@ -808,7 +808,7 @@ public struct SiteCommentPerson: Identifiable {
             guard !isDeleting(found.comment.id) else {
                 // Messages is still deleting it: gone for now, kept for a refusal, which puts it
                 // where the card would have opened it.
-                deletingTarget = found
+                deletingTarget = found.comment.id
                 showsGoneNotice = marks
                 return
             }
@@ -842,6 +842,34 @@ public struct SiteCommentPerson: Identifiable {
             threads.insert(thread, at: 0)
         } else {
             threads.insert(SiteCommentThread(root: found.comment), at: 0)
+        }
+    }
+
+    /// The card's comment, refused a Delete after the sheet said it was gone: read again, so its
+    /// parent shows as it is now, and added to what the sheet shows (replies loaded or being posted
+    /// meanwhile stay).
+    private func restoreTarget(_ id: UUID) async {
+        let found: (comment: SiteComment, parent: SiteComment?)?
+        do throws(SiteCommentsReadError) {
+            found = try await client.one(id, host: host)
+        } catch {
+            return
+        }
+        guard !isClosed, let found, !isDeleting(id), position(of: id) == nil else { return }
+        withAnimation(SiteCommentsMotion.reflow) {
+            showsGoneNotice = false
+            guard let parent = found.parent else {
+                threads.insert(SiteCommentThread(root: found.comment), at: 0)
+                return
+            }
+            if let index = threads.firstIndex(where: { $0.id == parent.id }) {
+                let replies = threads[index].replies
+                let at = replies.firstIndex { $0.isPending || $0.created > found.comment.created } ?? replies.count
+                threads[index].replies.insert(found.comment, at: at)
+                threads[index].isExpanded = true
+            } else {
+                place(found)
+            }
         }
     }
 
@@ -1672,18 +1700,17 @@ public struct SiteCommentPerson: Identifiable {
     /// it (every open sheet hears each refusal; only those that hid the comment act).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
         guard !isClosed else { return false }
-        let target = deletingTarget?.comment.id == id ? deletingTarget : nil
-        if target != nil { deletingTarget = nil }
+        let isTarget = deletingTarget == id
+        if isTarget { deletingTarget = nil }
         if let copy = deletingCopies.removeValue(forKey: id) {
             let isReply = copy.thread != id
             putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace)
-        } else if let target, position(of: id) == nil {
-            withAnimation(SiteCommentsMotion.reflow) { place(target) }
+            if isTarget { showsGoneNotice = false }
+        } else if isTarget, position(of: id) == nil {
+            run { [weak self] in await self?.restoreTarget(id) }
         } else {
             return false
         }
-        // The card's comment is there after all.
-        if target != nil { showsGoneNotice = false }
         refusalsShown.insert(id)
         show(toast: String(localized: "Couldn't delete."))
         return true

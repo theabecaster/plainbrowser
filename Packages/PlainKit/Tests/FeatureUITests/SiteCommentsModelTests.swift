@@ -384,23 +384,69 @@ import Testing
         model.close()
     }
 
-    /// Row 52b3 with row 37: the reply a card opens at is one Messages is still deleting. The
-    /// sheet says it is gone; a refusal later puts it under its parent and takes the line away.
+    /// The comments Messages is still deleting, changed by a test.
+    final class Deleting {
+        var ids: Set<UUID>
+        init(_ ids: Set<UUID>) { self.ids = ids }
+    }
+
+    /// Row 52b3 with row 37: the reply a card opens at, and its parent, are both being deleted.
+    /// The sheet says it is gone. The parent's Delete goes through; the reply's is refused: the
+    /// reply comes back read again, under its parent as it is now ("Deleted comment"), never the
+    /// parent's old words, and the line goes.
     @Test func row52b3_row37_aCardsCommentStillBeingDeletedComesBackOnARefusal() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [sam])]
         client.oneFound = (leo, ana)
+        let deleting = Deleting([leo.id, ana.id])
         let model = model(client, openAt: leo.id)
-        model.isDeleting = { $0 == leo.id }
+        model.isDeleting = { deleting.ids.contains($0) }
         await model.load()
         #expect(model.showsGoneNotice)
         #expect(model.threads.map(\.id) == [sam.id])
+        var gone = ana
+        gone.state = .deleted
+        gone.handle = nil
+        gone.body = ""
+        client.oneFound = (leo, gone)
+        deleting.ids = []
         #expect(model.deleteRefused(leo.id), "the sheet kept the card's comment for a refusal")
+        await until { !model.showsGoneNotice }
         #expect(!model.showsGoneNotice)
         #expect(model.threads.first?.id == ana.id)
+        #expect(model.threads.first?.root.state == .deleted, "the parent as it is now")
+        #expect(model.threads.first?.root.body == "")
         #expect(model.threads.first?.replies.map(\.id) == [leo.id])
         #expect(model.toast != nil, "Couldn't delete.")
         #expect(!model.deleteRefused(leo.id), "once")
+        model.close()
+    }
+
+    /// Row 52b3: a refused card comment joins its thread as the sheet shows it now. A reply
+    /// posted while it was hidden stays, and its post still lands.
+    @Test func row52b3_aRefusedCardCommentJoinsTheRepliesShownMeanwhile() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.replyPages = [nil: SiteCommentsPage(comments: [])]
+        client.oneFound = (leo, ana)
+        client.postDelay = 500
+        let deleting = Deleting([leo.id])
+        let model = model(client, openAt: leo.id)
+        model.isDeleting = { deleting.ids.contains($0) }
+        await model.load()
+        #expect(model.showsGoneNotice)
+        model.reply(to: ana)
+        model.draft = "meanwhile"
+        model.post()
+        await until { client.posts.count == 1 }
+        deleting.ids = []
+        #expect(model.deleteRefused(leo.id))
+        await until { !model.showsGoneNotice }
+        let replies = model.threads.first { $0.id == ana.id }?.replies ?? []
+        #expect(replies.first?.id == leo.id, "the refused reply, oldest first")
+        #expect(replies.contains { $0.isPending }, "the reply being posted stays")
+        await until { !model.isPosting }
+        #expect(model.threads.first { $0.id == ana.id }?.replies.contains { $0.body == "meanwhile" && !$0.isPending } == true, "and lands")
         model.close()
     }
 

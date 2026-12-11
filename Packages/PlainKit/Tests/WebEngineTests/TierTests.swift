@@ -312,8 +312,11 @@ struct TierTests {
         // The declined tab's page process starts later than its answer: once it runs and has
         // decided its history item's load, the form must still be unsent there (measured
         // 2026-12-10: WebKit sent it as the process came up, 40 times in 40).
+        // A script brings the process up if nothing has yet; its load is then either held back or
+        // sent.
         let restoredView = try #require(harness.pool.existingWebView(for: restored))
         _ = try await harness.evaluate("0", in: restored)
+        try await waitUntil("declined tab's load decided (\(served()))") { restored.heldFormResends > 0 || posts() > 2 }
         try await waitUntil("declined tab settled (\(served()))") { !restoredView.isLoading }
         #expect(posts() == 2, "\(served())")
         #expect(restored.isAwaitingResubmit)

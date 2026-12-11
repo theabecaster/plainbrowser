@@ -190,6 +190,9 @@ public final class Tab: Identifiable {
     @ObservationIgnored var restoration: TabRestorationState?
     /// The current page came from a form submission (POST).
     @ObservationIgnored var isFormResult = false
+    /// Loads that would have sent the form again while `isAwaitingResubmit`, held back: WebKit's
+    /// own load of the history item when the page's process comes up. Tests count them.
+    @ObservationIgnored var heldFormResends = 0
     /// The link this tab shows as its address, loading nothing, until a late app check answers
     /// (`holdForApp`).
     @ObservationIgnored var appLinkHold: URL?

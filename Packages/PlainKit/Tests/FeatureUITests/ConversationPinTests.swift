@@ -672,7 +672,8 @@ import UIKit
         try await settle(screen, until: lastRowIs(theirs.id))
         #expect(abs(try moved(screen, eye)) < 0.5, "the history moved under the finger: \(describe(screen))")
         screen.controller.fingerUp()
-        #expect(!screen.controller.scrollAnimates && abs(try moved(screen, eye)) < 0.5, "the lift moved the history: \(describe(screen))")
+        let shift = try moved(screen, eye)
+        #expect(!screen.controller.scrollAnimates && abs(shift) < 0.5, "the lift moved the history: \(describe(screen))")
         #expect(!screen.controller.followsNewest, "caught far from the end, it follows the newest message")
     }
 

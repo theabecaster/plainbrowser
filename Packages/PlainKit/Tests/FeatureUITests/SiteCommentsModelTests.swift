@@ -384,6 +384,26 @@ import Testing
         model.close()
     }
 
+    /// Row 52b3 with row 37: the reply a card opens at is one Messages is still deleting. The
+    /// sheet says it is gone; a refusal later puts it under its parent and takes the line away.
+    @Test func row52b3_row37_aCardsCommentStillBeingDeletedComesBackOnARefusal() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [sam])]
+        client.oneFound = (leo, ana)
+        let model = model(client, openAt: leo.id)
+        model.isDeleting = { $0 == leo.id }
+        await model.load()
+        #expect(model.showsGoneNotice)
+        #expect(model.threads.map(\.id) == [sam.id])
+        #expect(model.deleteRefused(leo.id), "the sheet kept the card's comment for a refusal")
+        #expect(!model.showsGoneNotice)
+        #expect(model.threads.first?.id == ana.id)
+        #expect(model.threads.first?.replies.map(\.id) == [leo.id])
+        #expect(model.toast != nil, "Couldn't delete.")
+        #expect(!model.deleteRefused(leo.id), "once")
+        model.close()
+    }
+
     @Test func theComposerFollowsTheAccount() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana])]

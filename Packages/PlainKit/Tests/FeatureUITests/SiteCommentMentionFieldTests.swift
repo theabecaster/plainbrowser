@@ -69,6 +69,8 @@ import UIKit
         private var _removesAnswered = 0
         var removesAnswered: Int { lock.withLock { _removesAnswered } }
         var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
+        /// Holds each Delete within the window until opened.
+        var deleteHold: Hold?
         var posts: [Post] { lock.withLock { _posts } }
         var removed: [UUID] { lock.withLock { _removed } }
         /// The account each Remove My Name and each Delete within the window was sent as.
@@ -143,7 +145,9 @@ import UIKit
 
         func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
             lock.withLock { _actionAccounts.append(account) }
-            return await deleteWithinWindow(comment, host: host, tappedAt: tappedAt)
+            let outcome = await deleteWithinWindow(comment, host: host, tappedAt: tappedAt)
+            if let deleteHold { await deleteHold.wait() }
+            return outcome
         }
     }
 
@@ -1328,6 +1332,34 @@ import UIKit
             #expect(client.deletes.isEmpty, "Messages owned the delete: the sheet sent none of its own")
             model.close()
         }
+    }
+
+    /// Row 52b2: a Delete answered after another account signed in. The comment is still there
+    /// and comes back as someone else's; the sheet keeps the new account and says nothing.
+    @Test func row52b2_aDeleteAnsweredAfterAnAccountSwitchLeavesTheNewAccount() async {
+        let client = Client()
+        let own = ownComment()
+        client.page = SiteCommentsPage(comments: [own], mentionsOn: true)
+        client.deleteOutcome = .notDeleted(.changed(.signedOut))
+        let hold = Hold()
+        client.deleteHold = hold
+        let owner = Owner(Self.me)
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { owner.id }
+        await model.load()
+        model.delete(own)
+        await until { client.windowDeletes.count == 1 }
+        owner.id = Self.robinID
+        let robin = SiteCommentsAccount.signedIn(handle: "robin", hasConversations: true)
+        model.accountChanged(robin)
+        await hold.open()
+        await until { !model.threads.isEmpty }
+        await settle()
+        #expect(model.threads.map(\.id) == [own.id], "still there: it comes back")
+        #expect(model.account == robin, "the new account stays")
+        #expect(model.threads.first?.root.isOwn == false, "someone else's now")
+        #expect(model.toast == nil, "the old account's answer says nothing")
+        model.close()
     }
 
     @Test func row52f_row52b3_anUnknownOutcomeStaysHiddenAndSaysNothing() async {

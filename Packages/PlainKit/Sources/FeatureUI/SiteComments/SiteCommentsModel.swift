@@ -391,6 +391,9 @@ public struct SiteCommentPerson: Identifiable {
     /// Comments a Delete within the window took out, kept until Messages answers: a refusal puts
     /// one back where it was.
     @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool)] = [:]
+    /// The comment a card opened at that Messages was still deleting, with its parent: a refusal
+    /// puts it in.
+    @ObservationIgnored private var deletingTarget: (comment: SiteComment, parent: SiteComment?)?
     /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
     /// nothing (no second line).
     @ObservationIgnored private var refusalsShown: Set<UUID> = []
@@ -798,23 +801,18 @@ public struct SiteCommentPerson: Identifiable {
                 return
             }
             guard !isClosed else { return }
-            guard let found, !isDeleting(found.comment.id) else {
+            guard let found else {
                 showsGoneNotice = marks
                 return
             }
-            if let parent = found.parent {
-                // A parent Messages is still deleting shows as "Deleted comment" above the reply,
-                // as a read shows it, and is kept for a refusal.
-                var thread = threads.first { $0.id == parent.id }
-                    ?? SiteCommentThread(root: withoutDeleting([parent], keepingPlace: true)[0])
-                thread.replies = [found.comment]
-                thread.isExpanded = true
-                thread.earlierReplies = max(0, parent.replyCount - 1)
-                threads.removeAll { $0.id == parent.id }
-                threads.insert(thread, at: 0)
-            } else {
-                threads.insert(SiteCommentThread(root: found.comment), at: 0)
+            guard !isDeleting(found.comment.id) else {
+                // Messages is still deleting it: gone for now, kept for a refusal, which puts it
+                // where the card would have opened it.
+                deletingTarget = found
+                showsGoneNotice = marks
+                return
             }
+            place(found)
         }
         // A shared reply shows with its parent: the parent at the top, the reply right under it.
         if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true, reply: reply == nil ? nil : id) }
@@ -826,6 +824,24 @@ public struct SiteCommentPerson: Identifiable {
             guard let self, !self.isClosed else { return }
             // The row fades its own tint (`SiteCommentRow.arrived`).
             self.highlighted = nil
+        }
+    }
+
+    /// A comment a card opened that was not on the first page goes to the top: a reply under its
+    /// parent, alone, with the rest of the sub-thread one tap above it.
+    private func place(_ found: (comment: SiteComment, parent: SiteComment?)) {
+        if let parent = found.parent {
+            // A parent Messages is still deleting shows as "Deleted comment" above the reply,
+            // as a read shows it, and is kept for a refusal.
+            var thread = threads.first { $0.id == parent.id }
+                ?? SiteCommentThread(root: withoutDeleting([parent], keepingPlace: true)[0])
+            thread.replies = [found.comment]
+            thread.isExpanded = true
+            thread.earlierReplies = max(0, parent.replyCount - 1)
+            threads.removeAll { $0.id == parent.id }
+            threads.insert(thread, at: 0)
+        } else {
+            threads.insert(SiteCommentThread(root: found.comment), at: 0)
         }
     }
 
@@ -1237,6 +1253,7 @@ public struct SiteCommentPerson: Identifiable {
         let tappedAt = now()
         // The account that tapped Delete: Messages sends it only while that account is signed in.
         let account = ownAccountID()?.lowercased()
+        let asker = accountKey
         run { [weak self] in
             guard let self else { return }
             // Within 2 minutes of the comment's own time Messages owns the delete and takes its
@@ -1267,6 +1284,9 @@ public struct SiteCommentPerson: Identifiable {
             // Already gone on the server: what the delete wanted.
             if failure == .changed(.gone) { return }
             self.putBack(stored, removed: removed, root: root, at: reply ?? thread, isReply: reply != nil, keptPlace: keepsPlace)
+            // Another account (or none) since the tap: the comment is still there, the sheet
+            // already shows the new account, and the old one's answer changes nothing else.
+            if self.accountKey != asker { return self.markOwn() }
             if case .changed(let change) = failure { return self.apply(change) }
             self.show(toast: Self.message(failure, else: String(localized: "Couldn't delete.")))
         }
@@ -1651,10 +1671,20 @@ public struct SiteCommentPerson: Identifiable {
     /// comment comes back where it was, with "Couldn't delete.". False when this sheet never hid
     /// it (every open sheet hears each refusal; only those that hid the comment act).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
-        guard !isClosed, let copy = deletingCopies.removeValue(forKey: id) else { return false }
+        guard !isClosed else { return false }
+        let target = deletingTarget?.comment.id == id ? deletingTarget : nil
+        if target != nil { deletingTarget = nil }
+        if let copy = deletingCopies.removeValue(forKey: id) {
+            let isReply = copy.thread != id
+            putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace)
+        } else if let target, position(of: id) == nil {
+            withAnimation(SiteCommentsMotion.reflow) { place(target) }
+        } else {
+            return false
+        }
+        // The card's comment is there after all.
+        if target != nil { showsGoneNotice = false }
         refusalsShown.insert(id)
-        let isReply = copy.thread != id
-        putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace)
         show(toast: String(localized: "Couldn't delete."))
         return true
     }

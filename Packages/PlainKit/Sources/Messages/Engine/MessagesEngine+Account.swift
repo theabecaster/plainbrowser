@@ -224,12 +224,23 @@ extension MessagesEngine {
         // next start asks). A Keychain that fails here fails the sign-in, which changes nothing
         // and can be tried again. Another account's goes with its data (above).
         do { try recordEndedSession(evenIfLive: true) } catch { throw MessagesError.server(code: "keychain") }
+        // The old session's check credential (review N15) has done its work: its token into the
+        // vault first (an older build kept a proof there, review rx-adv8), then it goes.
+        do { try vault.handOverCheck(account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs) } catch {
+            throw MessagesError.server(code: "keychain")
+        }
+        // Reset proofs are this account's only (auth §7.8), cleared before the new session is
+        // adopted: a failed or partial clean-up fails the sign-in, which can be tried again
+        // (review rx-code8). An answer on its way about a token that went never brings it back.
+        if let account = ID16(uuidString: accountID) {
+            do {
+                if try vault.forget(except: account) > 0 { vaultGeneration += 1 }
+            } catch {
+                vaultGeneration += 1
+                throw MessagesError.server(code: "keychain")
+            }
+        }
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
-        // Signed in again: the old session's check credential (review N15) has done its work.
-        try? vault.dropCheck()
-        // Reset proofs are this account's only (auth §7.8).
-        // An answer on its way about a token that just went never brings it back (`vaultGeneration`).
-        if let account = ID16(uuidString: accountID), ((try? vault.forget(except: account)) ?? 0) > 0 { vaultGeneration += 1 }
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
         endSetupWatches()
@@ -1991,7 +2002,13 @@ extension MessagesEngine {
         emit(.joinCode(.idle))
         emit(.pendingJoins([]))
         emit(.setupProblem(nil))
-        try? vault.dropCheck()
+        // Its token into the vault first (an older build kept a proof there, review rx-adv8): a
+        // vault that cannot take it leaves the check where it is. Delete Account keeps nothing.
+        if deleteAccountKey {
+            try? vault.dropCheck()
+        } else {
+            try? vault.handOverCheck(account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs)
+        }
         session = nil
         storePhoto(nil)
         token = nil

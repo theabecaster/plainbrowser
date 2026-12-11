@@ -496,6 +496,68 @@ struct ResetProofTests {
         #expect(kept, "the sign-in wrote over a token nothing had kept")
     }
 
+    /// An older build kept the ended token only as the check credential (review rx-adv8): a
+    /// reinstall hands it to the vault before it goes, and so does a sign-in.
+    @Test func aCheckCredentialAloneIsHandedToTheVault() async throws {
+        for path in ["reinstall", "sign-in"] {
+            let store = InMemorySecretStore()
+            let token = Crypto.random32()
+            try store.write(.endedSession, token)
+            if path == "reinstall" {
+                let suite = "ResetProofTests.\(UUID().uuidString)"
+                let defaults = try #require(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                _ = try FreshInstallSecrets(store, defaults: defaults).read(.session)
+            } else {
+                let phone = await TestDevice.make(transport: FakeServer(), baseURL: Self.base, secret: "s", secrets: store, cloud: InMemorySecretStore())
+                try await phone.signUp(name: "ana", handle: "ana")
+            }
+            let kept = try store.resetProofNames().contains { try store.read(.resetProof($0)) == token }
+            #expect(kept, "\(path): the check credential went without the vault keeping its token")
+            #expect(try store.read(.endedSession) == nil)
+        }
+    }
+
+    /// Signing in to another account clears the first account's tokens before the new session
+    /// is adopted (review rx-code8): a clean-up the Keychain refuses fails the sign-in, which
+    /// changes nothing, and works once the Keychain answers.
+    @Test func aSignInThatCannotClearAnotherAccountsTokensFails() async throws {
+        let server = FakeServer()
+        let (old, _) = try await phones(server)
+        let other = ID16.random()
+        try ResetProofVault(old.secrets).record(Crypto.random32(), .proof(other), nowMs: 1)
+        let token = try old.secrets.read(.session)
+        old.secrets.refusesDelete = Self.refusing(["vault"])
+        await #expect(throws: (any Error).self) { try await old.engine.signInForDevelopment(name: "ana") }
+        #expect(try old.secrets.read(.session) == token, "the sign-in went ahead with the clean-up unfinished")
+        old.secrets.refusesDelete = nil
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try old.secrets.resetProofNames().allSatisfy { $0.account != other })
+    }
+
+    /// The old phone hears its session ended while its Sign Out runs (review rx-code8, the model's
+    /// race made deterministic): the heard answer is held until Sign Out has erased, then lands;
+    /// the token is a proof at the next start.
+    @Test func aHeardEndRacingSignOutKeepsTheProof() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let status = "/v1/account/status"
+        await server.holdAnswers(status)
+        let hearing = Task { _ = try? await old.engine.banRule() }
+        try await eventually("the answer held") { await server.answersWaiting(status) > 0 }
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        await server.releaseAnswers(status)
+        await hearing.value
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account) == [oldToken])
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

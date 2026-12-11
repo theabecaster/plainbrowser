@@ -64,7 +64,7 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
             try keepOldSession()
             // A "Sign in again" check credential belongs to the deleted install's data. Never
             // a proof's only copy (`ResetProofVault`): the vault's items stay.
-            try ResetProofVault(base).dropCheck()
+            try ResetProofVault(base).handOverCheck(account: nil, nowMs: UInt64(Date().timeIntervalSince1970 * 1000))
             try base.deleteDeviceItems()
             // The deleted install's own copy of an account key, where nothing needs it: a
             // key a scan brought leaves a borrowed phone with nothing. A key only this

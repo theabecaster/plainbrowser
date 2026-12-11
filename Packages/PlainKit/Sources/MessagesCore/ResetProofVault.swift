@@ -108,8 +108,17 @@ public struct ResetProofVault: Sendable {
     /// The ended session's token that asks, at each start, whether the account was deleted since.
     public func keepCheck(_ token: Data) throws { try secrets.write(.endedSession, token) }
     public func check() throws -> Data? { try secrets.read(.endedSession) }
-    /// Signed in again, signed out or erased. Never the only copy of a proof: `record` came first.
+    /// The server answered about it (a session that just expired): nothing left to ask.
     public func dropCheck() throws { try secrets.delete(.endedSession) }
+
+    /// Signed in again, signed out, erased or reinstalled: the check goes, but its token first
+    /// into the vault to ask about, since an older build kept a proof's only copy there (review
+    /// rx-adv8). A vault that cannot take it throws, and the check stays.
+    public func handOverCheck(account: ID16?, nowMs: UInt64) throws {
+        guard let token = try check() else { return }
+        try record(token, .unknown(account ?? Self.unknownAccount), nowMs: nowMs)
+        try secrets.delete(.endedSession)
+    }
 
     // MARK: Private
 

@@ -888,6 +888,11 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 // unban is moderation 7.6, with the ban's decision (design §5): --rev
 // when the account has one, --mistake to retract it while nobody was told.
 func (e *Env) unban(ctx context.Context, who string, flags map[string]string) error {
+	// Before anything is read or changed (review 70): unban --mistake
+	// retracts a ban nobody was told of; there is no silent unban.
+	if flags["silent"] == "1" {
+		return errors.New("--silent is only for comments remove (unban --mistake retracts a ban nobody was told of)")
+	}
 	id, err := e.account(ctx, who)
 	if err != nil {
 		return err

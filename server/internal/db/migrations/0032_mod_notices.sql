@@ -59,25 +59,29 @@ CREATE UNIQUE INDEX mod_events_report ON mod_events (report_kind, report_id, acc
 CREATE INDEX mod_events_account ON mod_events (account_id, changed_at);
 CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS NOT NULL;
 
--- The last revision a target's decisions reached, kept when a decision row
--- goes, so a new decision's revisions always start past every earlier one
--- and a command retried with an old --rev never matches it. An account's
--- ('b:<account id>') goes with the account, whose id is never given again.
--- A comment's is kept for good (review 68): a client picks a comment's id,
--- and its author can post again under it once everything about the old
--- comment is gone, so its revisions must go on from where they ended. It is
--- keyed by a hash of the id ('h:<sha-256 of the id>'), so it keeps no
--- comment's number, account, text or date: only that some comment's
--- decisions reached that revision.
+-- The last revision decisions reached, kept when a decision row goes, so a
+-- new decision's revisions always start past every earlier one on its
+-- target and a command retried with an old --rev never matches it. An
+-- account's ('b:<account id>') goes with the account, whose id is never
+-- given again. Comments share one row, 'floor' (reviews 68 and 69): the
+-- highest revision any deleted comment decision reached. A client picks a
+-- comment's id, and its author can post again under it once everything
+-- about the old comment is gone; a new decision on any comment starts past
+-- the floor, so past every revision the old one had. The floor names no
+-- comment, account or date (docs/privacy.md promises none is kept).
 CREATE TABLE mod_targets (
     target text PRIMARY KEY,
     rev    integer NOT NULL
 );
+-- The floor row is there from the start, so a deletion only raises it: a
+-- deletion at or under it reads the row and locks nothing.
+INSERT INTO mod_targets (target, rev) VALUES ('floor', 0);
 CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
 BEGIN
-    IF OLD.kind IN ('comment', 'ban') THEN
-        INSERT INTO mod_targets (target, rev)
-        VALUES (CASE WHEN OLD.kind = 'comment' THEN 'h:' || encode(sha256(uuid_send(OLD.comment_id)), 'hex') ELSE 'b:' || OLD.account_id END, OLD.rev)
+    IF OLD.kind = 'comment' THEN
+        UPDATE mod_targets SET rev = OLD.rev WHERE target = 'floor' AND rev < OLD.rev;
+    ELSIF OLD.kind = 'ban' THEN
+        INSERT INTO mod_targets (target, rev) VALUES ('b:' || OLD.account_id, OLD.rev)
         ON CONFLICT (target) DO UPDATE SET rev = greatest(mod_targets.rev, EXCLUDED.rev);
     END IF;
     RETURN OLD;

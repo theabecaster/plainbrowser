@@ -419,7 +419,7 @@ func (e *env) crev(id ids.ID) int {
 // what a new decision on a target that had one passes as --rev.
 func (e *env) commentRev(c ids.ID) string {
 	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id = $1 AND kind = 'comment'), 0),
-		coalesce((SELECT max(rev) FROM mod_targets WHERE target IN ('c:' || $1::text, 'h:' || encode(sha256(uuid_send($1::uuid)), 'hex'))), 0))`, c))
+		coalesce((SELECT max(rev) FROM mod_targets WHERE target IN ('c:' || $1::text, 'floor')), 0))`, c))
 }
 
 func (e *env) banRev(u *user) string {

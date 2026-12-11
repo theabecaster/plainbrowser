@@ -34,8 +34,6 @@ package modevents
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -268,30 +266,22 @@ const (
 
 // adopt makes a decision its target's again: the backfill's word for one
 // whose comment is gone, or whose change it cannot name, so the operator
-// can answer it. Without a new revision, unless the time it was not its
-// target's withheld something (review 67): an acknowledgment then claimed
-// no toast and started no window (notices' HandleSeen), or the outbox
-// dropped its push or email (moved_on). Then it is a new revision, which
-// every app takes over the facts it kept of the old one: unseen, with its
-// toast when the old revision's was owed and never claimed (one claimed
-// before stays seen and quiet), its window starting at the next claimed
-// acknowledgment, and the dropped notices queued again for it (a dropped
-// row reached nobody: one a device took ends as sent).
+// can answer it. Always as a new revision (reviews 67 and 69): while the
+// decision was not its target's, every answer about it withheld something
+// (a read showed no toast, an acknowledgment claimed none and started no
+// window, the outbox dropped its push or email), and an app keeps what it
+// read of a revision. A new revision is what every app takes over the
+// facts it kept of the old one: unseen, with its toast when the old
+// revision's was owed and never claimed (one claimed before stays seen and
+// quiet), its window starting at the next claimed acknowledgment (one
+// started before stands). Its notices go on with it: a row still waiting
+// moves to the new revision, and one the outbox dropped (moved_on) is
+// queued again (a dropped row reached nobody: one a device took ends as
+// sent). The caller holds the decision's lock, which every send takes too.
 func adopt(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
-	dropped, err := collectStrings(tx.Query(ctx, `SELECT channel FROM mod_outbox WHERE event_id = $1 AND rev = $2
-		AND state = 'cancelled' AND outcome = 'moved_on' ORDER BY channel`, e.ID, e.Rev))
-	if err != nil {
-		return err
-	}
-	unclaimed := e.SeenRev >= e.Rev && e.SeenBy == nil
-	if !unclaimed && len(dropped) == 0 {
-		_, err := tx.Exec(ctx, `UPDATE mod_events e SET changes_seen = coalesce((SELECT t.n FROM target_changes t
-			WHERE t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END), 0) WHERE e.id = $1`, e.ID)
-		return err
-	}
 	owed := e.ToastRev == e.Rev && (e.SeenRev < e.Rev || e.SeenBy == nil)
 	claimed := e.SeenRev >= e.Rev && e.SeenBy != nil
-	rev := e.Rev + 1
+	old, rev := e.Rev, e.Rev+1
 	if owed {
 		e.ToastRev = rev
 	}
@@ -304,20 +294,15 @@ func adopt(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 		e.ID, e.Rev, e.ToastRev, e.SeenRev, now); err != nil {
 		return err
 	}
-	for _, ch := range dropped {
-		if _, err := tx.Exec(ctx, `INSERT INTO mod_outbox (event_id, account_id, rev, channel, not_before, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, e.ID, e.Account, e.Rev, ch, now.Add(OutboxHold), now); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET rev = $3 WHERE event_id = $1 AND rev = $2 AND state = 'pending'`,
+		e.ID, old, rev); err != nil {
+		return err
 	}
-	return nil
-}
-
-func collectStrings(rows pgx.Rows, err error) ([]string, error) {
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	_, err := tx.Exec(ctx, `INSERT INTO mod_outbox (event_id, account_id, rev, channel, not_before, created_at)
+		SELECT event_id, account_id, $3, channel, $4, $5 FROM mod_outbox
+		WHERE event_id = $1 AND rev = $2 AND state = 'cancelled' AND outcome = 'moved_on'
+		ON CONFLICT DO NOTHING`, e.ID, old, rev, now.Add(OutboxHold), now)
+	return err
 }
 
 // CheckRev compares the operator's revision with the active decision's.
@@ -497,13 +482,11 @@ func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error)
 }
 
 func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, error) {
+	// A comment's decisions start past the floor (0032's mod_targets): no
+	// row names a comment.
 	target := "b:" + fmt.Sprint(arg)
 	if strings.HasPrefix(where, "comment_id") {
-		id, ok := arg.(ids.ID)
-		if !ok {
-			return 0, fmt.Errorf("modevents: a comment id, not %T", arg)
-		}
-		target = CommentKey(id)
+		target = CommentFloor
 	}
 	var n int
 	err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
@@ -511,12 +494,9 @@ func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, e
 	return n, err
 }
 
-// CommentKey is a comment's row in mod_targets (0032): a hash of its id,
-// kept for good, so the id's revisions go on if it is used again.
-func CommentKey(id ids.ID) string {
-	h := sha256.Sum256(id[:])
-	return "h:" + hex.EncodeToString(h[:])
-}
+// CommentFloor is mod_targets' one row for comments (0032): the highest
+// revision a deleted comment decision reached.
+const CommentFloor = "floor"
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source,
@@ -1725,7 +1705,7 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid))`,
-		// A comment's last revision stays for good (0032: keyed by a hash).
+		// The comments' floor stays: it names no comment.
 		`DELETE FROM mod_targets t WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target)`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {

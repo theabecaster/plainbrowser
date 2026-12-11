@@ -497,6 +497,11 @@ func mergeAny(v any, extra map[string]any) (map[string]any, error) {
 // <n> ...` (A2, A3). One transaction; the person is told by the app and,
 // for a ban, by push and email.
 func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[string]string) error {
+	// Before anything is read or changed (review 70): an answer is never
+	// silent and never a mistake's retraction.
+	if flags["silent"] == "1" || flags["mistake"] == "1" {
+		return errors.New("--silent and --mistake are not for appeals: an answer is always told")
+	}
 	id, err := ids.Parse(s)
 	if err != nil {
 		return errors.New("a decision id (event_id) is needed")

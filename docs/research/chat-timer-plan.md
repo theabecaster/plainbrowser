@@ -1754,6 +1754,27 @@ Counterexamples the explorer found in round 3, each fixed in the model and then 
   phone with no sample, picked taps after the end, judged a tap against a +5 sent after it, and
   treated a tap made while the sender was blocked as live after the unblock.
 
+**Results, round 5 (2026-12-11, tier 1 only: a build job on a test Mac, macOS `swift test --filter
+CountdownModelTests`, -O, a cap of 1 million states per depth; the slow tier is still owed).**
+Commit 41e0d1446 (logs `runs/t1-a52b178ac.log` and `runs/t1-41e0d1446.log` in the lane's proof
+folder; the same counts both times, so deduplication by the whole state merged nothing the hash
+had kept apart). Every property held in every scenario. Every interleaving searched completely,
+from nothing held, held, p0 In and both In:
+- Answers: 8, 8, 6 and 6.
+- Reminders: 7, 7, 6 and 6.
+- Cards: 6 from every seed, with C14 (f) both ways.
+- People: 7, 8, 7 and 7 (C14 (f) failing: 7, 8, 7 and 7).
+- Members, failures and suspension: 6, 7, 6 and 6, both ways.
+- The sender's phone: 8, 8, 6 and 6.
+- Void: 10 from every seed (the whole space below the cap).
+Random walks: 4,000 walks of 60 events from each seed, three ways (C14 (f) holds, it fails, with
+S's phone): 240,000 states each. `tablesMatchPlan` and `coverage` pass. R5, three designs: design 0
+(round 4: the Can't neither waits nor ends cards first) fails `noCardAfterCant` at once, as it
+must; design 1 (b, local cards only) holds, every interleaving to 8, 8, 7 and 7; design 2 (b with
+push-to-start, the owner-accepted bound: a pushed card after a Can't ends at Plain's first finished
+pass) holds, 7, 7, 6 and 6. The depths are lower than round 3's because the cap is a quarter of the
+slow tier's and round 5 has more events (waiting taps, lost replies, the stale render).
+
 ### 13.9 When no Plain process runs at the moment that matters (2026-12-10)
 
 A wrong ring and a card that still offers buttons after zero have one cause: the change is known,

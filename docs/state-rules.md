@@ -1288,7 +1288,7 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 | Composer | always (not read-only) | "Ask about Plain…"; no + button, no link cards, no typing signal |
 | Place card (Open ›) | an answer that names a place this build has | "Open a page first.", "Not on this page.", "Sign in to Messages first." or "Not available here." in place of Open when it can't open now; checked again at the tap |
 | Send to Abe card | a problem with no article, "tell Abe", not sure, a problem with an article (after it), the cloud's `offer: report` | Edit and Send to Abe while ready; "Sending…" until the server takes it, then "Sent" |
-| Consent card | the first question that would go to the cloud, and AI Answers turned on in Info | No Thanks and Continue until answered, then "AI Answers: On/Off" |
+| Consent card | the first question that would go to the cloud, and AI Answers turned on in Info | No Thanks and Sure until answered, the small Privacy Policy link under its words, then "AI Answers: On/Off" |
 | Device card (2026-12-10, tfd-device-ask; `docs/research/team-assistant-next.md` §2) | Plain Team's cloud answer asks for the device details (kind `device`), cloud answers on, this build's card | The fixed ask line, the rows Share would send, Not Now and Share until one is tapped; then a capsule, a check and "Shared", or "Not shared". Never right after a choice; nothing goes before Share |
 | Message menu | any message in this chat | Copy only: no reply, reaction, swipe or tapback |
 | Info: AI Answers | once the person answered the consent card | Off stops sending at once; On shows the card again first |

@@ -15596,3 +15596,18 @@ the screen.
 - The lint: a `[words]` section in `tools/plain-friends/assist/provider_names.txt`, read by `scripts/provider-name-lint.py` (skipping what a person types) and by the answer check.
 - The Privacy Policy keeps naming the processor and its retention (`{PROVIDER}`, filled on the server).
 - The prompt changed, so the dev smoke eval is recorded again after the next dev deploy.
+
+## Plain Team's voice: casual, short, honest (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, on the wording above: "too wordy", then "noo thise are too robotic, fix that need it be more casual friendlier" and "short like a cool company employee DMing you". Approved verbatim: the consent card "Plain's AI here. OK if I read your question and the last day of this chat?" with a small "Privacy Policy" link under it, and for "are you a bot?" "Yep, I'm the Plain Team AI. Need a person? Just say so." He also: "just have it say I am the plain team ai agent, no need for so much mentio ofthe policy".
+
+**The voice** (docs/ui-reference.md, "Wording"): first person, contractions, one or two short sentences, the answer first; no corporate phrases, no policy mentions, at most one exclamation mark, no emoji unless the person used one; never a person, never feelings it doesn't have; honest when it doesn't know. Spanish: tú, as casual. Only the words change: the refuse list, the grounding in the help and the crisis handling stay.
+
+**What changed.**
+- Every fixed line, English and Spanish (docs/help/lines.json; the bot's and the app's defaults match), the welcome, the device ask lines, the "fixed" note and the limits. The card's buttons are No Thanks and Sure (was Continue). The device card still shows every detail that would go, row by row.
+- "Yep" only where it is true. "Are you a bot?" gets "Yep, I'm the Plain Team AI. Need a person? Just say so." (a new `bot` line and phrase group). "Are you human?" or "is this Abe?" gets "Nope, ..." (`person`): a "Yep" there would claim to be a person. "Which AI?" and "are you ChatGPT?" get "I'm the Plain Team AI. Need a person? Just say so." (`provider`), with no "Yep" that would confirm a named product, and no card or policy.
+- "Just say so" is true: "person please", "get me a human", "quiero una persona" and kin hand off (the `passOn` phrases), as "talk to a person" already did; with AI answers on, the model's `report` kind does the same.
+- The prompt's "How you write" rules carry the voice and name the corporate phrases it never uses.
+- Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
+- The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
+- The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.

@@ -1241,6 +1241,10 @@ the provider and what it keeps (`{PROVIDER}`, filled on the server). The days ke
 training" leave the card: they are the provider's terms. It also gains the owner's device sentence
 ("language" added).
 
+**Changed a third time (owner, 2026-12-10, evening): "Plain's AI here. OK if I read your question
+and the last day of this chat?", a small Privacy Policy link under it, buttons No Thanks and Sure
+(docs/decisions.md, "Plain Team's voice"). The box below is superseded.**
+
 **Changed again (owner, 2026-12-10, later): Plain's AI, never "AI provider".** His words: "dont
 mention an ai provider is just out own I eternal ai agent that's it". The card says Plain's AI and
 stays true: "who processes it" tells the person someone else does, and the linked policy names

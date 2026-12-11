@@ -31,7 +31,7 @@ extension MessagesServiceModel {
             ios: UIDevice.current.systemVersion, device: "phone-large", lang: "en"
         )
         let chat = TeamChat(
-            conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account),
+            conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account), logStore: service.teamLog,
             helpData: { TeamHelpResource.data() }
         )
         teamChats[conversation] = (account, chat)

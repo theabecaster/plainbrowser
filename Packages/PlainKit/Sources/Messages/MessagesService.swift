@@ -62,13 +62,16 @@ public final class MessagesService {
     /// Where Plain Team's help log lives on this phone: inside Messages' own folder, so signing
     /// out or deleting the account erases it with everything else (design §10.1).
     @ObservationIgnored public var teamHelpDirectory: URL?
+    /// The help log's one owner on this phone: every help chat reads and writes through it, and
+    /// the service erases through it (Codex r22). It reads nothing while the engine owes an erase.
+    @ObservationIgnored public let teamLog: TeamLogStore
     /// Plain Team's AI answers (`team_a`) as they arrive; the help chat keeps only those it waits for.
     @ObservationIgnored public var onTeamAnswer: (@MainActor (TeamAnswer) -> Void)?
     /// Every change of the account's state (sign-in, sign-out, a deleted account): Plain Team's
     /// help chats end with the account they belong to.
     @ObservationIgnored public var onAccountChange: (@MainActor (MessagesAccountState) -> Void)?
-    /// The chat with Plain Team was deleted on another phone: help chats held open end here
-    /// (their log is erased by the service, `eraseTeamHelpIfOwed`).
+    /// The chat with Plain Team was deleted, here or on another phone: help chats held open end
+    /// here (their log is erased by the service, `eraseTeamHelpIfOwed`).
     @ObservationIgnored public var onTeamChatCleared: (@MainActor () -> Void)?
     /// An erase of the help log under way, and another asked for meanwhile (`eraseTeamHelpIfOwed`).
     @ObservationIgnored var teamHelpErasing = false
@@ -84,6 +87,7 @@ public final class MessagesService {
 
     init(backend: any MessagesBackend) {
         self.backend = backend
+        teamLog = TeamLogStore(eraseOwed: { [backend] in await backend.teamHelpEraseOwed() != nil })
         let events = backend.events()
         pump = Task { [weak self] in
             for await event in events {

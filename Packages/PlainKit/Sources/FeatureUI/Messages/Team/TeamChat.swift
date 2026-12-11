@@ -285,7 +285,10 @@ public final class TeamChat {
     /// The exact model a device card shows ("iPhone 17 Pro"), read once.
     @ObservationIgnored private let model: String
     @ObservationIgnored private let logURL: URL?
-    @ObservationIgnored private let writer = TeamLogWriter()
+    /// The help log's one owner on this phone (`MessagesService.teamLog`), and this chat's lease
+    /// on the file: an erase ends it, so a write of this chat never brings an erased log back.
+    @ObservationIgnored private let logStore: TeamLogStore
+    @ObservationIgnored private var lease = 0
     @ObservationIgnored private var decider: HelpDecider?
     @ObservationIgnored private let helpData: @Sendable () -> Data?
     @ObservationIgnored private var waiting: [String: CloudWait] = [:]
@@ -313,17 +316,20 @@ public final class TeamChat {
     /// - Parameters:
     ///   - helpData: the bundled help (`help.json`), read off the main thread.
     ///   - logURL: where the help log lives on this phone; nil keeps it in memory (fixtures).
+    ///   - logStore: the help log's one owner on this phone (`MessagesService.teamLog`); a store of
+    ///     its own by default (fixtures).
     ///   - consent: the person's answer to the consent card when there is no log to read it from
     ///     (fixtures).
     ///   - model: the model a device card shows; this device's by default (`TeamDeviceModels`).
     public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
-                entries: [TeamEntry] = [], consent: TeamConsent? = nil, model: String = TeamDeviceModels.current(),
-                helpData: @escaping @Sendable () -> Data?) {
+                logStore: TeamLogStore = TeamLogStore(), entries: [TeamEntry] = [], consent: TeamConsent? = nil,
+                model: String = TeamDeviceModels.current(), helpData: @escaping @Sendable () -> Data?) {
         self.conversation = conversation
         self.transport = transport
         self.facts = facts
         self.model = model
         self.logURL = logURL
+        self.logStore = logStore
         self.helpData = helpData
         self.entries = entries
         self.consent = consent
@@ -332,10 +338,14 @@ public final class TeamChat {
     }
 
     private func start() async {
-        let url = logURL
         let data = helpData
-        let (log, decider) = await Task.detached(priority: .userInitiated) { () -> (TeamLogFile?, HelpDecider?) in
-            let log = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(TeamLogFile.self, from: $0) }
+        // Through the log's owner: nothing while an erase is owed, so a deleted log never returns.
+        var stored: Data?
+        if let logURL {
+            (stored, lease) = await logStore.open(logURL)
+        }
+        let (log, decider) = await Task.detached(priority: .userInitiated) { [stored] () -> (TeamLogFile?, HelpDecider?) in
+            let log = stored.flatMap { try? JSONDecoder().decode(TeamLogFile.self, from: $0) }
             let bundle = data().flatMap(HelpBundle.decode)
             return (log, bundle.map(HelpDecider.init))
         }.value
@@ -1146,7 +1156,7 @@ public final class TeamChat {
         guard let logURL, isLoaded, !isClosed else { return }
         let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved, notice: notice > 0 ? notice : nil,
                                noticeAt: noticeAt)
-        Task { await writer.write(file, to: logURL) }
+        Task { [logStore, lease] in await logStore.write(file, to: logURL, lease: lease) }
     }
 
     /// Ends the chat for good (it was deleted, or the account left): waits are cancelled, nothing
@@ -1171,7 +1181,7 @@ public final class TeamChat {
         for client in Array(reportIntervals.keys) { endReportInterval(client, "closed") }
         entries = []
         transport.onAnswer = nil
-        if let logURL { Task { await writer.remove(logURL) } }
+        if let logURL { Task { [logStore] in await logStore.erase(logURL) } }
     }
 }
 
@@ -1185,39 +1195,6 @@ nonisolated struct TeamLogFile: Codable, Sendable {
     /// The highest welcome notice shown on this device, and when (absent before it).
     var notice: Int?
     var noticeAt: Date?
-}
-
-/// Writes the help log off the main thread, one write at a time, the newest last. The folder is
-/// left out of device backups: the log is this phone's only (§10.1).
-public actor TeamLogWriter {
-    private var removed: Set<URL> = []
-
-    func write(_ file: TeamLogFile, to url: URL) {
-        guard !removed.contains(url), let data = try? JSONEncoder().encode(file) else { return }
-        var folder = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
-        #if os(iOS)
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        #else
-        try? data.write(to: url, options: .atomic)
-        #endif
-        var file = url
-        try? file.setResourceValues(values)
-    }
-
-    /// Erases the log; no write queued after it brings it back.
-    func remove(_ url: URL) {
-        removed.insert(url)
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    /// Erases a log nobody holds open (a chat deleted before it was shown this launch).
-    public nonisolated static func erase(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
-    }
 }
 
 /// The help chat's words (docs/ui-reference.md: every string earns its place).

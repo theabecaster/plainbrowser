@@ -47,7 +47,7 @@ extension MessagesEngine {
         ) != nil
     }
 
-    // MARK: The help log on this phone, after a delete on another (review r20)
+    // MARK: The help log on this phone, after a delete here or on another phone (reviews r20, r22)
 
     nonisolated static let teamHelpEraseKey = "team.helpErase"
 
@@ -60,6 +60,16 @@ extension MessagesEngine {
         guard let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row]), UInt64(max(0, cleared)) < through,
               try isTeamChat(row, team: team, in: db)
         else { return false }
+        try db.setEngineValue(teamHelpEraseKey, Data(Identifiers.makeClientID(nowMs: nowMs).uuidString.utf8))
+        return true
+    }
+
+    /// In the transaction of a delete made on this phone: when it deletes the DM with Plain Team,
+    /// this phone's help log is owed an erase, as after a delete from another phone; true when it
+    /// is. The help chat's own erase usually removes the file first, and the service then only
+    /// confirms it; one that failed is tried again.
+    nonisolated static func oweTeamHelpEraseHere(_ row: Int64, team: ID16?, nowMs: UInt64, in db: Database) throws -> Bool {
+        guard try isTeamChat(row, team: team, in: db) else { return false }
         try db.setEngineValue(teamHelpEraseKey, Data(Identifiers.makeClientID(nowMs: nowMs).uuidString.utf8))
         return true
     }

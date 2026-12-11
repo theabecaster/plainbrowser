@@ -449,12 +449,49 @@ import Testing
         try await eventually("the erase was tried and is over") { await MainActor.run { cleared.n >= 1 && !service.teamHelpErasing } }
         #expect(FileManager.default.fileExists(atPath: file.path), "the setup's removal did not fail")
         #expect(await p.ana.engine.teamHelpEraseOwed() != nil, "a failed removal cleared the erase owed")
+        // Review r22: a help chat opened meanwhile never reads the deleted log back.
+        #expect(await service.teamLog.open(file).data == nil, "a help chat opened while the erase is owed read the deleted log")
 
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
         service.eraseTeamHelpIfOwed()
         try await eventually("the help log is erased on the next try", seconds: 15) { !FileManager.default.fileExists(atPath: file.path) }
         try await eventually("no erase is owed any more") { await p.ana.engine.teamHelpEraseOwed() == nil }
         await stop(p, p.ana, ana2)
+    }
+}
+
+extension TeamForgetTests {
+    /// Review r22: a delete on this phone owes the erase too, so a removal that fails (here a
+    /// folder the phone may not write) is tried again, and the old log is never read meanwhile.
+    @MainActor @Test func aDeleteHereWhoseRemovalFailsStaysOwed() async throws {
+        let p = try await phones()
+        let (folder, file) = try await helpLog(p)
+        let service = MessagesService(backend: p.ana.engine)
+        service.teamHelpDirectory = folder
+        let cleared = ClearCount()
+        service.onTeamChatCleared = { cleared.n += 1 }
+        try await eventually("the service knows the account") { await MainActor.run { service.account.isReady } }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        try await service.deleteConversation(p.teamChat)
+        try await eventually("the erase was tried and is over") { await MainActor.run { cleared.n >= 1 && !service.teamHelpErasing } }
+        #expect(FileManager.default.fileExists(atPath: file.path), "the setup's removal did not fail")
+        #expect(await p.ana.engine.teamHelpEraseOwed() != nil, "a delete here whose removal failed owes no erase")
+        #expect(await service.teamLog.open(file).data == nil, "a help chat opened while the erase is owed read the deleted log")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        service.eraseTeamHelpIfOwed()
+        try await eventually("the help log is erased on the next try", seconds: 15) { !FileManager.default.fileExists(atPath: file.path) }
+        try await eventually("no erase is owed any more") { await p.ana.engine.teamHelpEraseOwed() == nil }
+        await stop(p, p.ana)
+    }
+
+    /// Deleting another chat here owes no erase.
+    @Test func deletingAnotherChatHereOwesNoErase() async throws {
+        let p = try await phones()
+        try await p.ana.engine.deleteConversation(conversationID: p.benChat)
+        #expect(await p.ana.engine.teamHelpEraseOwed() == nil)
+        await stop(p, p.ana)
     }
 }
 

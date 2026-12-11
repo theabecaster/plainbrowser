@@ -1029,13 +1029,16 @@ extension MessagesEngine {
         let team = config.plainTeam
         // The deletion, the words' removal from the log and the account's record of it (a new
         // phone does not bring it back) commit together, or nothing changes and the person is told.
-        let deleted: UInt64?
-        do { deleted = try await store.write("messages.deleteConversation") { db -> UInt64? in
+        let deleted: (through: UInt64, teamHelp: Bool)?
+        do { deleted = try await store.write("messages.deleteConversation") { db -> (through: UInt64, teamHelp: Bool)? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
-            // The chat with Plain Team: Plain Team is told, so it deletes its copy (`flushTeamForget`).
+            // The chat with Plain Team: Plain Team is told, so it deletes its copy (`flushTeamForget`),
+            // and this phone's help log is owed an erase until it is gone (Codex r22): a removal
+            // that fails is tried again, and the old log is never read meanwhile.
             try Self.oweTeamForget(id, server: conversation, team: team, nowMs: now, in: db)
+            let teamHelp = try Self.oweTeamHelpEraseHere(id, team: team, nowMs: now, in: db)
             // Up to the newest row this device holds: a name or a photo change read from the
             // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
             // record carries the photo's key.
@@ -1052,7 +1055,7 @@ extension MessagesEngine {
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
             try Self.noteForget(forget, keys: keys, in: db)
             try Self.keepSettings([.clear(conversationID, through), .pin(conversationID, false), .mark(conversationID, false)], in: db)
-            return through
+            return (through, teamHelp)
         } } catch { throw surfaced(error) }
         await cancelOrphanedUploads()
         await pruneGroupPhotoUploads()
@@ -1066,6 +1069,7 @@ extension MessagesEngine {
         await flushTeamForget()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
+        if deleted?.teamHelp == true { emit(.teamChatCleared) }
         wakeOutbox()
     }
 

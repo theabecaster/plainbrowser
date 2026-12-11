@@ -127,6 +127,40 @@ swift_complete() {
   python3 $results swift-complete build/test/swift-list.txt "${filter[2]:-.}" build/test/swift.log build/test/swift*.xml(N)
 }
 
+# keep_failed <bundle or log...>: a run that failed or was FLAKY keeps its evidence (result bundles
+# with their screenshots and recording, and logs) in <root>/<time>-<pid>-<name>/, outside
+# build/test, which the next run here and every check.sh clear: a loop of repeats keeps each
+# failure's evidence (a DarkPages bar-swipe failure, 1 of 15, lost its screenshots that way,
+# 2026-12-11). <root> is PLAIN_KEEP_DIR (check.sh gives each job its own, and brings it back), else
+# build/test-kept/loose. A capture is copied into a .part folder and named only once every copy
+# worked, so a failed one never counts. The newest PLAIN_KEEP_FAILED (default 5) in <root> are
+# kept (bundles are large), and any other job's folder older than 12 h (its check.sh died before it
+# brought it back) is removed. Best effort: nothing here can change a verdict or stop the script.
+keep_failed() {
+  local n=${PLAIN_KEEP_FAILED:-5} root=${PLAIN_KEEP_DIR:-build/test-kept/loose} src stamp dest ok=1
+  [[ $n == <-> ]] || n=5
+  stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null) || stamp=nodate
+  dest=$root/$stamp-$$-${1:t:r}
+  { rm -rf $dest.part; mkdir -p $dest.part; } 2>/dev/null || { print -r -- "  could not keep the evidence ($dest)"; return 0; }
+  for src in "$@"; do
+    if [[ -e $src ]]; then
+      { cp -R $src $dest.part/; } 2>/dev/null || ok=0
+    fi
+  done
+  if (( ok )) && { mv $dest.part $dest; } 2>/dev/null; then
+    print -r -- "  kept for evidence: $dest"
+  else
+    { rm -rf $dest.part; } 2>/dev/null || true
+    print -r -- "  could not keep the evidence of ${1:t} (a copy failed)"
+  fi
+  local kept=($root/*~*.part(N/On))
+  if (( ${#kept} > n )); then
+    { rm -rf ${kept[$((n + 1)),-1]}; } 2>/dev/null || true
+  fi
+  { find build/test-kept -mindepth 1 -maxdepth 1 -type d -mmin +720 ! -path "$root" -exec rm -rf {} + ; } 2>/dev/null || true
+  return 0
+}
+
 # --- swift test (macOS) ---
 if [[ $swift != none ]]; then
   filter=()
@@ -175,33 +209,9 @@ if [[ $swift != none ]]; then
       note "FAIL $label: ${#fails} failed (build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     fi
+    keep_failed build/test/swift.log build/test/swift*.xml(N) build/test/swift-rerun.log build/test/swift-rerun
   fi
 fi
-
-# keep_failed <bundle or log...>: a run that failed or was FLAKY keeps its evidence (result bundles
-# with their screenshots and recording, and logs) in <root>/<time>-<pid>-<name>/, outside
-# build/test, which the next run here and every check.sh clear: a loop of repeats keeps each
-# failure's evidence (a DarkPages bar-swipe failure, 1 of 15, lost its screenshots that way,
-# 2026-12-11). <root> is PLAIN_KEEP_DIR (check.sh gives each job its own, and brings it back), else
-# build/test-kept/loose. The newest PLAIN_KEEP_FAILED (default 5) in <root> are kept (bundles are
-# large). Best effort: nothing here can change a verdict or stop the script.
-keep_failed() {
-  local n=${PLAIN_KEEP_FAILED:-5} root=${PLAIN_KEEP_DIR:-build/test-kept/loose} src dest
-  [[ $n == <-> ]] || n=5
-  dest=$root/$(date +%Y%m%d-%H%M%S)-$$-${1:t:r}
-  { mkdir -p $dest; } 2>/dev/null || { print -r -- "  could not keep the evidence ($dest)"; return 0; }
-  for src in "$@"; do
-    if [[ -e $src ]]; then
-      { cp -R $src $dest/; } 2>/dev/null || print -r -- "  could not keep $src"
-    fi
-  done
-  local kept=($root/*(N/On))
-  if (( ${#kept} > n )); then
-    { rm -rf ${kept[$((n + 1)),-1]}; } 2>/dev/null || true
-  fi
-  print -r -- "  kept for evidence: $dest"
-  return 0
-}
 
 # run_tests <label> <xcresult> <log> <xcodebuild args...>: the run, a second try for the
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
@@ -244,7 +254,7 @@ run_tests() {
     failed=1
     note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early ($bundle)"
     print -l -- ${fails/#/  } | tee -a $summary
-    keep_failed $bundle $log
+    keep_failed $bundle $log ${log:r}-list.log ${bundle:r}-list.json
     return
   fi
   if (( ! retry )); then
@@ -275,7 +285,7 @@ run_tests() {
     note "FLAKY $label: $f failed, then passed alone ($bundle)"
     print -l -- ${fails/#/  } | tee -a $summary
     print -l -- $fails | sed "s/^/$plan /" >> build/test/flaky.txt
-    keep_failed $bundle $log ${log:r}-rerun.log
+    keep_failed $bundle ${bundle:r}-rerun.xcresult $log ${log:r}-rerun.log
   fi
 }
 

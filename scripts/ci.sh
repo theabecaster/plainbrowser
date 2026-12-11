@@ -155,29 +155,33 @@ save_run() {
       or .name == "PlainKit tests on an iOS simulator" or .name == "Smoke" or .name == "Matrix row")
       and .conclusion != "skipped" and .status != "pending" and .status != "queued")] | length)"' \
     > $part/tested.txt 2>/dev/null || return 1
-  while IFS=$'\t' read -r job started; do
-    (( started )) || continue
+  # A job that logged a flaky test (flaky-id:) or a warm-up retry (ci-save:) uploads its own
+  # results too, passed or not: its result bundle (swift test: its logs) for a flaky test, its
+  # warm-up logs for a retry. Another job's artifact does not stand in for it.
+  awk -F'\t' 'match($3, /^[0-9TZ:.-]+ (flaky-id|ci-save): /) { print $1 "\t" ($3 ~ /^[0-9TZ:.-]+ flaky-id: / ? "flaky" : "warm") }' \
+    $part/run.log | sort -u > $part/flagged.txt || return 1
+  local kind
+  while IFS=$'\t' read -r job kind; do
+    [[ $kind == warm || $kind == flaky ]] || { (( kind )) || continue; kind=failed; }
     case $job in
       unit|package-ios) want=$job ;;
       smoke\ *) want=${${(s: :)job}[4]}-${${(s: :)job}[2]}-${${${(s: :)job}[3]}%%/*} ;;
       matrix\ *) want=matrix-${job#matrix } ;;
       *) continue ;;
     esac
-    case $want in
-      unit) found=($part/artifacts/$want/**/*(N.)) ;;
-      matrix-*) found=($part/artifacts/$want/**/*.png(N.)) ;;
-      *) found=($part/artifacts/$want/**/*.xcresult/Info.plist(N.)) ;;
-    esac
-    (( $#found )) || missing+=$want
-  done < $part/tested.txt
-  rm -f $part/tested.txt
+    if [[ $kind == warm ]]; then
+      found=($part/artifacts/$want/**/warm-*.log(N.))
+    else
+      case $want in
+        unit) found=($part/artifacts/$want/**/*(N.)) ;;
+        matrix-*) found=($part/artifacts/$want/**/*.png(N.)) ;;
+        *) found=($part/artifacts/$want/**/*.xcresult/Info.plist(N.)) ;;
+      esac
+    fi
+    (( $#found )) || missing+="$want($kind)"
+  done < <(cat $part/tested.txt $part/flagged.txt)
+  rm -f $part/tested.txt $part/flagged.txt
   (( ! $#missing )) || { print -u2 "ci: run $run has no results for: $missing"; return 1; }
-  # A flaky test or a warm-up retry in a job that passed uploads its results too: a run that had
-  # either and lists no artifact at all is kept.
-  if [[ -z $names ]] && grep -qE $'\t[0-9TZ:.-]+ (flaky-id:|ci-save:)' $part/run.log; then
-    print -u2 "ci: run $run had a flaky test or a warm-up retry but no results"
-    return 1
-  fi
   rm -rf $dir && mv $part $dir || return 1
   print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"
 }
@@ -257,14 +261,6 @@ cleanup_remote() {
     return 0
   fi
   (( passed )) || { keep_failed; return 0; }
-  # Deleted only on a verdict read now: a run rerun meanwhile (from its page) may have failed.
-  local now
-  now=$(gh run view $run -R $repo --json status,conclusion -q '"\(.status) \(.conclusion)"' 2>/dev/null) || now=""
-  if [[ $now != "completed success" ]]; then
-    # Never cancelled here: it is someone's rerun, or the lookup failed.
-    print -u2 "ci: run $run no longer reads as passed (${now:-lookup failed}); kept: https://github.com/$repo/actions/runs/$run"
-    return 0
-  fi
   # Passed: its flaky tests and verdict recorded, saved first when it had a flaky test, then
   # deleted with its branch. Kept whenever one of those steps fails.
   local flaky=0
@@ -280,6 +276,7 @@ cleanup_remote() {
     print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
+  still_passed || return 0
   # Only while the branch is still this run's commit: a newer scripts/ci.sh for the lane keeps its own.
   git push -q --force-with-lease="refs/heads/${branch}:${commit}" origin ":refs/heads/${branch}" 2>/dev/null || true
   local left
@@ -288,8 +285,23 @@ cleanup_remote() {
   elif [[ ${left%%[[:space:]]*} == $commit ]]; then
     print -u2 "ci: could not delete $branch; delete it with: git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
   fi
+  still_passed || return 0
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
+}
+# The run this script started is its attempt 1 (a new commit). A later attempt is someone's rerun
+# from the run's page: this script never cancels or deletes it. Prints "<attempt> <status>
+# <conclusion>".
+run_state() {
+  gh run view $run -R $repo --json attempt,status,conclusion -q '"\(.attempt) \(.status) \(.conclusion)"' 2>/dev/null
+}
+# Read again right before each deletion step, so a rerun (or a lookup that fails) keeps the run.
+still_passed() {
+  local now
+  now=$(run_state) || now=""
+  [[ $now == "1 completed success" ]] && return 0
+  print -u2 "ci: run $run no longer reads as this script's passed attempt (${now:-lookup failed}); kept: https://github.com/$repo/actions/runs/$run"
+  return 1
 }
 # A run that did not pass is never deleted: a failure's logs are the only record of its cause.
 # One still going (ci.sh interrupted) is cancelled, so it does not hold the runners for nothing,
@@ -301,10 +313,13 @@ keep_failed() {
     print -u2 "ci: no run found for ${commit:0:10}; kept $branch (check: gh run list -R $repo --branch $branch)"
     return 0
   fi
-  if [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) != completed ]]; then
+  # Only this script's own attempt, still going, is cancelled.
+  local now
+  now=$(run_state) || now=""
+  if [[ $now == 1\ * && $now != "1 completed"* ]]; then
     gh run cancel $run -R $repo >/dev/null 2>&1 || true
     for i in {1..30}; do
-      [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) == completed ]] && break
+      [[ $(run_state || true) == *\ completed\ * ]] && break
       zselect -t 1000 || true
     done
   fi

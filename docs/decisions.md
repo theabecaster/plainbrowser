@@ -15633,6 +15633,9 @@ and performant bad message scrolling shows bad quality right off the bat."
   instead: the measure keeps the ids covered while it ran, and its rows are voided only if one of
   them shows there uncovered, or a reply there quotes one (the quoted ids are gathered off the
   main thread with the measure). A photo that came in after the measure began is not in it.
+  The Codex pair on 120de01ff found one more input: a DM's other person's name, in "Sends when
+  ... accepts" under a held message; a rename bumps the version and measures again (the class
+  test's case `dmRenamed`, in Gabriela's DM of the pending fixture).
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
 - **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can

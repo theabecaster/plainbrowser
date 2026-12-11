@@ -58,10 +58,14 @@ import UIKit
     }
 
     /// The group open on a phone, its newest message at the bottom, the keyboard up.
-    private func open(_ messages: [ChatMessage], keyboardUp: Bool = true) async throws -> Screen {
-        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
-        model.replaceHistory(messages, in: conversation)
-        let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+    /// `chat`: another conversation of the fixture's `scenario` (the group by default).
+    private func open(
+        _ messages: [ChatMessage], keyboardUp: Bool = true, in chat: UUID? = nil, scenario: MessagesFixtureModel.Scenario = .standard
+    ) async throws -> Screen {
+        let chat = chat ?? conversation
+        let model = MessagesFixtureModel(scenario, sendDelay: .seconds(600))
+        model.replaceHistory(messages, in: chat)
+        let controller = ConversationViewController(conversation: chat, model: model, host: PinHost())
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - (keyboardUp ? Self.keyboard : 0)))
         window.rootViewController = controller
         window.isHidden = false
@@ -1099,6 +1103,9 @@ import UIKit
         case retryFailsAgain
         /// "Hide Edits" tapped: a message's earlier versions close (Codex review on 9819fc7a6).
         case editsClosed
+        /// A DM's other person renamed: a held message's "Sends when ... accepts" names them by
+        /// their new name only (Codex review on 120de01ff: the name was not an input).
+        case dmRenamed
         var testDescription: String { rawValue }
     }
 
@@ -1135,6 +1142,9 @@ import UIKit
     @Test(.timeLimit(.minutes(1)), arguments: MeasureInputChange.allCases)
     func aChangeToWhatMayShowVoidsEveryMeasureUnderWay(_ change: MeasureInputChange) async throws {
         var messages = history(260)
+        // A rename is a DM's (a group's held message names no one): Gabriela's, asked and not
+        // accepted yet.
+        let chat = change == .dmRenamed ? MessagesFixtureModel.Conversation.gabriela : conversation
         // The message the change is about: hidden and shown in this visit, or plain on screen.
         var target = 250
         switch change {
@@ -1158,12 +1168,16 @@ import UIKit
         case .editsClosed:
             messages[target].isEdited = true
             messages[target].editHistory = ["Running late"]
+        case .dmRenamed:
+            // Message 101 is the user's own: held until Gabriela accepts.
+            target = 101
+            messages[target].delivery = .waitingForAccept
         }
         if [.hideAgain, .visitEndsAsItsMessageLeaves, .hideHere, .hideElsewhere].contains(change) {
             messages[target].text = "Running late, start without me"
         }
         let id = messages[target].id
-        let screen = try await open(messages)
+        let screen = try await open(messages, in: chat, scenario: change == .dmRenamed ? .pending : .standard)
         let controller = screen.controller
         func row() -> ChatRowLayout? { controller.indexByMessage[id].map { controller.rows[$0] } }
         /// What the change takes away shows in the rows now.
@@ -1179,6 +1193,10 @@ import UIKit
                 return !footers(screen, id).contains { $0.contains(MessagesWording.couldNotSend) }
             case .editsClosed:
                 return !(row()?.edits.isEmpty ?? true)
+            case .dmRenamed:
+                // Read aloud too (VoiceOver's words for a footer that shows no line).
+                let old = MessagesWording.sendsWhenAccepted(by: "Gabriela")
+                return controller.rows.contains { $0.id.message == id && [$0.footerText, $0.footerSpoken].contains { $0?.contains(old) == true } }
             }
         }
         // Before: what the change takes away shows.
@@ -1210,7 +1228,7 @@ import UIKit
             // The measure under way is a message's that comes in.
             controller.measureBarrierForTests = { await gate.hold() }
             window = Array(window.dropFirst()) + [incoming(50)]
-            screen.model.replaceHistory(window, in: conversation)
+            screen.model.replaceHistory(window, in: chat)
         }
         await gate.untilReached()
         // The change, while that measure is held.
@@ -1219,25 +1237,27 @@ import UIKit
             controller.endHiddenVisit("again")
         case .visitEndsAsItsMessageLeaves:
             window = Array(window.dropFirst()) + [incoming(50)]
-            screen.model.replaceHistory(window, in: conversation)
+            screen.model.replaceHistory(window, in: chat)
         case .hideHere:
             let message = try #require(controller.shownMessages().first { $0.id == id })
             controller.hide(message)
         case .hideElsewhere:
-            screen.model.setHidden(true, message: id, in: conversation)
+            screen.model.setHidden(true, message: id, in: chat)
         case .hideMediaOn:
-            screen.model.setHidesMedia(true, for: conversation)
+            screen.model.setHidesMedia(true, for: chat)
         case .quoteHiddenElsewhere:
             let index = try #require(window.firstIndex { $0.id == id })
             window[index].quote?.isHidden = true
-            screen.model.replaceHistory(window, in: conversation)
+            screen.model.replaceHistory(window, in: chat)
         case .retryFailsAgain:
             let index = try #require(window.firstIndex { $0.id == id })
             window[index].delivery = .failed
-            screen.model.replaceHistory(window, in: conversation)
+            screen.model.replaceHistory(window, in: chat)
             controller.retrySettleWaitEnded(id)
         case .editsClosed:
             controller.toggleEditsForTests(id)
+        case .dmRenamed:
+            screen.model.rename(chat, to: "Gaby Hernández")
         }
         var exposedAfter = exposed()
         controller.onRowsShownForTests = { _ in if exposed() { exposedAfter = true } }

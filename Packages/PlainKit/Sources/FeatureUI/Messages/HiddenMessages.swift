@@ -210,23 +210,15 @@ nonisolated struct HiddenVisit: Equatable {
     }
 
     /// The chat's marks now (`stored`: the store's whole set, the chat summary's) and its Hide
-    /// Media. A message whose hiding ended since it was shown (its mark gone, or its chat's Hide
-    /// Media off) is shown no more by this visit, loaded or not, so a Hide of it afterwards (here
-    /// or on another device, read here or in the gallery) is new and covers (Codex rounds 32 to
-    /// 35). The loaded history's own marks are not asked: they can lag the store's. This visit's
-    /// own Hide and Unhide count before the store has them.
+    /// Media: a message of Show All's reach whose hiding ended since the tap (its mark gone, or its
+    /// chat's Hide Media off) leaves the reach, so a Hide of it afterwards (here or on another
+    /// device, read here or in the gallery) is new and covers (Codex rounds 32 to 35). Shown
+    /// grants of loaded messages follow their own transitions (`coverRehidden`): the summary can
+    /// lag a Hide made here (Codex round 38). This visit's own Hide and Unhide count.
     mutating func noteHiding(marks stored: Set<UUID>, in messages: [ChatMessage], hidesMedia: Bool) {
-        let marked = marking(stored)
-        if let reach {
-            let noted = noting(reach, marks: stored, hidesMedia: hidesMedia)
-            if noted != reach { self.reach = noted }
-        }
-        let ended = messages.lazy.filter { self.shown.contains($0.id) && !marked.contains($0.id) && !HiddenMessages.isHiddenByChat($0, hidesMedia: hidesMedia) }
-            .map(\.id)
-        if !ended.isEmpty {
-            shown.subtract(ended)
-            for id in ended { shownWasHidden[id] = nil }
-        }
+        guard let reach else { return }
+        let noted = noting(reach, marks: stored, hidesMedia: hidesMedia)
+        if noted != reach { self.reach = noted }
     }
 
     /// `reach` (one taken at a tap whose ask is still open, or the visit's own) after the chat's

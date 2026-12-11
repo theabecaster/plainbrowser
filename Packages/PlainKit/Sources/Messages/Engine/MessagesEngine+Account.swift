@@ -785,9 +785,26 @@ extension MessagesEngine {
         guard self.token == token else { return false }
         guard blocksSettled(since: changes) else { return true }
         let server = Set(answer.accounts.map(\.uuidString))
-        let local = Set((try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? [])
-        let seen = ((try? await store.read { db in try db.engineValue("blocks.restores") }) ?? nil)
-            .flatMap { UInt64(String(decoding: $0, as: UTF8.self)) }
+        // This phone's blocks and the last restore it saw, in one read. A read that fails ends
+        // this sync's block step: nothing is pushed, deleted or marked, and it goes again after a
+        // rest. Read as empty, a restore's lost blocks would not go back up, the restore would be
+        // marked seen, and the next sync would delete them here: a blocked person unblocked.
+        let held: (local: Set<String>, seen: UInt64?)
+        do {
+            held = try await store.read { db in
+                let local = Set(try String.fetchAll(db, sql: "SELECT account_id FROM block"))
+                let seen = try db.engineValue("blocks.restores").flatMap { UInt64(String(decoding: $0, as: UTF8.self)) }
+                return (local, seen)
+            }
+        } catch {
+            Self.logFailure("messages.syncBlocksRead", error)
+            Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.syncBlocks(token: token)
+            }
+            return false
+        }
+        let local = held.local, seen = held.seen
         let restored = answer.restores.map { now in seen.map { now > $0 } ?? (now > 0) } ?? true
         var pushed = Set<String>()
         if restored {

@@ -1037,6 +1037,39 @@ import Testing
         await stop(ana1, ana2, ben, cy)
     }
 
+    /// A failed read of this phone's blocks as it comes back from a server restore never costs a
+    /// block: that sync pushes, deletes and marks nothing, and the next one puts the block the
+    /// restore lost back up (operations 7.5). Read as empty, the restore was marked seen and the
+    /// next sync deleted the block here: the blocked person came back unblocked.
+    @Test func aFailedBlocksReadAfterARestoreKeepsTheBlock() async throws {
+        let ana = try await signUp("ana")
+        let cy = try await signUp("cy")
+        let cyID = await cy.accountID
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await ana.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
+
+        // The restore loses the block; the phone's read of its blocks fails as it signs in again.
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
+        try await ana.failReads(of: "block")
+        let reads = await server.count("GET /v1/blocks")
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana.probe.account.isReady }
+        // Online only once the block list was taken (api §8).
+        try await online(ana)
+        #expect(await server.count("GET /v1/blocks") > reads, "the list was read")
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
+
+        // Reads work again; the next sync puts the block back up and keeps it here.
+        try await ana.healReads(of: "block")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        #expect(await ana.probe.blocked == [cyID], "the block holds on the phone")
+        await stop(ana, cy)
+    }
+
     /// A settings write and a history upload that failed go again with the next connection, not
     /// only with the next change (sync minors).
     @Test func failedWritesGoAgainOnReconnect() async throws {

@@ -14947,6 +14947,16 @@ rounds; §15 lists where the build differs).
   more; a count does not care which transition happened. Cost: `0031` takes a short share lock
   on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
   whose standing decision the previous build moved past waits for the backfill.
+- **A command acts only on what was just read** (lead, 2026-12-11, reviews 88 to 96). A verb
+  that changes a person's content or standing passes the token of the read the operator just
+  made, and every token changes on every change of its target: a comment's (`--incarnation`:
+  the comment in its state, with its decisions), an account's (`--generation`), a decision's or
+  a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
+  retention, after the previous build's change, after a repost) that the next review found; one
+  property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
+- **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
+  2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
+  the value they name. They refuse the flag rather than ignore it.
 
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 

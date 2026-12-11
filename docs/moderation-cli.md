@@ -19,10 +19,12 @@ target had a decision before: `comments show --json`'s `target_rev`, `account hi
 reports a previous build closed during a deploy.
 
 Changes for a client after the ninetieth code review (2026-12-11, capability `generation`):
-`account history` gives the account's `generation`, and `ban`, `unban`, `invite hold|release`
-and `moderators add|remove` take `--generation <token>`; `comments restore` takes
+`account history` gives the account's `generation`, and `ban` and `unban` take
+`--generation <token>` (`invite` and `moderators` refuse it); `comments restore` takes
 `--incarnation`; `reports hold` takes `--rev`. Each refuses a stale value and, without it, acts
-and warns on stderr. An appeal answer with `--note` writes the note's warning and the note as
+and warns on stderr. The `incarnation` and `generation` tokens are opaque: pass the one the last
+`comments show` or `account history` printed; any change of the comment or account, or of its
+decisions, makes it stale. An appeal answer with `--note` writes the note's warning and the note as
 the person will read it to stderr before it is sent, no longer to stdout.
 
 ## Rules
@@ -88,8 +90,8 @@ never removed within `v` 1.
 | `report_rev` | every `Report` has `rev`, and `reports close` needs `--rev <rev>` (below). Without it (an older server) send no `--rev` |
 | `report_kind` | `reports show`, `close` and `hold` take `--kind message\|comment\|ai` (the `Report`'s `kind`), and refuse an id that names reports of two kinds without it. Send it always; without the capability (an older server) send none |
 | `target_rev` | `comments show --json` has `target_rev`, `account history --json` has `ban_rev`: a target's last decision's revision (0: never had one). A `comments hold` or `comments remove` with no active decision, and a `ban` of an account not banned now, pass it as `--rev` when it is above 0; without the capability (an older server) send none |
-| `incarnation` | `comments show` (and its `--json` `comment.incarnation`) gives the comment's incarnation token (a number the database gives each comment it inserts, which no other comment under any id has); `comments hold` and `remove` take `--incarnation <token>` and refuse (`the comment under this id is not the one you read`, nothing changed) when its author deleted it and posted again under the id since. Without the flag they act and warn on stderr; pass it always (it becomes required) |
-| `generation` | `account history` (and its `--json` `generation`) gives the account's generation token (the revision floor and the account's ban change count: it moves with every ban and unban, by either build, and when retention forgets the account's records, and never repeats; read with the state `account history` shows, before its other reads); `ban`, `unban`, `invite hold\|release` and `moderators add\|remove` take `--generation <token>` and refuse (`the account is not as you read it`, nothing changed) a stale one. With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
+| `incarnation` | `comments show` (and its `--json` `comment.incarnation`) gives the comment's token, opaque: pass the one the last `comments show` printed. `comments hold`, `remove` and `restore` take `--incarnation <token>` and refuse it (`the comment is not the one you read`, nothing changed) once the comment changed in any way since, or was deleted and posted again under its id, or its decisions changed (retention included). Without the flag they act and warn on stderr; pass it always (it becomes required) |
+| `generation` | `account history` (and its `--json` `generation`) gives the account's token, opaque: pass the one the last `account history` printed. `ban` and `unban` take `--generation <token>` and refuse it (`the account is not as you read it`, nothing changed) once the account's ban or its ban decisions changed in any way since, by either build, retention included. `invite hold\|release` and `moderators add\|remove` refuse the flag (`--generation is only for ban and unban`). With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -352,7 +354,7 @@ keeps getting these so I can ban them"). It informs; nothing acts on it.
 ```json
 {"v": 1, "now": "<time>", "account": Account, "deleted": false, "banned": true,
  "ban_rev": 2,                        // the last ban decision's revision, 0 if none: --rev for a ban
- "generation": "g1k.3",               // the account as read: --generation for ban, unban, invite, moderators
+ "generation": "<opaque>",            // the account as read: --generation for ban and unban
  "counts": {"holds": 0, "removals": 3, "silent_removals": 0, "bans": 1, "unbans": 0,
             "appeals": {"waiting": 1, "upheld": 0, "reversed": 0, "withdrawn": 0}},
  "counts_12m": {"holds": 2, "removals": 3, "bans": 1, "unbans": 0},
@@ -384,10 +386,11 @@ Nothing changed` on stderr with exit 1. Every change below:
   changed, was used again or was forgotten by retention is refused: a comment by its
   `--incarnation` (hold, remove, restore; unsilence needs `--rev`, of a decision that keeps the
   id from being used again), a decision or a report by its `--rev` (appeals, `reports close`,
-  `reports hold`), an account by its `--generation` (`ban`, `unban`, `invite hold|release`,
-  `moderators add|remove`). Settings keyed by a site or global (`comments host|optout|mode`,
-  `away`, `gate off`, `accounts cap`) name the state they set, decide nothing about a person and
-  tell nobody; `invite mint`, `testers`, `review setup|unlock` and `notices backfill` read what
+  `reports hold`), an account by its `--generation` (`ban`, `unban`). Each token changes on
+  every change of its target. Settings keyed by a site or global (`comments host|optout|mode`,
+  `away`, `gate off`, `accounts cap`) and the operator set-up verbs on an account (`invite
+  hold|release`, `moderators add|remove`) name the state they set, decide nothing about a
+  person's content and tell nobody; `invite mint`, `testers`, `review setup|unlock` and `notices backfill` read what
   they act on in their own transaction;
 - runs in **one transaction** with its decision: no hold, removal, restore, ban or unban commits
   without its decision, and no decision without its action;
@@ -406,8 +409,8 @@ Nothing changed` on stderr with exit 1. Every change below:
 | `comments unsilence <id> --account <a> --rev <n>` | `<id>: unsilenced …` | refused: `only an active silent removal` |
 | `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments) [--rev <n>] [--generation <token>]` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first. A report purged or sent again since it was read: refused |
 | `unban <account_id\|@handle> [--rev <n>] [--generation <token>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
-| `invite hold\|release <@handle> [--generation <token>]` | `@handle: invite_hold = true\|false` | sets the same |
-| `moderators add\|remove <@handle> [--generation <token>]` | `moderators add\|remove @handle` | the same again changes nothing |
+| `invite hold\|release <@handle>` | `@handle: invite_hold = true\|false` | sets the same |
+| `moderators add\|remove <@handle>` | `moderators add\|remove @handle` | the same again changes nothing |
 | `appeals uphold <event_id> --account <a> --rev <n> [--answer kept\|rule\|context] [--note <text>] [--rule <1-11>]` | `<event_id>: upheld …` | refused: `no appeal of the current decision waits` |
 | `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `no appeal of the current decision waits` |
 | `notices backfill` | the counts | changes nothing the second time; safe at any time (each target under its own locks); the daily `expire_mod_events` job runs it too |

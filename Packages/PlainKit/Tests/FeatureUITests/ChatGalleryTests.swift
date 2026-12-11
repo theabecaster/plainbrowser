@@ -142,6 +142,17 @@ import UIKit
     }
 
     #if os(iOS)
+    /// The chat's marks decide over a page's old flag, both ways (an Unhide or a Hide from
+    /// another phone, before the page is read again); a page's flag only without them.
+    @MainActor @Test func theChatsMarksDecide() {
+        var flagged = Self.item("f", Self.photo())
+        flagged.isHidden = true
+        let plain = Self.item("p", Self.photo())
+        #expect(!ChatInfoViewController.isMarked(flagged, marks: []))
+        #expect(ChatInfoViewController.isMarked(plain, marks: [plain.message]))
+        #expect(ChatInfoViewController.isMarked(flagged, marks: nil))
+    }
+
     /// The viewer only grows at its end, in the gallery's order: a photo that became ready
     /// earlier in the order stays out (independent review 1).
     @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {

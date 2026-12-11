@@ -1275,6 +1275,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             finally?()
             return
         }
+        // In the history but not laid out yet (its rows are being measured): the jump waits
+        // for them, as a found quote's does (review, indep-5).
+        if model.messages(in: conversationID).contains(where: { $0.id == message }) {
+            pendingJump = message
+            then?()
+            finally?()
+            return
+        }
         guard !loadingEarlier else {
             // A page already on its way (a scroll to the top): go once it lands, bounded.
             Task { [weak self] in

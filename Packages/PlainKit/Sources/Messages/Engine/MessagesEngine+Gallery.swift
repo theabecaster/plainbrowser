@@ -462,6 +462,14 @@ extension MessagesEngine {
         guard let conversation = ID16(uuidString: conversationID), Self.galleryMessage(ofKey: key) != nil, let store else { return false }
         let chat = conversation.uuidString
         if pinned {
+            // A pin on this phone names a message here: one gone meanwhile (a menu chosen as it
+            // went) takes no place (review, code-8).
+            guard let message = Self.galleryMessage(ofKey: key), (try? await store.read({ db in
+                try db.int(
+                    "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
+                    [chat, message.bytes]
+                )
+            })) ?? nil != nil else { return false }
             // Pins of messages gone since free their places first.
             await dropGonePins()
             var record = await knownSettings() ?? [:]

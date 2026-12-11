@@ -179,6 +179,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if revisionChanged {
             for key in Array(tabs.keys) where key != selectedTab || tabs[key]?.loading == true { tabs[key]?.stale = true }
         }
+        // A Hide or Unhide (here or from another phone) reaches the visit before any read.
+        if let marks = summary?.hiddenMessageIDs, marks != notedMarks, tabs.values.contains(where: \.loaded) { noteItems() }
         // The visit may have changed: what shows is worked out again (it reads nothing).
         apply(animated: false)
         if tabs[selectedTab]?.loaded != true {
@@ -199,11 +201,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let hidesMedia = summary?.hidesMedia ?? false
         // The chat's marks as the list of chats has them now: a Hide from another phone counts
         // before the loaded pages are read again (review round 4).
-        let marks = summary?.hiddenMessageIDs ?? []
+        let marks = summary?.hiddenMessageIDs
         // Asked here, on the main actor; no chat under Info (it closed): nothing hidden shows.
         let covered = Set((data.pinned + data.items).lazy.filter { item in
             var query = ChatGalleryRules.query(item)
-            query.isMarked = query.isMarked || marks.contains(item.message)
+            query.isMarked = Self.isMarked(item, marks: marks)
             return host?.galleryIsCovered(query) ?? (query.isMarked || (hidesMedia && query.carriesMedia))
         }.map(\.id))
         return ChatGalleryRules.shown(pinned: data.pinned, items: data.items, hidesMedia: hidesMedia) {
@@ -334,18 +336,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    /// Tells the visit every item loaded, one entry per message: marked by the store or the
-    /// chat's marks, carrying media or not.
+    /// Whether an item's message is marked hidden: the chat's marks as the list has them now
+    /// (every mark, loaded or not, a Hide or Unhide from another phone included) decide; a page's
+    /// own flag only when the chat is not in the list. A page read earlier can hold an old flag
+    /// either way (review, indep-5).
+    static func isMarked(_ item: ChatGalleryItem, marks: Set<UUID>?) -> Bool {
+        guard let marks else { return item.isHidden }
+        return marks.contains(item.message)
+    }
+
+    /// The marks last told to the visit: a change of them is told at once, not at the next read.
+    private var notedMarks: Set<UUID>?
+
+    /// Tells the visit every item loaded, one entry per message: marked or not by the chat's
+    /// marks, carrying media or not.
     private func noteItems() {
         guard !closed else { return }
-        let marks = model.summary(conversation)?.hiddenMessageIDs ?? []
+        let marks = model.summary(conversation)?.hiddenMessageIDs
+        notedMarks = marks
         var byMessage = [UUID: ChatGalleryCoverQuery]()
         for data in tabs.values {
             for item in data.pinned + data.items {
                 var query = ChatGalleryRules.query(item)
-                query.isMarked = query.isMarked || marks.contains(item.message)
+                query.isMarked = Self.isMarked(item, marks: marks)
                 if let had = byMessage[item.message] {
-                    query.isMarked = query.isMarked || had.isMarked
                     query.carriesMedia = query.carriesMedia || had.carriesMedia
                 }
                 byMessage[item.message] = query
@@ -378,7 +392,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The item as the visit judges it now: the store's mark or the chat's.
     func liveQuery(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
         var query = ChatGalleryRules.query(item)
-        query.isMarked = query.isMarked || (model.summary(conversation)?.hiddenMessageIDs.contains(item.message) ?? false)
+        query.isMarked = Self.isMarked(item, marks: model.summary(conversation)?.hiddenMessageIDs)
         return query
     }
 
@@ -821,7 +835,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// A card's picture for its row, decoded off the main thread; nil until then (the row's
     /// symbol stands in, then the row draws again).
     private func linkPicture(_ item: ChatGalleryItem, _ link: ChatGalleryLink) -> UIImage? {
-        if let image = linkPictures.object(forKey: item.id as NSString) { return image }
+        let cacheKey = item.id + "|" + (link.imageFile?.lastPathComponent ?? "thumb")
+        if let image = linkPictures.object(forKey: cacheKey as NSString) { return image }
         guard link.imageFile != nil || link.thumb != nil, !linkDecoding.contains(item.id) else { return nil }
         linkDecoding.insert(item.id)
         let file = link.imageFile, thumb = link.thumb, id = item.id
@@ -844,7 +859,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if self.linkTickets[id] === ticket { self.linkTickets[id] = nil }
             // Covered meanwhile: not kept.
             guard let image, self.byID[id] != nil else { return }
-            self.linkPictures.setObject(image, forKey: id as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
+            self.linkPictures.setObject(image, forKey: cacheKey as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
             var snapshot = self.dataSource.snapshot()
             if snapshot.indexOfItem(.gallery(id)) != nil {
                 snapshot.reconfigureItems([.gallery(id)])
@@ -1077,13 +1092,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Signposts.signposter.emitEvent(Signposts.messagesGalleryShowAll)
         // Every tab's items covered now (hidden-rework: Show All covers what is loaded).
         let summary = model.summary(conversation)
-        let marks = summary?.hiddenMessageIDs ?? []
+        let marks = summary?.hiddenMessageIDs
         let hidesMedia = summary?.hidesMedia ?? false
         var loaded = Set<UUID>()
         for data in tabs.values {
             for item in data.pinned + data.items {
                 var query = ChatGalleryRules.query(item)
-                query.isMarked = query.isMarked || marks.contains(item.message)
+                query.isMarked = Self.isMarked(item, marks: marks)
                 if host?.galleryIsCovered(query) ?? (query.isMarked || (hidesMedia && query.carriesMedia)) { loaded.insert(item.message) }
             }
         }
@@ -1145,8 +1160,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let id = item.id
         func live(_ run: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void) -> UIActionHandler {
             { [weak self] _ in
-                // Listed now (covered or gone since the menu opened: nothing).
-                guard let self, let now = self.byID[id] else { return }
+                // Listed now, and not covered by the visit as it is now (covered or gone since the
+                // menu opened: nothing).
+                guard let self, let now = self.byID[id], !(self.host?.galleryIsCovered(self.liveQuery(now)) ?? false) else { return }
                 run(self, now)
             }
         }

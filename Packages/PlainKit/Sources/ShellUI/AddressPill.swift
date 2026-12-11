@@ -2789,6 +2789,18 @@ final class HostLabel: UILabel {
     var plainLineForTest = false {
         didSet { if plainLineForTest != oldValue { setNeedsDisplay() } }
     }
+    /// Draws the head as one layer, `t` of the way from the resting look to its own, pixel by
+    /// pixel, with the unwinding drawings hidden: what a single drawing of the mix gives, to tell
+    /// the two drawings' resampling apart from the rest of a miss (the tests only; it draws again
+    /// for every `t`).
+    var oneLayerMixForTest: CGFloat? {
+        didSet {
+            guard oneLayerMixForTest != oldValue else { return }
+            headUnwindViews?.rest.isHidden = oneLayerMixForTest != nil
+            headUnwindViews?.own.isHidden = oneLayerMixForTest != nil
+            setNeedsDisplay()
+        }
+    }
     #endif
 
     private func shown(_ text: NSAttributedString) -> NSAttributedString {
@@ -3032,6 +3044,15 @@ final class HostLabel: UILabel {
         #if DEBUG
         if plainLineForTest {
             if let plain = canvas.render({ drawLine(fit, in: $0, look: .plain) }) { canvas.put(plain, in: context) }
+            return
+        }
+        if let t = oneLayerMixForTest, let looks = headLooks(on: canvas) {
+            var mix = looks.own
+            for at in mix.indices where (at / 4) % looks.width < looks.head {
+                let rest = Double(looks.resting[at]), own = Double(looks.own[at])
+                mix[at] = UInt8(min(255, max(0, (rest + (own - rest) * Double(t)).rounded())))
+            }
+            canvas.put(mix, in: context)
             return
         }
         #endif

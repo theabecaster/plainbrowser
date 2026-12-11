@@ -334,6 +334,22 @@ struct AddressPillCollapseTests {
     /// on it as far as the crossover has unwound it. A host drawn twice anywhere (heavier), a
     /// letter cut, missing or out of place, or a fade that does not unwind, each differs by far
     /// more than rounding.
+    /// The same frame with the head drawn as one layer (`HostLabel.oneLayerMixForTest`): its miss
+    /// beside the check's tells how much of a miss the two unwinding drawings' resampling makes.
+    @MainActor
+    private static func oneLayerSplit(
+        _ pill: AddressPill, _ renderer: Renderer, _ check: HostCheck, widening e: CGFloat, wideWidth: CGFloat = 560, scale: CGFloat
+    ) -> String {
+        guard let tail = pill.wideHostTailView as? HostLabel, tail.headFade != nil else { return "" }
+        tail.oneLayerMixForTest = tail.headUnwound
+        defer { tail.oneLayerMixForTest = nil }
+        let frame = renderer.render(scale: scale)
+        guard let one = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, wideWidth: wideWidth, scale: scale) else {
+            return "; one layer: not shared"
+        }
+        return String(format: "; one layer: most %.4f at %.2f (unwound %.3f)", one.most, one.mostAt, tail.headUnwound)
+    }
+
     @MainActor
     private struct HostCheck {
         /// Where the shared host starts in the glass's content, and the first shared character.
@@ -505,7 +521,7 @@ struct AddressPillCollapseTests {
                     failing.append("e \(e): the shared host is not drawn once")
                     continue
                 }
-                checks.append("e \(e): \(check.description)")
+                checks.append("e \(e): \(check.description)\(Self.oneLayerSplit(pill, renderer, check, widening: e, scale: scale))")
                 if !check.holds {
                     if failing.count < 2 || e == 0.5 { check.record(frame, named: String(format: "%@-miss-%dx-e%03d", name, Int(scale), Int((e * 100).rounded()))) }
                     failing.append("e \(e): \(check.description)")
@@ -700,7 +716,7 @@ struct AddressPillCollapseTests {
                     if wideWidth < 560, e == 0.001, wide.drawing?.fades == true { bothFade += 1 }
                     if !check.holds {
                         if failing.count < 3 { check.record(frame, named: String(format: "faded-head-%d-in-%d-e%03d", Int(width), Int(wideWidth), Int((e * 100).rounded()))) }
-                        failing.append("\(width) in \(wideWidth) at \(e): \(check.description)")
+                        failing.append("\(width) in \(wideWidth) at \(e): \(check.description)\(Self.oneLayerSplit(pill, renderer, check, widening: e, wideWidth: wideWidth, scale: 3))")
                     }
                     guard e == 0.001 || e == 1 else { continue }
                     // The ends, against each drawing alone: the first frame over the host is the

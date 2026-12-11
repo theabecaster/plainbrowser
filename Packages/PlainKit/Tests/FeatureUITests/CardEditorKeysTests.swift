@@ -81,7 +81,7 @@ import UIKit
 
     /// `keys` one at a time; between two, `gap` ms with the main thread free (0: one turn of it,
     /// -1: none, every key at once).
-    private func type(_ keys: String, into field: UIKeyInput, gap: Int) async throws {
+    private func type(_ keys: String, into field: UIView & UIKeyInput, gap: Int) async throws {
         for (index, key) in keys.enumerated() {
             if index > 0 {
                 // The gap between two keys is what the test is about: the time the editor's own

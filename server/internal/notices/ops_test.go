@@ -339,7 +339,9 @@ func TestRevisionsOutliveRetention(t *testing.T) {
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
 	e.mustOps("unban", "@ana", "--rev", "1")
 	e.exec(`DELETE FROM mod_events WHERE account_id = $1`, ana.id) // as retention does
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y", "--rev", e.banRev(ana))
+	// No decision is left to name (review 86): a new ban takes no --rev,
+	// and starts past the floor.
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
 	if ev := e.banEvent(ana); ev.Rev != 3 {
 		t.Fatalf("a new ban after retention starts at rev %d", ev.Rev)
 	}

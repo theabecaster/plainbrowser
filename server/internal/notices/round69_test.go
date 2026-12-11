@@ -74,8 +74,13 @@ func TestNoRowNamesADeletedComment(t *testing.T) {
 	e.exec(`DELETE FROM comments WHERE id = $1`, c) // the thread expired
 	e.clock.Advance(366 * day)
 	e.runJob("expire_mod_events")
-	if n := e.count(`SELECT count(*) FROM mod_targets WHERE target NOT LIKE 'b:%' AND target <> 'floor'`); n != 0 {
-		t.Fatalf("%d mod_targets rows name a comment after retention", n)
+	// The revision floor (mod_floor) is one number and names nothing; the
+	// comment's change count went with it (reviews 69, 86).
+	if n := e.count(`SELECT count(*) FROM target_changes WHERE target = 'c:' || $1::text`, c); n != 0 {
+		t.Fatal("the comment's change count outlived it")
+	}
+	if e.str(`SELECT coalesce(to_regclass('mod_targets')::text, '')`) != "" {
+		t.Fatal("a per-target revision table is back")
 	}
 }
 

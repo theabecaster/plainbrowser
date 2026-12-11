@@ -44,6 +44,7 @@ CREATE TABLE mod_events (
     appeal_until  timestamptz,
     changed_at    timestamptz NOT NULL,
     backfilled    boolean NOT NULL DEFAULT false,
+    inferred      boolean NOT NULL DEFAULT false,  -- its phase and rule as the backfill read them (state, log), not an operator's (review 85)
     report_id     uuid,                          -- kind report: the reporter's report
     report_kind   text CHECK (report_kind IN ('message', 'comment')), -- its table (ids are unique only within one)
     outcome       text CHECK (outcome IN ('acted', 'no_action')),
@@ -59,36 +60,25 @@ CREATE UNIQUE INDEX mod_events_report ON mod_events (report_kind, report_id, acc
 CREATE INDEX mod_events_account ON mod_events (account_id, changed_at);
 CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS NOT NULL;
 
--- The last revision decisions reached, kept when a decision row goes, so a
--- new decision's revisions always start past every earlier one on its
--- target and a command retried with an old --rev never matches it. An
--- account's ('b:<account id>' in mod_targets) goes with the account, whose
--- id is never given again. Comments keep no row each (reviews 68, 69):
--- mod_floor holds the highest revision any deleted comment decision
--- reached, and a new decision on any comment starts past it, so past every
--- revision an earlier comment under the same id had (a client picks a
--- comment's id, and its author can post again under it once everything
--- about the old comment is gone). The floor names no comment, account or
--- date (docs/privacy.md promises none is kept). Rows are only added, never
--- updated, so no deletion waits for another's lock (review 71: one shared
--- row made retention and Delete Account wait on each other); one is added
--- only above the highest so far, and the retention job deletes every row
--- under the highest (review 73), which never lowers it.
-CREATE TABLE mod_targets (
-    target text PRIMARY KEY,
-    rev    integer NOT NULL
-);
+-- The highest revision any deleted decision reached (a comment's or a
+-- ban's), kept when a decision row goes: a new decision on any target
+-- starts past it and past the target's own, so a command retried with an
+-- old --rev never matches it, even once everything about the old decision
+-- is gone and the target's id is used again (a client picks a comment's
+-- id). One number for all targets (reviews 68, 69, 86): it names no
+-- comment, account or date (docs/privacy.md promises none is kept past
+-- retention). Rows are only added, never updated, so no deletion waits for
+-- another's lock (review 71); one is added only above the highest so far,
+-- and the retention job deletes every row under the highest (review 73),
+-- which never lowers it.
 CREATE TABLE mod_floor (
     rev integer NOT NULL
 );
 CREATE INDEX mod_floor_rev ON mod_floor (rev);
 CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
 BEGIN
-    IF OLD.kind = 'comment' THEN
+    IF OLD.kind IN ('comment', 'ban') THEN
         INSERT INTO mod_floor (rev) SELECT OLD.rev WHERE OLD.rev > (SELECT coalesce(max(rev), 0) FROM mod_floor);
-    ELSIF OLD.kind = 'ban' THEN
-        INSERT INTO mod_targets (target, rev) VALUES ('b:' || OLD.account_id, OLD.rev)
-        ON CONFLICT (target) DO UPDATE SET rev = greatest(mod_targets.rev, EXCLUDED.rev);
     END IF;
     RETURN OLD;
 END $$ LANGUAGE plpgsql;
@@ -195,7 +185,7 @@ CREATE INDEX mod_outbox_sent ON mod_outbox (account_id, first_pushed_at) WHERE f
 -- ban or unban by that build either committed before (in the ban read and
 -- in the count) or waits for this migration and is counted after.
 SELECT 1 FROM accounts WHERE banned_at IS NOT NULL ORDER BY id FOR NO KEY UPDATE;
-INSERT INTO mod_events (id, account_id, kind, rule, basis, at, source, state, rev, toast_rev, changed_at, backfilled)
+INSERT INTO mod_events (id, account_id, kind, rule, basis, at, source, state, rev, toast_rev, changed_at, backfilled, inferred)
 SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
     (SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at)
                       AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id AND (r.author IS NULL OR r.author = s.account_id) AND r.created_at <= s.at) THEN NULL  -- an id both hold: not known
@@ -205,7 +195,7 @@ SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
     a.banned_at,
     (SELECT CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END
        FROM sanctions s WHERE s.account_id = a.id AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1),
-    'active', 1, 0, now(), true
+    'active', 1, 0, now(), true, true
 FROM accounts a
 WHERE a.banned_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')
@@ -227,14 +217,14 @@ WITH h AS (
     FROM ops_log l
     WHERE l.command IN ('comments hold', 'comments auto-hold') AND l.note IS NOT NULL
     ORDER BY split_part(l.note, ':', 1), l.at DESC, l.id DESC)
-INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
+INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled, inferred)
 SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden',
     -- Automatic only with three reporters or more (modevents.AutoReporters):
     -- the count is in the hold's log note, "<id>: <n> reporters (...)".
     coalesce(h.command = 'comments auto-hold' AND coalesce(substring(h.note from ': ([0-9]+) reporters')::int, 0) >= 3, false),
     coalesce(h.at, now()),
     CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
-    c.id, c.host, c.body, 'active', 1, 0, now(), true
+    c.id, c.host, c.body, 'active', 1, 0, now(), true, true
 FROM comments c
 JOIN accounts a ON a.id = c.account_id
 LEFT JOIN h ON h.comment = c.id::text
@@ -251,10 +241,10 @@ WITH l AS (
     FROM ops_log x
     WHERE x.command = 'comments remove' AND x.note IS NOT NULL
     ORDER BY x.note, x.at DESC, x.id DESC)
-INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
+INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled, inferred)
 SELECT gen_random_uuid(), c.account_id, 'comment', 'removed', l.rule, l.at,
     CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
-    c.id, c.host, c.body, 'active', 1, 0, now(), true
+    c.id, c.host, c.body, 'active', 1, 0, now(), true, true
 FROM comments c
 JOIN accounts a ON a.id = c.account_id
 JOIN l ON l.note = c.id::text

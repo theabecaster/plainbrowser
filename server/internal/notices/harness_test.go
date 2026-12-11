@@ -303,7 +303,6 @@ func (e *env) rows() string {
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comments t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM target_changes t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_events t),
-		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_targets t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_floor t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_appeals t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_outbox t),
@@ -419,13 +418,11 @@ func (e *env) crev(id ids.ID) int {
 // targetRev is comments show's target_rev and account history's ban_rev:
 // what a new decision on a target that had one passes as --rev.
 func (e *env) commentRev(c ids.ID) string {
-	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id = $1 AND kind = 'comment'), 0),
-		coalesce((SELECT max(rev) FROM mod_targets WHERE target = 'c:' || $1::text), 0))`, c))
+	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id = $1 AND kind = 'comment'), 0), 0)`, c))
 }
 
 func (e *env) banRev(u *user) string {
-	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1 AND kind = 'ban'), 0),
-		coalesce((SELECT rev FROM mod_targets WHERE target = 'b:' || $1::text), 0))`, u.id))
+	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1 AND kind = 'ban'), 0), 0)`, u.id))
 }
 
 func (e *env) mrev(id ids.ID) int {

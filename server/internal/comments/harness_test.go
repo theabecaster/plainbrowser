@@ -445,8 +445,7 @@ func withTarget(q interface {
 		} else if !has("--rev") && (args[1] == "hold" || args[1] == "remove") {
 			// A new decision on a comment that had one: its last revision
 			// (comments show's target_rev).
-			if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment'), 0),
-				coalesce((SELECT max(rev) FROM mod_targets WHERE target = 'c:' || $1), 0))`, args[2]).Scan(&rev) == nil && rev > 0 {
+			if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment'), 0), 0)`, args[2]).Scan(&rev) == nil && rev > 0 {
 				args = append(args, "--rev", strconv.Itoa(rev))
 			}
 		}
@@ -455,8 +454,7 @@ func withTarget(q interface {
 		// An account banned before: its last ban decision's revision
 		// (account history's ban_rev), unless it is banned now (a repeat).
 		var rev int
-		if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = a.id AND kind = 'ban'), 0),
-				coalesce((SELECT rev FROM mod_targets WHERE target = 'b:' || a.id::text), 0))
+		if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = a.id AND kind = 'ban'), 0), 0)
 			FROM accounts a WHERE (a.id::text = $1 OR '@' || a.handle = $1) AND a.banned_at IS NULL`, args[1]).Scan(&rev) == nil && rev > 0 {
 			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
 		}

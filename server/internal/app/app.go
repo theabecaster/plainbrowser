@@ -581,6 +581,9 @@ func (a *App) buildAuth() error {
 		if err := modevents.Expire(ctx, a.Pool, deps.Clock.Now()); err != nil {
 			return err
 		}
+		if err := modevents.ForgetBanCounts(ctx, a.Pool); err != nil {
+			return err
+		}
 		_, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now())
 		return err
 	}})

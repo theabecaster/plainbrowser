@@ -444,13 +444,12 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 }
 
 // nextRev is the first revision of a new decision on a target: one more
-// than any earlier decision on it, so revisions never repeat on one comment
-// or one account's bans, and a command retried after a lost answer cannot
-// match a newer decision with the revision it read of an older one.
-// mod_targets keeps the last revision of decisions that were deleted.
-// CommentRev and BanRev are a target's revision now: its last decision's,
-// kept past that decision's deletion (mod_targets); 0 when it never had
-// one. A change that makes a new decision on a target with an earlier one
+// than any earlier decision on it and than the floor of deleted ones
+// (mod_floor), so revisions never repeat on one comment or one account's
+// bans, and a command retried after a lost answer cannot match a newer
+// decision with the revision it read of an older one. CommentRev and BanRev
+// are a target's revision now: its last decision's; 0 when it has none
+// (never had one, or retention deleted them). A change that makes a new decision on a target with an earlier one
 // names it (CheckNew), so a delayed command never decides again after a
 // reversal it did not see.
 func CommentRev(ctx context.Context, q db.Querier, comment ids.ID) (int, error) {
@@ -462,8 +461,10 @@ func CommentRev(ctx context.Context, q db.Querier, comment ids.ID) (int, error) 
 }
 
 func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
-	n, err := nextRevQ(ctx, q, `account_id = $1 AND kind = 'ban'`, account)
-	return n - 1, err
+	// The account's own ban decisions only, as CommentRev.
+	var n int
+	err := q.QueryRow(ctx, `SELECT coalesce(max(rev), 0) FROM mod_events WHERE account_id = $1 AND kind = 'ban'`, account).Scan(&n)
+	return n, err
 }
 
 // CheckNew is CheckRev for a change that makes a new decision (none is
@@ -485,23 +486,18 @@ func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error)
 }
 
 func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, error) {
-	// A comment's decisions start past the floor (0032's mod_floor): no row
-	// names a comment. A ban's past its account's row in mod_targets.
+	// Past the target's own decisions and past the floor (0032's
+	// mod_floor), which names no target.
 	var n int
-	if strings.HasPrefix(where, "comment_id") {
-		err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
-			coalesce((SELECT max(rev) FROM mod_floor), 0)) + 1`, arg).Scan(&n)
-		return n, err
-	}
 	err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
-		coalesce((SELECT rev FROM mod_targets WHERE target = $2), 0)) + 1`, arg, "b:"+fmt.Sprint(arg)).Scan(&n)
+		coalesce((SELECT max(rev) FROM mod_floor), 0)) + 1`, arg).Scan(&n)
 	return n, err
 }
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source,
-			comment_id, host, body, state, decided_by, rev, toast_rev, seen_rev, changed_at, report_id, outcome, backfilled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 0, $19, $20, $21, $22)`,
+			comment_id, host, body, state, decided_by, rev, toast_rev, seen_rev, changed_at, report_id, outcome, backfilled, inferred)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 0, $19, $20, $21, $22, $22)`,
 		e.ID, e.Account, e.Kind, e.Phase, e.Rule, e.Auto, e.Basis, e.At, e.Silent, e.SilentReason, e.Source,
 		e.Comment, e.Host, e.Body, e.State, e.DecidedBy, e.Rev, e.ToastRev, e.ChangedAt, e.ReportID, e.Outcome, e.Backfilled)
 	return err
@@ -711,7 +707,8 @@ func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, re
 	e.Phase, e.Rule, e.Rev, e.ShownAt, e.AppealUntil, e.ChangedAt = &phase, &rule, e.Rev+1, nil, nil, now
 	e.ToastRev = e.Rev
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET phase = 'removed', rule = $2, rev = $3, toast_rev = $3, shown_at = NULL,
-		appeal_until = NULL, changed_at = $4, decided_by = coalesce($5, decided_by) WHERE id = $1`, e.ID, rule, e.Rev, now, strp(by)); err != nil {
+		appeal_until = NULL, changed_at = $4, decided_by = coalesce($5, decided_by),
+		inferred = ($5::text IS NULL) WHERE id = $1`, e.ID, rule, e.Rev, now, strp(by)); err != nil {
 		return err
 	}
 	return holdReports(ctx, tx, e.ID, ReportComment, reports, decided)
@@ -1266,6 +1263,46 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 	return missing, stale, err
 }
 
+// ForgetBanCounts deletes the ban change count of each account that is not
+// banned and has no ban decision left (review 86): nothing compares with
+// it, and it would tell that the account was banned once, past the
+// retention of every record of it. Each under the account's row lock,
+// which every ban and unban takes before it counts (0031), so a ban that
+// comes meanwhile either finds the count gone and starts it again, or is
+// seen by the checks here.
+func ForgetBanCounts(ctx context.Context, pool interface {
+	db.Beginner
+	db.Querier
+}) error {
+	rows, err := pool.Query(ctx, `SELECT a.id FROM target_changes t JOIN accounts a ON t.target = 'b:' || a.id
+		WHERE a.banned_at IS NULL AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = a.id)
+		ORDER BY a.id LIMIT 1000`)
+	accounts, err := collectIDs(rows, err)
+	if err != nil {
+		return err
+	}
+	for _, id := range accounts {
+		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			var free bool
+			err := tx.QueryRow(ctx, `SELECT banned_at IS NULL FROM accounts WHERE id = $1 FOR SHARE`, id).Scan(&free)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !free) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			// A statement after the lock: it sees a decision committed
+			// before the lock was granted.
+			_, err = tx.Exec(ctx, `DELETE FROM target_changes WHERE target = 'b:' || $1::text
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1)`, id)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // FindTargets reads the targets, without locks. The removed comments are
 // read with the log of removals once (a note is the comment's id), only for
 // comments with no active decision.
@@ -1719,10 +1756,9 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid))`,
-		// The comments' floor keeps only its highest row (it names no
-		// comment); rows under it say nothing more.
+		// The floor keeps only its highest row (it names no target); rows
+		// under it say nothing more.
 		`DELETE FROM mod_floor WHERE rev < (SELECT max(rev) FROM mod_floor)`,
-		`DELETE FROM mod_targets t WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target)`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
 		if _, err := q.Exec(ctx, s, args(s, now)...); err != nil {

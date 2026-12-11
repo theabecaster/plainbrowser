@@ -31,15 +31,15 @@ const appealDeadline = 14 * 24 * time.Hour
 const noteChars = 280
 
 var (
-	// A link or a way to reach someone, in any script (reviews 82, 83):
+	// A link or a way to reach someone, in any script (reviews 82, 83, 85):
 	// "://" or www.; a domain, its letters and marks in any script, with a
-	// plain, full-width or half-width dot; one written with the ideographic
-	// full stop when a short label follows it (2 to 4 letters, as 中国 or
-	// 公司: a sentence that goes on after 。 is prose); an IP address, v4 or
-	// v6; or a scheme that reaches someone, not inside a word.
+	// plain, full-width or half-width dot; an IP address, v4 or v6 (hex
+	// groups from a word's start, so "std::vector" is prose); or a scheme
+	// that reaches someone, not inside a word. The ideographic full stop is
+	// a sentence's end in Chinese and Japanese, never taken for a dot: the
+	// app shows the note as plain text, which makes no link of it.
 	linkLike = regexp.MustCompile(`(?i)(://|\bwww\.|[\p{L}\p{M}\p{N}-][.\x{FF0E}\x{FF61}][\p{L}\p{M}]{2,}|` +
-		`\p{L}\x{3002}[\p{L}\p{M}]{2,4}(?:$|[^\p{L}\p{M}])|` +
-		`\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9a-f:.]*:[0-9a-f:.]*\]|[0-9a-f]{1,4}::|::[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|` +
+		`\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9a-f:.]*:[0-9a-f:.]*\]|\b(?:[0-9a-f]{1,4}:)+:(?:[0-9a-f]{1,4}\b)?|(?:^|[^\w:])::[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|` +
 		`(?:^|[^\p{L}\p{M}\p{N}])(?:tel|mailto|sms|facetime|callto|skype|whatsapp|javascript):|(?:^|[^\p{L}\p{M}\p{N}])data:[a-z]+/)`)
 	handleLike = regexp.MustCompile(`@([A-Za-z0-9._]+)`)
 )

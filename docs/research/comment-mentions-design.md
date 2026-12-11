@@ -855,9 +855,10 @@ Friend's device
 - Removing the words `@handle` too on Remove My Name: it would rewrite someone else's comment.
 - Marking the card read from the tap: read positions are per chat.
 - Taking back cards after 2 minutes (D5).
-- A list of "comments that mention you" (Q1, §8): waiting for the owner. A friend on a modified
-  client can mention without sending the card, so without the list the named person has no sure
-  way to find every comment to remove their name from; the flag stays off until Q1 is answered.
+- A list of "comments that mention you" (Q1, §8): the owner said yes (2026-12-11); it is the
+  lane's next step, and the flag stays off until it has shipped. A friend on a modified client can
+  mention without sending the card, so without the list the named person has no sure way to find
+  every comment to remove their name from.
 - A switch to refuse mentions: mute or block the friend (D4).
 - Android and Mac.
 
@@ -894,7 +895,7 @@ least 7 days after such a hold is released (moderation §9). Database history ke
 > posting. If you delete the comment within 2 minutes, that message is taken back; after that, they
 > keep it.
 
-2. Messages item (**still a proposal**: the owner's answer named the mentions sentence only), the
+2. Messages item (**approved by the owner as written, 2026-12-11**), the
    sentence on names ("the name and photo you show friends … end-to-end
    encrypted … Plain's server cannot [read]") gains: "A friend who mentions you in a Site Comment
    publishes your name with it, and Plain's server can read it there."
@@ -916,8 +917,12 @@ clear") gains the same exception.
 - **D5. After the writer deletes the comment:** the card is taken back if within 2 minutes; later
   the friend keeps the copy.
 - **Privacy:** the Site Comments sentences in section 7 approved as written (owner, 2026-12-10);
-  the Messages item's added line is still open.
-- **Q1 (open; the flag stays off until it is answered), "Your name in comments":** D1 publishes a friend's name, and a modified client could
+  the Messages item's added line approved as written (owner, 2026-12-11).
+- **Q1 = yes (owner, 2026-12-11): build the "Your name in comments" list in the Passport.** Every
+  comment that shows your name (site, who wrote it, when), Remove My Name on each, served only to
+  your own account. Built as the next step of this lane; the flag turns on, and both policy texts
+  go into `docs/privacy.md`, only once the list has shipped. The question as asked:
+  "Your name in comments": D1 publishes a friend's name, and a modified client could
   mention someone without sending the card, so the person would never know. Should the Passport
   list every comment that shows your name (site, who wrote it, when) with Remove My Name on each,
   served only to your own account? **Recommended: yes**: the only way a person can find every place

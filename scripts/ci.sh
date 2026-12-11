@@ -103,7 +103,8 @@ repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 find_run() {
   local i id
   for i in {1..${1:-60}}; do
-    id=$(gh run list -R $repo --branch $branch --json databaseId,headSha \
+    # The push's own run of CI: a run dispatched by hand on the branch has the same commit.
+    id=$(gh run list -R $repo --branch $branch --event push --workflow ci.yml --json databaseId,headSha \
       -q "[.[] | select(.headSha == \"$commit\")][0].databaseId // empty" 2>/dev/null) || id=""
     [[ -n $id ]] && { run=$id; return 0; }
     zselect -t 500 || true
@@ -121,10 +122,10 @@ save_run() {
   rm -rf $part && mkdir -p $part/artifacts || return 1
   # The failed steps' logs (none in a cancelled run, or a flaky one that passed), and the whole
   # log, where every job's summary is, the flaky ones that passed included.
-  gh run view $run -R $repo --log-failed > $part/failed.log 2>/dev/null || return 1
-  gh run view $run -R $repo --log > $part/run.log 2>/dev/null || return 1
+  gh run view $run -R $repo --attempt 1 --log-failed > $part/failed.log 2>/dev/null || return 1
+  gh run view $run -R $repo --attempt 1 --log > $part/run.log 2>/dev/null || return 1
   [[ -s $part/run.log ]] || return 1
-  gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $part/jobs.txt 2>/dev/null \
+  gh run view $run -R $repo --attempt 1 --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $part/jobs.txt 2>/dev/null \
     || return 1
   # The failing and flaky tests and where: Swift Testing's and XCTest's failure lines, the
   # compiler's errors, test.sh's summary lines and the rerun ids.
@@ -150,7 +151,7 @@ save_run() {
   # for swift test, a screenshot for a matrix row. One missing (the job ran out of time, was cancelled or lost its
   # runner first) keeps the run, whose page may still say why.
   local job started want found missing=()
-  gh run view $run -R $repo --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out"
+  gh run view $run -R $repo --attempt 1 --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out"
       or .conclusion == "cancelled") | "\(.name)\t\([.steps[] | select((.name == "swift test (PlainKit)"
       or .name == "PlainKit tests on an iOS simulator" or .name == "Smoke" or .name == "Matrix row")
       and .conclusion != "skipped" and .status != "pending" and .status != "queued")] | length)"' \
@@ -191,7 +192,7 @@ save_run() {
 # flaky.log not written (the run is then kept).
 note_flaky() {
   local log ids
-  log=$(gh run view $run -R $repo --log 2>/dev/null) || return 1
+  log=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null) || return 1
   [[ -n $log ]] || return 1
   ids=$(print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ flaky-id: /) { sub(/^[0-9TZ:.-]+ flaky-id: /, "", $3); print $3 }' \
     | sort -u) || return 1
@@ -219,10 +220,10 @@ record_tier2() {
   (( tier2 )) || return 0
   # A failed lookup is a failure (the run is kept), not a run that did not pass.
   local conclusion
-  conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] || return 1
+  conclusion=$(gh run view $run -R $repo --attempt 1 --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] || return 1
   [[ $conclusion == success ]] || return 0
   local log result=pass file
-  log=$(gh run view $run -R $repo --log 2>/dev/null) && [[ -n $log ]] || return 1
+  log=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null) && [[ -n $log ]] || return 1
   print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ flaky-id: / { f = 1 } END { exit !f }' && result=flaky
   file=$(git rev-parse --git-common-dir)/plain-check.log
   print -r -- "$(date +%Y-%m-%dT%H:%M) $lane(ci) 2 $source_tree $source_sha $result" >> ${file:A} || return 1
@@ -290,8 +291,10 @@ cleanup_remote() {
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
 }
 # The run this script started is its attempt 1 (a new commit). A later attempt is someone's rerun
-# from the run's page: this script never cancels or deletes it. Prints "<attempt> <status>
-# <conclusion>".
+# from the run's page: this script never cancels or deletes it, and reads its verdict, logs and
+# flaky tests from attempt 1 only (--attempt 1). Prints the latest attempt's "<attempt> <status>
+# <conclusion>". GitHub has no cancel or delete that checks the attempt, so a rerun started in the
+# one call between this check and the cancel or delete is not protected.
 run_state() {
   gh run view $run -R $repo --json attempt,status,conclusion -q '"\(.attempt) \(.status) \(.conclusion)"' 2>/dev/null
 }
@@ -361,7 +364,7 @@ while true; do
   (( left > 0 )) || break
   # In hundredths of a second; it returns 1 when the time is up, the normal end.
   zselect -t $(( (poll < left ? poll : left) * 100 )) || true
-  run_status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || run_status=""
+  run_status=$(gh run view $run -R $repo --attempt 1 --json status -q .status 2>/dev/null) || run_status=""
   [[ $run_status == completed ]] && break
 done
 if [[ $run_status != completed ]]; then
@@ -372,22 +375,22 @@ fi
 conclusion=""
 if [[ $run_status == completed ]]; then
   for i in {1..5}; do
-    conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] && break
+    conclusion=$(gh run view $run -R $repo --attempt 1 --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] && break
     sleep 10
   done
 fi
 rc=0 run_ok=0
 if [[ $conclusion == success ]]; then run_ok=1; else rc=1; fi
-gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
+gh run view $run -R $repo --attempt 1 --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
 # Each test job's scripts/test.sh summary lines (PASS, FLAKY, FAIL and their test ids), and the
 # Smoke jobs' failed tests.
-gh run view $run -R $repo --log 2>/dev/null \
+gh run view $run -R $repo --attempt 1 --log 2>/dev/null \
   | grep -E $'^[^\t]*\t[^\t]*\t[0-9TZ:.-]+ ((PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed )' \
   | sed -E $'s/\t[^\t]*\t[0-9TZ:.-]+ /: /' | awk '!seen[$0]++' | head -80 || true
 # What did not pass there (failed twice, timed out, or never ran): the hosted runners are slow
 # (3 cores), so confirm these on a test Mac before treating them as failures.
-reruns=$(gh run view $run -R $repo --log 2>/dev/null \
+reruns=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null \
   | awk -F'\t' '$1 ~ /^smoke / && match($3, /^[0-9TZ:.-]+ rerun: -only-testing:[A-Za-z0-9_\/]+$/) { sub(/^[0-9TZ:.-]+ rerun: /, "", $3); print $1 "\t" $3 }' \
   | sort -u) || reruns=""
 if [[ -n $reruns ]]; then

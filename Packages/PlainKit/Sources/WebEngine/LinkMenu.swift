@@ -182,8 +182,10 @@ extension WebViewPool {
     }
 
     /// `pressRecency` in milliseconds, the page clock's unit.
-    var pressRecencyMilliseconds: Double {
-        let (seconds, attoseconds) = pressRecency.components
+    var pressRecencyMilliseconds: Double { Self.milliseconds(pressRecency) }
+
+    static func milliseconds(_ duration: Duration) -> Double {
+        let (seconds, attoseconds) = duration.components
         return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
     }
 

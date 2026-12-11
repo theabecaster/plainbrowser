@@ -135,28 +135,41 @@ struct CompletenessTests {
         #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
     }
 
-    @Test func pressesOlderThanTheWindowDoNotCount() async throws {
+    /// The window is the pool's, for an iframe's press and the main document's. Each press is
+    /// backdated rather than waited out, so the ages are exact however loaded the simulator: 10 s
+    /// old counts in a 30 s window (a fixed 2 s would drop it), 40 s old does not.
+    @Test func thePoolsWindowDecidesWhichPressesCount() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
-        harness.pool.pressRecency = .milliseconds(300)
+        harness.pool.pressRecency = .seconds(30)
         let tab = try await harness.loadedTab("/framed-linked")
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         let slot = try #require(harness.pool.slot(for: tab))
+        let webView = try #require(harness.pool.existingWebView(for: tab))
         let now = { Date().timeIntervalSince1970 * 1_000 }
 
-        // An iframe's press, once older than the window: not this menu's.
+        // An iframe's unlinked image: image items while the press is in the window, none after.
         _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
         try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
-        try await waitUntil("the press is old") { now() - slot.lastSubframePress > 300 }
+        slot.lastSubframePress = now() - 10_000
+        #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
+        slot.lastSubframePress = now() - 40_000
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
 
-        // The main document's linked image, the same: its link's menu, without the image items
-        // (the page's query reads the window).
+        // The main document's linked image: the page's query reads the same window. The image in
+        // the first menu shows the query answered; the second differs from it only by the age.
         _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
-        let pressed = now()
-        try await waitUntil("the press is old") { now() - pressed > 300 }
-        let menu = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
-        #expect(menu.element.imageURL == nil)
+        let backdate = "globalThis.__plainPressedAt = Date.now() - age; return globalThis.__plainPressedAt"
+        _ = try await webView.callAsyncJavaScript(
+            backdate, arguments: ["age": 10_000], in: nil, contentWorld: UserScripts.world
+        )
+        let recent = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
+        #expect(recent.element.imageURL == harness.server.url("/image.png"))
+        _ = try await webView.callAsyncJavaScript(
+            backdate, arguments: ["age": 40_000], in: nil, contentWorld: UserScripts.world
+        )
+        let old = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
+        #expect(old.element.imageURL == nil)
     }
 
     @Test func pressesAPageDispatchesDoNotCount() async throws {
@@ -185,9 +198,18 @@ struct CompletenessTests {
     @Test func pressesAreRealByDefaultAndCountWhileRecent() {
         // Outside a UI test that asks for it, presses must be real.
         #expect(!UserScripts.allowsSyntheticPresses)
-        #expect(WebViewPool.isRecentPress(1_000, now: 2_500, within: 2_000))
-        #expect(!WebViewPool.isRecentPress(1_000, now: 3_500, within: 2_000))
-        #expect(!WebViewPool.isRecentPress(0, now: 1_000, within: 2_000))
+        // The app's window is 2 s, in the page clock's milliseconds.
+        #expect(EngineChoices.pressRecency == .seconds(2))
+        let window = WebViewPool.milliseconds(EngineChoices.pressRecency)
+        #expect(window == 2_000)
+        #expect(WebViewPool.milliseconds(.milliseconds(300)) == 300)
+        #expect(WebViewPool.milliseconds(.microseconds(1_500)) == 1.5)
+        #expect(WebViewPool.isRecentPress(1_000, now: 2_500, within: window))
+        #expect(WebViewPool.isRecentPress(1_000, now: 3_000, within: window))
+        #expect(!WebViewPool.isRecentPress(1_000, now: 3_001, within: window))
+        #expect(!WebViewPool.isRecentPress(0, now: 1_000, within: window))
+        // The window given is the one used.
+        #expect(!WebViewPool.isRecentPress(1_000, now: 1_301, within: 300))
     }
 
     @Test func playersOutsideTheDocumentCountAfterARefresh() async throws {

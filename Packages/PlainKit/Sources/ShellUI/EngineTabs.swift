@@ -58,6 +58,10 @@ final class EngineTabs {
     private var dropScheduled = false
     /// The saved session is in the store (after `restoreSession()`).
     private(set) var isSessionLoaded = false
+    /// `restoreSession()` has ended: with the saved session in (`isSessionLoaded`), or without it
+    /// when the database could not open or the read failed. What waits for the saved tabs on
+    /// screen (Show Tabs) waits for this, never longer.
+    private(set) var isRestoreDone = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
     /// profiles missing from it really belongs to deleted ones (`AppTabs`).
     var areProfilesKnown: Bool { app.areProfilesKnown }
@@ -675,7 +679,7 @@ final class EngineTabs {
 
     /// Writes what is waiting. Call when the app moves to the background.
     func flush() async {
-        await store.flush()
+        await app.flush()
     }
 
     /// Archived tabs past their 30 days leave the archive (written off the main thread).
@@ -702,6 +706,7 @@ final class EngineTabs {
         let interval = signposter.beginInterval(Signposts.launchRestoreTab)
         defer { signposter.endInterval(Signposts.launchRestoreTab, interval) }
         await app.load()
+        isRestoreDone = true
         guard app.isLoaded else { return nil }
         windowID = app.resolved(windowID)
         guard !isSessionLoaded else { return nil }
@@ -721,8 +726,8 @@ final class EngineTabs {
         // Only files older than this may go: a tab made from here on keeps its new files.
         let cutoff = Date()
         await store.flush()
-        // Tabs in the store are kept even when their row is not written yet (a tab opened before
-        // the session loaded is saved with the next change).
+        // Tabs in the store are kept even when their row is not written yet (a change, or tabs
+        // opened before the session loaded, still waiting for the writer).
         let open = Set(store.tabs.keys)
         do { try await database.removeOrphanedTabStates(alsoKeeping: open, writtenBefore: cutoff) } catch { WriteFailures.note("tabs.removeOrphanedStates", error) }
         guard let referenced = try? await database.referencedTabIDs() else { return }

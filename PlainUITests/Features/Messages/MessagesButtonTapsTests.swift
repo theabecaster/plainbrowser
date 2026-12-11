@@ -433,7 +433,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         pause(1.5)
         let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         // The simulator's Device > Shake: the system asks the window's undo.
-        notify_post("com.apple.UIKit.SimulatorShake")
+        XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake")
         let undo = app.alerts.buttons["Undo"].firstMatch
         XCTAssertTrue(undo.waitFor(timeout: 5), "a shake offers Undo Close Tab")
         undo.tap()
@@ -448,6 +448,15 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertTrue(button.waitFor(timeout: 5) && !button.isSelected, "and the button says so")
         }
         app.terminate()
+    }
+
+    /// Posts the notification the Simulator's Device > Shake posts (`notify_post`, looked up at
+    /// run time: the test target imports no module that declares it). The runner and the app
+    /// share the simulator's notification center.
+    private static func shakeSimulator() -> Bool {
+        typealias NotifyPost = @convention(c) (UnsafePointer<CChar>) -> UInt32
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_post") else { return false }
+        return unsafeBitCast(symbol, to: NotifyPost.self)("com.apple.UIKit.SimulatorShake") == 0
     }
 
     private static let scheme: String = {

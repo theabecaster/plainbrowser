@@ -26,7 +26,7 @@ func TestANoteWithAnyLinkIsRefused(t *testing.T) {
 		"See example.भारत",
 		"See cafe\u0301.com",
 		"See [2001:db8::1]/path",
-		"See 例子。中国 now",
+		"The address was 2001:db8::1234",
 	} {
 		e.refused("link", "appeals", "uphold", ev.ID, "--account", "@ben", "--rev", itoa(ev.Rev), "--note", note)
 	}
@@ -42,6 +42,9 @@ func TestAPlainNoteInAnyScriptGoes(t *testing.T) {
 		"Please remove personal data: names and addresses.",
 		"We reviewed the file: no change.",
 		"请勿重复发布。请遵守规则。",
+		// Review 85-2: a short sentence after the full stop, and code.
+		"请勿刷屏。谢谢。",
+		"The code uses std::vector.",
 		"The hôtel: comment broke rule 6.",
 		"Posted at 10:30:00, twice.",
 	} {

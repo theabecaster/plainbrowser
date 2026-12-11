@@ -240,8 +240,9 @@ final class MessagesCaptureTests: XCTestCase {
         // The sheet opens at its medium height: drag it up by its title to see every row.
         let title = app.staticTexts["Info"].firstMatch
         if title.waitFor(timeout: 5) {
-            let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+            // In window space: `app.coordinate` is the panel upright on the Duo's inner screen.
+            let from = title.frame, window = app.frameWindow.frame
+            app.drag(fromWindowPoint: CGPoint(x: from.midX, y: from.midY), to: CGPoint(x: from.midX, y: window.minY + window.height * 0.08))
             pause(1)
         }
         XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitFor(timeout: 8), "Info has Block")

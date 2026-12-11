@@ -151,9 +151,19 @@ extension XCTestCase {
         }
         if anyAlert.exists, anyAlert.staticTexts.matching(titled).firstMatch.exists || anyAlert.label.hasPrefix(title) {
             XCTAssertTrue(wantsAlert, "an alert, not a question from its control, at the text size \(deviceTextSize.rawValue)", file: file, line: line)
+            // On the screen, its whole warning readable (the alert scrolls where the words are
+            // taller than it) and its answer reachable inside it.
+            let alertFrame = anyAlert.settledFrame() ?? anyAlert.frame
+            XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(alertFrame), "the alert is off the screen: \(alertFrame) in \(window)", file: file, line: line)
+            let inAlert = alertFrame.intersection(window)
+            let warning = anyAlert.staticTexts.matching(titled).firstMatch
+            if warning.exists {
+                XCTAssertTrue(scroll(app, until: warning, isWhollyVisibleIn: inAlert), "the alert's warning can't be read whole: \(warning.frame) in \(inAlert)", file: file, line: line)
+            }
             if let name { attachScreens(name) }
             let answerButton = anyAlert.buttons[confirm].firstMatch
             XCTAssertTrue(answerButton.exists && answerButton.isEnabled, "the alert's \(confirm) is dead", file: file, line: line)
+            XCTAssertTrue(scroll(app, until: answerButton, isWhollyVisibleIn: inAlert), "the alert's \(confirm) is off the alert: \(answerButton.frame) in \(inAlert)", file: file, line: line)
             anyAlert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)
             if !answer { XCTAssertTrue(source.waitFor(timeout: 3) && source.isEnabled, "the control did not come back usable", file: file, line: line) }
@@ -281,7 +291,17 @@ extension XCTestCase {
     func passportVisibleRegion(_ app: XCUIApplication) -> CGRect {
         let window = app.frameWindow.frame
         let list = app.collectionViews.containing(.any, identifier: "passportCard").firstMatch
-        var region = list.exists ? list.frame.intersection(window) : window
+        var region = window
+        if list.exists {
+            region = list.frame.intersection(window)
+        } else {
+            // The banned notice has no card: its own scroll view, inside its sheet as shown (an
+            // iPad's form sheet is smaller than the window).
+            let notice = app.descendants(matching: .any)["bannedNotice"].firstMatch
+            let scroll = app.scrollViews.containing(.any, identifier: "banned.signOut").firstMatch
+            if scroll.exists { region = scroll.frame.intersection(window) }
+            if notice.exists { region = region.intersection(notice.frame) }
+        }
         let done = app.buttons["Done"].firstMatch
         if done.exists, region.contains(CGPoint(x: done.frame.midX, y: done.frame.midY)) {
             region = CGRect(x: region.minX, y: done.frame.maxY, width: region.width, height: region.maxY - done.frame.maxY)

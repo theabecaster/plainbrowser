@@ -513,6 +513,18 @@ struct LiveThreadOrderCoverageTests {
             let b = Self.messages(await Self.shown(ben, c))
             return b.contains("a2 edited") && b.last == "<unsent>"
         }
+        // Both reactions reached both phones (each on the message it was for), so the order
+        // below is read after them, not before they land.
+        try await eventually("both phones see both reactions", seconds: 30) {
+            for p in [ana, ben] {
+                let items = await p.engine.messages(conversationID: c, limit: 500).items
+                func has(_ emoji: String, on id: String?) -> Bool {
+                    items.first { $0.id == id }?.reactions.contains { $0.emoji == emoji } == true
+                }
+                guard has("👍", on: ids["a1"]), has("❤️", on: ids["b1"]) else { return false }
+            }
+            return true
+        }
         let changed = try await Self.settle([ana, ben], c, count: 6, "changed")
         #expect(changed == before.map { $0 == "a2" ? "a2 edited" : $0 == "a3" ? "<unsent>" : $0 })
 

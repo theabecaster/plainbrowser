@@ -45,12 +45,15 @@ final class NewPhoneStartFreshTests: XCTestCase {
         // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
         // screen a popover pointing at it), and Cancel leaves the choice where it was.
         assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch, alertFrom: PassportDialogAnchorTests.startFreshAlertFrom)
+        // Wholly in the Passport list's part on the screen, settled: not under its top bar.
         let after = app.buttons["passportStartFresh"].firstMatch
-        if !after.isWhollyVisible(in: app.frameWindow.frame) {
+        let region = passportVisibleRegion(app)
+        let settled = after.settledFrame() != nil && after.isWhollyVisible(in: region)
+        if !settled {
             attachScreens("newphone-after-cancel")
-            print("Start Fresh after Cancel: \(after.exists ? "\(after.frame)" : "not made") in \(app.frameWindow.frame), list \(passportVisibleRegion(app))")
+            print("Start Fresh after Cancel: \(after.exists ? "\(after.frame)" : "not made") in the list's part \(region)")
         }
-        XCTAssertTrue(after.isWhollyVisible(in: app.frameWindow.frame), "Start Fresh went away after Cancel")
+        XCTAssertTrue(settled, "Start Fresh went away after Cancel, or lies under the Passport's top bar")
         app.terminate()
     }
 

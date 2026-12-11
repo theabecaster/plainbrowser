@@ -38,7 +38,7 @@ on run argv
       end try
       delay 1
     end repeat
-    if not ready then error "Device Hub's menu bar never came"
+    if not ready then error "before the press: Device Hub's menu bar never came"
     -- A closed or hidden window comes back from the Window menu: the simulator's own item, or
     -- else the devices window ("Devices (No Selection)" once every window was closed, seen on
     -- this Mac 2026-12-10), whose sidebar then picks the simulator.
@@ -46,7 +46,12 @@ on run argv
       set opened to false
       repeat with m in menu items of menu "Window" of menu bar 1
         try
-          if (name of m) starts with simName then
+          set itemName to name of m
+          set isItem to (itemName is simName)
+          if not isItem and itemName starts with simName then
+            set isItem to ("abcdefghijklmnopqrstuvwxyz0123456789-_." does not contain (character ((length of simName) + 1) of itemName))
+          end if
+          if isItem then
             click m
             set opened to true
             exit repeat
@@ -68,16 +73,32 @@ on run argv
         delay 1
       end repeat
     end if
-    if (count of windows) is 0 then error "Device Hub has no window, and its Window menu brought none back"
+    if (count of windows) is 0 then error "before the press: Device Hub has no window, and its Window menu brought none back"
     set w to window 1
     set sidebar to outline 1 of scroll area 1 of group 1 of splitter group 1 of group 1 of splitter group 1 of group 1 of w
+    -- The simulator's own row, by its exact name (never one whose name only starts with it:
+    -- "plain-x-duo-inner" and "plain-x-duo-inner-portrait" both exist).
+    set selected to false
     repeat with r in rows of sidebar
       try
-        if (value of static text 1 of UI element 1 of r) is simName then select r
+        if (value of static text 1 of UI element 1 of r) is simName then
+          select r
+          set selected to true
+          exit repeat
+        end if
       end try
     end repeat
+    if not selected then error "before the press: Device Hub lists no simulator named " & simName
     delay 1.5
-    if name of window 1 does not start with simName then error "Device Hub shows " & (name of window 1) & ", not " & simName
+    set shown to name of window 1
+    set nameEnds to (shown is simName)
+    if not nameEnds and shown starts with simName then
+      -- The title goes on past the name (" — iPhone Duo"): the name ends where a character no
+      -- simulator name has comes next, so "plain-x-duo-inner-portrait" is not "plain-x-duo-inner".
+      set nextCharacter to character ((length of simName) + 1) of shown
+      set nameEnds to ("abcdefghijklmnopqrstuvwxyz0123456789-_." does not contain nextCharacter)
+    end if
+    if not nameEnds then error "before the press: Device Hub shows " & shown & ", not " & simName
     set controls to group 3 of splitter group 1 of group 1 of splitter group 1 of group 1 of window 1
     repeat with b in (buttons of controls)
       if (value of attribute "AXHelp" of b) is foldState then
@@ -85,13 +106,24 @@ on run argv
         return foldState
       end if
     end repeat
-    error "Device Hub has no " & foldState & " button for " & simName
+    error "before the press: Device Hub has no " & foldState & " button for " & simName
   end tell
 end run
 OSA
 }
+# A fold state is the same however often it is pressed, so any failure is tried again. A
+# rotation is not: tried again only when it failed before its press (its error says so), never
+# after a time-out or an error that may have come after the click (a second turn).
 for try in 1 2 3; do
-  press && exit 0
+  err=$(mktemp -t duo-fold)
+  if press 2>$err; then rm -f $err; exit 0; fi
+  cat $err >&2
+  if [[ $state == "Rotate Right" ]] && ! grep -q "before the press" $err; then
+    rm -f $err
+    print -u2 "duo-fold: the rotation failed where it may have turned already: not tried again"
+    exit 1
+  fi
+  rm -f $err
   print -u2 "duo-fold: try $try of 3 failed"
   open -a /Applications/Xcode.app/Contents/Applications/DeviceHub.app
   sleep 5

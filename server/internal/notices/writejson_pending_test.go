@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"plainbrowser.com/server/internal/ops"
 )
@@ -20,8 +21,15 @@ import (
 // bucket agree on it).
 type bucketWrite struct {
 	name  string
-	setup func() (args, other []string, done func() bool)
+	setup func() (args, other []string, eff effect)
 }
+
+// effect is a bucket write's effect: in the database, and in the bucket.
+type effect struct{ db, bucket func() bool }
+
+// all: the whole effect stands; any: some part of it does.
+func (f effect) all() bool { return f.db() && f.bucket() }
+func (f effect) any() bool { return f.db() || f.bucket() }
 
 func (e *env) bucketWrites() []bucketWrite {
 	n := 0
@@ -34,20 +42,20 @@ func (e *env) bucketWrites() []bucketWrite {
 	}
 	object := func(u *user) bool { return e.bucket.Has("banned/" + u.id.String() + ".json") }
 	return []bucketWrite{
-		{"ban", func() ([]string, []string, func() bool) {
+		{"ban", func() ([]string, []string, effect) {
 			u := fresh()
 			return []string{"ban", "@" + u.handle, "--rule", "3", "--reason", "account"},
 				[]string{"ban", "@" + u.handle, "--rule", "4", "--reason", "account"},
-				func() bool { return banned(u) && object(u) }
+				effect{func() bool { return banned(u) }, func() bool { return object(u) }}
 		}},
-		{"unban", func() ([]string, []string, func() bool) {
+		{"unban", func() ([]string, []string, effect) {
 			u := fresh()
 			e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "account")
 			return []string{"unban", "@" + u.handle, "--rev", e.banRev(u)},
 				[]string{"unban", "@" + u.handle, "--rev", e.banRev(u), "--mistake"},
-				func() bool { return !banned(u) && !object(u) }
+				effect{func() bool { return !banned(u) }, func() bool { return !object(u) }}
 		}},
-		{"appeals reverse", func() ([]string, []string, func() bool) {
+		{"appeals reverse", func() ([]string, []string, effect) {
 			u := fresh()
 			e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "account")
 			ev := e.banEvent(u)
@@ -55,7 +63,7 @@ func (e *env) bucketWrites() []bucketWrite {
 			e.want(e.appeal(u, ev.ID, "ban", 1, "Please lift my ban now."), 200, "")
 			return []string{"appeals", "reverse", ev.ID, "--account", "@" + u.handle, "--rev", "1"},
 				[]string{"appeals", "reverse", ev.ID, "--account", "@" + u.handle, "--rev", "1", "--note", "Lifted."},
-				func() bool { return !banned(u) && !object(u) }
+				effect{func() bool { return !banned(u) }, func() bool { return !object(u) }}
 		}},
 	}
 }
@@ -86,7 +94,7 @@ func TestOpPendingResumes(t *testing.T) {
 	}
 	for i, w := range e.bucketWrites() {
 		for _, death := range []bool{false, true} {
-			args, other, done := w.setup()
+			args, other, eff := w.setup()
 			token := e.tok("pend" + itoa(i) + map[bool]string{false: "a", true: "b"}[death])
 			lift := e.failFinal()
 			var set func(*ops.Env)
@@ -96,8 +104,14 @@ func TestOpPendingResumes(t *testing.T) {
 			out, err := e.runEnv(set, withOp(args, token)...)
 			m := decode(t, out)
 			if !errors.Is(err, ops.ErrReported) || m["code"] != "internal" || m["changed"] != nil || m["log_id"] == nil ||
-				strings.Contains(out, "secret") || done() {
+				strings.Contains(out, "secret") {
 				t.Fatalf("%s (death %v) failing after the bucket: %v %s", w.name, death, err, out)
+			}
+			// The failure came after the bucket changed: the bucket's part
+			// stands, the database's rolled back, and the claim is marked.
+			if !eff.bucket() || eff.db() ||
+				e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token) != "pending true" {
+				t.Fatalf("%s (death %v): not a failure after the bucket (bucket %v, database %v)", w.name, death, eff.bucket(), eff.db())
 			}
 			if c := e.opsJSON("ops", "cancel", "--op", token, "--json"); c["status"] != "pending" || c["ok"] != true {
 				t.Fatalf("%s: cancel of a pending op: %v", w.name, c)
@@ -116,7 +130,7 @@ func TestOpPendingResumes(t *testing.T) {
 			lift()
 			// The same command again resumes it.
 			r := e.opsJSON(withOp(args, token)...)
-			if r["ok"] != true || r["changed"] != true || !done() ||
+			if r["ok"] != true || r["changed"] != true || !eff.all() ||
 				e.str(`SELECT coalesce(changed::text, 'pending') FROM ops_log WHERE op_id = $1`, token) != "true" ||
 				e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 {
 				t.Fatalf("%s (death %v): the resume: %v", w.name, death, r)
@@ -133,14 +147,14 @@ func TestOpPendingResumes(t *testing.T) {
 func TestOpClaimNoLongerPending(t *testing.T) {
 	e := newEnv(t)
 	for i, w := range e.bucketWrites() {
-		args, _, done := w.setup()
+		args, _, eff := w.setup()
 		token := e.tok("taken" + itoa(i))
 		before := e.world()
 		out, err := e.runEnv(func(env *ops.Env) {
 			env.AfterClaim = func() error { e.exec(`UPDATE ops_log SET changed = false WHERE op_id = $1`, token); return nil }
 		}, withOp(args, token)...)
 		m := decode(t, out)
-		if !errors.Is(err, ops.ErrReported) || m["code"] != "op_used" || m["changed"] != false || done() {
+		if !errors.Is(err, ops.ErrReported) || m["code"] != "op_used" || m["changed"] != false || eff.any() {
 			t.Fatalf("%s: %v %s", w.name, err, out)
 		}
 		e.exec(`DELETE FROM ops_log WHERE op_id = $1`, token)
@@ -318,14 +332,14 @@ func TestOpFenceRefuses(t *testing.T) {
 	e := newEnv(t)
 	for i, w := range e.bucketWrites() {
 		for _, how := range []string{`UPDATE ops_log SET changed = false WHERE op_id = $1`, `DELETE FROM ops_log WHERE op_id = $1`} {
-			args, _, done := w.setup()
+			args, _, eff := w.setup()
 			token := e.tok("fence" + itoa(i) + map[bool]string{true: "u", false: "d"}[how[0] == 'U'])
 			objects := e.world()
 			out, err := e.runEnv(func(env *ops.Env) {
 				env.BeforeFence = func() { e.exec(how, token) }
 			}, withOp(args, token)...)
 			m := decode(t, out)
-			if !errors.Is(err, ops.ErrReported) || m["code"] != "op_used" || done() {
+			if !errors.Is(err, ops.ErrReported) || m["code"] != "op_used" || eff.any() {
 				t.Fatalf("%s (%s): %v %s", w.name, how, err, out)
 			}
 			e.exec(`DELETE FROM ops_log WHERE op_id = $1`, token)
@@ -560,5 +574,53 @@ func TestExpireClearsAClaimsDeletedAccount(t *testing.T) {
 	}
 	if e.str(`SELECT op_account::text FROM ops_log WHERE op_id = $1`, e.tok("claim1")) != ben.id.String() {
 		t.Fatal("a living account's claim lost it")
+	}
+}
+
+// Two attempts overlap after the fence: A marks the claim and stops before
+// its bucket change, its lock's connection gone; B resumes and waits on the
+// account A's transaction holds. A goes on and makes the op final; B then
+// finds no pending claim. One answer is ok, the other op_used, one row
+// carries the op, and the effect stands whole.
+func TestOpOverlapAfterTheFence(t *testing.T) {
+	e := newEnv(t)
+	for i, w := range e.bucketWrites() {
+		args, _, eff := w.setup()
+		token := e.tok("afterfence" + itoa(i))
+		full := withOp(args, token)
+		paused, goOn := make(chan struct{}), make(chan struct{})
+		var release sync.Once
+		bDone := make(chan string, 1)
+		done := make(chan string, 1)
+		go func() {
+			out, _ := e.runEnv(func(env *ops.Env) {
+				env.AfterFence = func() {
+					close(paused)
+					<-goOn
+				}
+			}, full...)
+			done <- out
+		}()
+		<-paused
+		if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
+			SELECT count(*) FROM l WHERE pg_terminate_backend(pid)`); n != 1 {
+			release.Do(func() { close(goOn) })
+			t.Fatalf("%s: A's lock: %d killed", w.name, n)
+		}
+		go func() {
+			out, _ := e.runOps(nil, full...)
+			bDone <- out
+		}()
+		// B waits on a lock A's transaction holds (or has not come yet).
+		for try := 0; try < 100 && e.count(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) == 0; try++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		release.Do(func() { close(goOn) })
+		a, b := decode(t, <-done), decode(t, <-bDone)
+		if a["ok"] != true || a["changed"] != true || b["code"] != "op_used" || !eff.all() ||
+			e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 ||
+			e.str(`SELECT coalesce(changed::text, 'pending') FROM ops_log WHERE op_id = $1`, token) != "true" {
+			t.Fatalf("%s: A %v, B %v (effect %v)", w.name, a, b, eff.all())
+		}
 	}
 }

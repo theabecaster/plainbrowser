@@ -89,6 +89,9 @@ type Env struct {
 	// BeforeFence, when set, is called right before each fence (a test
 	// seam).
 	BeforeFence func()
+	// AfterFence, when set, is called right after each fence that took (a
+	// test seam).
+	AfterFence func()
 	// SkipAbandon, when set, leaves a refused write's claim as it is, as a
 	// process that died would (a test seam).
 	SkipAbandon bool

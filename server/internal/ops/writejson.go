@@ -407,6 +407,9 @@ func (e *Env) fence(ctx context.Context) error {
 		return errOpUsed
 	}
 	e.op.bucket = true
+	if e.AfterFence != nil {
+		e.AfterFence()
+	}
 	return nil
 }
 

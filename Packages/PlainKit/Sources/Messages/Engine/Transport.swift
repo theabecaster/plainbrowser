@@ -167,15 +167,20 @@ private final class LineReader: @unchecked Sendable {
 
     deinit { task.cancel() }
 
-    /// The next line, its newline kept; the last one without; nil at the end. Called by one
-    /// reader at a time (the stream's iteration).
+    /// The most one chunk holds: a line longer than this comes in several (the parser joins
+    /// them, and applies its own limit), so no unended line grows without bound here.
+    static let chunkLimit = 16 * 1024
+
+    /// The next chunk: up to and with a line end (LF, or a CR: a bare CR ends an event stream's
+    /// line too, and the parser joins a CRLF split over two chunks), or `chunkLimit` bytes; the
+    /// last one without; nil at the end. Called by one reader at a time (the stream's iteration).
     func next() async throws -> Data? {
         guard !done else { return nil }
         var buffer = Data()
         do {
             while let byte = try await bytes.next() {
                 buffer.append(byte)
-                if byte == 0x0A { return buffer }
+                if byte == 0x0A || byte == 0x0D || buffer.count >= Self.chunkLimit { return buffer }
             }
         } catch {
             done = true
@@ -320,7 +325,9 @@ private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked 
             dataTask.cancel()
             return
         }
-        progress(min(1, Double(lock.withLock { written }) / Double(max(1, limit))))
+        // Not once cancelled: the transfer it reports on was stopped.
+        guard let done = lock.withLock({ cancelled ? nil : written }) else { return }
+        progress(min(1, Double(done) / Double(max(1, limit))))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

@@ -65,6 +65,11 @@ import Testing
         await server.hold("/v1/account/settings", of: "ana")
         await ana.engine.setActive(true)
         try await eventually("a settings sync waits on the server") { await server.waitingCount("/v1/account/settings") > 0 }
+        // A caller's request (`OwnedMessagesEngine`, as the app makes it): its server holds it.
+        await server.hold("/v1/invites", of: "ana")
+        let owned = OwnedMessagesEngine(engine: ana.engine)
+        Task { _ = try? await owned.invites() }
+        try await eventually("a request waits on the server") { await server.waitingCount("/v1/invites") > 0 }
         // The pump: a round waits before its read, and does not end when it is cancelled.
         let gate = PumpGate()
         await ana.engine.setPublishHook { stage in
@@ -96,6 +101,7 @@ import Testing
         try await eventually("everything but the held round ended") { tasks.isClosed && tasks.running == [.pump: 1] }
         #expect(await server.waitingCount("/v1/attachments") == 0)
         #expect(await server.waitingCount("/v1/account/settings") == 0)
+        #expect(await server.waitingCount("/v1/invites") == 0)
         #expect(!closed.isSet, "close returned while a publish round was still under way")
         await gate.release()
         try await eventually("close returned") { closed.isSet }
@@ -112,6 +118,7 @@ import Testing
         #expect(await ana.engine.streamTask == nil)
         await server.release("/v1/attachments")
         await server.release("/v1/account/settings")
+        await server.release("/v1/invites")
         #expect(await ana.shutDown())
         #expect(await ben.shutDown())
     }
@@ -152,12 +159,14 @@ import Testing
         await ana.engine.leavingTask?.value
         await server.release("/v1/attachments")
         await server.release("/v1/account/settings")
+        await server.release("/v1/invites")
         #expect(await ana.shutDown())
         #expect(await ben.shutDown())
     }
 
     /// The owner itself, one task of every kind that does not end when it is cancelled: close
-    /// returns only after the last of them ended, whichever order they end in.
+    /// returns only after the last of them ended, whichever order they end in, even when its own
+    /// caller is cancelled meanwhile.
     @Test func closeWaitsForEveryKindThatIgnoresItsCancel() async throws {
         let d = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
         let engine = d.engine, tasks = engine.tasks
@@ -173,11 +182,13 @@ import Testing
             #expect(started != nil)
         }
         try await eventually("every kind under way") { Set(tasks.running.keys) == Set(EngineTasks.Kind.allCases) }
-        Task {
+        let closing = Task {
             await engine.close()
             await log.add("closed")
         }
         try await eventually("closed to new tasks") { tasks.isClosed }
+        // A cancel of whoever waits in close does not end the wait.
+        closing.cancel()
         // Refused once closed: it never starts.
         #expect(await engine.spawn(.work) { _ in await log.add("started after close") } == nil)
         for kind in EngineTasks.Kind.allCases.reversed() {

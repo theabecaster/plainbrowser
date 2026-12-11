@@ -82,16 +82,39 @@ final class EngineTasks: @unchecked Sendable {
 
     private static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages.tasks")
 
-    /// Registers a task about to start. Nil once closed (or, for a call, while calls are
-    /// refused), and for a task asked for by one that was let go: the task must not start.
-    func register(_ kind: Kind) -> Int? {
-        let me = Self.current.flatMap { $0.owner == ObjectIdentifier(self) ? $0.id : nil }
+    /// Registers a task about to start. Nil once closed, while callers' requests are held (for
+    /// a call), and for a task asked for by one that was let go or has ended (`parent`: the task
+    /// that asked, when the asking code runs outside it, as a transfer's progress callback does):
+    /// the task must not start.
+    func register(_ kind: Kind, parent: Mark? = nil) -> Int? {
+        let me = (parent ?? Self.current).flatMap { $0.owner == ObjectIdentifier(self) ? $0.id : nil }
         return lock.withLock {
-            guard !closed, !(me.map(retired.contains) ?? false) else { return nil }
+            guard !closed, !(kind == .call && callsHeld), !(me.map(retired.contains) ?? false) else { return nil }
+            // Asked for from outside a task (a callback) on behalf of one that ended: nothing.
+            if parent != nil, let me, entries[me] == nil { return nil }
             next += 1
             entries[next] = Entry(kind: kind)
             return next
         }
+    }
+
+    /// A call's admission, in one step with its registration: `.held` while a Sign Out holds
+    /// callers' requests (wait and ask again), `.refused` once closed.
+    enum Admission { case admitted(Int), held, refused }
+
+    func admitCall() -> Admission {
+        lock.withLock {
+            if closed { return .refused }
+            if callsHeld { return .held }
+            next += 1
+            entries[next] = Entry(kind: .call)
+            return .admitted(next)
+        }
+    }
+
+    /// The task running now, as `spawn` marks it, for code it hands to a callback.
+    var currentMark: Mark? {
+        Self.current.flatMap { $0.owner == ObjectIdentifier(self) ? $0 : nil }
     }
 
     /// The handle of a registered task, to cancel it. One that a close reached between its
@@ -129,7 +152,8 @@ final class EngineTasks: @unchecked Sendable {
     func close() async {
         precondition(!isRunningInOwnTask, "EngineTasks.close() from one of its own tasks would wait for itself")
         let waiter = closeAndCancel()
-        await waiter.wait()
+        // Not ended by a cancel of the caller: close returns only once every task ended.
+        await waiter.wait(cancellable: false)
     }
 
     /// `close`, for at most `seconds`. Empty when every task ended. Otherwise the tasks still
@@ -138,20 +162,11 @@ final class EngineTasks: @unchecked Sendable {
     func close(within seconds: TimeInterval) async -> [Kind: Int] {
         precondition(!isRunningInOwnTask, "EngineTasks.close(within:) from one of its own tasks would wait for itself")
         let waiter = closeAndCancel()
-        let ended = await withTaskGroup(of: Bool.self) { group -> Bool in
-            group.addTask {
-                await waiter.wait()
-                return !Task.isCancelled
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(seconds))
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-        if ended { return [:] }
+        // The bound is the clock's alone: a cancel of the caller neither ends the wait early
+        // nor lets tasks go before it.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) { waiter.resume() }
+        await waiter.wait(cancellable: false)
+        if lock.withLock({ isIdle }) { return [:] }
         var owed: [@Sendable () -> Void] = []
         let (stuck, resume) = lock.withLock { () -> ([Kind: Int], [Waiter]) in
             let stuck = entries.values.reduce(into: [Kind: Int]()) { $0[$1.kind, default: 0] += 1 }
@@ -321,7 +336,16 @@ final class Waiter: Sendable {
         waiting?.resume()
     }
 
-    func wait() async {
+    func wait(cancellable: Bool = true) async {
+        guard cancellable else {
+            return await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let done = state.withLock { state -> Bool in
+                    if !state.done { state.waiting = c }
+                    return state.done
+                }
+                if done { c.resume() }
+            }
+        }
         await withTaskCancellationHandler {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 let done = state.withLock { state -> Bool in
@@ -369,26 +393,14 @@ extension MessagesEngine {
     /// `spawn` for a caller off the engine (a database write, a transfer's progress, a new
     /// listener, a caller's request): registered in the caller's step, the work hops onto it.
     @discardableResult
-    nonisolated func spawnOff<T: Sendable>(_ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async -> T) -> Task<T, Never>? {
-        guard let id = tasks.register(kind) else { return nil }
+    nonisolated func spawnOff<T: Sendable>(
+        _ kind: EngineTasks.Kind = .work, parent: EngineTasks.Mark? = nil, _ work: @escaping @Sendable (isolated MessagesEngine) async -> T
+    ) -> Task<T, Never>? {
+        guard let id = tasks.register(kind, parent: parent) else { return nil }
         let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
         let task = Task {
             defer { self.tasks.end(id) }
             return await EngineTasks.$current.withValue(mark) { await work(self) }
-        }
-        tasks.attach(id) { task.cancel() }
-        return task
-    }
-
-    /// `spawnOff` for work that throws.
-    nonisolated func spawnOffThrowing<T: Sendable>(
-        _ kind: EngineTasks.Kind, _ work: @escaping @Sendable (isolated MessagesEngine) async throws -> T
-    ) -> Task<T, any Error>? {
-        guard let id = tasks.register(kind) else { return nil }
-        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
-        let task = Task {
-            defer { self.tasks.end(id) }
-            return try await EngineTasks.$current.withValue(mark) { try await work(self) }
         }
         tasks.attach(id) { task.cancel() }
         return task
@@ -403,18 +415,44 @@ extension MessagesEngine {
     /// account. From one of the engine's own tasks it runs in place: it is owned already.
     nonisolated func call<T: Sendable>(_ refused: T, _ work: @escaping @Sendable (isolated MessagesEngine) async -> T) async -> T {
         if tasks.isRunningInOwnTask { return await work(self) }
-        await tasks.whenCallsAdmitted()
-        try? await tasks.whenReleased()
-        guard let task = spawnOff(.call, work) else { return refused }
+        guard let id = await admit() else { return refused }
+        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
+        let task = Task {
+            defer { self.tasks.end(id) }
+            return await EngineTasks.$current.withValue(mark) { await work(self) }
+        }
+        tasks.attach(id) { task.cancel() }
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    /// A call's registration: after a pending erase's release, admitted in the same step that
+    /// checks no Sign Out holds requests (a held one waits and asks again). Nil when closed, or
+    /// when the caller was cancelled meanwhile.
+    private nonisolated func admit() async -> Int? {
+        try? await tasks.whenReleased()
+        while !Task.isCancelled {
+            switch tasks.admitCall() {
+            case .admitted(let id): return id
+            case .refused: return nil
+            case .held: await tasks.whenCallsAdmitted()
+            }
+        }
+        return nil
     }
 
     /// `call` for a request that throws: refused, it throws `MessagesError.notSignedIn`.
     nonisolated func callThrowing<T: Sendable>(_ work: @escaping @Sendable (isolated MessagesEngine) async throws -> T) async throws -> T {
         if tasks.isRunningInOwnTask { return try await work(self) }
-        await tasks.whenCallsAdmitted()
-        try? await tasks.whenReleased()
-        guard let task = spawnOffThrowing(.call, work) else { throw MessagesError.notSignedIn }
+        guard let id = await admit() else {
+            try Task.checkCancellation()
+            throw MessagesError.notSignedIn
+        }
+        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
+        let task = Task {
+            defer { self.tasks.end(id) }
+            return try await EngineTasks.$current.withValue(mark) { try await work(self) }
+        }
+        tasks.attach(id) { task.cancel() }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 }

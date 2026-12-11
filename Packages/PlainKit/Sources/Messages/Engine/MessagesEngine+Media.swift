@@ -446,9 +446,12 @@ extension MessagesEngine {
                 continue
             }
             let base = Double(index) / count
+            // The progress callback runs on the transfer's own queue: its work is asked for on
+            // behalf of this upload, and refused once the upload ended or was let go.
+            let parent = tasks.currentMark
             do {
                 let done = try await upload(item, message: message, folder: folder, conversation: conversation) { [weak self] fraction in
-                    self?.spawnOff { $0.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count) }
+                    self?.spawnOff(parent: parent) { $0.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count) }
                 }
                 refs.append(done)
             } catch UploadError.transient {
@@ -1117,8 +1120,9 @@ extension MessagesEngine {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(load.serverID)", token: token)
             guard let url = URL(string: answer.url), url.scheme == "https" else { throw APIError.transport }
             emitTransfer(conversation: conversation, message: messageID, 0)
+            let parent = tasks.currentMark
             let response = try await config.transport.download(URLRequest(url: url), limit: Int(load.size), to: sealedFile) { [weak self] fraction in
-                self?.spawnOff { $0.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95) }
+                self?.spawnOff(parent: parent) { $0.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95) }
             }
             guard response.statusCode == 200 else {
                 throw APIError.http(status: response.statusCode, code: response.statusCode >= 500 ? "server" : "gone", body: Data(), retryAfter: nil)

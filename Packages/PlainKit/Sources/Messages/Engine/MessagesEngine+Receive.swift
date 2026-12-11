@@ -1346,6 +1346,7 @@ extension MessagesEngine {
         spawn { await $0.resendProfile(to: conversation) }
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()
-        for c in acceptContinuations.all { c.yield(accepted) }
+        // Not after the tap of Sign Out: nothing of the account is shown from then on.
+        if !hidingAccount { for c in acceptContinuations.all { c.yield(accepted) } }
     }
 }

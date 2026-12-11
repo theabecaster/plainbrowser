@@ -310,7 +310,7 @@ extension MessagesEngine {
             isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
         }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
-        for c in scanContinuations.all { c.yield(scan) }
+        if !hidingAccount { for c in scanContinuations.all { c.yield(scan) } }
     }
 
     // MARK: Reports (protocol §12, moderation §5.1, storage `report_outbox`)

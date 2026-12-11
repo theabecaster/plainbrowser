@@ -349,11 +349,24 @@ import Testing
         return through ?? 0
     }
 
-    /// Whether a delete on `d` would cover everything `other` holds of `chat` (and it holds something).
+    /// Whether a delete on `d` would cover everything `other` holds of `chat`: `other` holds
+    /// something, has nothing still unsent there (a message the server takes later gets a newer
+    /// seq, past the delete point), and `d` knows its newest seq.
     private func covers(_ d: TestDevice, _ chat: String, _ other: TestDevice) async -> Bool {
         let theirs = await deleteThrough(other, chat)
-        guard theirs > 0 else { return false }
+        guard theirs > 0, await unsent(other, chat) == 0 else { return false }
         return await deleteThrough(d, chat) >= theirs
+    }
+
+    /// `d`'s messages in `chat` the server has not taken yet (no seq).
+    private func unsent(_ d: TestDevice, _ chat: String) async -> Int64 {
+        guard let store = await d.engine.store else { return -1 }
+        let n = try? await store.read { db -> Int64 in
+            try db.int(
+                "SELECT count(*) FROM message WHERE seq IS NULL AND conversation_id = (SELECT id FROM conversation WHERE server_id = ?)", [chat]
+            ) ?? 0
+        }
+        return n ?? -1
     }
 
     /// The chat is deleted on Ana's second phone while her first runs Plain: the first phone's

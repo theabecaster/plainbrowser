@@ -161,8 +161,8 @@ struct ExplorerTests {
                                    walks: SlowTests.enabled ? 20_000 : 4_000, length: 60, seed: 0xCA27 &+ UInt64(seedName.count))
             for r in [d, w] {
                 print(r)
-                for (name, (_, trace)) in r.failures {
-                    let line = trace.map(\.description).joined(separator: " | ")
+                for (name, (f, trace)) in r.failures {
+                    let line = f.detail + ": " + trace.map(\.description).joined(separator: " | ")
                     if name == "noCardAfterCant" { traces.append(line) } else { others.append("\(name): \(line)") }
                 }
             }
@@ -173,7 +173,8 @@ struct ExplorerTests {
         case 1: #expect(traces.isEmpty, "design (b), local cards only: \(traces)")
         default:
             #expect(!traces.isEmpty)
-            #expect(traces.allSatisfy { $0.contains("push-to-start arrives") }, "\(traces)")
+            // The card came from a push-to-start (in the trace, or in the completion that follows it).
+            #expect(traces.allSatisfy { $0.hasPrefix("a push-to-start card appeared") }, "\(traces)")
         }
     }
 

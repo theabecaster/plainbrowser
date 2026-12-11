@@ -13,8 +13,8 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
-| `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
-| `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run. See "GitHub Actions". |
+| `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<lane>-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
+| `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run when it passed (a run that did not pass is kept, with its URL printed). See "GitHub Actions". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
 
 Package tests: `scripts/check.sh` picks and runs them. A bare `swift test` runs on macOS only and
@@ -54,8 +54,9 @@ lines.
 
 Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), never on this one,
 so the owner can keep working here. Every job goes through the shared queue,
-`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac, one job
-per lane at a time, build and tests batched into one job. `scripts/check.sh` uses it for you.
+`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and one
+or two on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
+batched into one job. `scripts/check.sh` uses it for you.
 
 The repo never names a machine. The test Macs are aliases in the gitignored `scripts/local.env`:
 `PLAIN_BUILD_HOSTS="mac1=<ssh host> mac2=<ssh host>"`, in the order jobs prefer them (mac1 is the
@@ -69,8 +70,8 @@ back:
 ```sh
 scripts/matrix.sh --quick --out build/matrix        # on PLAIN_TEST_HOST when set
 scripts/matrix.sh --quick --host <name>             # this run only
-scripts/matrix.sh --quick --host auto:<name>        # this Mac's shared slot if free, else <name>
-scripts/matrix.sh --quick --host local              # wait for this Mac's shared slot
+scripts/matrix.sh --quick --host auto:<name>        # one of this Mac's shared slots if free, else <name>
+scripts/matrix.sh --quick --host local              # wait for one of this Mac's shared slots
 scripts/matrix.sh --quick --local                   # on this Mac, outside the slot (avoid)
 ```
 
@@ -78,7 +79,9 @@ Every job, from an agent or a script, goes through one queue: `scripts/lib/plain
 installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
 `scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
 already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`),
-`scripts/perf-ab.sh` and `scripts/check.sh` call the repo copy, so the slot protocol lives in one file.
+`scripts/perf-ab.sh` and `scripts/check.sh` call the installed copy too (the repo copy only where
+none is installed), so every lane runs the same queue whatever its checkout holds, and a new one
+holds for all of them once it is installed.
 
 ```sh
 ~/.claude/scripts/plain-remote.zsh mac1 <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'
@@ -86,10 +89,24 @@ rsync -az <mac1>:plain-lanes/<lane>/build/<path> build/      # bring results bac
 ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
 ```
 
-- This Mac (`local`, or `auto:<name>` while it is free) has one job slot shared by every lane:
-  `/usr/bin/lockf /tmp/plain-local.lock`, run with `nice -n 10`, in the checkout itself. After the
-  job the matrix removes its build output (`build/sim`, `build/build.log`) and its simulators.
-  `auto:` falls back to the test Mac at once when the slot is taken.
+- This Mac (`local`, or `auto:<name>` while a slot is free) has job slots shared by every lane,
+  run with `nice -n 10` in the checkout itself: `/usr/bin/lockf` on `/tmp/plain-local.lock`
+  (slot `local` in the log) and, once `PLAIN_LOCAL_SLOTS=2` is set in the main checkout's
+  `scripts/local.env` (or the environment), `/tmp/plain-local-2.lock` (slot `local-2`; owner,
+  2026-12-10: 14 cores and 36 GB free for it). One job per checkout runs here at a time (they would
+  share its `build/`), under a checkout lock taken with the slot. The jobs of a checkout keep their
+  own order too (`<checkout lock>.line`): one that waits for its checkout goes before the
+  checkout's next job, even one queued right after the running job ended. After the job the matrix removes
+  its build output (`build/sim`, `build/build.log`) and its simulators. `auto:` falls back to the
+  test Mac at once when the slots are taken or other jobs wait for them.
+- Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no job is waiting or
+  running on this Mac that started before the switch (a queue copy from before 2026-12-10 knows one
+  slot and no checkout lock, so a job of its checkout could start beside it; a newer one started
+  with one slot holds its place in line for a slot it cannot use, until it runs), and every lane that queues jobs here runs scripts
+  from this change or later: the Device Hub lock in `duo-fold.sh` (no `PLAIN_SIM_PREFIX` makes up
+  for it) and the lane-unique simulator names in `test.sh`, `matrix.sh` and `perf-gate.sh`. Until
+  then two jobs here could press Device Hub at the same time or share a simulator. Unset it to go
+  back.
 - It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
   build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
   checkout, and commits a snapshot there, since the scripts call git.
@@ -101,8 +118,45 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   itself removes lanes no job has used for 2 days (`.plain-lane` in the lane marks its last job).
 - It runs the command in a login shell (for Homebrew's PATH) in one of the host's two job slots
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
-  first, polled every 20 s. While another lane's priority mark (`/tmp/plain-priority.<lane>`,
-  under 3 hours old) is on the host, it waits. Expect to queue behind other lanes.
+  first, polled every 20 s. A priority job also leaves a mark (`/tmp/plain-priority.<lane>`)
+  holding its ticket; an empty mark under 3 hours old (from a queue copy older than 2026-12-10)
+  keeps the other lanes off that host, as before. Queue copies from before 2026-12-10 honor any
+  mark for 3 hours, so a mark of this version is dated 2 minutes short of that and written again
+  every round while its job waits: it lapses at most 2 minutes after the job starts, leaves the
+  line to sync, or is killed. Expect to queue behind other lanes.
+- Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
+  job right after one ended took the slot ahead of jobs that had waited for hours). Before its
+  first try a job puts a ticket in `/tmp/plain-queue` (this Mac's own slots: `/tmp/plain-queue/local`)
+  on every host it may use and refreshes it each round; it takes a slot only when the jobs with
+  live tickets ahead of it there, oldest first, each taking a free slot they can use, leave one it
+  can use. A priority job goes ahead of the others (priority jobs in arrival order).
+  The arrival time comes from the clock of the Mac that queues the job; every lane queues from this
+  Mac, so one clock orders them all.
+  A both-slot job (`PLAIN_REMOTE_SLOTS=2`) at the front keeps later one-slot jobs off that host
+  until both slots are free, so it is never starved. A ticket not refreshed for 90 s is dead (its
+  job was killed) and the next job removes it. A job removes its tickets when it starts or ends,
+  on a signal too (a caller's time limit, SIGALRM: exit 142). The answer a job polls while it
+  waits only says when to try: the one that decides is asked again from inside the slot once the
+  job holds it, so a job whose go is old, or that an older job lined up behind meanwhile, lets the
+  slot go and waits again. The slot locks still decide who runs, so a job never runs twice. There
+  is no lock around a line, so a suspended job holds nothing but its ticket, which runs out.
+  Copies of the queue from before 2026-12-10 that
+  are still waiting have no ticket and take any free slot, as they did: they can go ahead of newer
+  jobs until each has run or hit its caller's time limit (not every caller sets one), and an old
+  both-slot waiter (perf A/B) can wait as long as one-slot jobs keep a slot busy, as before. Arrival
+  order holds fully once those have drained.
+- Simulator slots (2026-12-10): `PLAIN_SIM_SLOTS` in the main checkout's `scripts/local.env` (or
+  the environment), alias=count pairs (`"mac2=1"`; `local` is this Mac), says how many of a host's
+  slots may run a simulator job; a host it does not name runs one in every slot. Test Mac 2 (16 GB)
+  swaps with two simulators, so it gets `mac2=1`: its first slot runs any job, its second only
+  build jobs. A job is a simulator job unless it says `PLAIN_REMOTE_KIND=build` (no simulator:
+  builds, macOS package tests, lint); `scripts/check.sh` says so itself for a run of macOS package
+  tests only. A build job takes the build-only slot first and may go past an older simulator job
+  that waits for a simulator slot (it never needs that slot). A running build job says so beside its
+  slot lock (`<lock>.build`, its pid and start time); any other running job counts as a simulator, a job of a
+  queue copy from before 2026-12-10 too, so no new simulator job starts beside it. Those copies know
+  no kinds, though: until the ones still waiting have drained, one of them may start a simulator in
+  the second slot beside a new simulator job.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with
@@ -110,7 +164,11 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
   once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
   `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
-  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried).
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried). Inside
+  a slot a command's 75 travels as 76 with a record beside it, so a 75 from the slot lock always
+  means "taken, nothing ran"; a try that found the slot taken leaves a record saying so on the
+  host. Without its record (a cleaned `/tmp`, a reboot) a command's 75 ends as 76, and a lost
+  answer ends the job with 1 ("it may have run"): a job never tries again without proof.
   `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
@@ -143,7 +201,10 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   author email goes up; uncommitted changes are not included. It waits for the run, prints each
   job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
   timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
-  made here), and deletes the branch and the run (`--keep` keeps them).
+  made here). When the run passed it deletes the branch and the run (`--keep` keeps them). A run
+  that did not pass (failed, cancelled, interrupted, or not confirmed) is kept so its logs can be
+  read; ci.sh prints its URL and the two commands that delete it and the branch once you are done.
+  The branch is the lane's (`ci/<lane>`): the lane's next ci.sh run replaces it, the run stays.
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
   exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
@@ -287,7 +348,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
+- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Runs on the `plain-<lane>-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
   renames it), shut down afterwards and deleted when the run created it. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
@@ -381,8 +442,9 @@ scripts/perf-ab.sh perf-baseline --tests testLaunch,testKeystrokeToSuggestions -
 ## Simulators
 
 Create your own, named `plain-*`, and never touch others: other agents share the machine. The
-scripts use `plain-duo`, `plain-17` and `plain-perf-duo`; set `PLAIN_SIM_PREFIX` (e.g. `plain-r`) to
-get your own set. Delete yours when you finish
+scripts use `plain-<lane>-duo`, `plain-<lane>-17`, `plain-<lane>-perf-duo` and
+`plain-matrix-<lane>-<row>` (the lane: `PLAIN_LANE` or the checkout's folder name, so two jobs on
+one Mac never share one); set `PLAIN_SIM_PREFIX` (e.g. `plain-r`) to choose the prefix. Delete yours when you finish
 (`xcrun simctl delete <udid>`).
 
 Templates: a brand-new simulator spends its first boot setting itself up, minutes of CPU on a

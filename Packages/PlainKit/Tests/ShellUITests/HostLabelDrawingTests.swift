@@ -105,7 +105,12 @@ struct HostLabelDrawingTests {
         pill.layoutIfNeeded()
         try #require(pill.restingHostFades, "the rest fades the host's head")
         pill.setCollapse(0.5)
-        pill.setCollapseOutset(41, widening: 0.25, wideWidth: 560)
+        // Mid-crossover (the shared drawing shows only then; at either rest one label shows alone).
+        for step in 5..<20 {
+            let e = CGFloat(step) / 20
+            pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+            if let crossover = pill.hostCrossoverForTest, crossover > 0.2, crossover < 0.8 { break }
+        }
         let content = try #require(pill.hostLabelView.superview)
         func labels() -> [HostLabel] { content.subviews.compactMap { $0 as? HostLabel }.filter { !$0.isHidden } }
         func display() {

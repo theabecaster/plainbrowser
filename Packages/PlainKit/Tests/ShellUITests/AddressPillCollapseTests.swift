@@ -636,6 +636,29 @@ struct AddressPillCollapseTests {
                                 scale, e, rest.start, rest.end, shared.shift, shared.most, shared.columns))
             #expect(abs(shared.shift) <= 0.05, "the shared drawing's resting fade lies \(shared.shift) pt off at \(scale)x")
         }
+        // On screen, mid-crossover: the shared drawing's resting fade lies where the resting
+        // drawing, as the bar places it that frame, fades (its cut and a fade's width on), both
+        // carried through each label's own transform to the glass. Geometry only, every 0.05.
+        if let fit = host.drawing, fit.fades {
+            var misses: [String] = []
+            for step in 1..<20 {
+                let e = CGFloat(step) / 20
+                pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+                guard let crossover = pill.hostCrossoverForTest, crossover > 0, crossover < 1,
+                      let tail = pill.wideHostTailView as? HostLabel, let rest = tail.headFade?.rest else { continue }
+                let stand = pill.restingHostDrawingView
+                guard stand !== host, let content = host.superview else { continue }
+                func onGlass(_ view: UIView, _ x: CGFloat) -> CGFloat { view.convert(CGPoint(x: x, y: 0), to: content).x }
+                let lead = (stand as? HostLabel)?.drawing?.leadWidth ?? fit.leadWidth
+                let start = (onGlass(tail, rest.start), onGlass(stand, lead))
+                let end = (onGlass(tail, rest.end), onGlass(stand, lead + fadeWidth))
+                let line = String(format: "e %.2f crossover %.3f: fade starts %.3f (shared) %.3f (resting), ends %.3f %.3f; scales %.4f %.4f",
+                                  e, crossover, start.0, start.1, end.0, end.1, tail.transform.a, stand.transform.a)
+                notes.append(line)
+                if abs(start.0 - start.1) > 0.02 || abs(end.0 - end.1) > 0.02 { misses.append(line) }
+            }
+            #expect(misses.isEmpty, "the shared drawing's resting fade off the resting drawing's on screen: \(misses)")
+        }
         Attachment.record(notes.joined(separator: "\n"), named: "fade-offsets-\(notSecure ? "warning" : url.count > 60 ? "faded" : "long").txt")
     }
 

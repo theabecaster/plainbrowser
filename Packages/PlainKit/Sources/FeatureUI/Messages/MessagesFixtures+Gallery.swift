@@ -80,8 +80,7 @@ extension MessagesFixtureModel {
         for message in (history[conversation] ?? []).reversed() where message.kind == .message {
             let base = { (id: String, index: Int, content: ChatGalleryItem.Content) in
                 ChatGalleryItem(
-                    id: id, message: message.id, index: index, sender: message.sender, isOwn: message.isOwn, date: message.date,
-                    sortKey: message.sortKey, content: content,
+                    id: id, message: message.id, index: index, sender: message.sender, isOwn: message.isOwn, date: message.date, content: content,
                     isPinned: pins.contains(id), isHidden: message.isHidden, canUnsend: message.canUnsend
                 )
             }
@@ -175,8 +174,6 @@ extension MessagesFixtureModel {
             ))
         }
         only.sort { $0.date > $1.date }
-        // Its place in the chat, as the store would give it: by time.
-        for i in only.indices { only[i].sortKey = Int64(only[i].date.timeIntervalSince1970 * 1000) }
         galleryOnly[crew] = only
         let mediaIDs = only.filter { $0.media != nil }.map(\.id)
         let linkIDs = only.filter { $0.link != nil }.map(\.id)

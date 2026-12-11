@@ -51,8 +51,6 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     public var sender: ChatPerson
     public var isOwn: Bool
     public var date: Date
-    /// The message's place in the chat (the store's sort key): the visit's Show All reach.
-    public var sortKey: Int64
     public var content: Content
     public var isPinned: Bool
     /// Marked hidden (Hide). A page holds one only when the visit shows hidden messages.
@@ -61,10 +59,9 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
 
     public init(
-        id: String, message: UUID, index: Int = 0, sender: ChatPerson, isOwn: Bool, date: Date, sortKey: Int64 = 0, content: Content,
-        isPinned: Bool = false, isHidden: Bool = false, canUnsend: Bool = false
+        id: String, message: UUID, index: Int = 0, sender: ChatPerson, isOwn: Bool, date: Date, content: Content, isPinned: Bool = false,
+        isHidden: Bool = false, canUnsend: Bool = false
     ) {
-        self.sortKey = sortKey
         self.id = id
         self.message = message
         self.index = index
@@ -92,19 +89,18 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
 }
 
 /// What the chat's visit is asked about one item of the gallery (design §6.2): whose message,
-/// whether it is marked hidden, whether Hide Media covers it, and its place in the chat.
+/// whether it is marked hidden, whether Hide Media covers it, and when it was sent.
 nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     public var message: UUID
     public var isMarked: Bool
     public var carriesMedia: Bool
-    /// The store's sort key: Show All's reach is judged by it, never by the sender's date.
-    public var sortKey: Int64
+    public var date: Date
 
-    public init(message: UUID, isMarked: Bool, carriesMedia: Bool, sortKey: Int64) {
+    public init(message: UUID, isMarked: Bool, carriesMedia: Bool, date: Date) {
         self.message = message
         self.isMarked = isMarked
         self.carriesMedia = carriesMedia
-        self.sortKey = sortKey
+        self.date = date
     }
 }
 
@@ -217,7 +213,7 @@ nonisolated enum ChatGalleryRules {
 
     /// What the visit is asked about an item.
     static func query(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
-        ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item), sortKey: item.sortKey)
+        ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item), date: item.date)
     }
 
     /// What a tab shows (design §6; lead, 2026-12-10, from the hidden-rework lane): the items the

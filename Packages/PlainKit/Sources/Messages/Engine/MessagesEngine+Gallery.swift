@@ -26,9 +26,6 @@ public struct GalleryItem: Hashable, Sendable {
     public let conversationID: String
     public var sender: MessageItem.Sender
     public var sentAt: Date
-    /// The message's place in the chat (`message.sort_key`): what the visit's Show All reach
-    /// is judged by.
-    public var sortKey: Int64
     public var content: Content
     public var isPinned: Bool
     /// Marked hidden (Hide); a page leaves these out unless asked for them.
@@ -301,7 +298,7 @@ extension MessagesEngine {
                     guard isFile == (tab == .files) else { return nil }
                     let key = galleryKey(message: client, attachment: Int64(attachment.index))
                     return GalleryItem(
-                        key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt), sortKey: r["sort_key"],
+                        key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
                         content: isFile ? .file(attachment) : .media(attachment), isPinned: pins.contains(key),
                         isMarkedHidden: marks.contains(client.uuidString), canUnsend: canUnsend
                     )
@@ -326,7 +323,7 @@ extension MessagesEngine {
                 let sentAt = UInt64(r["sent_at"] as Int64)
                 let key = galleryKey(message: client, link: address)
                 units.append([GalleryItem(
-                    key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt), sortKey: r["sort_key"],
+                    key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
                     content: .link(GalleryLink(
                         url: url, title: isCard ? (r["card_title"] as String?) ?? (r["card_caption"] as String?) : nil, isCard: isCard,
                         thumb: extras?.thumb, imageFile: isCard ? (r["card_file"] as String?).flatMap { directory?.appending(path: $0) } : nil

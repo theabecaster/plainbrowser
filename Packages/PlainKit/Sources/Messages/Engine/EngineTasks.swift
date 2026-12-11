@@ -12,18 +12,16 @@ import os
 /// `close()` works in a fixed order: (1) closed, under the lock registration takes, so a task
 /// asked for after that is refused and never starts; (2) every registered task cancelled; (3) a
 /// wait until none is left. So when it returns, nothing the engine started still runs, and
-/// nothing can touch its store. Sign Out needs that before it closes the store and removes its
-/// files; tests need it before they remove a folder a store lives in, and before they change a
-/// store under a phone that must not see the change happen (review rounds 1 to 10 found, one
-/// round at a time, a task that an older per-task barrier missed).
+/// nothing can touch its store. Tests need it before they remove a folder a store lives in, and
+/// before they change a store under a phone that must not see the change happen (review rounds
+/// 1 to 10 found, one round at a time, a task that an older per-task barrier missed).
 ///
-/// Sign Out never waits longer than `messagesSignOutTaskWait` (`close(within:)`): a task still
-/// running then is let go (`retired`): it no longer holds the owner, it can start nothing more,
-/// and the store it may still hold is closed under it.
-///
-/// A close can be lifted again (`open`): Sign Out goes on with the next session in the same
-/// engine, and a test opens Plain again after it changed the store. Each close holds the owner
-/// closed until its own `open`; it admits tasks again only when no close holds it.
+/// Sign Out leaves the engine of the session that ended (`OwnedMessagesEngine`): a fresh engine
+/// takes its place at the tap, and this one waits for its own tasks for at most
+/// `messagesSignOutTaskWait` (`close(within:)`). A task still running then is let go
+/// (`retired`): it can start nothing more, and it can reach only this engine, whose shared
+/// writes are fenced off (`EngineFence`), and this engine's store folder. The folder goes when
+/// the last task, let go or not, has ended (`releaseWhenAllEnded`), or at the next launch.
 final class EngineTasks: @unchecked Sendable {
     /// What a task is, for a test that checks every kind ended, for the settled check (which
     /// waits for work, transfers, the pump and calls, never for a loop or a wake that waits for
@@ -60,55 +58,38 @@ final class EngineTasks: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    /// `close` calls not yet lifted by `open`. Tasks are admitted only with none, and no
-    /// `closeThen` waiting for its tasks (`afterIdle`).
+    /// `close` calls not yet lifted by `open`. Tasks are admitted only with none.
     private var closes = 0
-    /// Callers' requests wait (a Sign Out under way: nothing of the account is shown or sendable
-    /// from its tap on; what was asked meanwhile runs after the erase, on no account).
-    private var callsHeld = false
-    private var callWaiters: [Waiter] = []
+    /// Callers' requests are refused: the session this engine held was left (Sign Out, Delete
+    /// Account, a switch); the app's requests go to the engine that took its place.
+    private var callsRefused = false
     private var next = 0
     private var entries: [Int: Entry] = [:]
-    /// Tasks a bounded close let go (`close(within:)`): they hold nothing up, and start nothing.
+    /// Tasks a bounded close let go (`close(within:)`): they hold no close up, and start nothing.
     private var retired: Set<Int> = []
-    /// Waits for no task to be left and no erase owed or running (`close`).
+    /// Waits for no task to be left (`close`).
     private var idleWaiters: [Waiter] = []
-    /// Work owed once every task now registered has ended (`closeThen`), in order.
-    private var afterIdle: [@Sendable () -> Void] = []
-    /// Owed work taken out of `afterIdle` and running now: the owner stays closed until it ran.
-    private var releasing = 0
-    /// Waits for `afterIdle` to have run (`whenReleased`).
+    /// Owed once no task is registered and none let go runs (`releaseWhenAllEnded`).
+    private var release: (@Sendable () -> Void)?
+    /// The owed release ran (it runs once), and the waits for it (`released`).
+    private var releaseDone = false
     private var releaseWaiters: [Waiter] = []
 
     private static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages.tasks")
 
-    /// Registers a task about to start. Nil once closed, while callers' requests are held (for
-    /// a call), and for a task asked for by one that was let go or has ended (`parent`: the task
-    /// that asked, when the asking code runs outside it, as a transfer's progress callback does):
-    /// the task must not start.
+    /// Registers a task about to start. Nil once closed, for a call once calls are refused, and
+    /// for a task asked for by one that was let go or has ended (`parent`: the task that asked,
+    /// when the asking code runs outside it, as a transfer's progress callback does): the task
+    /// must not start.
     func register(_ kind: Kind, parent: Mark? = nil) -> Int? {
         let me = (parent ?? Self.current).flatMap { $0.owner == ObjectIdentifier(self) ? $0.id : nil }
         return lock.withLock {
-            guard !closed, !(kind == .call && callsHeld), !(me.map(retired.contains) ?? false) else { return nil }
+            guard !closed, !(kind == .call && callsRefused), !(me.map(retired.contains) ?? false) else { return nil }
             // Asked for from outside a task (a callback) on behalf of one that ended: nothing.
             if parent != nil, let me, entries[me] == nil { return nil }
             next += 1
             entries[next] = Entry(kind: kind)
             return next
-        }
-    }
-
-    /// A call's admission, in one step with its registration: `.held` while a Sign Out holds
-    /// callers' requests (wait and ask again), `.refused` once closed.
-    enum Admission { case admitted(Int), held, refused }
-
-    func admitCall() -> Admission {
-        lock.withLock {
-            if closed { return .refused }
-            if callsHeld { return .held }
-            next += 1
-            entries[next] = Entry(kind: .call)
-            return .admitted(next)
         }
     }
 
@@ -128,27 +109,20 @@ final class EngineTasks: @unchecked Sendable {
         if cancelNow { cancel() }
     }
 
-    /// A registered task's last act.
+    /// A registered task's last act, whether it was let go or not.
     func end(_ id: Int) {
-        var owed: [@Sendable () -> Void] = []
-        let resume = lock.withLock { () -> [Waiter] in
+        let (resume, owed) = lock.withLock { () -> ([Waiter], (@Sendable () -> Void)?) in
             entries[id] = nil
             retired.remove(id)
-            if entries.isEmpty, !afterIdle.isEmpty {
-                owed = afterIdle
-                afterIdle = []
-                releasing += owed.count
-            }
-            return takeIdleWaiters()
+            return (takeIdleWaiters(), takeRelease())
         }
         for w in resume { w.resume() }
-        if !owed.isEmpty { runOwed(owed) }
+        if let owed { runRelease(owed) }
     }
 
-    /// Steps (1) to (3): closed, every task cancelled, then a wait until none is left and no
-    /// erase waits to let its store go or is letting it go (`closeThen`). Returns with the owner
-    /// still closed: `open` lifts this close. Never from one of this owner's tasks: it would
-    /// wait for itself (`closeThen` is the way there).
+    /// Steps (1) to (3): closed, every task cancelled, then a wait until none is left. Returns
+    /// with the owner still closed: `open` lifts this close. Never from one of this owner's
+    /// tasks: it would wait for itself.
     func close() async {
         precondition(!isRunningInOwnTask, "EngineTasks.close() from one of its own tasks would wait for itself")
         let waiter = closeAndCancel()
@@ -158,7 +132,7 @@ final class EngineTasks: @unchecked Sendable {
 
     /// `close`, for at most `seconds`. Empty when every task ended. Otherwise the tasks still
     /// running, by kind: they are let go (`retired`), so the owner is idle; each ends on its own
-    /// time, holds nothing up and starts nothing. Their kinds are logged, never what they hold.
+    /// time and starts nothing. Their kinds are logged, never what they hold.
     func close(within seconds: TimeInterval) async -> [Kind: Int] {
         precondition(!isRunningInOwnTask, "EngineTasks.close(within:) from one of its own tasks would wait for itself")
         let waiter = closeAndCancel()
@@ -166,21 +140,13 @@ final class EngineTasks: @unchecked Sendable {
         // nor lets tasks go before it.
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) { waiter.resume() }
         await waiter.wait(cancellable: false)
-        if lock.withLock({ isIdle }) { return [:] }
-        var owed: [@Sendable () -> Void] = []
         let (stuck, resume) = lock.withLock { () -> ([Kind: Int], [Waiter]) in
             let stuck = entries.values.reduce(into: [Kind: Int]()) { $0[$1.kind, default: 0] += 1 }
             retired.formUnion(entries.keys)
             entries = [:]
-            if !afterIdle.isEmpty {
-                owed = afterIdle
-                afterIdle = []
-                releasing += owed.count
-            }
             return (stuck, takeIdleWaiters())
         }
         for w in resume { w.resume() }
-        if !owed.isEmpty { runOwed(owed) }
         if !stuck.isEmpty {
             let kinds = stuck.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key.rawValue)=\($0.value)" }.joined(separator: " ")
             Self.log.error("tasks still running after \(seconds, privacy: .public) s, let go: \(kinds, privacy: .public)")
@@ -192,7 +158,7 @@ final class EngineTasks: @unchecked Sendable {
         let waiter = Waiter()
         let (cancels, idle) = lock.withLock { () -> ([@Sendable () -> Void], Bool) in
             closes += 1
-            let idle = isIdle
+            let idle = entries.isEmpty
             if !idle { idleWaiters.append(waiter) }
             return (entries.values.compactMap(\.cancel), idle)
         }
@@ -201,23 +167,22 @@ final class EngineTasks: @unchecked Sendable {
         return waiter
     }
 
+    /// Every registered task cancelled, without closing: the tap of Sign Out stops the old
+    /// session's work at once, while its flush still starts the tasks it needs.
+    func cancelAll() {
+        let cancels = lock.withLock { entries.values.compactMap(\.cancel) }
+        for cancel in cancels { cancel() }
+    }
+
+    /// Callers' requests refused from now on (the session was left).
+    func refuseCalls() {
+        lock.withLock { callsRefused = true }
+    }
+
     /// The caller is one of this owner's tasks.
     var isRunningInOwnTask: Bool {
         guard let me = Self.current, me.owner == ObjectIdentifier(self) else { return false }
         return lock.withLock { entries[me.id] != nil }
-    }
-
-    /// Steps (1) and (2) now, without waiting: `work` runs once every task registered now has
-    /// ended (at once when none runs), then this close is lifted. For a caller that must not
-    /// suspend (an erase in the middle of a step) and may itself be one of the tasks.
-    func closeThen(_ work: @escaping @Sendable () -> Void) {
-        let (cancels, idle) = lock.withLock { () -> ([@Sendable () -> Void], Bool) in
-            let idle = entries.isEmpty
-            if idle { releasing += 1 } else { afterIdle.append(work) }
-            return (entries.values.compactMap(\.cancel), idle)
-        }
-        for cancel in cancels { cancel() }
-        if idle { runOwed([work]) }
     }
 
     /// Lifts one close (`close`). Tasks are admitted again when no close holds the owner.
@@ -225,48 +190,56 @@ final class EngineTasks: @unchecked Sendable {
         lock.withLock { closes = max(0, closes - 1) }
     }
 
-    /// Callers' requests held (`whenCallsAdmitted`), or let go.
-    func holdCalls(_ hold: Bool) {
-        let waiters = lock.withLock { () -> [Waiter] in
-            callsHeld = hold
-            guard !hold else { return [] }
-            defer { callWaiters = [] }
-            return callWaiters
+    /// `work` runs once no task is registered and none that was let go still runs: at once when
+    /// that is so now, else as the last one's last act. Off the caller's thread, so a store
+    /// close that waits for a reader never holds a task's thread. Once per owner: a detached
+    /// engine's store closed and its folder removed (`MessagesEngine.finishLeaving`).
+    func releaseWhenAllEnded(_ work: @escaping @Sendable () -> Void) {
+        let owed = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard release == nil, !releaseDone else { return nil }
+            release = work
+            return takeRelease()
         }
-        for w in waiters { w.resume() }
+        if let owed { runRelease(owed) }
     }
 
-    /// Returns once callers' requests are not held (a cancel of the caller ends the wait too).
-    func whenCallsAdmitted() async {
+    /// Returns once the owed release ran (`releaseWhenAllEnded`). Tests wait here before they
+    /// remove a folder an old session's store lived in.
+    func released() async {
         let waiter = Waiter()
-        let held = lock.withLock { () -> Bool in
-            guard callsHeld else { return false }
-            callWaiters.append(waiter)
-            return true
+        let done = lock.withLock { () -> Bool in
+            if !releaseDone { releaseWaiters.append(waiter) }
+            return releaseDone
         }
-        if held { await waiter.wait() }
+        if !done { await waiter.wait() }
     }
 
-    /// Returns once no `closeThen` waits for its tasks. Throws when the caller is one of the
-    /// tasks it waits for: it would wait for itself; it is cancelled work of a session that ended.
-    func whenReleased() async throws {
-        if isRunningInOwnTask {
-            if lock.withLock({ !afterIdle.isEmpty || releasing > 0 }) { throw CancellationError() }
-            return
+    /// Under the lock: the release to run now, if one is owed and nothing runs any more.
+    private func takeRelease() -> (@Sendable () -> Void)? {
+        guard let work = release, entries.isEmpty, retired.isEmpty else { return nil }
+        release = nil
+        return work
+    }
+
+    private func runRelease(_ work: @escaping @Sendable () -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            work()
+            let waiters = self.lock.withLock { () -> [Waiter] in
+                self.releaseDone = true
+                defer { self.releaseWaiters = [] }
+                return self.releaseWaiters
+            }
+            for w in waiters { w.resume() }
         }
-        let waiter = Waiter()
-        let pending = lock.withLock { () -> Bool in
-            guard !afterIdle.isEmpty || releasing > 0 else { return false }
-            releaseWaiters.append(waiter)
-            return true
-        }
-        if pending { await waiter.wait() }
     }
 
     /// Registered tasks, by kind.
     var running: [Kind: Int] {
         lock.withLock { entries.values.reduce(into: [:]) { $0[$1.kind, default: 0] += 1 } }
     }
+
+    /// Tasks let go by a bounded close that still run.
+    var retiredCount: Int { lock.withLock { retired.count } }
 
     /// No registered task of these kinds runs.
     func none(of kinds: Set<Kind>) -> Bool {
@@ -277,29 +250,13 @@ final class EngineTasks: @unchecked Sendable {
     var isClosed: Bool { lock.withLock { closed } }
 
     /// Under the lock.
-    private var closed: Bool { closes > 0 || !afterIdle.isEmpty || releasing > 0 }
+    private var closed: Bool { closes > 0 }
 
-    /// Under the lock: no task, and no erase owed or running.
-    private var isIdle: Bool { entries.isEmpty && afterIdle.isEmpty && releasing == 0 }
-
-    /// Under the lock: the close waiters to resume, when idle.
+    /// Under the lock: the close waiters to resume, when no task is registered.
     private func takeIdleWaiters() -> [Waiter] {
-        guard isIdle else { return [] }
+        guard entries.isEmpty else { return [] }
         defer { idleWaiters = [] }
         return idleWaiters
-    }
-
-    /// The owed work of `closeThen` (counted in `releasing`, which keeps the owner closed until
-    /// it ran), then the waiters told.
-    private func runOwed(_ owed: [@Sendable () -> Void]) {
-        for work in owed { work() }
-        let waiters = lock.withLock { () -> [Waiter] in
-            releasing -= owed.count
-            guard afterIdle.isEmpty, releasing == 0 else { return [] }
-            defer { releaseWaiters = [] }
-            return releaseWaiters + takeIdleWaiters()
-        }
-        for w in waiters { w.resume() }
     }
 
     // MARK: Off the engine
@@ -409,13 +366,12 @@ extension MessagesEngine {
     // MARK: Callers' requests
 
     /// A caller's request (`OwnedMessagesEngine`), run as one of the engine's tasks: refused
-    /// (`refused`) once the engine is closed, counted while it runs, cancelled and waited for by
-    /// a close; the caller's own cancel reaches it. A Sign Out under way, and an erase that waits
-    /// to let its store go, are waited for first, not refused: the request then runs on no
-    /// account. From one of the engine's own tasks it runs in place: it is owned already.
+    /// (`refused`) once the engine is closed or its session was left, counted while it runs,
+    /// cancelled and waited for by a close; the caller's own cancel reaches it. From one of the
+    /// engine's own tasks it runs in place: it is owned already.
     nonisolated func call<T: Sendable>(_ refused: T, _ work: @escaping @Sendable (isolated MessagesEngine) async -> T) async -> T {
         if tasks.isRunningInOwnTask { return await work(self) }
-        guard let id = await admit() else { return refused }
+        guard !Task.isCancelled, let id = tasks.register(.call) else { return refused }
         let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
         let task = Task {
             defer { self.tasks.end(id) }
@@ -425,28 +381,11 @@ extension MessagesEngine {
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
-    /// A call's registration: after a pending erase's release, admitted in the same step that
-    /// checks no Sign Out holds requests (a held one waits and asks again). Nil when closed, or
-    /// when the caller was cancelled meanwhile.
-    private nonisolated func admit() async -> Int? {
-        try? await tasks.whenReleased()
-        while !Task.isCancelled {
-            switch tasks.admitCall() {
-            case .admitted(let id): return id
-            case .refused: return nil
-            case .held: await tasks.whenCallsAdmitted()
-            }
-        }
-        return nil
-    }
-
     /// `call` for a request that throws: refused, it throws `MessagesError.notSignedIn`.
     nonisolated func callThrowing<T: Sendable>(_ work: @escaping @Sendable (isolated MessagesEngine) async throws -> T) async throws -> T {
         if tasks.isRunningInOwnTask { return try await work(self) }
-        guard let id = await admit() else {
-            try Task.checkCancellation()
-            throw MessagesError.notSignedIn
-        }
+        try Task.checkCancellation()
+        guard let id = tasks.register(.call) else { throw MessagesError.notSignedIn }
         let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
         let task = Task {
             defer { self.tasks.end(id) }
@@ -454,5 +393,28 @@ extension MessagesEngine {
         }
         tasks.attach(id) { task.cancel() }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+}
+
+// MARK: Leaving a session
+
+extension OwnedMessagesEngine {
+    /// The rest of a left session's leaving, behind the screen (`MessagesEngine.finishLeaving`),
+    /// as a task of this wrapper's: the engine that ran the session cannot own it, since it
+    /// waits for that engine's own tasks. It ends once the old engine released its store
+    /// (`close` waits for it). Detached:
+    /// it carries no task-local mark, so it is none of the old engine's tasks.
+    func startLeaving(_ old: MessagesEngine, _ leaving: MessagesEngine.Leaving) {
+        let key = ObjectIdentifier(old)
+        let task = Task.detached(priority: .utility) { [self] in
+            let handOff = await old.finishLeaving(leaving)
+            // The server side of a Sign Out runs on whichever engine is current now, after the
+            // old one's flush let go of its pending sign-out (`PhoneShared.flushing`).
+            if let handOff { await current.call(()) { await $0.retryPendingSignOut(removing: handOff.removal, alsoSigningOut: handOff.unkept) } }
+            // Kept until the old engine's last task ended and its store was let go.
+            await old.tasks.released()
+            leavingEnded(key)
+        }
+        leavingStarted(key, old, task)
     }
 }

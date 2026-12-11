@@ -236,21 +236,6 @@ extension MessagesEngine {
         return n
     }
 
-    nonisolated func scans() -> AsyncStream<CodeScan> {
-        AsyncStream { continuation in
-            let key = scanContinuations.add(continuation)
-            continuation.onTermination = { [scanContinuations] _ in scanContinuations.remove(key) }
-        }
-    }
-
-    /// The account ids of people who accept this account's requests, as they do.
-    nonisolated func accepts() -> AsyncStream<String> {
-        AsyncStream { continuation in
-            let key = acceptContinuations.add(continuation)
-            continuation.onTermination = { [acceptContinuations] _ in acceptContinuations.remove(key) }
-        }
-    }
-
     /// Whether the person accepted this account's DM, as the server says: true, false (their side
     /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
     /// friend here before the other side accepts; People Nearby asks so it never says "Friends" early.
@@ -310,7 +295,7 @@ extension MessagesEngine {
             isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
         }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
-        if !hidingAccount { for c in scanContinuations.all { c.yield(scan) } }
+        if !hidingAccount { phone.scans.yield(scan, from: ObjectIdentifier(self)) }
     }
 
     // MARK: Reports (protocol §12, moderation §5.1, storage `report_outbox`)

@@ -108,7 +108,8 @@ extension MessagesEngine {
     }
 
     private func drainDue() async {
-        while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
+        // Nothing more is posted once the session was left (`leave`).
+        while !Task.isCancelled, !signingOut, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
                 let row = try Row.fetchOne(

@@ -39,8 +39,8 @@ struct MessagesEngineConfiguration: Sendable {
     /// How long accepted records wait before they go up to the history log (`FixedChoices`);
     /// tests shorten it.
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
-    /// How long an erase waits for the engine's tasks (`eraseLocal`); tests that hold a task on
-    /// purpose wait longer.
+    /// How long a left session's engine waits for its own tasks (`finishLeaving`); tests that
+    /// hold a task on purpose wait longer.
     var signOutTaskWait: TimeInterval = FixedChoices.messagesSignOutTaskWait
     /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
     /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
@@ -234,9 +234,17 @@ actor MessagesEngine {
     /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
     /// (several people nearby may add the same phone).
     var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
-    let scanContinuations = Continuations<CodeScan>()
-    /// Told the account id of each person who accepts this account's request, live.
-    let acceptContinuations = Continuations<String>()
+    /// The phone's listeners and what its engines share (`OwnedMessagesEngine`): scans and
+    /// accepts go to `phone.scans` and `phone.accepts`, heard only while this engine is current.
+    nonisolated let phone: PhoneShared
+    /// Shut when this engine's session is left (`leave`): from then on it writes nothing outside
+    /// its own store folder (`EngineFence`).
+    nonisolated let fence: EngineFence
+    /// The wrapper that made this engine, for a leave that starts inside it (`leaveNow`).
+    nonisolated let host: HostLink
+    /// The line a fresh engine shows at once: why the session before it ended (an account
+    /// deleted elsewhere).
+    private let startNotice: MessagesSessionEnd?
 
     // The profile's photo, read once from its file (`MessagesEngine+Profile`).
     var profilePhoto: Data?
@@ -336,11 +344,6 @@ actor MessagesEngine {
     var updateRequired = false
     /// Delete Account is running on this phone.
     var deletingAccount = false
-    /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
-    /// there is no folder to keep them in (tests).
-    var memorySignOuts: [String] = []
-    /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
-    var memoryLeftovers: [String: Data] = [:]
     /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
     /// again (`syncBlocks`).
     var blockChanges = 0
@@ -349,17 +352,10 @@ actor MessagesEngine {
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).
     var signOutTask: Task<Void, Never>?
-    /// The server side of the last Sign Out, which runs after the erase.
-    var leavingTask: Task<Void, Never>?
-    /// A Sign Out runs (`signOut`): from its tap to the end of its erase.
+    /// This engine's session was left (`leave`): it shows nothing more, posts nothing more, and
+    /// its fence is shut. A fresh engine holds the next session.
     var signingOut = false
-    /// An account change runs (`beginAccountChange`), and the ones waiting for it.
-    var changingAccount = false
-    var accountChangeWaiters: [Waiter] = []
-    /// Its pending sign-out's id: the pass over pending sign-outs leaves it until the erase.
-    var signingOutID: ID16?
-    /// Events that would show the account are held back (`emit`): the screen was signed out at
-    /// the tap of Sign Out, before its erase.
+    /// Events that would show the account are held back (`emit`): set at the leave, for good.
     var hidingAccount = false
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).
@@ -421,14 +417,18 @@ actor MessagesEngine {
     /// batch is published, with the message.
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
-    /// Whoever listens to `events()`: kept under a lock, so a listener comes and goes without a
-    /// task of its own.
-    private let continuations = Continuations<MessagesBackendEvent>()
-
     deinit { try? FileManager.default.removeItem(at: scratchFolder) }
 
-    init(_ config: MessagesEngineConfiguration) {
+    /// Made by `OwnedMessagesEngine`, one per session. Its Keychain goes through its fence.
+    init(_ config: MessagesEngineConfiguration, phone: PhoneShared, host: HostLink, notice: MessagesSessionEnd? = nil) {
+        let fence = EngineFence()
+        var config = config
+        config.secrets = FencedSecrets(inner: config.secrets, fence: fence)
         self.config = config
+        self.fence = fence
+        self.phone = phone
+        self.host = host
+        startNotice = notice
         apiBaseURL = config.baseURL ?? config.server.apiBaseURL
         clientHeader = config.clientHeader
         api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
@@ -438,38 +438,30 @@ actor MessagesEngine {
 
     // MARK: Events
 
-    nonisolated func events() -> AsyncStream<MessagesBackendEvent> {
-        AsyncStream { continuation in
-            let key = continuations.add(continuation)
-            continuation.onTermination = { [continuations] _ in continuations.remove(key) }
-            // The state as it is now. A closed engine sends none; a Sign Out's erase that
-            // closed it for a moment sends the state it leaves to every listener.
-            spawnOff { await $0.greet(continuation) }
-        }
+    /// The state as it is now, to the listener `key` (a new one) or to every listener (nil: this
+    /// engine just took the place of one that left its session). Heard only while this engine is
+    /// the current one (`PhoneShared`). A closed engine sends none.
+    nonisolated func greet(_ key: UUID?) {
+        spawnOff { await $0.greet(to: key) }
     }
 
-    private func greet(_ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
+    private func greet(to key: UUID?) async {
         await boot()
-        // A Sign Out under way: the screen is signed out already.
-        guard !hidingAccount else {
-            for event: MessagesBackendEvent in [.account(.signedOut), .connection(.offline), .profile(MessagesProfile()), .sessionEnd(nil)] {
-                continuation.yield(event)
-            }
-            return
+        // A left session: nothing of it is shown again.
+        guard !hidingAccount else { return }
+        let id = ObjectIdentifier(self)
+        for event: MessagesBackendEvent in [
+            .account(accountState), .connection(connection), .signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }),
+            .profile(currentProfile), .bannedRule(session?.bannedRule), .setupStep(setupStep), .sessionEnd(endNotice),
+        ] {
+            phone.events.yield(event, from: id, to: key)
         }
-        continuation.yield(.account(accountState))
-        continuation.yield(.connection(connection))
-        continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
-        continuation.yield(.profile(currentProfile))
-        continuation.yield(.bannedRule(session?.bannedRule))
-        continuation.yield(.setupStep(setupStep))
-        continuation.yield(.sessionEnd(endNotice))
         await publishAll()
     }
 
     func emit(_ event: MessagesBackendEvent) {
         guard !hidingAccount else { return }
-        for c in continuations.all { c.yield(event) }
+        phone.events.yield(event, from: ObjectIdentifier(self))
     }
 
     var accountState: MessagesAccountState {
@@ -507,17 +499,23 @@ actor MessagesEngine {
     // MARK: Session file and boot
 
     private var sessionURL: URL? { config.directory?.appending(path: "session.json") }
-    /// Tests without a folder keep the session here.
-    private var memorySession: Data?
 
+    /// Writes `session.json` (signed out: removes it). Never once this engine's session was left
+    /// (`fence`): the file is the next session's.
     func saveSession() {
-        guard let session else {
-            memorySession = nil
+        _ = fence.whileOpen { writeSessionData(session.flatMap { try? JSONEncoder().encode($0) }, signedOut: session == nil) }
+    }
+
+    /// `session.json` (or its stand-in without a folder) as `data`; nil with `signedOut` removes
+    /// it, nil without it (the session did not encode) leaves it as it is.
+    private func writeSessionData(_ data: Data?, signedOut: Bool) {
+        guard let data else {
+            guard signedOut else { return }
+            phone.memory.sessionData = nil
             if let sessionURL { try? FileManager.default.removeItem(at: sessionURL) }
             return
         }
-        guard let data = try? JSONEncoder().encode(session) else { return }
-        memorySession = data
+        phone.memory.sessionData = data
         guard let sessionURL, let directory = config.directory else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: sessionURL, options: [.atomic])
@@ -527,6 +525,10 @@ actor MessagesEngine {
         )
         #endif
     }
+
+    /// The leave's step: `session.json` says signed out, while this engine keeps its session in
+    /// memory for the flush behind the screen.
+    func writeSignedOutSessionFile() { writeSessionData(nil, signedOut: true) }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and
     /// enrolled. Runs once, on the first subscriber (never at launch: the service is made after
@@ -541,9 +543,9 @@ actor MessagesEngine {
     private func bootOnce() async {
         guard !booted else { return }
         booted = true
-        let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
+        let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? phone.memory.sessionData
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
-        endNotice = session?.ended
+        endNotice = session?.ended ?? (session == nil ? startNotice : nil)
         // Stores of sessions that ended (a Sign Out whose last task never ended, a crash during
         // an erase) go now: nothing of a signed-out account outlives a launch.
         moveLegacyStore()
@@ -553,7 +555,7 @@ actor MessagesEngine {
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
         if let raw, let id = PendingSignOuts.id(of: raw), pendingSignOutIDs().contains(id) {
-            eraseLocalNow(deleteAccountKey: false)
+            eraseAtBoot()
             return
         }
         token = raw.map { Base64URL.encode($0) }
@@ -599,6 +601,8 @@ actor MessagesEngine {
     /// when the session has none yet: every signed-in session writes only there, so what an
     /// ended session's work still writes never reaches the next one's.
     func openStore() throws -> MessagesStore {
+        // A left session's engine opens no store: it would name a folder no one removes.
+        guard !signingOut else { throw MessagesError.notSignedIn }
         guard config.directory != nil else { return try MessagesStore.inMemory() }
         if session?.store == nil { session?.store = UUID().uuidString }
         guard let folder = storeFolder else { return try MessagesStore.inMemory() }
@@ -613,6 +617,10 @@ actor MessagesEngine {
     }
 
     nonisolated static func storesFolder(_ root: URL) -> URL { root.appending(path: "Stores", directoryHint: .isDirectory) }
+
+    /// The App Group's files, while this engine's session was not left (`fence`): from the leave
+    /// on, they are the next session's, and this engine reads and writes none of them.
+    var sharedFiles: MessagesSharedFiles? { fence.isShut ? nil : config.shared }
 
     /// The store files a build before per-session folders kept at the root.
     nonisolated static let legacyStoreNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "Transfers"]
@@ -657,23 +665,37 @@ actor MessagesEngine {
         }
     }
 
-    /// Every store folder but the current session's goes (`bootOnce`).
+    /// Every store folder but the current session's goes (`bootOnce`), and but those of
+    /// sessions this process left whose engine still lets its work go (`PhoneShared`): they go
+    /// when that work ended, or at the next launch.
     private func sweepStores() {
         guard let root = config.directory else { return }
         let stores = Self.storesFolder(root)
         let keep = session?.store
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: stores.path)) ?? [] where name != keep {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: stores.path)) ?? [] where name != keep && !phone.isDetached(folder: name) {
             try? FileManager.default.removeItem(at: stores.appending(path: name))
         }
+    }
+
+    /// A Sign Out cut short by the app's end (its token kept as pending, its session still on
+    /// the phone): the rest of its erase, at the start, before anything runs.
+    private func eraseAtBoot() {
+        let account = session.flatMap { ID16(uuidString: $0.accountID) }
+        try? config.secrets.deleteDeviceItems()
+        if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
+        try? config.secrets.delete(.endedSession)
+        removeStoreFiles()
+        session = nil
+        endNotice = nil
+        storePhoto(nil)
+        saveSession()
+        writeSessionFile(signedIn: false)
     }
 
     // MARK: Lifecycle
 
     func setActive(_ value: Bool) async {
         await boot()
-        // An erase that waits for the last session's tasks (`eraseLocalNow`): this activation's
-        // work starts after it, not refused while it waits.
-        try? await tasks.whenReleased()
         active = value
         if value {
             // A sign-out the server never heard of, and a ban that may have been lifted: both
@@ -707,7 +729,8 @@ actor MessagesEngine {
 
     /// Continues whatever the account's state needs: enrollment, then the loops.
     func resume() async {
-        guard active, !updateRequired, let session, !session.invalid, !session.banned, let token, session.handle != nil else { return }
+        // A left session's engine starts nothing (a late answer that set `active` again).
+        guard active, !signingOut, !updateRequired, let session, !session.invalid, !session.banned, let token, session.handle != nil else { return }
         if !session.enrolled || store == nil {
             do { try await runEnrollment(replaceKey: false) } catch {
                 Self.logFailure("messages.enroll", error)
@@ -765,7 +788,7 @@ actor MessagesEngine {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
-                eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
+                leaveForDeletedAccount(notice: deletingAccount ? nil : .accountDeleted)
                 return
             }
             session?.invalid = true
@@ -837,7 +860,7 @@ actor MessagesEngine {
     /// Plain closed: every task this engine started cancelled and ended (`EngineTasks.close`),
     /// and none starts until `reopen`. Then the loops' state is let go. The store stays open:
     /// whoever closes it next (a test that removes its folder, or changes it) knows nothing
-    /// touches it now.
+    /// touches it now. A left session's engine is closed by its leaving (`finishLeaving`).
     func close() async {
         active = false
         await tasks.close()
@@ -897,21 +920,4 @@ enum PublishStage: Sendable { case beforeRead, afterRead }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
-}
-
-/// The listeners of one of the engine's streams, kept under a lock: added and removed from any
-/// context, with no task.
-final class Continuations<Element: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var listeners: [UUID: AsyncStream<Element>.Continuation] = [:]
-
-    func add(_ continuation: AsyncStream<Element>.Continuation) -> UUID {
-        let key = UUID()
-        lock.withLock { listeners[key] = continuation }
-        return key
-    }
-
-    func remove(_ key: UUID) { lock.withLock { listeners[key] = nil } }
-
-    var all: [AsyncStream<Element>.Continuation] { lock.withLock { Array(listeners.values) } }
 }

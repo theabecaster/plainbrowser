@@ -65,7 +65,8 @@ extension MessagesEngine {
         }
         // Written until it is there (a write that failed goes again at the next question).
         if !acceptLatchKept {
-            if let phoneLatch { acceptLatchKept = (try? Data().write(to: phoneLatch)) != nil } else { acceptLatchKept = true }
+            // A left session's engine writes no root file (`fence`): the next engine latches.
+            if let phoneLatch { acceptLatchKept = fence.whileOpen { (try? Data().write(to: phoneLatch)) != nil } ?? false } else { acceptLatchKept = true }
         }
         return true
     }

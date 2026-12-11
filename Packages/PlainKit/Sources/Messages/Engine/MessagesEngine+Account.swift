@@ -194,22 +194,20 @@ extension MessagesEngine {
 
     /// A sign-in's answer becomes this device's session (auth §9.1). A different account than
     /// the one whose data is on the device is held, not adopted: the person confirms before that
-    /// data is erased (`confirmAccountSwitch`, review M10). `suggestedName` (Apple's) becomes a
-    /// new account's profile name, kept with the session so nothing can lose it; it never
-    /// replaces a profile the account has (protocol §9A, `kept`).
-    private func adopt(
-        _ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil, switchConfirmed: Bool = false
-    ) async throws {
+    /// data is erased (`OwnedMessagesEngine.confirmAccountSwitch`, review M10), and the fresh
+    /// engine that takes this one's place adopts it (`adoptSwitch`). `suggestedName` (Apple's)
+    /// becomes a new account's profile name, kept with the session so nothing can lose it; it
+    /// never replaces a profile the account has (protocol §9A, `kept`).
+    private func adopt(_ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil) async throws {
         guard let raw = Base64URL.decode(signedIn.session_token), raw.count == 32 else {
             throw MessagesError.server(code: "bad_token")
         }
+        // A left session's engine adopts nothing: the app's requests go to its successor.
+        guard !signingOut else { throw MessagesError.notSignedIn }
         let accountID = signedIn.account.id.uuidString
         if let old = session, old.accountID != accountID {
-            guard switchConfirmed else {
-                pendingSwitch = (signedIn, method)
-                throw MessagesError.differentAccount
-            }
-            await eraseLocal(deleteAccountKey: false)
+            pendingSwitch = (signedIn, method)
+            throw MessagesError.differentAccount
         }
         pendingSwitch = nil
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
@@ -256,13 +254,12 @@ extension MessagesEngine {
         }
     }
 
-    /// "Sign in again" reached another account: the person chose to use it. This device's
-    /// Messages data for the old account is erased first.
-    func confirmAccountSwitch() async throws {
-        await beginAccountChange()
-        defer { endAccountChange() }
-        guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
-        try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
+    /// The confirmed switch, in the fresh engine that took the old session's place
+    /// (`OwnedMessagesEngine.confirmAccountSwitch`): it holds no session, so the other account's
+    /// is adopted as a sign-in.
+    func adoptSwitch(_ signedIn: AuthWire.SignedIn, method: SignInMethod) async throws {
+        await boot()
+        do { try await adopt(signedIn, method: method) } catch { throw surfaced(error) }
     }
 
     /// The person kept the device as it was: the other account's new session is ended.
@@ -336,10 +333,8 @@ extension MessagesEngine {
         // The session this was asked under: a sign-out or another sign-in while it waits its
         // turn ends it, so a Start Fresh chosen for one session never runs under the next.
         let epoch = sessionEpoch, asking = token
-        // An erase that waits for the old session's tasks before it lets its store go: the new
-        // store opens after (`EngineTasks.closeThen`). First, so the checks below, which keep
-        // one enrollment at a time, run after it with no wait between them and the start.
-        try await tasks.whenReleased()
+        // A left session's engine enrolls nothing.
+        guard !signingOut else { throw MessagesError.notSignedIn }
         // A reinstall's old session signs out first, so its entry reads as signed out and this
         // enrollment removes it instead of counting it (review, account minors).
         if !pendingSignOutIDs().isEmpty { await retryPendingSignOut() }
@@ -1047,67 +1042,189 @@ extension MessagesEngine {
 
     // MARK: Leaving
 
-    /// Sign Out. Nothing waits on the network: the session token is kept as a pending sign-out
-    /// first, then this device's Messages data goes at once, online or not. The server is told
-    /// after, in the background and in order: this device out of the account's list when it holds
-    /// the account key and is not the last one (so no dead entry stays, review M12), then the push
-    /// token off (no more notifications here), then the session ended. Until the server confirms,
-    /// the token stays alone and the same steps run again at each start (M15). A crash at any
-    /// point loses nothing: a token kept as pending with its session still on the phone finishes
-    /// the erase at the next start (review, account minors).
-    ///
-    /// Before the token is kept, what this phone changed that the account does not have yet goes
-    /// up (settings, history records and forgets, a saved name), for at most
-    /// `messagesSignOutFlushWait`, so the erase never hangs on the network (sync minors). What
-    /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
-    /// while it waits, the device stays in the list (its removal would end that session).
-    ///
-    /// The tap takes effect on screen at once (owner, 2026-12-11: state is never unclear): the
-    /// signed-out state goes out first, the loops stop, every event that would show the account
-    /// is held back, and the app's requests wait until the erase is done (they then run on no
-    /// account). The token is kept as pending before the flush, so a crash from that instant on
-    /// finishes the erase at the next start. The flush, the wait for the engine's tasks
-    /// (`messagesSignOutTaskWait`) and the erase run behind the signed-out screen.
-    func signOut() async {
-        await boot()
-        guard !signingOut else { return }
-        await beginAccountChange()
-        defer { endAccountChange() }
-        signingOut = true
-        tasks.holdCalls(true)
-        let held = token
-        let pending = held.flatMap(Base64URL.decode).flatMap(PendingSignOuts.id(of:))
-        signingOutID = pending
-        let kept = held.map(keepPendingSignOut) ?? true
-        stopLoops()
-        // The extensions see the same at once: the shared session file says signed out and the
-        // snapshot they list and open from is gone (`writeSessionFile`).
-        writeSessionFile(signedIn: false)
-        showSignedOut()
-        var leftovers: SignOutLeftovers?
-        if held != nil {
-            // Kept from the start too: a crash during the flush sends them with the session at
-            // the next start (the server keeps one copy of each).
-            if kept, let pending { saveLeftovers(await accountDataLeftovers(), id: pending) }
-            await flushBeforeSignOut()
-            leftovers = await accountDataLeftovers()
-        }
-        let removal = leftovers == nil ? deviceRemoval() : nil
-        if kept, let pending { saveLeftovers(leftovers, id: pending) }
-        await eraseLocal(deleteAccountKey: false)
-        signingOutID = nil
-        signingOut = false
-        tasks.holdCalls(false)
-        let unkept = kept ? nil : held
-        leavingTask = spawn { await $0.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+    /// Why a session is left (`leave`), which says how much of it goes.
+    enum LeaveReason: Sendable, Equatable {
+        /// Sign Out: the token is kept as a pending sign-out, and what the account lacks is sent
+        /// behind the screen first. The account key stays.
+        case signOut
+        /// Delete Account's yes, for the session it was asked under (`sessionMark`): the account
+        /// key goes too (protocol §4 rule 4).
+        case deleteAccount(SessionMark)
+        /// The confirmed switch to another account: this one's data goes, its key stays.
+        case switchAccount
+        /// The server said the account was deleted (from another phone, or this one's answer was
+        /// lost): everything goes, the account key too, with the line the next screen shows.
+        case accountDeleted(MessagesSessionEnd?)
     }
 
-    /// The signed-out state, sent at the tap of Sign Out: the screen shows no account from then
-    /// on, and the events that would show it are held back (`emit`) until the erase sends the
-    /// same state for good.
-    private func showSignedOut() {
+    /// The session a request was asked under: its account and its epoch.
+    struct SessionMark: Sendable, Equatable {
+        let account: String?
+        let epoch: Int
+    }
+
+    func sessionMark() -> SessionMark { SessionMark(account: session?.accountID, epoch: sessionEpoch) }
+
+    /// A left session, as its leave left it: what its leaving behind the screen needs
+    /// (`finishLeaving`), and what the wrapper keeps while the old engine's work ends.
+    struct Leaving: Sendable {
+        let reason: LeaveReason
+        /// The session's store folder and its store, closed and removed when the engine's last
+        /// task ended.
+        let folder: URL?
+        let store: MessagesStore?
+        /// Sign Out's pending sign-out, whether its token was kept, and the token held at the tap.
+        let pending: ID16?
+        let kept: Bool
+        let held: String?
+        /// The line the fresh engine shows (an account deleted elsewhere).
+        let notice: MessagesSessionEnd?
+    }
+
+    /// What the server side of a Sign Out needs once its flush ended (`retryPendingSignOut`, on
+    /// the engine that is current by then).
+    struct HandOff: Sendable {
+        let removal: DeviceRemoval?
+        let unkept: String?
+    }
+
+    /// The leave (Sign Out, Delete Account's yes, the confirmed switch), for
+    /// `OwnedMessagesEngine`, which then puts a fresh engine in this one's place. Nil when the
+    /// session was left already, or (Delete Account) is not the one the deletion was asked under.
+    func leave(_ reason: LeaveReason) async -> Leaving? {
+        await boot()
+        if case .deleteAccount(let mark) = reason, session?.accountID != mark.account || sessionEpoch != mark.epoch { return nil }
+        return leaveNow(reason)
+    }
+
+    /// The tap: in one step with no suspension, the session is left, and nothing of it is shown,
+    /// sent or written outside its store folder from then on (owner 2026-12-11, design B in
+    /// docs/decisions.md). In order:
+    /// 1. Callers' requests refused and every task cancelled (the flush still starts its own);
+    ///    the loops stop; nothing more is posted (`drainDue`) or enrolled.
+    /// 2. Sign Out keeps its token as a pending sign-out (its Keychain item and its id), so a
+    ///    crash from here on finishes the sign-out at the next start.
+    /// 3. The device's Keychain items go (the next session reuses the same items), the account
+    ///    key too when the account is deleted; `session.json` says signed out and the profile
+    ///    photo's file goes (this engine keeps both in memory for the flush); the App Group's
+    ///    session file says signed out and the extensions' snapshot goes.
+    /// 4. The signed-out state goes to the screen; then every event that would show the account
+    ///    is held back, and the fence shuts (`EngineFence`): from here on this engine writes no
+    ///    Keychain item, no root file and no App Group file, apart from its pending sign-out's
+    ///    leftovers until its flush ended.
+    /// The store and its folder stay: what a task let go at the bound still writes lands there
+    /// and goes with it (`finishLeaving`).
+    @discardableResult
+    func leaveNow(_ reason: LeaveReason) -> Leaving? {
+        guard !fence.isShut else { return nil }
+        signingOut = true
+        active = false
+        tasks.refuseCalls()
+        tasks.cancelAll()
+        // Work begun under the session (an enrollment waiting for a key) stops before it writes.
+        sessionEpoch += 1
+        endSetupWatches()
+        let held = token
+        var pending: ID16?
+        var kept = true
+        if reason == .signOut, let held {
+            pending = Base64URL.decode(held).flatMap(PendingSignOuts.id(of:))
+            kept = keepPendingSignOut(held)
+        }
+        stopLoops()
+        let account = session.flatMap { ID16(uuidString: $0.accountID) }
+        switch reason {
+        case .deleteAccount, .accountDeleted:
+            if let account { try? config.secrets.deleteEverything(account: account) } else { try? config.secrets.deleteDeviceItems() }
+        case .signOut, .switchAccount:
+            try? config.secrets.deleteDeviceItems()
+            if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
+        }
+        try? config.secrets.delete(.endedSession)
+        _ = ownPhoto()
+        if let url = ownPhotoURL { try? FileManager.default.removeItem(at: url) }
+        writeSignedOutSessionFile()
+        writeSessionFile(signedIn: false)
+        let notice: MessagesSessionEnd?
+        if case .accountDeleted(let line) = reason { notice = line } else { notice = nil }
+        showSignedOut(notice)
+        fence.shut(keepingLeftoversOf: kept ? pending : nil)
+        return Leaving(reason: reason, folder: storeFolder, store: store, pending: pending, kept: kept, held: held, notice: notice)
+    }
+
+    /// An account deleted elsewhere (or this phone's deletion whose answer was lost), heard
+    /// inside one of this engine's tasks: the session is left at once, exactly the one the
+    /// answer was about, and the wrapper puts a fresh engine in this one's place.
+    func leaveForDeletedAccount(notice: MessagesSessionEnd?) {
+        guard let leaving = leaveNow(.accountDeleted(notice)) else { return }
+        host.owner?.replace(self, leaving)
+    }
+
+    /// The rest of a leave, behind the screen, run by the wrapper's leaving task while a fresh
+    /// engine holds the screen (a new sign-in never waits for it):
+    /// - Sign Out first sends what this phone changed that the account lacks (settings,
+    ///   history records and forgets, a saved name) with the token it held, for at most
+    ///   `messagesSignOutFlushWait`; what did not go is kept, sealed, beside the pending sign-out
+    ///   and sent with its session first (sync minors). The reads of what is left are bounded
+    ///   too: the whole of it ends by `messagesSignOutFlushWait` + `messagesSignOutTaskWait`.
+    ///   While leftovers wait, the device stays in the list (its removal would end that session).
+    /// - Then this engine waits for its own tasks for at most `messagesSignOutTaskWait`; a task
+    ///   still running is let go (`EngineTasks.close(within:)`).
+    /// - Its store is closed and its folder removed once its last task ended, off every task's
+    ///   thread (`releaseWhenAllEnded`); if the app ends first, the next start's sweep removes it.
+    /// Returns, for a Sign Out, what its server side needs; nil for the other leaves.
+    func finishLeaving(_ leaving: Leaving) async -> HandOff? {
+        var handOff: HandOff?
+        if leaving.reason == .signOut {
+            var removal: DeviceRemoval?
+            if leaving.held != nil {
+                let first = FirstToEnd()
+                let done = LeavingResult()
+                let phase = spawn { engine in
+                    // Kept from the start too: a crash during the flush sends them with the
+                    // session at the next start (the server keeps one copy of each).
+                    if leaving.kept, let pending = leaving.pending { engine.saveLeftovers(await engine.accountDataLeftovers(), id: pending) }
+                    await engine.flushBeforeSignOut()
+                    let leftovers = await engine.accountDataLeftovers()
+                    let removal = leftovers == nil ? engine.deviceRemoval() : nil
+                    if leaving.kept, let pending = leaving.pending { engine.saveLeftovers(leftovers, id: pending) }
+                    done.set(removal)
+                    first.end()
+                }
+                let deadline = spawn(.wake) { _ in
+                    try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait + FixedChoices.messagesSignOutTaskWait))
+                    first.end()
+                }
+                if phase == nil || deadline == nil { first.end() }
+                await first.wait()
+                deadline?.cancel()
+                // Not done by the deadline: the leftovers saved at the start stand, and the
+                // device stays in the list until they went.
+                removal = done.removal
+            }
+            fence.endLeftovers()
+            if let pending = leaving.pending { phone.flushEnded(pending) }
+            handOff = HandOff(removal: removal, unkept: leaving.kept ? nil : leaving.held)
+        }
+        _ = await tasks.close(within: config.signOutTaskWait)
+        stopLoops()
+        keyWatch = nil
+        enrollRetry = nil
+        let store = self.store ?? leaving.store, folder = leaving.folder, phone = phone, me = ObjectIdentifier(self)
+        tasks.releaseWhenAllEnded {
+            store?.close()
+            Self.removeStoreFiles(in: folder)
+            phone.released(me)
+        }
+        return handOff
+    }
+
+    /// The signed-out state, sent at the leave: the screen shows no account from then on, and
+    /// the events that would show it are held back (`emit`) for good. The fresh engine that
+    /// takes this one's place greets the screen with the same state.
+    private func showSignedOut(_ notice: MessagesSessionEnd?) {
         hidingAccount = false
-        emit(.sessionEnd(nil))
+        emit(.sessionEnd(notice))
         emit(.account(.signedOut))
         emit(.signInMethod(nil))
         emit(.bannedRule(nil))
@@ -1232,25 +1349,29 @@ extension MessagesEngine {
 
     private func leftoversURL(_ id: ID16) -> URL? { config.directory?.appending(path: "signout-\(id.hex).json") }
 
+    /// Written through the fence: once this engine's session was left, only its own pending
+    /// sign-out's leftovers, until its flush ended (`EngineFence`).
     func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) {
         let data = left.flatMap { $0.isEmpty ? nil : try? JSONEncoder().encode($0) }
-        guard let url = leftoversURL(id), let directory = config.directory else {
-            memoryLeftovers[id.hex] = data
-            return
+        _ = fence.forLeftovers(of: id) {
+            guard let url = leftoversURL(id), let directory = config.directory else {
+                phone.memory.setLeftovers(data, for: id.hex)
+                return
+            }
+            guard let data else {
+                try? FileManager.default.removeItem(at: url)
+                return
+            }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: url, options: [.atomic])
+            #if os(iOS)
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+            #endif
         }
-        guard let data else {
-            try? FileManager.default.removeItem(at: url)
-            return
-        }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: url, options: [.atomic])
-        #if os(iOS)
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
-        #endif
     }
 
     func loadLeftovers(_ id: ID16) -> SignOutLeftovers? {
-        let data = leftoversURL(id).flatMap { try? Data(contentsOf: $0) } ?? memoryLeftovers[id.hex]
+        let data = leftoversURL(id).flatMap { try? Data(contentsOf: $0) } ?? phone.memory.leftovers(id.hex)
         return data.flatMap { try? JSONDecoder().decode(SignOutLeftovers.self, from: $0) }
     }
 
@@ -1327,16 +1448,20 @@ extension MessagesEngine {
 
     /// The sign-outs not confirmed yet; their tokens are Keychain items (`PendingSignOuts`).
     func pendingSignOutIDs() -> [ID16] {
-        guard let directory = config.directory else { return memorySignOuts.compactMap { Hex.decode($0).flatMap(ID16.init) } }
+        guard let directory = config.directory else { return phone.memory.signOutIDs.compactMap { Hex.decode($0).flatMap(ID16.init) } }
         return PendingSignOuts.read(in: directory)
     }
 
+    /// Through the fence: a left session's engine changes the list no more.
     private func savePendingSignOutIDs(_ ids: [ID16]) throws {
-        guard let directory = config.directory else {
-            memorySignOuts = ids.map(\.hex)
-            return
+        let wrote = try fence.whileOpen {
+            guard let directory = config.directory else {
+                phone.memory.signOutIDs = ids.map(\.hex)
+                return
+            }
+            try PendingSignOuts.write(ids, in: directory)
         }
-        try PendingSignOuts.write(ids, in: directory)
+        guard wrote != nil else { throw FencedSecrets.Shut() }
     }
 
     /// The push token off, then the session ended. True only when the server confirmed (2xx) or
@@ -1378,8 +1503,8 @@ extension MessagesEngine {
     }
 
     private func signOutPendingTokens() async {
-        // Not the Sign Out under way: its session still sends what the account lacks.
-        for id in pendingSignOutIDs() where id != signingOutID {
+        // Not a Sign Out whose old engine still sends what the account lacks (`PhoneShared`).
+        for id in pendingSignOutIDs() where !phone.isFlushing(id) {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
             // What the phone changed and could not send before it signed out goes first, with
             // the session it was made under (sync minors).
@@ -1437,28 +1562,16 @@ extension MessagesEngine {
                   (try? config.secrets.read(.endedSession)).flatMap({ $0 }) == raw, error.code == "session_invalid"
             else { return }
             switch Self.endReason(error) {
-            case .accountDeleted?: eraseLocalNow(deleteAccountKey: true, notice: .accountDeleted)
+            case .accountDeleted?: leaveForDeletedAccount(notice: .accountDeleted)
             case nil: try? config.secrets.delete(.endedSession)
             default: break
             }
         }
     }
 
-    /// Delete Account, one account change at a time (`accountChange`). The request runs as one
-    /// of the engine's tasks (`callThrowing`: a close cancels it and waits for it); its answer
-    /// erases only the account it deleted, never one signed in since.
-    func deleteAccount() async throws {
-        await beginAccountChange()
-        defer { endAccountChange() }
-        let account = session?.accountID, epoch = sessionEpoch
-        try await callThrowing { try await $0.deleteAccountRequest() }
-        guard session?.accountID == account, sessionEpoch == epoch || session == nil else { return }
-        await eraseLocal(deleteAccountKey: true)
-        endNotice = nil
-        emit(.sessionEnd(nil))
-    }
-
-    private func deleteAccountRequest() async throws {
+    /// Delete Account's request (`OwnedMessagesEngine.deleteAccount`, one account change at a
+    /// time, as one of this engine's tasks). Its yes leaves exactly the session it deleted.
+    func deleteAccountRequest() async throws {
         // This phone's own deletion: the stream's revocation that races the answer must not say
         // "deleted from another device".
         deletingAccount = true
@@ -1470,112 +1583,10 @@ extension MessagesEngine {
         } catch {
             // The deletion went through while its answer was lost, and the server told this
             // device another way (the stream's revocation, a retry's 401): it is done.
-            if endNotice == .accountDeleted { return }
+            if endNotice == .accountDeleted || fence.isShut { return }
             // Only the server's yes deletes the account key: an ended session proves nothing.
             throw surfaced(error)
         }
-    }
-
-    /// Sign Out, Delete Account and the confirmed switch to another account change which account
-    /// this phone holds: one at a time, each to its end, so none erases what another signed in.
-    func beginAccountChange() async {
-        while changingAccount {
-            let waiter = Waiter()
-            accountChangeWaiters.append(waiter)
-            await waiter.wait(cancellable: false)
-        }
-        changingAccount = true
-    }
-
-    func endAccountChange() {
-        changingAccount = false
-        let waiting = accountChangeWaiters
-        accountChangeWaiters = []
-        for w in waiting { w.resume() }
-    }
-
-    /// Removes Messages from this device: the loops, the store and its files, the session and
-    /// the device's Keychain items. The account key stays unless the account itself is deleted
-    /// (protocol §4 rule 4: deleting a synchronizable item deletes it on every device).
-    /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
-    ///
-    /// Every task the engine started is cancelled and has ended before the store is closed and
-    /// its files removed (`close`): none of the old session's work still uses them.
-    ///
-    /// The wait is bounded (`messagesSignOutTaskWait`): a task still running then is let go
-    /// (`EngineTasks.close(within:)`, its kind logged), and the store is closed under it, so a
-    /// stuck task never keeps an account on the phone.
-    func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
-        // From one of the engine's own tasks, a wait for every task would wait for itself: the
-        // erase that does not wait lets the store go once that task ended too.
-        guard !tasks.isRunningInOwnTask else { return eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice) }
-        _ = await tasks.close(within: config.signOutTaskWait)
-        eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
-        tasks.open()
-    }
-
-    /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
-    /// they just checked (an `account_deleted` answer), and may be one of the engine's tasks.
-    /// The session goes now; the store is closed and its files removed once every task the
-    /// engine started has ended (`EngineTasks.closeThen`), which cancels them all now and starts
-    /// none until then. A new store waits for it (`runEnrollment`).
-    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
-        // What follows sends the signed-out state for good.
-        hidingAccount = false
-        let old = store, folder = storeFolder
-        store = nil
-        tasks.closeThen {
-            old?.close()
-            Self.removeStoreFiles(in: folder)
-        }
-        stopLoops()
-        // Work begun under the session (an enrollment waiting for a key) stops before it writes.
-        sessionEpoch += 1
-        endSetupWatches()
-        groupChangesRefused = []
-        groupChangesWaiting = []
-        groupPhotoUploads = [:]
-        let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        if deleteAccountKey, let account {
-            try? config.secrets.deleteEverything(account: account)
-        } else {
-            try? config.secrets.deleteDeviceItems()
-            if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
-        }
-        try? config.secrets.delete(.endedSession)
-        session = nil
-        storePhoto(nil)
-        token = nil
-        deviceKey = nil
-        own = nil
-        trust = [:]
-        resetTyping()
-        chains = [:]
-        offered = [:]
-        dataKeys = nil
-        lastSettings = nil
-        liveCodes = []
-        nearbyCodes = []
-        signupTicket = nil
-        pendingSwitch = nil
-        endNotice = notice
-        keyWanted = nil
-        setSetupStep(.publishing)
-        saveSession()
-        writeSessionFile(signedIn: false)
-        emitAccount()
-        emit(.codeFingerprint(nil))
-        emit(.profile(MessagesProfile()))
-        emit(.unsentCount(0))
-        emit(.conversations([]))
-        emit(.requests([]))
-        emit(.friends([]))
-        emit(.blocked([]))
-        photoUploadQueue = []
-        photoUploadsWithMessage = []
-        photoCheckAt = nil
-        photosPublished = [:]
-        emit(.photos([:]))
     }
 
     func banRule() async throws -> Int? {
@@ -1614,6 +1625,16 @@ extension MessagesEngine {
             handleSessionError(error, token: token)
         }
     }
+}
+
+/// The removal a Sign Out's flush phase worked out, once it ended (`finishLeaving`).
+private final class LeavingResult: Sendable {
+    private let state = Mutex<(done: Bool, removal: MessagesEngine.DeviceRemoval?)>((false, nil))
+
+    func set(_ removal: MessagesEngine.DeviceRemoval?) { state.withLock { $0 = (true, removal) } }
+
+    /// Nil also when the phase had not ended.
+    var removal: MessagesEngine.DeviceRemoval? { state.withLock { $0.done ? $0.removal : nil } }
 }
 
 /// One wait that ends with whichever of several tasks ends first.

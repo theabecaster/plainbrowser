@@ -11,7 +11,7 @@ extension MessagesEngine {
     // MARK: Loops
 
     func startLoops() {
-        guard active, session?.enrolled == true, store != nil else { return }
+        guard active, !signingOut, session?.enrolled == true, store != nil else { return }
         if outboxTask == nil {
             let (signal, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             // Closed: no loop starts.
@@ -1347,6 +1347,6 @@ extension MessagesEngine {
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()
         // Not after the tap of Sign Out: nothing of the account is shown from then on.
-        if !hidingAccount { for c in acceptContinuations.all { c.yield(accepted) } }
+        if !hidingAccount { phone.accepts.yield(accepted, from: ObjectIdentifier(self)) }
     }
 }

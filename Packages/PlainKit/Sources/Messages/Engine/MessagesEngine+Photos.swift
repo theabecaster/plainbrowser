@@ -580,7 +580,7 @@ extension MessagesEngine {
     /// A small copy in the App Group for the notification's sender picture, named by its
     /// SHA-256 (a reader checks the name against the bytes).
     func copyAvatarForExtensions(_ bytes: Data, name: String) {
-        guard let files = config.shared, bytes.count <= MessagesRules.snapshotAvatarMaxBytes else { return }
+        guard let files = sharedFiles, bytes.count <= MessagesRules.snapshotAvatarMaxBytes else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: files.avatars, withIntermediateDirectories: true)
         let url = files.avatars.appending(path: name)
@@ -594,7 +594,7 @@ extension MessagesEngine {
     /// The App Group's avatars become exactly `names`: a missing copy is made again from the
     /// stored photo, and a photo no friend shows any more leaves.
     func keepExtensionAvatars(_ names: [String: String]) {
-        guard let files = config.shared else { return }
+        guard let files = sharedFiles else { return }
         let fm = FileManager.default
         let attachments = store?.directory?.appending(path: "Attachments")
         for (name, file) in names where !fm.fileExists(atPath: files.avatars.appending(path: name).path) {

@@ -13,7 +13,7 @@ extension MessagesEngine: HandoffOutbox {
     /// offering to send. Only `ended` changing keeps the generation: what the extension saved
     /// waits for the account (a ban can be lifted) rather than being dropped.
     func writeSessionFile(signedIn: Bool) {
-        guard let files = config.shared else { return }
+        guard let files = sharedFiles else { return }
         let previous = MessagesSessionFile.read(files.session)
         let account = signedIn ? own?.account : nil, device = signedIn ? own?.device : nil
         let ended = signedIn ? sharedEnded : nil
@@ -53,7 +53,7 @@ extension MessagesEngine: HandoffOutbox {
     /// lifting). Only for a device whose file says signed in to this device; a sign-in, an
     /// enrollment and a sign-out write it themselves.
     func updateSessionFileEnded() {
-        guard let files = config.shared, let own, session != nil, let previous = MessagesSessionFile.read(files.session), previous.signedIn,
+        guard let files = sharedFiles, let own, session != nil, let previous = MessagesSessionFile.read(files.session), previous.signedIn,
               previous.accountID == own.account, previous.deviceID == own.device, previous.ended != sharedEnded
         else { return }
         writeSessionFile(signedIn: true)
@@ -65,10 +65,11 @@ extension MessagesEngine: HandoffOutbox {
     /// token goes unread. No answer (offline): it stays for the next activation, and the
     /// extension keeps saying what it heard.
     func checkSessionEndMark() async {
-        guard let files = config.shared, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
+        guard let files = sharedFiles, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
         // Only the mark that was read, under the mark's lock: one the extension wrote since is
         // left for the next pass.
-        func remove() { MessagesSessionEndMark.remove(in: files, ifStill: mark) }
+        // Never once this engine's session was left: the App Group is the next session's.
+        func remove() { if !fence.isShut { MessagesSessionEndMark.remove(in: files, ifStill: mark) } }
         guard let token, let session = MessagesSessionFile.read(files.session), mark.applies(to: session, token: Base64URL.decode(token)) else {
             return remove()
         }
@@ -134,7 +135,7 @@ extension MessagesEngine: HandoffOutbox {
     /// order of the conversations (a new message moves one up, the Share sheet lists by it) and
     /// the blocks (a block changes no trust row, yet the extensions must stop showing the person).
     private func writeTrustSnapshotOnce() async {
-        guard let files = config.shared, let store, let own, session?.enrolled == true else { return }
+        guard let files = sharedFiles, let store, let own, session?.enrolled == true else { return }
         struct Read: Sendable {
             var generation: Int64 = 0
             var handle = ""
@@ -232,7 +233,7 @@ extension MessagesEngine: HandoffOutbox {
         snapshot.selfName = ownShownName
         // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
         // and nothing of the old session is put back. Nor from the tap of Sign Out on.
-        guard !signingOut, self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
+        guard !signingOut, !fence.isShut, self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
         guard let key, let bytes = snapshot.file(key: key) else {
             failClosed(files: files, own: own)
             return
@@ -256,8 +257,9 @@ extension MessagesEngine: HandoffOutbox {
     /// for every push; the next write puts it back (Codex code rounds 9 and 10).
     private func failClosed(files: MessagesSharedFiles, own: OwnIdentity) {
         snapshotInputs = nil
-        // Signed out, or another sign-in, meanwhile: the sign-out deleted the file already.
-        guard self.own?.account == own.account, self.own?.device == own.device else { return }
+        // Signed out, or another sign-in, meanwhile: the sign-out deleted the file already, and
+        // a left session's file is the next session's (`fence`).
+        guard !fence.isShut, self.own?.account == own.account, self.own?.device == own.device else { return }
         do {
             if FileManager.default.fileExists(atPath: files.trustSnapshot.path) {
                 try FileManager.default.removeItem(at: files.trustSnapshot)

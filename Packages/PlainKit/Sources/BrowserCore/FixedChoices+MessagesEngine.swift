@@ -219,12 +219,19 @@ extension FixedChoices {
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.
     public static let messagesSignOutFlushWait: TimeInterval = 3
-    /// After that flush, Sign Out waits at most this long for the engine's own work to end
-    /// (`EngineTasks.close(within:)`) before it closes the store and removes its files. The
-    /// screen is signed out from the tap on, so the wait is never seen. Every task is cancelled
-    /// first and ends within milliseconds; 2 s covers a loaded phone, and a task still running
-    /// then is let go (its kind logged) so a stuck task never keeps an account on the phone.
+    /// After that flush, the signed-out session's engine waits at most this long for its own
+    /// work to end (`EngineTasks.close(within:)`). The screen is signed out and a fresh engine
+    /// is in place from the tap on, so the wait is never seen and a new sign-in never waits for
+    /// it. Every task is cancelled first and ends within milliseconds; 2 s covers a loaded phone.
+    /// A task still running then is let go (its kind logged): it can reach only its own engine
+    /// and its own store folder, which goes when its last task ends or at the next launch.
     public static let messagesSignOutTaskWait: TimeInterval = 2
+    /// Signed-out sessions whose store folder may still be on disk while a task they let go
+    /// runs (`messagesSignOutTaskWait`). One: such a task is seconds long, so a second Sign Out
+    /// while the first one's folder is still there is rare, and two full copies of a history
+    /// must never pile up on the phone. A further Sign Out removes the oldest folder at once
+    /// (its late task's writes then fail), so the disk holds at most the current store and one.
+    public static let messagesDetachedStoresMax = 1
 }
 
 // Photos, videos and files in Messages (media-send, owner 2026-12-07).

@@ -39,7 +39,8 @@ extension MessagesEngine {
         let data = data.map { Self.fitPhoto($0) ?? $0 }
         profilePhoto = data
         profilePhotoLoaded = true
-        guard let url = ownPhotoURL, let directory = config.directory else { return }
+        // A left session's engine keeps it in memory only: the file is the next session's.
+        guard !fence.isShut, let url = ownPhotoURL, let directory = config.directory else { return }
         guard let data else {
             try? FileManager.default.removeItem(at: url)
             return

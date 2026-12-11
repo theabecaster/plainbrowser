@@ -169,13 +169,18 @@ public final class BrowserSession {
         // of a profile whose deletion the app could not finish; once per app, since the tab list
         // and the profiles are the app's.
         if stores.claimFilePruning() {
+            // Only after a launch whose read worked: a read that works later (`retrySessionRead`)
+            // finishes its own deletions.
+            let areProfilesKnown = tabs.areProfilesKnown
             Task(priority: .background) { [tabs, profileData] in
                 await tabs.pruneFiles()
-                if tabs.areProfilesKnown {
-                    // The live list is read when each cleanup decides, never a snapshot from before.
-                    await profileData.removeLeftovers { tabs.profiles.map(\.id) }
-                    await AppWebsiteData.removeLeftoverProfileData(keeping: tabs.profiles.map(\.id))
-                }
+                // A profile keeps its data while the database still lists it (a deletion not yet
+                // written: a relaunch brings it back whole). The live list is read when each
+                // cleanup decides, never a snapshot from before.
+                guard areProfilesKnown, let saved = await tabs.savedProfileIDs() else { return }
+                let keeping = { Array(saved.union(tabs.profiles.map(\.id))) }
+                await profileData.removeLeftovers(keeping: keeping)
+                await AppWebsiteData.removeLeftoverProfileData(keeping: keeping())
             }
         }
         // A restored page loads only with its rules attached: lookups of compiled lists take

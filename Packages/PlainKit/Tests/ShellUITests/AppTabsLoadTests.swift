@@ -632,6 +632,36 @@ import WebKit
         #expect(saved.tabs.contains { $0.id == kept })
     }
 
+    @Test func aProfileWhoseLateDeletionIsNotWrittenKeepsItsData() async throws {
+        let database = try AppDatabase.inMemory()
+        let earlier = AppTabs(database: { database })
+        _ = earlier.claim(saved: nil)
+        await earlier.load()
+        let work = try #require(earlier.store.addProfile(named: "Work"))
+        await earlier.flush()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let engine = EngineTabs(
+            pool: WebViewPool(dataStore: .nonPersistent(), sessionCookies: { _ in nil }), app: app,
+            database: { database }, tabStates: nil
+        )
+        #expect(await engine.restoreSession() == nil)
+        app.applyRemoteProfiles([Profile(id: work, name: "Work")])
+        app.store.deleteProfile(work)
+        try await makeSessionReadable(database)
+        // The disk refuses the deletion's write.
+        try await database.writer.write { db in
+            try db.execute(sql: #"CREATE TRIGGER keepProfiles BEFORE DELETE ON "\#(Schema.profile)" BEGIN SELECT RAISE(ABORT, 'refused'); END"#)
+        }
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.profile(work) == nil)
+        // What every sweep of deleted profiles' data keeps: the database still lists it.
+        let saved = try #require(await engine.savedProfileIDs())
+        #expect(saved.contains(work), "a relaunch brings it back, so its data stays")
+        #expect(await engine.isProfileDeletionSaved(work) == false)
+    }
+
     @Test func aProfileDeletedWhileUnreadThenSyncedBackStays() async throws {
         let database = try AppDatabase.inMemory()
         let earlier = AppTabs(database: { database })

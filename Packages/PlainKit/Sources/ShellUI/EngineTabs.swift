@@ -696,6 +696,14 @@ final class EngineTabs {
         return !saved.profiles.contains { $0.id == profile }
     }
 
+    /// The profiles the database lists once what is queued is written: a relaunch brings them
+    /// back, so their data must stay. Nil when it can't be read.
+    func savedProfileIDs() async -> Set<ProfileID>? {
+        await store.flush()
+        guard let database = await database(), let saved = try? await database.savedProfiles() else { return nil }
+        return Set(saved.keys)
+    }
+
     // MARK: Restore
 
     /// Loads the saved session off the main thread and gives the store its persistence. Every

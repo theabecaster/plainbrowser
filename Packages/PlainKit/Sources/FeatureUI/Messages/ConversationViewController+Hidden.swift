@@ -456,7 +456,7 @@ extension ConversationViewController {
     /// `-PlainAnimationSpeed` of their speed and `-PlainMediaWalkLead <s>` before the start, for the
     /// frame strips of `HiddenMessagesCaptureTests`: at 2 s Hide covers the newest shown text, at
     /// 8 s the newest cover is shown (the ask answers by `-PlainPrivateLockAnswer`), at 15 s Hide
-    /// Again covers everything.
+    /// Again covers everything. `-PlainHiddenWalk reveal` and `interrupt`: below.
     func startHiddenWalkIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("-PlainHiddenWalk"), !Self.hiddenWalked else { return }
@@ -483,6 +483,24 @@ extension ConversationViewController {
             }
             at(8) { $0.showAllHidden() }
             at(15) { $0.endHiddenVisit("hideAgain") }
+            return
+        }
+        if let index = arguments.firstIndex(of: "-PlainHiddenWalk"), arguments.indices.contains(index + 1), arguments[index + 1] == "interrupt" {
+            // The interruption strips (hidden-rework, ui-motion §4.3): a captioned photo shown,
+            // its caption edited longer while the cover still opens; later Hide Again, and the
+            // same photo shown again while its cover still closes.
+            func photo(_ controller: ConversationViewController) -> UUID? {
+                let captioned = Set(controller.model.messages(in: controller.conversationID).filter { !$0.text.isEmpty && !$0.media.isEmpty }.map(\.id))
+                return controller.firstOnScreen(captioned) ?? captioned.first
+            }
+            at(2) { controller in if let id = photo(controller) { controller.showHidden(id) } }
+            at(3) { controller in
+                guard let id = photo(controller) else { return }
+                let model = controller.model, conversation = controller.conversationID
+                Task { _ = await model.edit(id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation) }
+            }
+            at(9) { $0.endHiddenVisit("hideAgain") }
+            at(10) { controller in if let id = photo(controller) { controller.showHidden(id) } }
             return
         }
         at(2) { controller in

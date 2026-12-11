@@ -139,6 +139,39 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The interruptions (ui-motion §4.3), slowed: a captioned photo's caption edited longer while
+    /// its cover opens, then Hide Again and the same photo shown again while its cover closes.
+    /// Each move goes on from where it is drawn: no snap, no pop.
+    func testCapture4InterruptStrips() throws {
+        let app = launch(extra: ["-PlainHiddenWalk", "interrupt", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
+        let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
+        stripFrames(app, "interrupt-edit", start: start, from: 1.9, to: 8)
+        stripFrames(app, "interrupt-again", start: start, from: 8.9, to: 15)
+        app.terminate()
+    }
+
+    /// Frames of the window from `from` to `to` seconds after `start`, as fast as they come.
+    private func stripFrames(_ app: XCUIApplication, _ name: String, start: Date, from: Double, to: Double) {
+        while Date().timeIntervalSince(start) < from { pause(0.03) }
+        var frame = 0
+        while Date().timeIntervalSince(start) < to {
+            if XCUIScreen.screens.count > 1 {
+                // The Duo: the app's window, on whichever screen is open.
+                let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                attachment.name = String(format: "strip-\(name)-%02d", frame)
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            } else {
+                shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+            }
+            frame += 1
+        }
+    }
+
     // MARK: Pieces
 
     private func launch(extra: [String] = []) -> XCUIApplication {

@@ -121,6 +121,94 @@ struct HiddenRevealCaptionTests {
         #expect(twice.isEmpty, "a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
     }
 
+    /// Hide Again, then the same message shown again while its cover is still closing: the
+    /// outline opens from where the cover is drawn, never snapping to its closed size first
+    /// (independent Codex review, round 29).
+    @Test func aShowDuringHideAgainOpensFromWhereTheCoverIs() async throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
+        let (controller, model, window) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let photo = try #require(model.messages(in: conversation).first { !$0.text.isEmpty && !$0.media.isEmpty })
+        controller.hiddenVisit.confirm()
+        controller.showHidden(photo.id)
+        try await until("the photo shows, its move over") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning == 0 }
+        // A tenth of the speed: the 0.32 s close takes about 3 s.
+        window.layer.speed = 0.1
+        controller.endHiddenVisit("hideAgain")
+        try await Task.sleep(for: .milliseconds(900))
+        let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
+        let closed = try #require(cell(photo.id, controller)?.layout?.cover, "the photo is covered")
+        try #require(closing.height > closed.height + 20, "sampled mid-close: drawn \(closing), closed \(closed)")
+        // The visit ended with Hide Again; a phone with no passcode shows at once.
+        controller.hiddenVisit.confirm()
+        controller.showHidden(photo.id)
+
+        var smallest = CGFloat.infinity, samples: [String] = [], started = false
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while clock.now < end {
+            let drawn = cell(photo.id, controller)?.debugRevealOutline()
+            if let shape = drawn?.outline ?? drawn?.cover {
+                smallest = min(smallest, shape.height)
+                if samples.count < 12 { samples.append("\(shape)") }
+            }
+            started = started || controller.coverMovesRunning > 0
+            if started, controller.coverMovesRunning == 0 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(started, "the reveal was seen running")
+        // Two points of room: the frames between the last sample and the show.
+        #expect(smallest >= closing.height - 2, "the outline snapped toward the closed cover: drawn \(closing) at the show, smallest \(smallest)\n\(samples.joined(separator: "\n"))")
+    }
+
+    /// A reveal still opening when its message changes size (an edit makes the caption longer):
+    /// the opening outline goes on to the new size in the same motion, so the message is never
+    /// left cut at the old size and then shown whole at once (independent Codex review, round 24).
+    @Test func anEditDuringARevealOpensTheOutlineToTheNewSize() async throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
+        let (controller, model, window) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let photo = try #require(model.messages(in: conversation).first { !$0.text.isEmpty && !$0.media.isEmpty })
+        controller.hiddenVisit.confirm()
+        window.layer.speed = 0.1
+        controller.showHidden(photo.id)
+        try await Task.sleep(for: .milliseconds(900))
+        let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
+        try #require(controller.coverMovesRunning > 0, "sampled mid-reveal")
+        _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
+        try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
+        let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
+
+        var last: CGRect?, jumps: [String] = []
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while clock.now < end {
+            let drawn = cell(photo.id, controller)?.debugRevealOutline()
+            guard let outline = drawn?.outline else { break }
+            if let last, outline.height - last.height > 40 { jumps.append("\(last) to \(outline)") }
+            last = outline
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let reached = try #require(last, "the outline was seen after the edit")
+        // The outline's last drawn shape before it went: the new size, not the old one.
+        #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target) (it was \(before))")
+        #expect(jumps.isEmpty, "the outline jumped:\n\(jumps.joined(separator: "\n"))")
+        #expect(cell(photo.id, controller)?.message?.isCovered == false, "the photo shows")
+    }
+
+    /// Ivy's conversation with its covers on screen, at the iPhone 17's size.
+    private func open() async throws -> (ConversationViewController, MessagesFixtureModel, UIWindow) {
+        let model = MessagesFixtureModel(.hidden)
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let controller = ConversationViewController(conversation: conversation, model: model, host: CaptionHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        try await until("covers on screen") { cells(controller).contains { $0.message?.isCovered == true } }
+        return (controller, model, window)
+    }
+
     private func cells(_ controller: ConversationViewController) -> [ChatMessageCell] {
         controller.collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }
     }

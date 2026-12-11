@@ -841,6 +841,15 @@ final class ChatMessageCell: UICollectionViewCell {
         return (captionLines(in: words.frame), words.opacity, nil)
     }
 
+    /// The outline a reveal shows through, as drawn now (nil when the message is not cut to one),
+    /// the cover as drawn, and where the message's content stands at rest, all in `liftView`'s
+    /// space (`HiddenRevealCaptionTests`).
+    func debugRevealOutline() -> (outline: CGRect?, cover: CGRect?, content: CGRect?) {
+        let outline = liftClipped ? (revealMask.layer.presentation() ?? revealMask.layer).frame : nil
+        let cover = hasCoverView && !coverView.isHidden ? (coverView.layer.presentation() ?? coverView.layer).frame : nil
+        return (outline, cover, layout?.contentFrame.map(placed))
+    }
+
     /// The cover and the message's parts as drawn now, in the row (`HiddenTrace`).
     func debugCoverParts() -> (cover: CGRect?, coverAlpha: CGFloat?, glyphAlpha: CGFloat?, contentAlpha: CGFloat?, footerY: CGFloat?) {
         func shown(_ view: UIView) -> CALayer { view.layer.presentation() ?? view.layer }

@@ -2120,6 +2120,36 @@ struct NewDeviceJoinTests {
         }
     }
 
+    /// A session found at the start without its token and without a recorded end (an erase that
+    /// could not delete the session's file): the scan's checkpoint goes with it, so the next
+    /// sign-in never takes the joined key up again; it asks for the key.
+    @Test func aSessionWithoutItsTokenNeverServesTheJoinedKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-tokenless-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let item = SecretItem.localAccountKey(account)
+        await new.engine.setActive(false)
+        await new.probe.stop()
+        // The token went; the session's file stayed as it was.
+        try new.secrets.delete(.session)
+        let again = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory,
+            cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        await again.engine.boot()
+        try await again.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await again.probe.setupStep == .keyMissing }
+        #expect(await !again.probe.account.isReady, "a sign-in set up on the joined key of a session that was gone")
+        #expect(try new.secrets.read(item) == nil, "the joined key stayed")
+        await again.probe.stop()
+    }
+
     /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement
     /// elsewhere makes this device's own copy worthless, so it goes too.
     @Test func aRemovalOrAReplacementElsewhereForgetsTheJoinedKey() async throws {

@@ -453,12 +453,13 @@ struct AutoFillCardEditor: View {
 
     /// "0329" becomes "03/29" as it is typed, at most four digits. The slash comes with the year's
     /// first digit, so Delete only ever takes what the field shows. "3" becomes "03" (a first
-    /// digit over 1 can only be a one-digit month) when it is a lone digit, or the start of digits
-    /// typed key by key: at most a month and a year, three digits. Longer digits or text with its
-    /// own separators (pasted, or an edit over a selection) keep their digits in order.
+    /// digit over 1 can only be a one-digit month): digits alone are shaped as if typed key by key,
+    /// so they end the same whether or not a shaping was drawn between keys ("3295" before any
+    /// redraw is "03/29", as with one). Text with its own separators (pasted, or an edit over a
+    /// selection) keeps its digits in order, as it always did, unless it is one lone digit.
     nonisolated static func shapedExpiry(_ text: String) -> String {
         var digits = text.filter(\.isNumber)
-        let typedKeys = digits.count == text.count && digits.count <= 3
+        let typedKeys = digits.count == text.count
         if typedKeys || digits.count == 1, let first = digits.first, first > "1" { digits = "0" + digits }
         digits = String(digits.prefix(4))
         return digits.count > 2 ? String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) : digits

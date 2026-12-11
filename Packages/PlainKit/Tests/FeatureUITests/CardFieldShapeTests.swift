@@ -48,15 +48,19 @@ struct CardFieldShapeTests {
         #expect(expiry("03/4") == expiry("034"))
         // "03" lost its "3" to Delete (field "0"), then "4" before a redraw: "04".
         #expect(expiry("04") == "04")
+        // Four keys, then a fifth, before any redraw: the same as with a redraw after each.
+        #expect(expiry("3295") == "03/29")
+        #expect(expiry("03295") == "03/29")
     }
 
-    /// Text that was not typed key by key (pasted, or an edit over a selection) keeps its digits in
-    /// order: never read as a one-digit month that turns an invalid date into another valid one.
-    @Test func textWithItsOwnSeparatorsOrMoreDigitsKeepsItsDigitsInOrder() {
+    /// Text with its own separators (pasted, or an edit over a selection) keeps its digits in order:
+    /// never read as a one-digit month that turns an invalid date into another valid one.
+    @Test func textWithItsOwnSeparatorsKeepsItsDigitsInOrder() {
         #expect(expiry(" 03/29") == "03/29")
         #expect(expiry("0329 ") == "03/29")
         #expect(expiry("23/29") == "23/29")
-        #expect(expiry("2329") == "23/29")
+        // Digits alone read as typed key by key: "2", "3", "2", "9" typed is "02/32".
+        #expect(expiry("2329") == "02/32")
         #expect(expiry("3/29") == "32/9")
         #expect(expiry("/29") == "29")
     }

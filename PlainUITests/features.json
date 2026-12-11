@@ -1,0 +1,750 @@
+{
+  "about": [
+    "Feature map for scripts/check.sh (docs/testing.md, \"The feature map\").",
+    "A changed file selects the UI tests of every feature whose paths match it (glob: * within a folder, ** across folders).",
+    "A class name means PlainUITests/<Class>, Class/test one test, PlainTests the hosted unit tests, @Check the Check plan.",
+    "A changed UI test file selects its own classes; an app or UI-module file no feature claims selects the Check plan.",
+    "Keep it true: when you add a feature, a source file or a UI test class, add it here. check.sh --lint checks every path and class exists."
+  ],
+  "features": {
+    "launch": {
+      "about": "Launch, relaunch, the splash and the first screen.",
+      "paths": [
+        "Plain/AppDelegate.swift",
+        "Plain/SceneDelegate.swift",
+        "Plain/main.swift",
+        "Plain/IdleProbe.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Launch.swift",
+        "Packages/PlainKit/Sources/ShellUI/LaunchMemory.swift",
+        "Packages/PlainKit/Sources/ShellUI/SceneState.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+StartPicture.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Splash/**",
+        "Packages/PlainKit/Sources/BrowserCore/LaunchRules.swift"
+      ],
+      "classes": [
+        "LaunchTests",
+        "LaunchSplashTests",
+        "StaySignedInTests",
+        "PlainTests"
+      ]
+    },
+    "intro": {
+      "about": "The first-run intro.",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/Intro/**",
+        "Packages/PlainKit/Sources/BrowserCore/IntroSetup.swift"
+      ],
+      "classes": [
+        "IntroTests"
+      ]
+    },
+    "address-bar": {
+      "about": "The address pill, focus, typing in place and suggestions.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/AddressBarData.swift",
+        "Packages/PlainKit/Sources/ShellUI/AddressPill.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AddressFocus.swift",
+        "Packages/PlainKit/Sources/ShellUI/FieldDictation.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Pasteboard.swift",
+        "Packages/PlainKit/Sources/BrowserCore/AddressBarInput.swift",
+        "Packages/PlainKit/Sources/BrowserCore/AddressBarSuggestions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/InlineCompletion.swift",
+        "Packages/PlainKit/Sources/ShellUI/InlineCompletionController.swift",
+        "Packages/PlainKit/Sources/BrowserCore/AddressFieldIntent.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PillLead.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SuggestionPolicy.swift",
+        "Packages/PlainKit/Sources/BrowserCore/HostCorrection.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+DidYouMean.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DidYouMean.swift",
+        "Packages/PlainKit/Sources/ShellUI/DidYouMeanView.swift",
+        "Packages/PlainKit/Sources/WebEngine/HostLookup.swift"
+      ],
+      "classes": [
+        "DidYouMeanCaptureTests",
+        "AddressFocusTests",
+        "TypeInPlaceTests",
+        "SuggestionTests",
+        "InlineCompletionTests",
+        "ShellTests/testTypeAndGo",
+        "ShellTests/testSuggestionTap",
+        "PillReloadTests",
+        "PillFitCaptureTests",
+        "UrlFitCaptureTests",
+        "PillCommentsCaptureTests",
+        "LargeContentViewerTests"
+      ]
+    },
+    "search-sheet": {
+      "about": "The search sheet over the page.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
+        "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift"
+      ],
+      "classes": [
+        "SearchSheetTests",
+        "SearchSheetIdleTests"
+      ]
+    },
+    "bars": {
+      "about": "The bars: collapse, hide, buttons, the top band, toasts and the state rules.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/ButtonBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/ChromeModel.swift",
+        "Packages/PlainKit/Sources/ShellUI/TopBand.swift",
+        "Packages/PlainKit/Sources/ShellUI/TopChrome.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+VerticalBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/VerticalBarGround.swift",
+        "Packages/PlainKit/Sources/ShellUI/ProgressBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/PullIndicator.swift",
+        "Packages/PlainKit/Sources/ShellUI/BarLog.swift",
+        "Packages/PlainKit/Sources/ShellUI/BarTouchTracker.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Rules.swift",
+        "Packages/PlainKit/Sources/ShellUI/PageStateView.swift",
+        "Packages/PlainKit/Sources/ShellUI/ShellToast.swift",
+        "Packages/PlainKit/Sources/ShellUI/MenuReportingButton.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopWalk.swift",
+        "Packages/PlainKit/Sources/BrowserCore/ControlRules.swift"
+      ],
+      "classes": [
+        "ShellTests",
+        "StateRulesTests",
+        "HapticsTests",
+        "WindowControlsTests",
+        "TopBarOrderTests",
+        "StickyHeaderTests",
+        "LargeContentViewerTests"
+      ]
+    },
+    "tabs": {
+      "about": "Tabs, the switcher (gallery), new tabs, closing and tab search.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/AppTabs.swift",
+        "Packages/PlainKit/Sources/ShellUI/GalleryTabs.swift",
+        "Packages/PlainKit/Sources/ShellUI/EngineTabs.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Gallery.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Tabs.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Tab.swift",
+        "Packages/PlainKit/Sources/ShellUI/TabsMenuTip.swift",
+        "Packages/PlainKit/Sources/ShellUI/TabSwipe.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/CardDrag.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/CardMotion.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/CloseOthersPrompt.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/EmptyTabView.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/GalleryChrome.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/LiftGestureRecognizer.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/MarkView.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SiteIconView.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabCardView.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDataSource.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDemoData.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SwitcherSettle.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryLayout.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryReorder.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryTransition.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TransitionTrace.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryViewController.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/ThumbnailPipeline.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabListEntries.swift",
+        "Packages/PlainKit/Sources/FeatureUI/TabSearch.swift",
+        "Packages/PlainKit/Sources/BrowserCore/TabModel.swift",
+        "Packages/PlainKit/Sources/BrowserCore/TabStore.swift",
+        "Packages/PlainKit/Sources/BrowserCore/OpenTabSearch.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/ShortTitleBinding.swift",
+        "Packages/PlainKit/Sources/BrowserCore/ShortTitles/**",
+        "Packages/PlainKit/Sources/Intelligence/FoundationTitleWriter.swift",
+        "Packages/PlainKit/Sources/Intelligence/ShortTitlePrompt.swift"
+      ],
+      "classes": [
+        "TabsTests",
+        "ShortTitleCaptureTests",
+        "GalleryFeelCaptureTests",
+        "TabCloseTests",
+        "NewTabTests",
+        "EmptyTabCardTests",
+        "TabSearchTests",
+        "CardsArchiveTests"
+      ]
+    },
+    "side-tabs": {
+      "about": "The tab strip and the sidebar (wide windows).",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/SideTabs.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SideTabs.swift",
+        "Packages/PlainKit/Sources/ShellUI/SidebarEdgeSwipe.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SidebarModel.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SideTabCell.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SideTabsDataSource.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SideTabsViewController.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabStripViewController.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabListReorder.swift"
+      ],
+      "classes": [
+        "SidebarBarTests",
+        "StripCollapseTests",
+        "StripEdgeTests",
+        "TabReorderTests",
+        "PrivateWideTests",
+        "TabCloseTests/testCloseOtherTabsFromAStripTab",
+        "TabCloseTests/testCloseOtherTabsFromASidebarRow"
+      ]
+    },
+    "split": {
+      "about": "Split view: two pages side by side (wide windows).",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/PanesController.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SplitEntry.swift",
+        "Packages/PlainKit/Sources/ShellUI/SplitUndo.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SplitEntryCells.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SideTabsCombine.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabStripCombine.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabDrag.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TabDragPreview.swift"
+      ],
+      "classes": [
+        "SplitEntryTests",
+        "SplitCardTests",
+        "SidebarSplitDragTests",
+        "StripSplitDragTests",
+        "IPadSplitTests",
+        "DuoTests",
+        "TabCloseTests/testCloseOtherTabsKeepsTheSplitPartner",
+        "PrivateLockTests/testRelaunchKeepsAPrivateSplit",
+        "DownloadsTests/testDownloadFromASplitPane",
+        "GestureTests/testPinchInASplitSummarizesTheFocusedPane",
+        "GestureTests/testPinchAcrossASplitsPanesDoesNothing"
+      ]
+    },
+    "side-pane": {
+      "about": "The side pane beside the page and its divider (wide windows).",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/SidePane.swift",
+        "Packages/PlainKit/Sources/ShellUI/SidePaneDivider.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift"
+      ],
+      "classes": [
+        "SidePaneTests",
+        "SidePaneDividerTests",
+        "SidePaneMessagesLaunchTests"
+      ]
+    },
+    "layout": {
+      "about": "Window size, the Duo's screens, rotation and window controls.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/DuoLayout.swift",
+        "Packages/PlainKit/Sources/ShellUI/Windows.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Windows.swift"
+      ],
+      "classes": [
+        "DuoTests",
+        "WindowControlsTests",
+        "RotationTests",
+        "TypeInPlaceTests/testTypingOnTheDuoInnerScreenLoadsInTheSameTab"
+      ]
+    },
+    "private": {
+      "about": "Private tabs and the private lock.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/PrivateLock.swift",
+        "Packages/PlainKit/Sources/FeatureUI/DeviceOwner.swift",
+        "Packages/PlainKit/Sources/ShellUI/PrivateShield.swift",
+        "Packages/PlainKit/Sources/ShellUI/PrivateTabsKeeper.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PrivateLock.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PrivateLockRules.swift"
+      ],
+      "classes": [
+        "PrivateModeTests",
+        "PrivateLockTests",
+        "PrivateWideTests",
+        "TabsTests/testPrivateTabLeavesNoHistory"
+      ]
+    },
+    "gestures-keys": {
+      "about": "Gestures, keyboard shortcuts and haptics.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Gestures.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+KeyCommands.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserCommands.swift",
+        "Packages/PlainKit/Sources/ShellUI/OpenerEdgeSwipe.swift",
+        "Packages/PlainKit/Sources/ShellUI/HapticSetup.swift",
+        "Packages/PlainKit/Sources/ShellUI/PageTurnAnchor.swift",
+        "Packages/PlainKit/Sources/BrowserCore/KeyShortcuts.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PageZoom.swift"
+      ],
+      "classes": [
+        "GestureTests",
+        "KeyCommandTests",
+        "HapticsTests"
+      ]
+    },
+    "swipe-back": {
+      "about": "Back by touch on every screen with a Back: the edge and full-width swipes in stacks, Reader's edge swipe, a swipe down on sheets and the media viewer (docs/research/gestures-audit.md).",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/SwipeBack.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Style.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesViewController.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController.swift",
+        "Packages/PlainKit/Sources/ShellUI/OpenerEdgeSwipe.swift"
+      ],
+      "classes": [
+        "SwipeBackTests",
+        "SwipeBackCaptureTests"
+      ]
+    },
+    "engine": {
+      "about": "Page loading, navigation, reload and per-site engine choices.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+EngineHost.swift",
+        "Packages/PlainKit/Sources/WebEngine/EngineAsync.swift",
+        "Packages/PlainKit/Sources/WebEngine/EngineChoices.swift",
+        "Packages/PlainKit/Sources/WebEngine/EngineProtocols.swift",
+        "Packages/PlainKit/Sources/WebEngine/EngineSignposts.swift",
+        "Packages/PlainKit/Sources/WebEngine/NavigationRules.swift",
+        "Packages/PlainKit/Sources/WebEngine/NavigationSignposter.swift",
+        "Packages/PlainKit/Sources/WebEngine/Tab.swift",
+        "Packages/PlainKit/Sources/WebEngine/TabWebViewHandler.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool.swift",
+        "Packages/PlainKit/Sources/WebEngine/UserScripts.swift",
+        "Packages/PlainKit/Sources/WebEngine/SiteDecisions.swift",
+        "Packages/PlainKit/Sources/WebEngine/ContentModeRules.swift",
+        "Packages/PlainKit/Sources/WebEngine/ContentModeScripts.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenu.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenuRules.swift",
+        "Packages/PlainKit/Sources/WebEngine/FaviconRules.swift",
+        "Packages/PlainKit/Sources/WebEngine/FaviconService.swift",
+        "Packages/PlainKit/Sources/WebEngine/ThumbnailService.swift",
+        "Packages/PlainKit/Sources/WebEngine/AppWebsiteData.swift",
+        "Packages/PlainKit/Sources/BrowserCore/LoadFailure.swift"
+      ],
+      "classes": [
+        "EngineTests",
+        "ShellTests",
+        "PillReloadTests",
+        "MediaTests"
+      ]
+    },
+    "app-links": {
+      "about": "Links that open other apps, and links from other apps.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/AppLinks.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AppLinks.swift",
+        "Packages/PlainKit/Sources/WebEngine/AppLinkRules.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+AppLinks.swift"
+      ],
+      "classes": [
+        "AppLinkTests",
+        "TabCloseTests/testALinkFromAnotherAppFillsOnlyTheFallback"
+      ]
+    },
+    "reader": {
+      "about": "Reader view and the reading list.",
+      "paths": [
+        "Packages/PlainKit/Sources/Reader/**",
+        "Packages/PlainKit/Sources/ShellUI/ReaderPresenter.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+ReadingList.swift",
+        "Packages/PlainKit/Sources/FeatureUI/ReadingListModel.swift",
+        "Packages/PlainKit/Sources/FeatureUI/ReadingListView.swift"
+      ],
+      "classes": [
+        "ReadingListTests",
+        "EngineTests/testReaderOpensOnAnArticleAndBackReturnsToThePage",
+        "GestureTests/testPinchInOnTheReaderSummarizesIt"
+      ]
+    },
+    "listen": {
+      "about": "Listen to Page: the page sheet's row, the pill's glyph and its controls.",
+      "paths": [
+        "Packages/PlainKit/Sources/Listen/**",
+        "Packages/PlainKit/Sources/BrowserCore/Listen/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Listen.swift"
+      ],
+      "classes": [
+        "ListenUITests"
+      ]
+    },
+    "downloads": {
+      "about": "Downloads.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/Downloads.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Downloads.swift",
+        "Packages/PlainKit/Sources/ShellUI/DownloadStore.swift",
+        "Packages/PlainKit/Sources/WebEngine/WalletPasses.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Wallet.swift",
+        "PlainUITests/Support/WalletTestPasses.swift"
+      ],
+      "classes": [
+        "DownloadsTests",
+        "WalletPassTests",
+        "HapticsTests/testSmallDownloadSucceedsOnceWithItsToast"
+      ]
+    },
+    "web-content": {
+      "about": "What pages hand to iOS: tappable phone numbers and addresses, the image menu, calendar, contact and AR files, link tracking parameters.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/EngineChoices+DataDetectors.swift",
+        "Packages/PlainKit/Sources/WebEngine/SystemFiles.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SystemFiles.swift",
+        "Packages/PlainKit/Sources/BrowserCore/CalendarFile.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+SystemFiles.swift",
+        "Packages/PlainKit/Sources/BrowserCore/LinkTracking.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+LinkTracking.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkTracking+Signposts.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenu.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenuRules.swift",
+        "PlainUITests/Support/SystemTestFiles.swift"
+      ],
+      "classes": [
+        "WebContentTests",
+        "IframeLinkMenuTests"
+      ]
+    },
+    "blocking": {
+      "about": "Content blocking, the blocked page, cookie banners and the privacy report.",
+      "paths": [
+        "Packages/PlainKit/Sources/ContentBlocking/**",
+        "Packages/PlainKit/Sources/FeatureUI/PrivacyReportView.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PrivacyReport.swift"
+      ],
+      "classes": [
+        "BlockedPageCaptureTests",
+        "PrivacyReportTests",
+        "EngineTests/testBlockingTurnsOffAndOnForTheSite",
+        "PageFeatureTests"
+      ]
+    },
+    "import": {
+      "about": "Import from another browser.",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserImport/**",
+        "Packages/PlainKit/Sources/FeatureUI/ImportModel.swift",
+        "Packages/PlainKit/Sources/FeatureUI/ImportView.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Import.swift"
+      ],
+      "classes": [
+        "ImportCaptureTests"
+      ]
+    },
+    "settings": {
+      "about": "Settings, appearance, app icon and About.",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/SettingsModel.swift",
+        "Packages/PlainKit/Sources/FeatureUI/SettingsView.swift",
+        "Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift",
+        "Packages/PlainKit/Sources/FeatureUI/AboutView.swift",
+        "Packages/PlainKit/Sources/FeatureUI/AppIconView.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Style.swift",
+        "Packages/PlainKit/Sources/ShellUI/AppAppearance.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Appearance.swift",
+        "Packages/PlainKit/Sources/BrowserCore/Settings.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift"
+      ],
+      "classes": [
+        "AppearanceTests",
+        "FeatureSheetTests",
+        "SettingsCaptureTests",
+        "EmptyTabCardTests/testNewTabCardFollowsTheAppearance"
+      ]
+    },
+    "sheets": {
+      "about": "History, favorites and the archive sheets.",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/HistoryModel.swift",
+        "Packages/PlainKit/Sources/FeatureUI/HistoryView.swift",
+        "Packages/PlainKit/Sources/FeatureUI/FavoritesEditor.swift",
+        "Packages/PlainKit/Sources/FeatureUI/FavoritesModel.swift",
+        "Packages/PlainKit/Sources/FeatureUI/ArchiveModel.swift",
+        "Packages/PlainKit/Sources/FeatureUI/ArchiveView.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Stores.swift",
+        "Packages/PlainKit/Sources/FeatureUI/WriteQueue.swift",
+        "Packages/PlainKit/Sources/ShellUI/FeatureSheets.swift"
+      ],
+      "classes": [
+        "FeatureSheetTests",
+        "CardsArchiveTests",
+        "TabSearchTests/testSearchTabsFindsAndRestoresAnArchivedTab"
+      ]
+    },
+    "popups": {
+      "about": "Pop-ups a page opens without a tap: the notice, Open, and Site Settings' Pop-ups.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/PopupBlocking.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+Popups.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Popups.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PagePopups.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Popups.swift"
+      ],
+      "classes": [
+        "PopupNoticeTests",
+        "TabCloseTests/testWindowCloseIsACloseWithUndo"
+      ]
+    },
+    "dark-pages": {
+      "about": "Dark pages.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/DarkPages.swift",
+        "Packages/PlainKit/Sources/WebEngine/DarkPagesEngine.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DarkPages.swift",
+        "Packages/PlainKit/Sources/ShellUI/DarkPagesSuggestionView.swift",
+        "Packages/PlainKit/Sources/BrowserCore/DarkPagesRules.swift"
+      ],
+      "classes": [
+        "DarkPagesUITests",
+        "AppearanceTests"
+      ]
+    },
+    "page-features": {
+      "about": "Translate, find in page, print and PDF, the page sheet.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/PageTranslation.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift",
+        "Packages/PlainKit/Sources/WebEngine/PageExport.swift",
+        "Packages/PlainKit/Sources/WebEngine/FullPagePDF.swift",
+        "Packages/PlainKit/Sources/WebEngine/PageFind.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PageFeatures.swift",
+        "Packages/PlainKit/Sources/ShellUI/PageTranslators.swift",
+        "Packages/PlainKit/Sources/ShellUI/PageSheet.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TabFind.swift",
+        "Packages/PlainKit/Sources/ShellUI/PagePopoverMotion.swift",
+        "Packages/PlainKit/Sources/ShellUI/PaperPopoverBackground.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PageLanguage.swift"
+      ],
+      "classes": [
+        "PageFeatureTests",
+        "MoreMenuCaptureTests",
+        "StateRulesTests/testFailedPillAndFindReplacesTheBar",
+        "SummaryTests/testForeignArticleOffersTranslateNotSummarize",
+        "HomeScreenTests"
+      ]
+    },
+    "hide-items": {
+      "about": "Hide items on a page.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/HiddenItems.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+HiddenItems.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+HiddenItems.swift",
+        "Packages/PlainKit/Sources/BrowserCore/HiddenItemsChoices.swift"
+      ],
+      "classes": [
+        "HideItemsTests"
+      ]
+    },
+    "system-access": {
+      "about": "Location, camera and microphone requests.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/SystemAccessMonitor.swift",
+        "Packages/PlainKit/Sources/WebEngine/AccessRequestWatch.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SystemAccess.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SystemAccess.swift"
+      ],
+      "classes": [
+        "SystemAccessTests"
+      ]
+    },
+    "system": {
+      "about": "App Intents, widgets, Plain links and Handoff.",
+      "paths": [
+        "Plain/Intents/**",
+        "Plain/AppSyncHost.swift",
+        "PlainWidgets/**",
+        "Packages/PlainKit/Sources/PlainShared/**",
+        "Packages/PlainKit/Sources/SystemSync/**",
+        "Packages/PlainKit/Sources/WidgetUI/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift"
+      ],
+      "classes": [
+        "SystemTests",
+        "PlainTests"
+      ]
+    },
+    "summaries": {
+      "about": "Browse for Me and Summarize Page.",
+      "paths": [
+        "Packages/PlainKit/Sources/Intelligence/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Summaries.swift",
+        "Packages/PlainKit/Sources/ShellUI/SummaryService.swift",
+        "Packages/PlainKit/Sources/ShellUI/OnDeviceAI.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowseForMeRow.swift",
+        "Packages/PlainKit/Sources/FeatureUI/SummaryOutcome.swift",
+        "Packages/PlainKit/Sources/FeatureUI/SummaryView.swift",
+        "Packages/PlainKit/Sources/FeatureUI/SummaryReportView.swift",
+        "Packages/PlainKit/Sources/BrowserCore/AIReport.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+AIReports.swift",
+        "Packages/PlainKit/Sources/Messages/AIReportClient.swift",
+        "Packages/PlainKit/Sources/WebEngine/HiddenPages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/BrowseForMe.swift",
+        "Packages/PlainKit/Sources/BrowserCore/Summaries.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SummaryText.swift",
+        "Packages/PlainKit/Sources/BrowserCore/AIAvailabilityOverride.swift"
+      ],
+      "classes": [
+        "SummaryTests",
+        "GestureTests/testPinchInOnAnArticleSummarizesIt",
+        "GestureTests/testPinchInOnAPageWithoutAnArticleDoesNothing"
+      ]
+    },
+    "profiles": {
+      "about": "Profiles.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Profiles.swift",
+        "Packages/PlainKit/Sources/ShellUI/ProfileDatabases.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/GalleryProfileButton.swift",
+        "Packages/PlainKit/Sources/BrowserCore/Profile.swift"
+      ],
+      "classes": [
+        "ProfilesTests"
+      ]
+    },
+    "other-devices": {
+      "about": "iCloud sync and tabs from other devices.",
+      "paths": [
+        "Packages/PlainKit/Sources/CloudSync/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+OtherDevices.swift",
+        "Packages/PlainKit/Sources/FeatureUI/CloudSyncStatus.swift"
+      ],
+      "classes": [
+        "OtherDevicesTests"
+      ]
+    },
+    "persistence": {
+      "about": "The database and saved state: a relaunch brings everything back.",
+      "paths": [
+        "Packages/PlainKit/Sources/Storage/**",
+        "Packages/PlainKit/Sources/PlainSQLite/**"
+      ],
+      "classes": [
+        "TabsTests/testRelaunchRestoresEveryTab",
+        "FeatureSheetTests/testHistoryShowsVisitsSearchesAndOpens",
+        "ReadingListTests/testTheSavedCopyOpensWhenThePageCannotLoad",
+        "StateRulesTests/testAnEmptyTabSurvivesRelaunch",
+        "ProfilesTests/testTheWindowsProfileComesBackAfterARelaunch"
+      ]
+    },
+    "app-wide": {
+      "about": "Code every screen goes through: the shell's core, the design system, the app target. Runs the Check plan.",
+      "paths": [
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserSession.swift",
+        "Packages/PlainKit/Sources/ShellUI/AppStores.swift",
+        "Packages/PlainKit/Sources/ShellUI/SiteStores.swift",
+        "Packages/PlainKit/Sources/ShellUI/SiteChoiceStores.swift",
+        "Packages/PlainKit/Sources/ShellUI/FeatureTips.swift",
+        "Packages/PlainKit/Sources/ShellUI/DatabaseMemoryRelease.swift",
+        "Packages/PlainKit/Sources/DesignSystem/**",
+        "Plain/Assets.xcassets/**",
+        "Plain/Info.plist",
+        "Plain/*.entitlements",
+        "Plain/PerfReference.swift",
+        "Plain/TestKeyboard.swift",
+        "project.yml",
+        "Brand/**",
+        "PlainUITests/Support/**",
+        "PlainUITests/Info.plist",
+        "PlainUITests/Check.xctestplan"
+      ],
+      "classes": [
+        "@Check"
+      ]
+    },
+    "messages": {
+      "about": "Messages: threads, composers, the message menu, sign-in (Passport), People Nearby, Site Comments and their entry points.",
+      "paths": [
+        "Plain/AppMessages.swift",
+        "Plain/MessagesPushWiring.swift",
+        "Packages/PlainKit/Sources/Messages/**",
+        "Packages/PlainKit/Sources/MessagesCore/**",
+        "Packages/PlainKit/Sources/Nearby/**",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/**",
+        "Packages/PlainKit/Sources/FeatureUI/MessagesSafety/**",
+        "Packages/PlainKit/Sources/FeatureUI/Nearby/**",
+        "Packages/PlainKit/Sources/FeatureUI/Passport/**",
+        "Packages/PlainKit/Sources/FeatureUI/SiteComments/**",
+        "Packages/PlainKit/Sources/ShellUI/Messages/**",
+        "Packages/PlainKit/Sources/ShellUI/Passport/**",
+        "Packages/PlainKit/Sources/ShellUI/SiteComments/**",
+        "Packages/PlainKit/Sources/BrowserCore/ControlRules+Messages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Messages*.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SiteComments/FixedChoices+CommentMentions.swift"
+      ],
+      "classes": [
+        "MentionsTests",
+        "MentionsPerfTests",
+        "GroupPhotoTests",
+        "GroupPhotoCaptureTests",
+        "HiddenMessagesTests",
+        "HiddenMessagesCaptureTests",
+        "KeyboardLayoutTests",
+        "SignedOutPassportTests",
+        "PassportDeleteAccountTests",
+        "NewPhoneStartFreshTests",
+        "KeyboardReturnTests",
+        "MessageMenuKeyboardTests",
+        "MessageHoldTests",
+        "MessagesMediaCaptureTests",
+        "MessagesPasteTests",
+        "PostViewerCaptureTests",
+        "MessagesTypingCaptureTests",
+        "MessagesMediaPerfTests",
+        "PostPreviewCaptureTests",
+        "CommentPersonTests",
+        "CommentPersonCaptureTests",
+        "CommentMentionsTests",
+        "CommentMentionTapTests"
+      ]
+    },
+    "autofill": {
+      "about": "AutoFill for addresses and cards: the suggestion bar, the fill, the offer to save, Settings > AutoFill (docs/decisions.md, \"AutoFill\").",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/AutoFill/**",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+AutoFill.swift",
+        "Packages/PlainKit/Sources/Storage/AutoFillStore.swift",
+        "Packages/PlainKit/Sources/WebEngine/AutoFillScripts.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift",
+        "Packages/PlainKit/Sources/ShellUI/AutoFillBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AutoFill.swift",
+        "Packages/PlainKit/Sources/FeatureUI/AutoFill/**"
+      ],
+      "classes": [
+        "AutoFillTests",
+        "AutoFillCaptureTests",
+        "AutoFillDeviceTests"
+      ]
+    },
+    "store-listing": {
+      "about": "The App Store screenshots: their captures, frames and copy (docs/app-store-submission.md). Captures run on request only.",
+      "paths": [
+        "scripts/store-shots.sh",
+        "scripts/store-frame.swift",
+        "scripts/store-shots.json",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift",
+        "scripts/store-site/**",
+        "Packages/PlainKit/Sources/WebEngine/DemoProxy.swift"
+      ],
+      "classes": [
+        "StoreShotsTests"
+      ]
+    },
+    "postView": {
+      "about": "Post View: a social post's official embed in place of its page, Show Website, Back (docs/research/post-viewing.md).",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+PostView.swift",
+        "Packages/PlainKit/Sources/WebEngine/PostFrame.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+Embeds.swift",
+        "Packages/PlainKit/Sources/ShellUI/Messages/PostFrameView.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PostViewer/**",
+        "Packages/PlainKit/Sources/BrowserCore/PostFrame/**",
+        "PlainUITests/Support/TestServer.swift"
+      ],
+      "classes": [
+        "PostViewTests"
+      ]
+    }
+  }
+}

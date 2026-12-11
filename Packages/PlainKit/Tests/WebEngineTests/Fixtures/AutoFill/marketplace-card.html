@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><title>Add a credit or debit card</title>
+<form method="post" action="/cpe/yourpayments/wallet">
+  <table><tr><td><label for="pp-1">Card number</label></td><td><input type="tel" id="pp-1" name="addCreditCardNumber" maxlength="24" autocomplete="off" data-expect="cardNumber"></td></tr>
+  <tr><td><label for="pp-2">Name on card</label></td><td><input type="text" id="pp-2" name="ppw-accountHolderName" maxlength="50" autocomplete="off" data-expect="cardName"></td></tr>
+  <tr><td><span>Expiration date</span></td><td>
+    <select name="ppw-expirationDate_month" data-expect="cardExpiryMonth"><option value="1">01</option><option value="2">02</option><option value="3">03</option><option value="4">04</option><option value="5">05</option><option value="6">06</option><option value="7">07</option><option value="8">08</option><option value="9">09</option><option value="10">10</option><option value="11">11</option><option value="12">12</option></select>
+    <select name="ppw-expirationDate_year" data-expect="cardExpiryYear"><option value="2026">2026</option><option value="2027">2027</option><option value="2028">2028</option><option value="2029">2029</option><option value="2030">2030</option><option value="2031">2031</option></select>
+  </td></tr>
+  <tr><td><label for="pp-5">Security code (CVV/CVC)</label></td><td><input type="password" id="pp-5" name="addCreditCardVerificationNumber" maxlength="4" autocomplete="off" data-expect="-"></td></tr></table>
+  <input type="checkbox" name="ppw-updateEverywhereAddCreditCard" data-expect="-">
+  <input type="submit" value="Add your card">
+</form>

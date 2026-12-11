@@ -1,0 +1,12 @@
+{
+  "attachment_id": "62737d7e-bab3-400a-a0a4-b8184844b2cf",
+  "upload": {
+    "expires_at": 1796342700000,
+    "headers": {
+      "Content-Length": "1048704",
+      "x-amz-checksum-sha256": "uwU+yaH2qt9zf8keiy4JQ3UwbPHY9XGEf5KRNUjrQtM="
+    },
+    "method": "PUT",
+    "url": "https://<bucket host>/staging/<random>?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=300&X-Amz-SignedHeaders=content-length%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=<sig>"
+  }
+}

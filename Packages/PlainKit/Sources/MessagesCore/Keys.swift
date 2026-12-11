@@ -1,0 +1,268 @@
+import CryptoKit
+import Foundation
+
+/// Signing and hashing, from CryptoKit only (protocol §3: "Nothing hand-built").
+public enum Crypto {
+    public static func sha256(_ data: some DataProtocol) -> Bytes32 { Bytes32(Data(SHA256.hash(data: data)))! }
+    public static func sha512(_ data: some DataProtocol) -> Data { Data(SHA512.hash(data: data)) }
+
+    public static func hmacSHA256(key: Data, _ data: some DataProtocol) -> Bytes32 {
+        Bytes32(Data(HMAC<SHA256>.authenticationCode(for: data, using: SymmetricKey(data: key))))!
+    }
+
+    /// Ed25519 verification. Signatures are never compared for equality: CryptoKit's are randomized
+    /// (protocol §3).
+    public static func verify(signature: Data, over message: Data, key: Bytes32) -> Bool {
+        guard signature.count == 64, let k = try? Curve25519.Signing.PublicKey(rawRepresentation: key.raw) else {
+            return false
+        }
+        return k.isValidSignature(signature, for: message)
+    }
+
+    public static func random32() -> Data {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+}
+
+/// An Ed25519 private key held as its 32-byte seed, which is what the Keychain stores (protocol §4
+/// rule 1). The CryptoKit key is rebuilt for each signature, so the value is plainly `Sendable`.
+public struct SigningSeed: Hashable, Sendable {
+    public let seed: Data
+    public let publicKey: Bytes32
+
+    public init(seed: Data) throws {
+        guard seed.count == 32 else { throw CanonicalError.badLength }
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+        self.seed = Data(seed)
+        publicKey = Bytes32(key.publicKey.rawRepresentation)!
+    }
+
+    public init() {
+        let key = Curve25519.Signing.PrivateKey()
+        seed = key.rawRepresentation
+        publicKey = Bytes32(key.publicKey.rawRepresentation)!
+    }
+
+    public func sign(_ message: Data) throws -> Data {
+        try Curve25519.Signing.PrivateKey(rawRepresentation: seed).signature(for: message)
+    }
+}
+
+/// The account key: signs device lists and nothing else (protocol §4, §5). App only.
+public struct AccountKey: Hashable, Sendable {
+    public let signing: SigningSeed
+    public init(seed: Data) throws { signing = try SigningSeed(seed: seed) }
+    public init() { signing = SigningSeed() }
+    public var publicKey: Bytes32 { signing.publicKey }
+}
+
+/// A device key: signs prekeys, envelopes, commits and report manifests (protocol §4).
+public struct DeviceKey: Hashable, Sendable {
+    public let signing: SigningSeed
+    public init(seed: Data) throws { signing = try SigningSeed(seed: seed) }
+    public init() { signing = SigningSeed() }
+    public var publicKey: Bytes32 { signing.publicKey }
+}
+
+/// The private half of a prekey (X25519), which opens what was sealed to it (protocol §7).
+public struct PrekeyPrivate: Hashable, Sendable {
+    public let raw: Data
+    public let publicKey: Bytes32
+
+    public init(raw: Data) throws {
+        guard raw.count == 32 else { throw CanonicalError.badLength }
+        let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw)
+        self.raw = Data(raw)
+        publicKey = Bytes32(key.publicKey.rawRepresentation)!
+    }
+
+    public init() {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        raw = key.rawRepresentation
+        publicKey = Bytes32(key.publicKey.rawRepresentation)!
+    }
+
+    public var prekeyID: ID16 { Identifiers.prekeyID(publicKey) }
+}
+
+// MARK: - Storage classes
+
+/// One secret Messages keeps in the Keychain. The table of protocol §4, as code: each item's
+/// account name, access group, accessibility and whether it syncs follow from its case.
+public enum SecretItem: Hashable, Sendable {
+    case accountKey(ID16)
+    case deviceKey
+    case prekey(ID16)
+    case session
+    case pushSecret
+    case snapshotKey
+    /// A new account key this device made to set Messages up again (protocol §6), held on this
+    /// device only until the server takes it; then it becomes `accountKey` and syncs. Written
+    /// to iCloud first, a refused replacement would overwrite the real key on the person's
+    /// other devices (review B3).
+    case pendingAccountKey(ID16)
+    /// The session token of a Sign Out the server has not confirmed yet (offline): retried until
+    /// it is, so the server stops pushing to this phone (review M15). One item per token (its
+    /// id is the token's hash), in the app's own group, so a later Sign Out, which deletes the
+    /// device items, never drops an earlier one.
+    case signOutToken(ID16)
+    /// The token of a session another phone ended ("Sign in again": the account key replaced,
+    /// or this device removed from the list). Kept only to ask, at each start, whether the
+    /// account was deleted since; then this phone erases everything it holds (review N15). The
+    /// server keeps no session for it, so it authorizes nothing. In the app's own group, apart
+    /// from the session item the extensions read.
+    case endedSession
+
+    public enum Group: Sendable { case appOnly, shared }
+    public enum Accessibility: Sendable { case whenUnlocked, afterFirstUnlockThisDeviceOnly }
+
+    /// `kSecAttrAccount` (protocol §4 rule 1).
+    public var account: String {
+        switch self {
+        case .accountKey(let id): "account-key.\(id.hex)"
+        case .deviceKey: "device-key"
+        case .prekey(let id): "prekey.\(id.hex)"
+        case .session: "session"
+        case .pushSecret: "push-secret"
+        case .snapshotKey: "snapshot-key"
+        case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
+        case .signOutToken(let id): "sign-out-token.\(id.hex)"
+        case .endedSession: "ended-session"
+        }
+    }
+
+    /// The account key is in the app's own group, so no extension can reach it (rule 2); so is a
+    /// pending one.
+    public var group: Group {
+        switch self {
+        case .pendingAccountKey, .signOutToken, .endedSession: .appOnly
+        default: isAccountKey ? .appOnly : .shared
+        }
+    }
+
+    /// The account key is `WhenUnlocked`: only foreground user actions use it. Everything else is
+    /// `AfterFirstUnlockThisDeviceOnly`, so the NSE opens envelopes while the phone is locked and
+    /// nothing reaches a backup or another device (rules 2 and 3).
+    public var accessibility: Accessibility { isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly }
+
+    /// Only the account key syncs through iCloud Keychain.
+    public var synchronizable: Bool { isAccountKey }
+
+    var isAccountKey: Bool {
+        if case .accountKey = self { true } else { false }
+    }
+}
+
+public enum SecretStoreError: Error, Equatable, Sendable {
+    /// Every stored value is exactly 32 raw bytes (protocol §4 rule 1).
+    case badLength
+    /// An extension asked for the account key (rule 2).
+    case appOnly
+    case keychain(Int32)
+}
+
+/// Which process a store serves. An extension never reads, writes or deletes the account key.
+public enum SecretStoreProcess: Sendable { case app, appExtension }
+
+/// Where the secrets live. The Keychain in the app and its extensions; memory in tests.
+public protocol SecretStore: Sendable {
+    func read(_ item: SecretItem) throws -> Data?
+    func write(_ item: SecretItem, _ value: Data) throws
+    func delete(_ item: SecretItem) throws
+    /// The ids of the prekeys this device still holds.
+    func prekeyIDs() throws -> [ID16]
+    /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
+    /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
+    func deleteDeviceItems() throws
+}
+
+extension SecretStore {
+    /// Delete Account (rule 4): the device items, and the account key too.
+    public func deleteEverything(account: ID16) throws {
+        try deleteDeviceItems()
+        try delete(.pendingAccountKey(account))
+        try delete(.accountKey(account))
+    }
+
+    public func accountKey(_ account: ID16) throws -> AccountKey? {
+        try read(.accountKey(account)).map { try AccountKey(seed: $0) }
+    }
+
+    public func deviceKey() throws -> DeviceKey? { try read(.deviceKey).map { try DeviceKey(seed: $0) } }
+
+    public func prekey(_ id: ID16) throws -> PrekeyPrivate? {
+        guard let raw = try read(.prekey(id)) else { return nil }
+        let key = try PrekeyPrivate(raw: raw)
+        // The item's name is derived from the key; an item that disagrees is not that prekey.
+        return key.prekeyID == id ? key : nil
+    }
+
+    public func store(_ key: AccountKey, account: ID16) throws { try write(.accountKey(account), key.signing.seed) }
+    public func store(_ key: DeviceKey) throws { try write(.deviceKey, key.signing.seed) }
+    public func store(_ key: PrekeyPrivate) throws { try write(.prekey(key.prekeyID), key.raw) }
+}
+
+/// The store for tests and previews. It keeps the same rules as the Keychain one: 32-byte values,
+/// no account key for an extension, Sign Out leaves the account key.
+public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [SecretItem: Data]
+    private let process: SecretStoreProcess
+
+    public init(process: SecretStoreProcess = .app) {
+        self.process = process
+        items = [:]
+    }
+
+    /// A second process over the same items, as the app and its extensions share one Keychain.
+    private init(sharing other: InMemorySecretStore, process: SecretStoreProcess) {
+        self.process = process
+        items = [:]
+        backing = other.backing ?? other
+    }
+
+    private var backing: InMemorySecretStore?
+
+    public func view(as process: SecretStoreProcess) -> InMemorySecretStore {
+        InMemorySecretStore(sharing: self, process: process)
+    }
+
+    private func withItems<T>(_ body: (inout [SecretItem: Data]) throws -> T) rethrows -> T {
+        let owner = backing ?? self
+        owner.lock.lock()
+        defer { owner.lock.unlock() }
+        return try body(&owner.items)
+    }
+
+    private func check(_ item: SecretItem) throws {
+        if item.group == .appOnly, process == .appExtension { throw SecretStoreError.appOnly }
+    }
+
+    public func read(_ item: SecretItem) throws -> Data? {
+        try check(item)
+        return withItems { $0[item] }
+    }
+
+    public func write(_ item: SecretItem, _ value: Data) throws {
+        try check(item)
+        guard value.count == 32 else { throw SecretStoreError.badLength }
+        withItems { $0[item] = Data(value) }
+    }
+
+    public func delete(_ item: SecretItem) throws {
+        try check(item)
+        withItems { $0[item] = nil }
+    }
+
+    public func prekeyIDs() throws -> [ID16] {
+        withItems { items in
+            items.keys.compactMap { if case .prekey(let id) = $0 { id } else { nil } }.sorted()
+        }
+    }
+
+    public func deleteDeviceItems() throws {
+        // As the Keychain store: the shared group's items only (the app's own group keeps the
+        // account key, a pending one and pending sign-outs).
+        withItems { items in items = items.filter { $0.key.synchronizable || $0.key.group == .appOnly } }
+    }
+}

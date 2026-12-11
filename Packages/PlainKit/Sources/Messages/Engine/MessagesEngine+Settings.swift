@@ -1,0 +1,698 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// The account's settings record (docs/messages-account-data.md §3, protocol §9B, api §4B): Read
+// Receipts, pins, "marked unread", deleted conversations, verified and accepted keys. What a
+// person chooses on one device holds on every device of the account, and comes back on a new one.
+// A device keeps its changes as operations until the server takes a write, then applies the
+// whole record.
+extension MessagesEngine {
+    /// One change to the settings. Pending ones are written on top of whatever the server has.
+    enum SettingsOp: Codable, Sendable, Equatable {
+        case readReceipts(Bool)
+        case pin(String, Bool)
+        case mark(String, Bool)
+        case clear(String, UInt64)
+        /// An account's key as accepted here, and whether it was verified by its code.
+        case trust(String, key: String, verified: Bool)
+        /// An unverified friend's new key, taken by itself ("hold only verified friends"). It
+        /// never replaces a key someone on the account verified: that stays the record, and the
+        /// device that took the new key holds it again when it reads the record.
+        case trustAuto(String, key: String)
+        /// A chat's Hide Media (docs/decisions.md, "Hidden messages").
+        case hideMedia(String, Bool)
+        /// A message marked hidden, or unmarked: the chat's server id, the message's client id.
+        case hideMessage(String, String, Bool)
+    }
+
+    enum SettingsWire {
+        struct Read: Decodable, Sendable {
+            let revision: UInt64
+            let blob: Wire.B64?
+        }
+
+        struct Write: Encodable, Sendable {
+            let base: UInt64
+            let blob: Wire.B64
+        }
+
+        struct Written: Decodable, Sendable { let revision: UInt64 }
+    }
+
+    /// The keys this device opens and seals the account's data with: its account key, while it is
+    /// the key of the account's list as this device pinned it.
+    func accountDataKeys() -> AccountData.Keys? {
+        guard let own, let key = (try? config.secrets.accountKey(own.account)).flatMap({ $0 }) else { return nil }
+        if let pinned = trust[own.account]?.head.list.accountKey, pinned != key.publicKey { return nil }
+        if let cached = dataKeys, cached.account == own.account, cached.keyID == AccountData.keyID(accountKey: key.publicKey) { return cached }
+        let keys = AccountData.Keys(key, account: own.account)
+        dataKeys = keys
+        return keys
+    }
+
+    // MARK: The record as JSON
+
+    /// Applies one operation to the record's JSON. Unknown members stay as they are.
+    nonisolated static func apply(_ op: SettingsOp, to record: inout [String: Any]) {
+        switch op {
+        case .readReceipts(let on):
+            record["read_receipts"] = on
+        case .pin(let conversation, let on):
+            var pins = (record["pins"] as? [String]) ?? []
+            pins.removeAll { $0 == conversation }
+            if on { pins.append(conversation) }
+            record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
+        case .mark(let conversation, let on):
+            var marks = (record["unread_marks"] as? [String]) ?? []
+            marks.removeAll { $0 == conversation }
+            if on { marks.append(conversation) }
+            record["unread_marks"] = marks
+        case .clear(let conversation, let through):
+            var cleared = (record["cleared"] as? [String: Any]) ?? [:]
+            let before = (cleared[conversation] as? NSNumber)?.uint64Value ?? 0
+            cleared[conversation] = max(before, through)
+            record["cleared"] = cleared
+        case .trust(let account, let key, let verified):
+            var trust = (record["trust"] as? [String: Any]) ?? [:]
+            trust[account] = ["key": key, "verified": verified]
+            record["trust"] = trust
+        case .trustAuto(let account, let key):
+            var trust = (record["trust"] as? [String: Any]) ?? [:]
+            if let entry = trust[account] as? [String: Any], entry["verified"] as? Bool == true { break }
+            trust[account] = ["key": key, "verified": false, "auto": true]
+            record["trust"] = trust
+        case .hideMedia(let conversation, let on):
+            var chats = (record["hide_media"] as? [String]) ?? []
+            chats.removeAll { $0 == conversation }
+            if on { chats.append(conversation) }
+            record["hide_media"] = chats
+        case .hideMessage(let conversation, let message, let on):
+            var hidden = (record["hidden"] as? [String: Any]) ?? [:]
+            var marks = (hidden[conversation] as? [String]) ?? []
+            if on {
+                // Once is enough; past the record's limit a mark stays on the phone that made it
+                // (`local_only`, `keepOverflow`).
+                guard !marks.contains(message), Self.hiddenMarkCount(hidden) < FixedChoices.messagesHiddenSyncedMarks else { break }
+                marks.append(message)
+            } else {
+                marks.removeAll { $0 == message }
+            }
+            hidden[conversation] = marks.isEmpty ? nil : marks
+            record["hidden"] = hidden
+        }
+    }
+
+    /// How many hidden marks a record holds, every chat's.
+    nonisolated static func hiddenMarkCount(_ hidden: [String: Any]) -> Int {
+        hidden.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
+    }
+
+    nonisolated static func settingsJSON(_ data: Data?) -> [String: Any] {
+        data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+
+    nonisolated static func settingsData(_ record: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+    }
+
+    func pendingSettings() async -> [SettingsOp] {
+        guard let store else { return [] }
+        let data = try? await store.read { db in try db.engineValue("settings.pending") }
+        return (data ?? nil).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+    }
+
+    // MARK: Local changes
+
+    /// A change made on this device: shown here at once, kept until the account has it. Both in
+    /// one transaction: a change shown here is never missing from what goes to the account (which
+    /// would bring the old value back at the next read), and one that could not be kept is not
+    /// shown. False when it could not be stored: a Hide the store did not take stays covered
+    /// ahead (`MessagesService.settle`), an Unhide that failed ends there at once.
+    @discardableResult
+    func noteSettings(_ ops: [SettingsOp]) async -> Bool {
+        guard !ops.isEmpty else { return true }
+        // No store (signed out, or not open yet): nothing was kept, so nothing reports success.
+        guard let store else { return false }
+        guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
+        // A hidden-messages change: the chat's open thread reads its messages again.
+        for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
+        await publishAll()
+        Task { await self.syncSettings() }
+        return true
+    }
+
+    /// `noteSettings`' writes, in the caller's transaction.
+    nonisolated static func keepSettings(_ ops: [SettingsOp], in db: Database) throws {
+        var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+        pending += ops
+        try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
+        try applyLocally(ops, in: db)
+    }
+
+    /// The parts of an operation this device shows before the account has it.
+    private nonisolated static func applyLocally(_ ops: [SettingsOp], in db: Database) throws {
+        for op in ops {
+            switch op {
+            case .readReceipts(let on):
+                try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
+                // Chosen here: in force at once, before the account's record is read.
+                try db.setEngineValue("settings.receipts-chosen", Data([1]))
+                // Off: the `read` receipts still waiting go with the switch, never after it.
+                if !on { try dropReadReceipts(in: db) }
+            case .pin(let conversation, let on):
+                if on {
+                    let next = (try db.int("SELECT max(pin_order) FROM conversation") ?? -1) + 1
+                    try db.execute(sql: "UPDATE conversation SET pin_order = coalesce(pin_order, ?) WHERE server_id = ?", arguments: [next, conversation])
+                } else {
+                    try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
+                }
+            case .mark(let conversation, let on):
+                try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
+            case .hideMedia(let conversation, let on):
+                try db.execute(sql: "UPDATE conversation SET hides_media = ? WHERE server_id = ?", arguments: [on, conversation])
+            case .hideMessage(let conversation, let message, let on):
+                if on {
+                    try db.execute(sql: "INSERT OR IGNORE INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [conversation, message])
+                } else {
+                    try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversation, message])
+                }
+            case .clear, .trust, .trustAuto:
+                break
+            }
+        }
+    }
+
+    // MARK: Hidden messages
+
+    /// Hide Media for a chat: every photo, video, file and link in it is covered until shown.
+    func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool {
+        // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
+        guard let conversation = ID16(uuidString: conversationID) else { return false }
+        return await noteSettings([.hideMedia(conversation.uuidString, on)])
+    }
+
+    /// Marks a message hidden, or takes the mark away. Past the account record's limit a new mark
+    /// is kept on this phone only (`local_only`), never dropped.
+    func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
+        guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return false }
+        let conversationID = conversation.uuidString, messageID = message.uuidString
+        if hidden {
+            var record = await knownSettings() ?? [:]
+            for op in await pendingSettings() { Self.apply(op, to: &record) }
+            if Self.hiddenMarkCount((record["hidden"] as? [String: Any]) ?? [:]) >= FixedChoices.messagesHiddenSyncedMarks {
+                let kept = await store.attempt("messages.hideLocalOnly") { db -> Void in
+                    try db.execute(
+                        sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [conversationID, messageID]
+                    )
+                } != nil
+                emit(.messagesChanged(conversationID: conversationID))
+                await publishAll()
+                return kept
+            }
+        } else {
+            let localOnly = (try? await store.read { db in
+                try db.int("SELECT local_only FROM hidden_mark WHERE conversation = ? AND message = ?", [conversationID, messageID])
+            }) ?? nil
+            if localOnly == 1 {
+                // This phone's own mark goes; the account's, if another phone marked it since, goes
+                // with the operation below (removing a mark the record lacks changes nothing).
+                let removed = await store.attempt("messages.unhideLocalOnly") { db -> Void in
+                    try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversationID, messageID])
+                } != nil
+                emit(.messagesChanged(conversationID: conversationID))
+                guard removed else { return false }
+            }
+        }
+        return await noteSettings([.hideMessage(conversationID, messageID, hidden)])
+    }
+
+    func setPinned(_ pinned: Bool, conversationID: String) async {
+        guard ID16(uuidString: conversationID) != nil else { return }
+        await noteSettings([.pin(conversationID, pinned)])
+    }
+
+    func setMarkedUnread(_ unread: Bool, conversationID: String) async {
+        guard ID16(uuidString: conversationID) != nil else { return }
+        let current = (try? await store?.read { db in
+            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
+        }) ?? nil
+        guard current.map({ ($0 == 1) != unread }) ?? false else { return }
+        await noteSettings([.mark(conversationID, unread)])
+    }
+
+    /// The account's choice about a contact's key, after the person verified it or accepted a
+    /// change: the account's other devices follow. `automatic`: an unverified friend's new key
+    /// taken by itself, which never overwrites a verified mark (`trustAuto`).
+    func noteTrustChoice(_ account: ID16, automatic: Bool = false) async {
+        guard let t = await pin(of: account), t.state != .changed else { return }
+        let key = Base64URL.encode(t.pinnedKey.raw)
+        let verified = t.state == .verified
+        if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto { return }
+        // Lost, it is logged (`WriteFailures`) and the account's record stays as it was.
+        await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
+    }
+
+    /// What the account's settings record says about a contact's key, with this device's changes
+    /// that have not reached the server yet on top: the key the account accepted, whether someone
+    /// on the account verified it, and whether it was taken by itself.
+    func accountTrust(_ account: ID16) async -> (key: String, verified: Bool, auto: Bool)? {
+        var record = await knownSettings() ?? [:]
+        for op in await pendingSettings() { Self.apply(op, to: &record) }
+        guard let entry = (record["trust"] as? [String: Any])?[account.uuidString] as? [String: Any], let key = entry["key"] as? String
+        else { return nil }
+        return (key, entry["verified"] as? Bool ?? false, entry["auto"] as? Bool ?? false)
+    }
+
+    // MARK: With the server
+
+    /// Reads the record, writes this device's pending changes on top, and applies the result.
+    /// A failure changes nothing; the next start, stream event or change tries again. Returns
+    /// once a pass that began after the call has ended: true when that pass read the record and
+    /// applied it (a mention row's tap waits for it, design §3 step 2).
+    @discardableResult
+    func syncSettings() async -> Bool {
+        guard !settingsSyncing else {
+            settingsAgain = true
+            let pass = settingsPasses &+ 1
+            return await withCheckedContinuation { settingsWaiters.append((pass: pass, done: $0)) }
+        }
+        settingsSyncing = true
+        defer { settingsSyncing = false }
+        var read = false
+        repeat {
+            settingsAgain = false
+            settingsPasses &+= 1
+            read = await syncSettingsOnce()
+            let pass = settingsPasses
+            let ended = settingsWaiters.filter { $0.pass <= pass }
+            settingsWaiters.removeAll { $0.pass <= pass }
+            for waiter in ended { waiter.done.resume(returning: read) }
+        } while settingsAgain
+        return read
+    }
+
+    /// True when the record was read and applied (a record left alone, a conflict that never
+    /// settled or a failure: false).
+    private func syncSettingsOnce() async -> Bool {
+        for _ in 0..<3 {
+            guard let store, let token, let keys = accountDataKeys() else { return false }
+            let persisted = await pendingSettings()
+            // A device that held its Read Receipts switch Off before the account kept it: Off
+            // becomes the account's (On is the default and needs no write).
+            let receiptsOff = (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
+            let outcome = await settingsRound(pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff)
+            guard self.token == token else { return false }
+            switch outcome {
+            case .read(let record, let revision):
+                // Read but not applied (a write that failed, a newer record applied meanwhile):
+                // not a pass the tap can trust (design §3 step 2).
+                return await adoptSettings(record, revision: revision)
+            case .wrote(let record, let revision):
+                // A hide the full record could not take stays on this phone before it leaves the
+                // pending list (review round 1: the mirror would drop it). Not kept: everything
+                // stays pending and goes again (each operation is idempotent).
+                guard await keepOverflow(persisted, missingFrom: record) else { return false }
+                // Only operations that were stored count; one added for an older device's switch
+                // was not. Only what was written leaves the pending list; a change made meanwhile
+                // stays.
+                let count = persisted.count
+                // Lost, they stay pending and are written again on top (each is idempotent).
+                await store.attempt("messages.settingsWritten") { db -> Void in
+                    var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+                    now.removeFirst(min(count, now.count))
+                    try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
+                }
+                return await adoptSettings(record, revision: revision)
+            case .conflict: continue
+            case .skipped: return false
+            case .failed(let error):
+                handleSessionError(error, token: token)
+                return false
+            }
+        }
+        return false
+    }
+
+    enum SettingsRound {
+        /// Nothing to write: the record as read, to apply.
+        case read([String: Any], revision: UInt64)
+        /// The operations went on top: the record as written.
+        case wrote([String: Any], revision: UInt64)
+        /// Another device wrote first: read again.
+        case conflict
+        /// Left alone (a newer Plain's record; one this device cannot read or that is older than
+        /// the one it applied, with nothing to write; too large to seal).
+        case skipped
+        case failed(APIError)
+    }
+
+    /// One read of the account's settings record and, with operations, one write of them on top.
+    /// `known`: the record as this device last applied it. Used by the sync and by a sign-out's
+    /// leftovers, sent after the phone's data is gone (`flushLeftovers`).
+    func settingsRound(
+        pending persisted: [SettingsOp], known last: [String: Any]?, keys: AccountData.Keys, token: String, receiptsOff: Bool
+    ) async -> SettingsRound {
+        let read: SettingsWire.Read
+        do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
+        var record: [String: Any] = [:]
+        var pending = persisted
+        if let blob = read.blob {
+            switch keys.openSettings(blob.data) {
+            case .plaintext(let json): record = Self.settingsJSON(json)
+            case .newerVersion:
+                // A newer Plain wrote it: left alone; this device keeps its own choices.
+                return .skipped
+            case .otherKey:
+                // Sealed under a key the account replaced (§6): no record for this key.
+                Self.log.error("settings record under another key; written anew")
+            case .unreadable:
+                // Never taken as "nothing chosen": this device keeps what it has until a
+                // change of its own writes a readable record.
+                Self.log.error("settings record unreadable")
+                guard !pending.isEmpty, let last else { return .skipped }
+                record = last
+            }
+        }
+        // A record older than one this device already applied (a server serving an old
+        // copy): ignored, and a change of this device's goes on top of the newer one it knows.
+        let known = last.map(Self.generation) ?? 0
+        if Self.generation(record) < known {
+            Self.log.error("settings record older than the one applied here")
+            guard !pending.isEmpty, let last else { return .skipped }
+            record = last
+        }
+        if record["read_receipts"] == nil, receiptsOff, !pending.contains(where: { if case .readReceipts = $0 { true } else { false } }) {
+            pending.append(.readReceipts(false))
+        }
+        guard !pending.isEmpty else { return .read(record, revision: read.revision) }
+        for op in pending { Self.apply(op, to: &record) }
+        // The record's own count of writes, sealed with it: a device never goes back to a
+        // lower one.
+        record["gen"] = max(Self.generation(record), known) + 1
+        let blob: Data
+        do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
+            Self.log.error("settings too large to seal")
+            return .skipped
+        }
+        do {
+            let written: SettingsWire.Written = try await api.call(
+                "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))
+            )
+            return .wrote(record, revision: written.revision)
+        } catch {
+            return error.code == "revision_conflict" ? .conflict : .failed(error)
+        }
+    }
+
+    nonisolated static func generation(_ record: [String: Any]) -> UInt64 { (record["gen"] as? NSNumber)?.uint64Value ?? 0 }
+
+    private func knownGeneration() async -> UInt64 {
+        guard let last = await knownSettings() else { return 0 }
+        return Self.generation(last)
+    }
+
+    /// The record as this device last applied it.
+    func knownSettings() async -> [String: Any]? {
+        if let lastSettings { return lastSettings }
+        let data = try? await store?.read { db in try db.engineValue("settings.record") }
+        guard let data = data ?? nil else { return nil }
+        lastSettings = Self.settingsJSON(data)
+        return lastSettings
+    }
+
+    /// Makes this device match the account's record (with any change still pending on top).
+    /// True only when the record was stored and applied; false when it was left alone (older
+    /// than the one applied here, its overflow not kept) or a write failed.
+    private func adoptSettings(_ record: [String: Any], revision: UInt64) async -> Bool {
+        guard let store else { return false }
+        if Self.generation(record) < (await knownGeneration()) { return false }
+        var shown = record
+        let pending = await pendingSettings()
+        for op in pending { Self.apply(op, to: &shown) }
+        // Not kept: the record is not applied, so mirroring it never drops a mark it lacks.
+        guard await keepOverflow(pending, missingFrom: shown) else { return false }
+        lastSettings = shown
+        let data = Self.settingsData(shown)
+        // Lost, the record is read again at the next settings sync.
+        let stored = await store.attempt("messages.settingsRecord") { db -> Void in
+            try db.setEngineValue("settings.record", data)
+            try db.setEngineValue("settings.restored", Data([1]))
+        }
+        let applied = await applySettings(shown)
+        return stored != nil && applied
+    }
+
+    /// Applies a record to the store: every value, for the conversations this device holds. Run
+    /// again when a conversation arrives. False when its transaction failed (nothing applied).
+    @discardableResult
+    func applySettings(_ record: [String: Any]) async -> Bool {
+        guard let store else { return false }
+        let recordData = Self.settingsData(record)
+        let wasOn = await readReceiptsOn()
+        let keys = accountDataKeys()
+        // One transaction with the words' removal from the log and the `read` receipts that may
+        // no longer go. Lost, the record applies again at the next settings sync.
+        let applied = await store.attempt("messages.applySettings") { db -> (forgot: Bool, hidden: Set<String>, receipts: Bool, cleared: Bool, trust: Data) in
+            // The operations still pending go on top here, in the same transaction. The callers
+            // put them on top too, but read them earlier: a change noted since (Hide Media turned
+            // on while a sync or an arriving conversation applied the record) was written over,
+            // and stayed so until the next sync (lane flaky-load). Applying them twice gives the
+            // same record, except a hidden mark at the record's limit (one freed by a later unhide
+            // would get in on the second pass), so marks stay as the caller settled them. Open: a
+            // hide noted after the caller's read is still mirrored away until the next sync; a
+            // replay needs the phone-only hides in the same ordered history (Codex round 3).
+            var record = Self.settingsJSON(recordData)
+            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            for op in pending {
+                if case .hideMessage = op { continue }
+                Self.apply(op, to: &record)
+            }
+            let receipts = (record["read_receipts"] as? Bool) ?? true
+            let pins = (record["pins"] as? [String]) ?? []
+            let marks = Set((record["unread_marks"] as? [String]) ?? [])
+            let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
+            let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
+            let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
+            var forget = [ForgetTarget]()
+            try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
+            if !receipts { try Self.dropReadReceipts(in: db) }
+            try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
+            for (i, c) in pins.enumerated() {
+                try db.execute(sql: "UPDATE conversation SET pin_order = ? WHERE server_id = ?", arguments: [i, c])
+            }
+            try db.execute(sql: "UPDATE conversation SET marked_unread = 0 WHERE marked_unread = 1")
+            for c in marks {
+                try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
+            }
+            let hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
+            for (c, through) in cleared {
+                guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
+                forget += try Self.applyClear(id, server: server, through: through, in: db)
+            }
+            try Self.noteForget(forget, keys: keys, in: db)
+            return (!forget.isEmpty, hiddenChanged, receipts, !cleared.isEmpty, Self.settingsData(["trust": record["trust"] ?? [String: Any]()]))
+        }
+        let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
+        if applied?.forgot == true { Task { await self.flushHistory() } }
+        // A chat whose Hide Media or marks changed: its open thread reads its messages again.
+        for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
+        if applied?.cleared ?? !((record["cleared"] as? [String: Any]) ?? [:]).isEmpty {
+            await cancelOrphanedUploads()
+            await pruneGroupPhotoUploads()
+            await sweepAttachmentFiles()
+            // The App Group holds only what the store names now.
+            await writeTrustSnapshotIfNeeded(force: true)
+        }
+        if wasOn, !receipts {
+            // Turned off on another phone: this one stops showing typing too.
+            clearTypingIn()
+        }
+        // Keys the person verified or accepted on another device, and keys this device holds that
+        // the account never accepted (review N13; "hold only verified friends").
+        // The trust as applied, with the choices still pending on top.
+        let trust = applied.map { Self.settingsJSON($0.trust)["trust"] as? [String: Any] ?? [:] } ?? (record["trust"] as? [String: Any]) ?? [:]
+        for (account, value) in trust {
+            guard let a = ID16(uuidString: account), a != own?.account, let entry = value as? [String: Any], let key = entry["key"] as? String
+            else { continue }
+            await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
+        }
+        await publishAll()
+        return applied != nil
+    }
+
+    /// Makes this phone's Hide Media and hidden marks the record's (with what is pending on top,
+    /// as the caller applied it). Marks kept on this phone only stay. Returns the chats whose
+    /// hidden state changed, for their threads to read again.
+    /// Hides among `ops` (the last word on each message) that `record` does not hold, because it
+    /// was full: kept on this phone only (`local_only`), so mirroring the record never shows a
+    /// message the user hid.
+    /// False when they could not be kept.
+    func keepOverflow(_ ops: [SettingsOp], missingFrom record: [String: Any]) async -> Bool {
+        var last: [String: (conversation: String, message: String, on: Bool)] = [:]
+        for op in ops {
+            if case .hideMessage(let c, let m, let on) = op { last[c + "/" + m] = (c, m, on) }
+        }
+        let hidden = (record["hidden"] as? [String: Any]) ?? [:]
+        let missing = last.values.filter { $0.on && !((hidden[$0.conversation] as? [String])?.contains($0.message) ?? false) }
+        guard !missing.isEmpty else { return true }
+        guard let store else { return false }
+        return await store.attempt("messages.keepOverflow") { db -> Void in
+            for mark in missing {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
+                )
+            }
+        } != nil
+    }
+
+    nonisolated static func applyHidden(hidesMedia: Set<String>, marks: [String: [String]], in db: Database) throws -> Set<String> {
+        var changed = Set<String>()
+        let before = try String.fetchSet(db, sql: "SELECT server_id FROM conversation WHERE hides_media = 1")
+        changed.formUnion(before.symmetricDifference(hidesMedia))
+        try db.execute(sql: "UPDATE conversation SET hides_media = 0 WHERE hides_media = 1")
+        for c in hidesMedia {
+            try db.execute(sql: "UPDATE conversation SET hides_media = 1 WHERE server_id = ?", arguments: [c])
+        }
+        var had = Set<String>()
+        for r in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark WHERE local_only = 0") {
+            had.insert((r["conversation"] as String) + "/" + (r["message"] as String))
+        }
+        var now = Set<String>()
+        for (c, ids) in marks { for m in ids { now.insert(c + "/" + m) } }
+        for key in had.symmetricDifference(now) { changed.insert(String(key.prefix { $0 != "/" })) }
+        try db.execute(sql: "DELETE FROM hidden_mark WHERE local_only = 0")
+        // A mark this phone kept alone that the account's record now holds is the account's: an
+        // Unhide then removes it everywhere.
+        for (c, ids) in marks {
+            for m in ids {
+                try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, m])
+            }
+        }
+        return changed
+    }
+
+    /// A chat deleted on another phone leaves the list, unless a message of this phone is still
+    /// on its way there (no `seq` yet): the chat stays so its send can be seen. The settings
+    /// record and the `sync` message both come here, so either order ends the same.
+    nonisolated static func hideCleared(_ id: Int64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE conversation SET state = 3, unread_count = 0, \(refusedSQL) WHERE id = ? AND state IN (0, 1)
+                  AND NOT EXISTS (SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL)
+                """,
+            arguments: [id, id]
+        )
+    }
+
+    /// The record as last applied, again: a conversation that just arrived gets its pin, mark and
+    /// deletion.
+    func reapplySettings() async {
+        guard let store else { return }
+        if lastSettings == nil {
+            let data = try? await store.read { db in try db.engineValue("settings.record") }
+            guard let data = data ?? nil else { return }
+            lastSettings = Self.settingsJSON(data)
+        }
+        guard var record = lastSettings else { return }
+        for op in await pendingSettings() { Self.apply(op, to: &record) }
+        await applySettings(record)
+    }
+
+    // MARK: Read Receipts (M18)
+
+    /// Read receipts go out, and others' Read shows, only with the switch On, and only once this
+    /// device has read the account's choice or the person chose here (a new phone never sends
+    /// one before it knows). The Read Receipts row shows the same value (sync minors).
+    func readReceiptsOn() async -> Bool {
+        guard let store else { return false }
+        return (try? await store.read { db in try Self.readReceiptsOn(db) }) ?? false
+    }
+
+    nonisolated static func readReceiptsOn(_ db: Database) throws -> Bool {
+        guard try db.int("SELECT read_receipts FROM account WHERE id = 1") == 1 else { return false }
+        return try db.engineValue("settings.restored") != nil || db.engineValue("settings.receipts-chosen") != nil
+    }
+
+    /// Turning the switch Off drops the `read` receipts still waiting to go (a group's, with its
+    /// position, too), in the caller's
+    /// transaction (the one that turns it off).
+    nonisolated static func dropReadReceipts(in db: Database) throws {
+        let rows = try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.receipt.rawValue])
+        for r in rows {
+            guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
+                  case .receipt(.read, _, _)? = try? Body.parse(content.body)
+            else { continue }
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
+        }
+    }
+
+    // MARK: Names to friends' new devices (M25)
+
+    /// Sends this account's name again to every conversation with `account`, and the name of each
+    /// named group this account administers there: a device the friend added, or a key change the
+    /// person accepted, never heard them.
+    func resendAccountData(to account: ID16) async {
+        guard let store, let own else { return }
+        let rows: [(id: String, group: Bool, title: String?)] = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT DISTINCT v.server_id, v.kind, v.title FROM conversation v JOIN member m ON m.conversation_id = v.id
+                    JOIN contact c ON c.id = m.contact_id WHERE v.state = 0 AND m.left_version IS NULL AND c.account_id = ?
+                    """,
+                arguments: [account.uuidString]
+            ).map { (id: $0["server_id"] as String, group: ($0["kind"] as Int64) == 1, title: $0["title"] as String?) }
+        }) ?? []
+        for row in rows {
+            guard let conversation = ID16(uuidString: row.id) else { continue }
+            await store.attempt("messages.profileOwed") { db -> Void in
+                try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ?", arguments: [row.id])
+            }
+            await sendProfileIfNeeded(conversation)
+            guard row.group, row.title?.isEmpty == false, let chain = await chain(of: conversation),
+                  chain.sendRefusal(for: own.account) == nil, chain.sendState.isAdmin(own.account)
+            else { continue }
+            await sendGroupName(conversation: conversation, hash: chain.sendState.hash)
+        }
+        // The groups' photos are not sent here: the new phone has them with the next fresh copy.
+        wakeOutbox()
+    }
+
+    /// Says the group's name again (to someone added, to a member's new phone), as a
+    /// `group_meta` tied to the commit it describes (protocol §9). It names the change it
+    /// repeats (`of`: the order of the name this device holds), so it never stands over a newer
+    /// name this device has not seen yet. A name this device holds no order for (its own, not
+    /// yet back from the server) is not said again: its change is still on its way to everyone.
+    /// `to`: that account's phones only (this account's own new phone); nil for the group.
+    /// True when it was queued.
+    @discardableResult
+    func sendGroupName(conversation: ID16, hash: Bytes32, to account: ID16? = nil) async -> Bool {
+        guard let store else { return false }
+        let now = nowMs
+        // Lost, the name goes again with the next resend to that account (`resendAccountData`).
+        return await store.attempt("messages.sendGroupName") { db -> Bool in
+            guard let r = try Row.fetchOne(
+                db, sql: "SELECT id, title, title_seq FROM conversation WHERE server_id = ? AND state = 0", arguments: [conversation.uuidString]
+            ), let title: String = r["title"], !title.isEmpty, (r["title_seq"] as Int64) > 0
+            else { return false }
+            let content = OutboxContent(
+                body: BodyEncoder.groupMeta(commit: hash, name: title, of: UInt64(r["title_seq"] as Int64)), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: account == nil ? .members : .account, toAccount: account?.uuidString
+            )
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: r["id"], messageID: nil, nowMs: now, in: db)
+            return true
+        } ?? false
+    }
+}
+
+extension MessagesEngine.SettingsOp {
+    /// The chat a hidden-messages operation is about.
+    var hiddenConversation: String? {
+        switch self {
+        case .hideMedia(let c, _), .hideMessage(let c, _, _): c
+        default: nil
+        }
+    }
+}

@@ -1,0 +1,356 @@
+# Polish backlog
+
+Findings left after a feature's review rounds (docs/workflow.md), and known gaps to pick up later.
+
+Triaged 2026-11-28 against dev (fc519cd6), cleaned 2026-12-09: the buckets B1–B7 of that triage
+held no open items but one (B4's, below), so their empty headers are gone. **Device pass**
+items can only be judged on a real device; the lead checks them in the final device pass (the
+owner keeps no manual checklists).
+
+New items go under "Open" or "New".
+
+## Open
+
+### Duo panes and side pane
+
+- **Place after an unfold (2026-12-01, duovideo lane):** with the mobile site on both screens an
+  unfold no longer reloads, so a reflowed page keeps WebKit's own scroll place: on the fold test
+  page the line read at the top of the outer screen ends 113 pt above the top of the inner one.
+  Compare with Safari on the device; if Safari keeps the line, reuse the content-mode switch's
+  anchor (`ContentModeScripts.probe`) for a resize without a reload.
+
+## New
+
+### Open Copied Link (2026-12-09, copied-link-row design round)
+
+- At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even
+  with the button capped at XXXL). A two-line title there would keep "Link"; other rows keep
+  one line, so it needs a rule for all of them, not this row alone.
+- Wording: "Open Copied Link" with a "Paste" button can read as two outcomes (paste into the
+  field vs open). Both open the link. The button is the system's (`UIPasteControl`, label only),
+  so the row's title is the place to make one story; left as shipped.
+- Device pass: the Paste button enabled (a link copied in another app), solid Lagoon with white
+  text, on the Duo's outer screen; the simulator captures show it dimmed (inert fixture).
+
+- **Settings and AutoFill (2026-12-09, autofill-quiet design round 2, minor, pre-existing):** the
+  one-row cards and Page Appearance's "Off" are fixed on branch `settings-clean` (grouped cards;
+  "Original"). Left: at the SE's accessibility sizes the AutoFill rows' and
+  Import summary's glyphs nearly touch their text. A saved card's chevron is darker than the
+  other rows' (it is a drawn glyph in a Button, the others are NavigationLink's).
+- **Settings, simplified (2026-12-09, settings-clean design round 1, minor):** `apps.iphone`
+  (App Icon) reads narrow and busy beside the other glyphs; the half-filled circle and shield
+  carry more weight than the outlines (kept: they are the suggestion's and the report's own).
+  The gaps above the person card and between cards make the SE's list long; trim modestly. At the
+  accessibility sizes the signed-out person row grows tall with its line. The dimmed Tab Layout
+  value is faint in dark (pre-existing). The Duo's inner screen was not captured in the after
+  run (Device Hub not driven); the iPad mini stood in.
+### iCloud sync (2026-12-03, sync lane reviews)
+
+- After an account switch, history from before the switch is kept out of the new account's clears
+  by date (`eligibleSince`). The new account's own older visits, fetched after the switch, fall
+  before that date too, so its later clears leave them. Track each visit's account instead.
+
+- On Other Devices lists devices newest first in the tabs menu, but the switcher's More menu (a
+  menu opening upward) shows them in reverse. Pick one order rule for both (`preferredElementOrder`).
+- The first sync marks every existing thing in one write transaction (an INSERT…SELECT per kind,
+  milliseconds for tens of thousands of pages). Page it if the device gate shows writer contention.
+- iPad's tabs menu says "Or swipe up on the bar" under Show All Tabs where the bar is at the top
+  and the gesture does not apply (existing, seen in the sync lane's captures).
+
+### Sidebar split gestures (2026-12-02, dragsplit lane review)
+
+- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
+  drop, so the armed row and the preview's flight into the slot were never captured; check both
+  on the Duo.
+
+## Needs the owner
+
+- **Right's New Tab row under the status items** (Duo inner, 2026-12-01, polish lane): Left's
+  first row sits on the bar's row; Right's can't, since the status items stand over Right's
+  column (the 52 pt rail lies wholly under them). Options: (a) keep each where it is clear of
+  the status items, as now; (b) start Left's under the status zone too, leaving an 80 pt band of
+  empty paper above its New Tab.
+
+- **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,
+  would bring the chrome from 17% of the screen to about 11%. A visible design change.
+  Options: (a) keep the strip under the row, as now; (b) tabs in the row in inner landscape only,
+  the strip under it everywhere else.
+
+## Device pass (lead, final device pass)
+
+The lead checks these on a real device in the final device pass; they are not a list for the owner.
+
+- **Hide Distracting Items with a real finger (2026-12-03, pageclean lane):** on a news site, More ›
+  Hide Items: the outline answers under the finger, a tap dissolves the item with a soft haptic,
+  scrolling still works, a long press opens no link menu, links never open. Done, reload: still
+  hidden. Check the outline's accent on dark and light sites, and that an ad iframe is taken whole.
+- **Full Page screenshot (2026-12-03, pageclean lane):** take a screenshot on a long page scrolled
+  halfway, tap the preview, Full Page: the editor opens where you were; in the reader it is the
+  article; on the start screen, the switcher and the private lock there is no Full Page.
+- **Import through the system's sheet (2026-12-03, import lane):** in the TestFlight app (it has
+  the browser entitlement; the simulator can't show BrowserKit's sheet), Settings > Import from
+  Another Browser > Choose Browser or File…: the system lists Safari; pick it, choose Bookmarks,
+  Reading List and History. Plain comes back with the import screen showing the counts; Import adds
+  them (favorites above the keyboard, History, Reading List). Also from Settings > Apps > Safari >
+  Export Browsing Data > another app, if iOS offers Plain there.
+
+- **Strip combine, armed under the finger (2026-12-02, stripsplit lane):** the lifted tab covers
+  most of the armed tab in the simulator (XCUITest rests at its center). On the Duo's inner
+  screen, rest a dragged tab on another's middle: check the Lagoon ring, joined icons and dashed
+  slot read around a real finger, with a tick as it arms and a drop on release.
+- **Private lock with real Face ID and Touch ID (2026-12-02, privlock lane):** on the Duo (Face
+  ID), open a private page, swipe up to the app switcher: the card shows the private mark, not
+  the page. Leave and come back: "Unlock with Face ID"; the first tap asks to allow Face ID
+  (`NSFaceIDUsageDescription`), then Face ID; looking away falls back to the passcode. Cancel stays
+  locked. On a Touch ID iPhone (SE) the button reads "Unlock with Touch ID". With Face ID turned
+  off for Plain in Settings the button reads "Unlock" and the passcode asks. The simulator has no
+  passcode, so these run on a device only. Media: play a private video in picture in picture, or audio, leave and come back: still open; compare the app-switcher card with Safari's in the same state (Plain shows the private cover).
+- **Private polish (2026-12-03, privpolish lane):** on the Duo with Face ID: leave Plain from a
+  private page and come back: Face ID asks by itself as the locked screen shows, once; cancel
+  stays locked with no second ask; the button asks again. From a regular tab, the switcher's
+  Private side asks the same way. Quit Plain from the app switcher with private pages open,
+  launch: regular tabs, and the Private side is locked with the pages behind it (signed out).
+  A news site's muted autoplay video: leave and return, locked. Close a private tab with others
+  open (strip, ×, ⌘W): never asks.
+  Also (lead, 2026-12-03): on the inner screen in landscape the locked screen's centred column
+  sits on the crease (simulator capture); judge it in book pose. And a private split survives a
+  relaunch as a split. The device perf gate did not run for build 2612031229 (owner away): run it
+  on the next device session.
+
+- **Sidebar drag to split, pinch to separate (2026-12-02, dragsplit lane):** on the Duo's inner
+  screen, drag a tab onto another tab's row and rest: a tick as the row arms, a drop on release,
+  the two side by side. Rest on a split's row: one bump. Pinch a split's row apart: a firm tap as
+  it arms, silent release, two rows. Then ⌘Z (keyboard) or a shake: the split comes apart again /
+  back together. XCUITest's ⌘Z reached no key command on the iPad simulator, so undo is unchecked
+  there.
+
+- **A site's header follows the top bar (2026-12-02, stickytop lane):** on github.com, a Medium
+  article and x.com, scroll down, then up mid-page, then tap the slim band: the site's bar sits
+  right under Plain's at every moment, with no stutter at 120 Hz. Design review polish: with the
+  header no longer under it, the expanded band over plain page reads flatter (less tint).
+
+- **Duo inner upright, Left or Right (2026-12-02, portraitbar lane):** the bar sits beside the
+  clock and battery and the page starts 74 pt down, also right after launch and after a
+  rotation. If it is still tall, the `duo` log's `top chrome:` line (source `assumed` or
+  `statusRegion`, the row) says why. Also: unfold with Tab Layout Above and watch Back and
+  Forward; they must never swap or leave their row.
+
+- **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
+  tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W
+  reached no key command on the iPhone simulator.
+
+- **Sidebar perf hitches (2026-12-01):** run `SidebarBarTests/testSidebarPerf` with
+  `PLAIN_PERF=1` on the Duo: the simulator reports no hitch metric (clock and signposts only).
+
+- **Duo inner screen video (2026-12-01, duovideo lane):** on the inner screen, upright and on its
+  side, open `https://www.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ&ra=m`, then
+  `https://www.youtube.com/watch?v=aqz-KE-bpKQ`, `https://vimeo.com/76979871`,
+  `https://www.w3schools.com/html/html5_video.asp` and an X post with a video. Each is the same
+  page as in Safari beside it (mobile), no "doesn't support full screen", and fullscreen is the
+  system player. In it: picture in picture, then Home: the PiP window floats; fold and unfold
+  with it up: it stays and keeps playing; close it with the return button: back in the tab. Play
+  inline and go Home: PiP starts by itself only where Safari's does.
+
+- **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
+  for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.
+  Relaunch: the Downloads row is in the page sheet and lists it.
+
+- **Sidebar layouts (2026-12-01):** Left and Right on the inner screen: the compact pill reads
+  well and Reload is easy to hit; with the sidebar hidden the left edge still goes back,
+  and shows the sidebar once there is nothing back; the footer (Private, All Tabs, More) feels complete.
+
+- **Tabs on the bar (2026-11-30):** on the Duo's inner screen and an iPad, with Safari 27 beside
+  it (the 10-minute recording, tab-model doc 1.5): one tab shows the row; the hairline between
+  flat tabs; the plate's fill; shrink then scroll at about 140 pt; × three times in a row keeps
+  the next tab under the finger, then the row shares out after 1.5 s; titles centered in wide
+  tabs. Each is one `FixedChoices` line. Flat titles over a white, a black and a busy page.
+- **Site icons and the bar coming back (2026-12-01, above lane):** in dark and private, black
+  logos (Apple, GitHub, NYT) show on a small light plate and nothing else has a box; mid-page, a
+  move up brings the bar back with the first line staying under the band, no line sliding under
+  it, the status items fading in with it.
+- **Collapse, owner's green page:** the pill shrinks into the host with round ends and nothing
+  dark past them, light and dark.
+
+On the Duo unless noted. Each is a look, a feel or a number the simulator cannot give.
+
+- **New Tab on a phone without the pill** (2026-11-30, type-in-place lane): typing over a page now loads in the same tab, so the pill no longer opens a new tab. Check on the outer screen that New Tab feels close enough from the page sheet's chip, the tabs menu and the card past the last tab, with no "+" in the bar.
+
+- **⌘⇧\ with a hardware keyboard** (2026-11-30, switcher lane): on the Duo or an iPad with a keyboard attached, ⌘⇧\ opens the switcher from a page, from an empty tab and from a private tab. The test Mac 2 simulator drops key events after the first test, so the tests can't prove it there.
+
+- **Bar glide at the side pane divider's rest** (band lane, 2026-11-30): the top bar's capsules
+  were seen fading for a few frames as the bar glides to its new lane. Not seen in 30 fps
+  simulator strips (iPad Pro 13", every rest of a divider drag: pill and buttons at steady
+  opacity). Check: drag the side pane's divider to Half and back on the inner screen, watching the
+  pill and the button capsules as the bar settles.
+- **The address handoff's swap** (band lane, 2026-11-30): the pill now goes in one frame at 0.4
+  over a host with its exact shell, text place and size. If the swap of the two glass shells
+  still shows on the Duo, draw the host's text above the pill during the handoff (a label in the
+  chrome's row) and fade again. Check: a slow scroll at the top of a page, watching the address.
+
+- **Panes and the side pane (B4):** the split's dim on the Duo's panel, by day and at night
+  (`FixedChoices.paneUnfocusedDim` 0.10, `paneUnfocusedDimDark` 0.14: enough to tell, never
+  harder to read), and its 0.15 s move on a tap; the gutter behind the top bar over a page with a
+  colored header (it takes the page's background, not the header's color); book pose with the
+  side pane open: the pane's paper across the fold, its hairline at the page's edge, its controls
+  clear of the crease; dragging a tab from the strip onto the pages with a finger (the lift, the
+  wash over the pane it would take, the drop) and the same drag ending back on the strip; the
+  side pane's header while the divider moves at 120 Hz (the picker lays out each frame: no
+  hitch); a phone on its side: the page's own background beside the camera, a fixed header and a
+  full-bleed page (`viewport-fit=cover`) at the edges. VoiceOver after Swap Panes: swipe through
+  both pages and check the cursor's box lands on each page where it shows (the simulator's frames
+  needed a nudge, `WebViewPool.webViewDidMove`). In a right-to-left language: WebKit's swipe back
+  comes from the right edge, as Plain's swipe back to an opener does (synthesized edge drags never
+  reach WebKit's swipe in the simulator), and the side pane opens from the left edge.
+
+- **Local network (B5):** load a LAN address (a router's page) in a regular tab: does iOS ask for
+  local network access (Plain now has `NSLocalNetworkUsageDescription`), and what does the page
+  fail with after Don't Allow? Record both in docs/research/permissions-states.md. The simulator
+  never asks.
+
+- **Gestures:** the edge swipe back and forward; the bar swipe at 120 Hz with a live neighbour, on
+  a page still loading; the swipe-up gallery with the vertical bar; the swipe-up and close numbers
+  (40% card size, 30% or 600 pt/s commit, cascade curve); the "+" tap and untouched return, both
+  screens; the edge swipe against WebKit's swipe forward; the edge swipe back to an opener (its
+  live page under the leaving one, the parallax and shadow, a third or 600 pt/s to commit).
+- **120 Hz and hitches:** the chrome snap (Animation Hitches trace); the splash and its
+  `intro.splash` interval; the gallery and transitions; scrolling 50 tabs in the rail
+  (`favicon.decode` off the main thread); the URL-focus and sheet springs.
+- **Perf numbers:** `AppearanceTests/testScrollHitchesDarkened` and `testScrollHitchesDarkPagesOff`
+  (`TEST_RUNNER_PLAIN_DARK_PERF=1`); `DarkPagesTests/largePageCost` (if `/apple-big`'s first frame
+  passes ~33 ms, defer below-the-fold sheets); `logoMs` in
+  `DarkPagesTests/blackAndWhiteLogosAreInverted`; thumbnail memory with many tabs (3x thumbnails,
+  40 MB cache); no offscreen pass for paper (Core Animation instrument); a second profile's first
+  web view cost.
+- **Inner screen (unfolded):** the bar, the edge effect and the footer inset; the vertical bar
+  going away on unfold and back on fold; status bar height and the inner camera's occlusion against
+  the row; the unfold motion (pill to the top); a fixed page header against the top bar on reveal;
+  the strip's look with Above, the Right sidebar's drag; the rail's first row against the status
+  corner (Right in landscape, both sides in portrait), the drawer over the bar in portrait, a fold
+  and unfold with the rail; the link preview, Back to the opener and the empty sheets; top pills
+  per pane or one bottom pill (decide); the Duo's stored Tab Layout: set Settings > Tab Layout >
+  Above once.
+- **Book pose:** pills and toasts off the fold with the state rules; the bar on the focused pane's
+  side; the 24 pt the pill keeps from the crease (`chromeCreaseClearance`), enough or too much.
+- **Look:** the hard edge and pill/bar glass merge mid-collapse; text in the 6 pt gap under the
+  glass; the system's soft top edge on phones (not a band); the status items over a red header
+  during motion (no flash); the collapse and reveal over a fixed header; the expanded sidebar's
+  shadow edge, light and dark; private tint in dark mode; dark supporting text at 76 % paper at
+  night; a blank frame when a tab moves between panes.
+- **Intro and the mark:** the blocking demo on the Duo's outer screen (compact page: no masthead,
+  a smaller photo, a one-line cookie wall: does the wall still cover too much of the photo while
+  the demo plays, at the real pace?); the icon step's lowered grid on an iPhone 17. The two Stem
+  marks (`StemMarkView`, the intro's animated one, and `MarkView`, the start screen's spinnable
+  one) share only their box (`DesignSystem/MarkGeometry`): they differ in ring (inner radius
+  212 vs 210), crease, web, gradients and motion, so one view for both would change a look the
+  owner asked to keep. Decide whether the start screen's mark should take the intro's drawing.
+  night; a blank frame when a tab moves between panes; the long press on "+" and Tabs lifting only
+  the button's round slot on Paper (or Night), light and dark, over a colored page.
+- **Screen Time:** a website limit (Settings > Screen Time > App Limits, a site) covers the page
+  with the system's view once reached (WebKit's own controller, docs/decisions.md "Screen Time
+  website limits"); the tab's card has no thumbnail then; Plain shows once in Screen Time's
+  website usage, not twice; whether a private tab's visits show there.
+- **Page features:** Save as PDF on a very long page ("Saving as PDF…" shows through the first
+  page's wait, about 0.3 s on the simulator for 121 pages); long-press menus and the live preview
+  on real links and images, and on images inside iframes (Save Image, Copy Image); the find bar
+  above the keyboard with the bottom pill; PiP and fullscreen with a real video; `<input
+  type=file>` and `capture` pickers; location and camera prompts; Translate's download sheet,
+  `.lowLatency` quality and timings; Translate's block runs (a sentence across a link goes as one
+  `AttributedString` with a link mark per run: whether the framework keeps the marks and their
+  order, so each part returns to its node; the log line "blocks lost their runs" says when it
+  falls back to run by run), on a French page with links mid-sentence; HTTPS-first on a `.local` or intranet name; WebKit removing a
+  deleted profile's store with real pages.
+- **Duo tests the simulator skips:** Save Image and the summary-ends test (no synthesized long
+  press or Home on the Duo simulator); after a card's long press with drag-to-reorder, that no
+  drag lift stays open (XCUITest's idle wait).
+- **Side pane:** two windows side by side in Split View, a fold with two windows, the pane's header
+  beside the real status corner.
+- **Widgets and system:** the small widget's hierarchy (try a ~55% window) on the device and in
+  StandBy; tinted, clear and StandBy modes and Lock Screen accessory spacing; Plain's actions in the
+  Shortcuts editor (once by hand); Spotlight App Shortcut tiles after a day of use; widget captures
+  need a throwaway install (the extension reads the real App Group).
+- **Icons:** site icons after a relaunch without network.
+- **Switcher (2026-11-28, gallery lane):** the zoom's first step under load (on a loaded
+  simulator the first frame after the tap can show a larger step than the next, since the Core
+  Animation spring keeps the wall clock; if the Duo shows it, a `beginTime` at the first frame
+  trades it for one frame of dead time); the vertical bar's buttons on a card's open (they fade in
+  on the system's own `setToolbarItems(animated:)`, started at the tap and done ~80 ms after the
+  page rests; the only other choice is no fade at all, so judge it on the device); a long press on
+  a covered cascade card (the stack brings it to the middle as the menu lifts; the Duo simulator
+  synthesizes no long press); the cascade under the outer screen's camera (the cards start under
+  any sensor region the system reports below the safe area: check the card right of the focus);
+  a new tab's card after Settings > Appearance changes while the switcher is up.
+- **Band blur:** big dark headings under the resting top band on the Duo: if they ghost through muddy, raise the band's material, not a surface.
+- **Page top under a collapsing bar:** no white inset under the slim band for a few frames before the page moves (the simulator shows it).
+- **Card glass and halo over dark pages (B7):** in a light Plain over a dark page (`pt-app-light-0-suggestion`), does the suggestion card read gold or the pill's halo heavy? If so it is the palette's call for every glass control.
+- **Popover growth taps:** a tap in the page sheet's first ~0.15 s on a row near its far corner lands on that row, not its neighbour.
+- **Held tab's ×:** a held strip tab shows its × at the lift and crossfades it away once it moves, with no flicker.
+
+### iCloud sync (2026-12-03, sync lane)
+
+Needs the lead's account steps first (container, iCloud and push capabilities, then the schema
+deployed to Production before TestFlight).
+
+- Two devices on one Apple Account: a favorite, a reading list page and a visit made on one show on
+  the other within a minute of opening Plain there.
+- The tabs menu lists the other device ("On Other Devices") with its open tabs; a tap opens one here.
+- Delete a history entry, then Clear History, on one device: both reach the other.
+- Delete a profile on one device: it and its tabs go on the other.
+- Updater with data on both devices: no duplicate favorites after the first sync.
+- iCloud off for Plain in Settings: Plain works as before, nothing lost.
+
+## Tabs on the bar (2026-11-30, strip-on-band lane)
+
+- Opening a tab grows it in the collection view's own update animation (about 0.3 s), not
+  `Motion.quick`: inside a `Motion` spring the diffable apply misbehaved (decisions, "Tabs on the
+  bar"). Try a custom layout animation if the device shows it slow.
+- The status items fade with the system's own status bar fade, a little slower than the band:
+  in the Duo strips the clock is still faint for a frame or two as the band passes it. A shorter
+  `FixedChoices.topBarStatusItemsHideAt` or a custom fade if the device shows it.
+- Design review (2026-12-01, above lane): sparse marks (Google's G) read a little smaller than
+  solid squares (Stripe, Vercel) at 16 pt. An optical size step for marks with much clear
+  space, decided from the pixels with the style, if it shows on the device.
+
+## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
+
+- A page in a narrow pane renders its text smaller than full width (WebKit's pane layout), so a
+  split card's halves read smaller than a whole-page card although drawn at the pane's own scale.
+  Check on the device whether the panes themselves should keep a page's text size.
+- No drop of a tab onto a split's entry to replace a half (the strip's drag is the system
+  reorder session).
+- A bar swipe to a neighbour out of a split lands on the neighbour alone: the page slides in the
+  focused pane and then takes the window. Check the feel on the device; turning the swipe off
+  while a split shows is the alternative.
+- Device pass: the collapse motion when a half closes or Close Pane ends the split (the page
+  widens, the closed pane's picture closes toward its edge) and the strip staying put through
+  it, on the Duo's inner screen.
+- Device pass: the switcher's split card dragged to a new place (it lifts as one picture of both
+  pages and lands between them), on the Duo's inner screen.
+
+- The page-top hold through a resize (`PageScrollMark.holdsTop`) ends when the page fits its new
+  width. A page at its top that a user zoom or wide content keeps from fitting is held until
+  the reader moves it, a move past the chrome, or `FixedChoices.pageTopHoldLimit` (1 s): a
+  page's own small scroll at its top in that second is undone. Codex review, round 2.
+- UI tests: WebKit keeps a moved page's text at its old place for accessibility when equal
+  panes trade places without a resize (iPad Swap Sides). Tests that compare pages' places
+  after a move without a resize read the web views' frames.
+- A half of the split on screen can no longer be dragged onto the other pane to trade places
+  (B4's drop): the split is one strip entry, which drags as one and does nothing on the pages.
+  Swap Sides in the entry's menu (and Swap Panes in the page sheet) trades them. A drag that
+  names a half would need the strip's custom drag.
+
+## Won't fix
+
+Kept for the record, not to pick up: nothing here can be done with what the platform offers.
+
+- **The vertical bar's menus don't report to `MenuPresence`** (2026-12-03): the system toolbar's
+  buttons give no will-display or will-end hook, so the Page Appearance offer can't wait for them.
+  The bar's own buttons, the strip's, the sidebar's and the switcher's menus all report.
+- **Pointer and drag reveals of the strip collapse have no UI test** (2026-11-28): not
+  scriptable. XCUITest has no iPad hover, and a drag held over the band can't be scripted there;
+  both run the band tap's path (`revealWholeBar`), which `StripCollapseTests` covers.
+- **A width between frame and insets at a page sheet turn's start** (2026-11-29): a platform
+  limit. WebKit hears of a web view's new frame and of its new insets in two messages, so a page
+  can show for a frame or two at the width between them (278 pt on an iPhone 17 turning upright,
+  298 on the Duo's outer screen; not every turn). Public API has no way to hand WebKit both at
+  once; setting the insets first only moves the passing width to the other side. The place is
+  kept to the point anyway (`PageTurnAnchor`).

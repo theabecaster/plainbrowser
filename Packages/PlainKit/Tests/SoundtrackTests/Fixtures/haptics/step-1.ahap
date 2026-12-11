@@ -1,0 +1,69 @@
+{
+  "Pattern" : [
+    {
+      "Event" : {
+        "EventParameters" : [
+          {
+            "ParameterID" : "HapticIntensity",
+            "ParameterValue" : 0.90000000000000002
+          },
+          {
+            "ParameterID" : "HapticSharpness",
+            "ParameterValue" : 0.59999999999999998
+          }
+        ],
+        "EventType" : "HapticTransient",
+        "Time" : 0
+      }
+    },
+    {
+      "Event" : {
+        "EventParameters" : [
+          {
+            "ParameterID" : "HapticIntensity",
+            "ParameterValue" : 0.90000000000000002
+          },
+          {
+            "ParameterID" : "HapticSharpness",
+            "ParameterValue" : 0.69999999999999996
+          }
+        ],
+        "EventType" : "HapticTransient",
+        "Time" : 0.15629999999999999
+      }
+    },
+    {
+      "Event" : {
+        "EventParameters" : [
+          {
+            "ParameterID" : "HapticIntensity",
+            "ParameterValue" : 0.90000000000000002
+          },
+          {
+            "ParameterID" : "HapticSharpness",
+            "ParameterValue" : 0.80000000000000004
+          }
+        ],
+        "EventType" : "HapticTransient",
+        "Time" : 0.31119999999999998
+      }
+    },
+    {
+      "Event" : {
+        "EventParameters" : [
+          {
+            "ParameterID" : "HapticIntensity",
+            "ParameterValue" : 0.90000000000000002
+          },
+          {
+            "ParameterID" : "HapticSharpness",
+            "ParameterValue" : 0.90000000000000002
+          }
+        ],
+        "EventType" : "HapticTransient",
+        "Time" : 0.47010000000000002
+      }
+    }
+  ],
+  "Version" : 1
+}

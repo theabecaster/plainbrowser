@@ -1,0 +1,293 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Intents
+import MessagesCore
+import UniformTypeIdentifiers
+import UserNotifications
+
+/// Turns a decision into what iOS shows (notifications spec §5 to §8): the content, the
+/// communication intent with the sender's name and avatar, and, with the filtering entitlement,
+/// the removal of rows. Used by the `PlainNotifications` extension only.
+public enum NotificationPresenter {
+    /// The whole of the extension's work for one push: read the shared Keychain and the snapshot,
+    /// decide, and build what iOS shows.
+    public static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
+        guard NotificationProcessor.info(userInfo: original.userInfo) != nil else { return original }
+        guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
+        let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+        // What a killed extension left behind goes first, whatever this push is.
+        NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
+        // The session the push is judged under; the picture's wait is checked against it.
+        let session = MessagesSessionFile.read(environment.files.session)
+        // Rows an earlier push left that show what their chat hides now (a Hide or Hide Media
+        // from any device, here or synced): judged on every run, before this push's own work.
+        await removeRevealing(files: environment.files, secrets: secrets, session: session)
+        let processor = NotificationProcessor(
+            secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets)
+        )
+        let decision = await processor.decide(
+            userInfo: original.userInfo,
+            presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
+        )
+        let shown = await content(
+            for: decision, original: original, files: environment.files,
+            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
+        )
+        // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
+        // the account, as if it had come after.
+        if decision != .untouched, let now = MessagesSessionFile.read(environment.files.session), !now.signedIn {
+            return signedOut(original)
+        }
+        return shown
+    }
+
+    /// What shows when the push cannot be opened in time or at all: "New message", passive and
+    /// silent, in the server's row (§6 "Lower, never raise"). A push that is not Messages' is
+    /// left as sent.
+    public static func unopened(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let info = NotificationProcessor.info(userInfo: original.userInfo), info.k == .messages || info.k == .mentions,
+              let c = original.mutableCopy() as? UNMutableNotificationContent
+        else { return original }
+        c.title = ""
+        c.subtitle = ""
+        c.body = NotificationChoices.genericBody
+        c.sound = nil
+        c.interruptionLevel = .passive
+        return c
+    }
+
+    /// The content for one push. `original` is what iOS would show if the extension failed: the
+    /// generic row with the server's thread, badge and collapse id, all of which are kept.
+    public static func content(
+        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
+        picture: NotificationPictureLoad.Load? = nil, recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
+    ) async -> UNNotificationContent {
+        switch decision {
+        case .untouched:
+            return original
+        case .show(let plan):
+            guard let photo = plan.picture, let picture, await previewsShow() else {
+                // Judged again before anything of it is donated, and just before it shows
+                // (hidden messages, review rounds 1 and 2).
+                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
+                let shown = await content(for: plan, original: original, files: files)
+                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
+                return shown
+            }
+            // The photo as the row's picture; on any failure the row is the same, as text.
+            let file = await picture(photo)
+            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
+            // again before anything of the message shows (security round 3, 2026-12-07).
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await content(for: .generic, original: original, files: files)
+            }
+            let shown = await content(for: plan, original: original, files: files)
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await content(for: .generic, original: original, files: files)
+            }
+            guard let file else { return shown }
+            guard let attachment = try? UNNotificationAttachment(
+                identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
+            ), let c = shown.mutableCopy() as? UNMutableNotificationContent
+            else {
+                try? FileManager.default.removeItem(at: file)
+                return shown
+            }
+            c.attachments = [attachment]
+            return c
+        case .clear(let thread, let through):
+            let center = UNUserNotificationCenter.current()
+            center.removeDeliveredNotifications(withIdentifiers: NotificationRows.read(await rows(center), thread: thread, through: through))
+            return empty(badge: original.badge)
+        case .unsend(let thread, let seq, let rebuild):
+            let center = UNUserNotificationCenter.current()
+            let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
+            if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
+                // The same identifier replaces the row in place, passive and silent, unless the
+                // message it would show may be hidden by now (judged before and just before).
+                let rebuilt = await content(for: rebuild, original: original, files: files)
+                if recheck?(rebuild) ?? true {
+                    center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
+                    try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
+                } else {
+                    center.removeDeliveredNotifications(withIdentifiers: ids)
+                }
+            } else {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+            return empty(badge: original.badge)
+        case .nothing:
+            return empty(badge: original.badge)
+        case .request(let row):
+            return request(row, original: original)
+        case .signedOut:
+            return signedOut(original)
+        }
+    }
+
+    /// A push to a device that signed out: badge 0, passive and silent, and only Plain's own
+    /// generic words. Without the filtering entitlement the row cannot be dropped; the app removes
+    /// it at its next return (`MessagesNotifications.clearIfSignedOut`).
+    static func signedOut(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        let request = original.categoryIdentifier == NotificationChoices.requestCategory
+            || NotificationProcessor.info(userInfo: original.userInfo)?.k == .request
+        c.title = ""
+        c.subtitle = ""
+        c.body = request ? NotificationChoices.requestGenericBody : NotificationChoices.genericBody
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.badge = 0
+        return c
+    }
+
+    /// A friend request's row: quiet (passive, no sound) whatever the push asked, in the
+    /// requests thread, with the ids the app needs to open it and to remove it once answered.
+    static func request(_ row: RequestRow, original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        c.title = ""
+        c.subtitle = ""
+        c.body = row.body
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.categoryIdentifier = NotificationChoices.requestCategory
+        c.threadIdentifier = NotificationChoices.requestThread
+        c.userInfo[NotificationChoices.conversationKey] = row.conversation.uuidString
+        c.userInfo[NotificationChoices.requesterKey] = row.requester.uuidString
+        return c
+    }
+
+    /// Previews hidden (Settings, Notifications, Show Previews: Never): iOS shows no picture, so
+    /// none is fetched. "When Unlocked" fetches: the row shows it once the phone is unlocked.
+    static func previewsShow() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting != .never
+    }
+
+    /// What a filtered push returns: nothing to show, only the badge (needs
+    /// `com.apple.developer.usernotifications.filtering`; the server sends these pushes only to a
+    /// device that registered `filtering: true`).
+    static func empty(badge: NSNumber?) -> UNNotificationContent {
+        let c = UNMutableNotificationContent()
+        c.badge = badge
+        return c
+    }
+
+    /// Removes the delivered rows that show what their chat hides now, by the snapshot as it
+    /// reads at this moment (`NotificationRows.revealing`), and those of a chat the snapshot
+    /// leaves out. Signed in with no snapshot to read (the app took it away when it could not
+    /// write one, or it was never written): every row that shows a message goes, as nothing says
+    /// what may be hidden now; this push then shows "New message" (`decide` fails closed).
+    static func removeRevealing(files: MessagesSharedFiles, secrets: any SecretStore, session: MessagesSessionFile?) async {
+        guard let session, session.signedIn else { return }
+        let chats = NotificationRows.chats(in: files.snapshot(secrets: secrets, session: session))
+        let center = UNUserNotificationCenter.current()
+        let gone = NotificationRows.revealing(await center.deliveredNotifications().compactMap(shown), chats: chats, complete: true)
+        if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+    }
+
+    /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
+    public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
+        let content = n.request.content
+        guard NotificationChoices.isMessageCategory(content.categoryIdentifier) else { return nil }
+        return NotificationRows.Shown(
+            identifier: n.request.identifier,
+            conversation: (content.userInfo[NotificationChoices.conversationKey] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
+            made: NotificationRows.Made(userInfo: content.userInfo)
+        )
+    }
+
+    static func rows(_ center: UNUserNotificationCenter) async -> [DeliveredRow] {
+        await center.deliveredNotifications().map(row)
+    }
+
+    static func row(_ n: UNNotification) -> DeliveredRow {
+        let content = n.request.content
+        return DeliveredRow(
+            identifier: n.request.identifier, thread: content.threadIdentifier,
+            seq: NotificationProcessor.info(userInfo: content.userInfo)?.s
+        )
+    }
+
+    static func content(for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles) async -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        c.title = plan.title
+        c.body = plan.body
+        c.subtitle = plan.subtitle ?? ""
+        // Lower, never raise: the plan's sound and level are already at most the server's.
+        c.sound = plan.sound ? (original.sound ?? .default) : nil
+        c.interruptionLevel = plan.passive ? .passive : .active
+        // A mention row's own category and route (comment mentions, design §3); under hidden
+        // previews it is an ordinary `msg` row with none of them.
+        var previews = false
+        if plan.commentRoute != nil { previews = await previewsShow() }
+        let route = NotificationComposer.route(for: plan, previewsShown: previews)
+        c.categoryIdentifier = route.category
+        if let conversation = plan.conversation {
+            c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
+            // What the row was made with: every later sweep judges it against the chat's hiding.
+            c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
+        }
+        for (key, value) in route.userInfo { c.userInfo[key] = value }
+        // A rebuilt row says which message it now shows, so a later read or unsend finds it.
+        if let seq = plan.shownSeq, var p = c.userInfo["p"] as? [String: Any] {
+            p["s"] = seq
+            p["k"] = Wire.PushPayload.Kind.messages.rawValue
+            p["n"] = 1
+            p["w"] = 0
+            c.userInfo["p"] = p
+        }
+        guard let sender = plan.sender else { return c }
+
+        // A communication notification (§7): the sender's name and avatar, a group's name and
+        // image. Plain has no contacts access, so a person is an app handle, `plain:@ana`.
+        let from = person(sender, files: files)
+        let group = plan.group
+        let intent = INSendMessageIntent(
+            recipients: group.map { $0.members.map { person($0, files: nil) } + [me] } ?? [me],
+            outgoingMessageType: .outgoingMessageText,
+            content: plan.body,
+            speakableGroupName: group?.name.map { INSpeakableString(spokenPhrase: $0) },
+            // The opaque per-device ref (wire §13): the conversation's name to nobody else.
+            conversationIdentifier: original.threadIdentifier,
+            serviceName: nil,
+            sender: from,
+            attachments: nil
+        )
+        if let image = files.avatar(named: group?.avatar).map(INImage.init(imageData:)) {
+            intent.setImage(image, forParameterNamed: \.speakableGroupName)
+        }
+        if plan.mentionsMe || plan.replyToMe || group != nil {
+            let metadata = INSendMessageIntentDonationMetadata()
+            metadata.mentionsCurrentUser = plan.mentionsMe
+            metadata.isReplyToCurrentUser = plan.replyToMe
+            metadata.recipientCount = (group?.members.count ?? 0) + 1
+            intent.donationMetadata = metadata
+        }
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        // Never from a test run: a donation reaches the owner's Siri suggestions and share sheet.
+        if !TestIsolation.isActive { try? await interaction.donate() }
+        // Without the communication capability `updating` throws: the row then shows the plan's
+        // own title and text, which say the same without the avatar.
+        return (try? c.updating(from: intent)) ?? c
+    }
+
+    private static var me: INPerson {
+        INPerson(
+            personHandle: INPersonHandle(value: nil, type: .unknown), nameComponents: nil, displayName: nil, image: nil,
+            contactIdentifier: nil, customIdentifier: nil, isMe: true, suggestionType: .none
+        )
+    }
+
+    private static func person(_ p: NotificationPlan.Person, files: MessagesSharedFiles?) -> INPerson {
+        INPerson(
+            personHandle: INPersonHandle(value: "plain:@" + p.handle, type: .unknown), nameComponents: nil, displayName: p.name,
+            image: files?.avatar(named: p.avatar).map(INImage.init(imageData:)), contactIdentifier: nil,
+            customIdentifier: p.accountID.uuidString, isMe: false, suggestionType: .none
+        )
+    }
+}
+#endif

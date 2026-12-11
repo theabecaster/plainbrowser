@@ -1,0 +1,123 @@
+import XCTest
+
+/// The large content viewer on the chrome's glyphs at the accessibility text sizes
+/// (docs/decisions.md, "Large Content Viewer"). A hold shows the glyph and its name large; lifting
+/// on the glyph acts as a tap, as on iOS's own bars. On Back, Tabs and Reload the hold still opens
+/// their menus, and nothing acts by mistake. The unit tests check every glyph's title and image.
+/// XCUITest cannot read the screen during a hold, so the viewer itself is not asserted here: the
+/// proof run captures it from outside (docs/decisions.md, "Large Content Viewer").
+@MainActor
+final class LargeContentViewerTests: XCTestCase {
+    private var server: TestServer!
+
+    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
+        continueAfterFailure = false
+        server = try startTestServer()
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] + arguments
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+        return app
+    }
+
+    /// Where the hold starts, for the screen captures the proof run takes beside the test.
+    private func mark(_ name: String) {
+        print("LCV MARK \(name) \(Date().timeIntervalSince1970)")
+    }
+
+    private func dismissMenu(_ app: XCUIApplication) {
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
+        pause(0.8)
+    }
+
+    func testTheBarShowsItsGlyphsLargeAndItsMenusStillOpen() throws {
+        let app = try launch()
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A")
+        app.webViews.links["Go to B"].tap()
+        app.waitForPage("Page B")
+        pause(1)
+
+        // More has no menu: lifting on it after the hold opens it, as a tap would.
+        let more = app.buttons["more"].firstMatch
+        XCTAssertTrue(more.waitFor(timeout: 3))
+        mark("more")
+        more.press(forDuration: 2.0)
+        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3), "lifting on More opens it")
+        attachMainScreen("more-after-hold")
+        dismissMenu(app)
+
+        // Messages: dragging off after the hold lets go without acting.
+        let messages = app.buttons["bar.messages"].firstMatch
+        if messages.exists {
+            mark("messages")
+            let start = messages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            start.press(forDuration: 2.0, thenDragTo: away, withVelocity: .slow, thenHoldForDuration: 0.3)
+            pause(1)
+            XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "dragging off Messages does nothing")
+            XCTAssertTrue(app.buttons["back"].firstMatch.isHittable, "nothing covers the page")
+        }
+
+        // Reload: the hold opens its menu. On Page B: with Forward in the bar too the pill has no
+        // room for Reload at this size, and on the smallest phones it has none even here.
+        let reload = app.buttons["pill.reload"].firstMatch
+        if reload.waitFor(timeout: 3) {
+            mark("reload")
+            reload.press(forDuration: 2.5)
+            let noCache = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reload Without Cache'")).firstMatch
+            XCTAssertTrue(noCache.waitFor(timeout: 3), "Reload's menu opens")
+            attachMainScreen("reload-menu")
+            dismissMenu(app)
+            XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "still on Page B")
+        }
+
+        // Back: the hold opens its history menu and does not go back by itself.
+        let back = app.buttons["back"].firstMatch
+        mark("back")
+        back.press(forDuration: 2.5)
+        let pageA = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Test A'")).firstMatch
+        XCTAssertTrue(pageA.waitFor(timeout: 3), "Back's history menu opens")
+        attachMainScreen("back-menu")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
+        pageA.tap()
+        app.waitForPage("Page A")
+
+        // Tabs: the hold opens its menu.
+        let tabs = app.buttons["tabs"].firstMatch
+        mark("tabs")
+        tabs.press(forDuration: 2.5)
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the tabs menu opens")
+        attachMainScreen("tabs-menu")
+        dismissMenu(app)
+
+        mark("end")
+    }
+
+    /// A card's close button has no viewer of its own: a hold there is the card's, whose menu
+    /// names Close Tab at the text size (docs/decisions.md, "Large Content Viewer"). The hold opens
+    /// that menu and closes nothing.
+    func testAHoldOnACardsCloseOpensTheCardsMenu() throws {
+        // The card's menu without the drag lift under it, which XCUITest waits 60 s on at each
+        // step (`TestIsolation.disablesMenuDrag`, as CardsArchiveTests).
+        let app = try launch(["-PlainUITestNoMenuDrag"])
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A")
+        app.buttons["tabs"].firstMatch.tap()
+        let gallery = app.scrollViews["tabGallery"]
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 3))
+        pause(1.2)
+        // The close button: the card's top trailing 44 pt (`TabCardView`).
+        let close = card.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: card.frame.width - 22, dy: 22))
+        mark("card-close")
+        close.press(forDuration: 2.5)
+        let closeItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch
+        XCTAssertTrue(closeItem.waitFor(timeout: 3), "the card's menu opens")
+        attachMainScreen("card-menu")
+        dismissMenu(app)
+        XCTAssertTrue(card.waitFor(timeout: 3), "the hold closed nothing")
+        mark("card-end")
+    }
+}

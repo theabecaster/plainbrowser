@@ -1,0 +1,132 @@
+import Foundation
+import PlainSQLite
+import Testing
+
+/// The copied GRDB date writer and parser (design section 6, "Dates" and "Parser").
+@Suite struct DateCodingTests {
+    func utc(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0, _ second: Int = 0, ms: Int = 0) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second, nanosecond: ms * 1_000_000)
+        return calendar.date(from: components)!
+    }
+
+    func parse(_ text: String) -> Date? { Date.fromDatabaseValue(.text(text)) }
+
+    @Test func writesUTCMillisecondsRoundedByDateFormatter() {
+        #expect(Date(timeIntervalSince1970: 1.0015).databaseValue == .text("1970-01-01 00:00:01.002"))
+        #expect(Date(timeIntervalSince1970: 1.9996).databaseValue == .text("1970-01-01 00:00:02.000"))
+        #expect(utc(2024, 3, 9, 13, 5, 7, ms: 42).databaseValue == .text("2024-03-09 13:05:07.042"))
+    }
+
+    @Test func readsBackTheCalendarResultNotTheNearestDouble() {
+        let date = parse("1970-01-01 00:00:01.002")!
+        #expect(date.timeIntervalSince1970 == 1.0019999742507935)
+        // A date read, written and read again is the same Date (Sync's localWins relies on it).
+        #expect(Date.fromDatabaseValue(date.databaseValue) == date)
+    }
+
+    @Test func acceptedFormats() {
+        #expect(parse("2024-01-02") == utc(2024, 1, 2))
+        #expect(parse("2024-01-02 03:04") == utc(2024, 1, 2, 3, 4))
+        #expect(parse("2024-01-02T03:04:05") == utc(2024, 1, 2, 3, 4, 5))
+        #expect(parse("2024-01-02 03:04:05.1") == utc(2024, 1, 2, 3, 4, 5, ms: 100))
+        #expect(parse("2024-01-02 03:04:05.12") == utc(2024, 1, 2, 3, 4, 5, ms: 120))
+        #expect(parse("2024-01-02 03:04:05.123") == utc(2024, 1, 2, 3, 4, 5, ms: 123))
+    }
+
+    @Test func fractionDigitsAfterTheThirdAreTruncated() {
+        #expect(parse("2024-01-02 03:04:05.123999") == utc(2024, 1, 2, 3, 4, 5, ms: 123))
+    }
+
+    @Test func zonesOnlyAfterATime() {
+        #expect(parse("2024-01-02 03:04Z") == utc(2024, 1, 2, 3, 4))
+        #expect(parse("2024-01-02 03:04:05+01:00") == utc(2024, 1, 2, 2, 4, 5))
+        #expect(parse("2024-01-02 03:04:05.5-02:30") == utc(2024, 1, 2, 5, 34, 5, ms: 500))
+        #expect(parse("2024-01-02Z") == nil)
+        // GRDB 7.12 accepts only ±HH:MM (SQLiteDateParser.swift, parseTimeZone).
+        #expect(parse("2024-01-02 03:04:05+0100") == nil)
+    }
+
+    @Test func rejectsTimeOnlyAndGarbage() {
+        #expect(parse("12:00") == nil)
+        #expect(parse("12:00:01.5") == nil)
+        #expect(parse("2024-1-02") == nil)
+        #expect(parse("tomorrow") == nil)
+        #expect(parse("") == nil)
+    }
+
+    @Test func numbersAreSecondsSince1970() {
+        #expect(Date.fromDatabaseValue(.integer(86400)) == Date(timeIntervalSince1970: 86400))
+        #expect(Date.fromDatabaseValue(.real(1.5)) == Date(timeIntervalSince1970: 1.5))
+        // The strict path reads date text from a BLOB too (via String.fromDatabaseValue).
+        #expect(Date.fromDatabaseValue(.blob(Data("2024-01-02".utf8))) == utc(2024, 1, 2))
+    }
+
+    @Test func fastPathMatchesStrictPath() async throws {
+        let database = try TestDatabase(.memory)
+        let samples = ["2024-01-02", "2024-01-02 03:04:05.678", "1999-12-31T23:59:59.999", "2024-01-02 03:04:05+01:00"]
+        for text in samples {
+            let (fast, strict) = try await database.writer.read { db in
+                (try Date.fetchOne(db, sql: "SELECT ?", arguments: [text]),
+                 try Row.fetchOne(db, sql: "SELECT ?", arguments: [text])![0] as Date)
+            }
+            #expect(fast == strict, "\(text)")
+            #expect(fast == parse(text))
+        }
+        // Fast path: BLOB gives nil, so the fetch throws; numbers are seconds.
+        await #expect(throws: DatabaseError.self) {
+            try await database.writer.read { db in try Date.fetchOne(db, sql: "SELECT CAST('2024-01-02' AS BLOB)") }
+        }
+        #expect(try await database.writer.read { db in try Date.fetchOne(db, sql: "SELECT 60") } == Date(timeIntervalSince1970: 60))
+    }
+
+    @Test func sampledMillisecondsRoundTripBitForBit() {
+        // Every written date reads back to one Date, and that Date writes the same text.
+        var seconds = 0.0
+        while seconds < 4_102_444_800 { // 1970 to 2100
+            let text = Date(timeIntervalSince1970: seconds + 0.123).databaseValue
+            let back = Date.fromDatabaseValue(text)!
+            #expect(back.databaseValue == text)
+            #expect(Date.fromDatabaseValue(back.databaseValue)!.timeIntervalSinceReferenceDate.bitPattern
+                == back.timeIntervalSinceReferenceDate.bitPattern)
+            seconds += 7_919_993.7
+        }
+    }
+
+    /// A valid date followed by a NUL is not a date, on every path and storage class (C1).
+    @Test func aValidDatePrefixFollowedByNULIsNotADate() async throws {
+        #expect(parse("2024-01-02\u{0}junk") == nil)
+        #expect(parse("2024-01-02 03:04:05\u{0}") == nil)
+        #expect(Date.fromDatabaseValue(.blob(Data("2024-01-02\u{0}junk".utf8))) == nil)
+
+        struct Stamp: StoredRecord {
+            static var table: RecordTable { RecordTable(name: "p", columns: ["v"], primaryKey: ["v"], updateColumns: []) }
+            var v: Date
+            init(row: Row) throws { v = try row.decode(Date.self, at: 0) }
+            func encode(into values: inout ContiguousArray<DatabaseValue>) { values.append(v.databaseValue) }
+        }
+        let database = try TestDatabase(.memory)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE p (v)") }
+        for literal in ["'2024-01-02' || char(0) || 'junk'", "CAST('2024-01-02' || char(0) || 'junk' AS BLOB)",
+                        "'2024-01-02 03:04:05' || char(0)"] {
+            let outcomes = try await database.writer.write { db in
+                try db.execute(sql: "DELETE FROM p")
+                try db.execute(sql: "INSERT INTO p (rowid, v) VALUES (1, \(literal))")
+                let sql = "SELECT v FROM p"
+                func fails(_ body: () throws -> Date?) -> Bool { (try? body()) == nil }
+                return [
+                    fails { try Date.fetchOne(db, sql: sql) },
+                    fails { try Date.fetchAll(db, sql: sql).first },
+                    fails { try Row.fetchOne(db, sql: sql)!.decodeIfPresent(Date.self, at: 0) },
+                    fails {
+                        let cursor = try Row.fetchCursor(db, sql: sql)
+                        return try cursor.next()!.decodeIfPresent(Date.self, at: 0)
+                    },
+                    fails { try Stamp.fetchOne(db, sql: sql)?.v },
+                ]
+            }
+            #expect(outcomes == [true, true, true, true, true], "\(literal)")
+        }
+    }
+}

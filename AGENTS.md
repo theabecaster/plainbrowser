@@ -1,0 +1,38 @@
+# Plain
+
+Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses `WKWebView`, and is designed for iPhone Duo first while working on every iPhone. Swift 6, iOS 27.2+.
+
+## Layout
+
+- `project.yml`: XcodeGen spec. The `.xcodeproj` is generated and not committed, so run `xcodegen generate` after pulling.
+- `Packages/PlainKit`: all app code, split into modules. The app target (`Plain/`) and its three extensions (`PlainWidgets/`, `PlainNotifications/`, `PlainShare/`) are thin wrappers.
+- `server/`: Plain's Go server (Messages, Site Comments, summary reports, and the web pages that serve `docs/privacy.md` and `docs/terms.md`).
+- `Brand/`: app icon (Icon Composer `.icon`) and color identity.
+- `scripts/`: build, test, install, screenshot and perf gate. See `docs/development.md`; tests: `scripts/check.sh`, `docs/testing.md`.
+- `docs/`: `testing.md` (how to test a change: tiers, plans, flaky tests, CI), `architecture.md` (modules and data flow), `decisions.md` (what was chosen and why), `feedback.md` (owner feedback from testing, open and done), `development.md` (commands and device setup), `perf-log.md` (perf numbers per merge), `research/notes.md` (verified API facts), `research/design-audit.md` (comparison with reference browsers), `ui-reference.md` (interface rules: settings, menus, chrome, wording), `ui-motion.md` (glyphs, motion tokens, transitions), `state-rules.md` (which control shows in which state), `device-matrix.md` (the screens every UI change is checked on), `workflow.md` (the build loop), `privacy.md` and `terms.md` (the public privacy policy and terms; the server serves copies that must stay identical), the Messages specs (`messages-protocol.md`, `messages-api.md`, `messages-auth.md`, `messages-storage.md`, `messages-moderation.md`, `messages-account-data.md`, `messages-operations.md`, `messages-prod-deploy.md`, `messages-followups.md`), the App Store docs (`app-store-readiness.md`, `app-store-submission.md`, `app-review-guide.md`), `polish-backlog.md` (small open polish items), and `plan.md` (the original build plan; where it disagrees, the code and `decisions.md` win).
+
+## Rules
+
+- **Opinionated and simple.** Plain makes the decisions in its internal logic. Users get the fewest possible settings and options. Add a setting only when no single default can be right for most people, and prefer a smart automatic behavior over a toggle. Per-site choices are remembered automatically, not configured. Options live in menus on the thing they act on. Every value Plain decides goes in `FixedChoices.swift` with a reason. See `docs/ui-reference.md`.
+- **Every control earns its place in the current state.** See `docs/state-rules.md`.
+- **Tests gate every change.** Test with `scripts/check.sh`: tier 1 (the suites the change touches) every fix round, `--merge` before `dev`, `--all` nightly and before TestFlight. Every build, test and perf job runs on a test Mac through the shared job queue (`~/.claude/scripts/plain-remote.zsh`); never run `swift test`, `xcodebuild` or simulators on the owner's Mac. A failing test blocks the change; a FLAKY one is reported, never ignored. See `docs/testing.md`.
+- **Performance is a requirement, and it never holds a release.** Nothing slower stays on `dev`. A change to app sources gets the simulator A/B against the tag `perf-baseline`, `scripts/perf-ab.sh perf-baseline` (`check.sh --merge` says when). It runs alongside: a TestFlight build ships when the tests pass, and a metric the A/B finds worse (exit 1 or 4) is fixed in a quick follow-up build. Perf runs on simulators; the device gate, `scripts/perf-gate.sh --device`, runs once at the end of a body of work (`docs/device-matrix.md`, "Device pass"). Budgets live in `perf/budgets.json`.
+- **Devices come last.** Device tests use the spare test iPhone on the owner's Mac. The owner's own Duo is never used unless he says it is free; then Plain Dev only, launched silently, no settings changed, nothing deleted.
+- **Layers point one way:** UI → WebEngine/ContentBlocking/Reader → Storage → BrowserCore. `BrowserCore` and `Storage` never import UIKit or WebKit.
+- **One owner per piece of state.** `TabStore` owns tabs. Each `Tab` owns its own state. The web view pool owns every `WKWebView`; UI code never creates one.
+- **The main thread is for UI only.** No disk, network, database or decoding work on it.
+- **Every user-visible interaction gets a signpost** in `PerfSignposts`.
+- **No frameworks for architecture.** No TCA, DI, coordinator or reactive libraries. Use plain types, initializer injection, `@Observable` and async/await. Every dependency needs a reason in `docs/decisions.md`.
+- **UIKit for the hot paths:** shell, web views, tab gallery, gestures, transitions. SwiftUI is for low-frequency screens only.
+- **Every screen we support.** Every UI change runs `scripts/matrix.sh --quick` for the screens and states it touches (`--rows` and `-only-testing:` narrow it) before it is handed back, and the lead reads the contact sheets. The full matrix runs before each TestFlight release when the machine allows. See `docs/device-matrix.md`.
+- **Layout comes from size classes and view bounds.** Never use `UIScreen.main`, device model or orientation.
+- **Simulators:** create your own, named `plain-*`, and never touch other simulators.
+- **Clean up when you finish.** Shut down and delete the simulators you created. Remove build output, test results, traces and screenshots you made. Remove your worktrees and merged branches. Leave the repo, its folders and the machine clean and ready for the next person. Proof and deliverables are kept, in `build/<name>-proof/` (gitignored) or in `docs/`, never only in a temp folder.
+
+## Git
+
+- `dev` is where work happens, and every TestFlight build is cut from `dev`. `main` holds production builds only: `dev` is merged into `main` when there is a release candidate for the App Store, never for a TestFlight build (owner, 2026-12-09). Commit to `dev`. After the App Store launch, production fixes go on `release/<version>` branches.
+- A bug TestFlight testers hit gets a small hotfix lane: fix, `dev`, a TestFlight build from `dev`, quickly.
+- Commit small and often, then push.
+- Never commit secrets, device IDs or machine names. Local values go in the gitignored `scripts/local.env`; the test Macs are `mac1` and `mac2` there (`PLAIN_BUILD_HOSTS`), and docs call them test Mac 1 and test Mac 2.
+- License: AGPL-3.0-only. Code from other projects must use a compatible license, recorded in `docs/decisions.md`.

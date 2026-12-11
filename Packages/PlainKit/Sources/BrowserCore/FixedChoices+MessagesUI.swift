@@ -1,0 +1,174 @@
+import Foundation
+
+/// What the Messages interface decides (lane `msg-ui`). Sizes are points.
+extension FixedChoices {
+    /// A bubble takes at most this share of the conversation's width: lines stay a comfortable
+    /// length and the side a message is on reads at a glance (iMessage and Signal sit near 75%).
+    public static let messagesBubbleWidthShare = 0.76
+    /// A bubble never grows wider than this on a wide screen: a line of text past about 60
+    /// characters is hard to read.
+    public static let messagesBubbleMaxWidth = 420.0
+    /// A card's width on wide screens: a post reads at the size it has in a phone's conversation.
+    public static let messagesCardMaxWidth = 300.0
+    /// A card's picture is never taller than this: a tall video narrows its card instead, so one
+    /// post does not take the whole conversation and what was said about it stays on screen.
+    public static let messagesCardPictureMaxHeight = 340.0
+    /// A profile's picture on its card (a person's or a page's address, not a post): a small
+    /// square beside the words, so a face does not take the room a post's picture does
+    /// (design round, 2026-12-07).
+    public static let messagesCardProfilePictureSide = 64.0
+    /// A friend request's card picture in Add Friends is a preview beside other rows: about a
+    /// third of a phone screen at most, so the request's Accept and the next request stay near.
+    public static let messagesRequestCardPictureMaxHeight = 220.0
+    /// The conversation's column on a wide screen: messages and the composer share its edges,
+    /// centered, so neither side's messages sit a screen away from the other's.
+    public static let messagesColumnMaxWidth = 680.0
+    /// The bubble's corner. Rounder than Plain's controls (6 to 10 pt), as every messenger's
+    /// bubbles are: the shape says "a message", not "a button".
+    public static let messagesBubbleRadius = 18.0
+    /// Messages from one person less than this apart read as one run: one name, one tail of
+    /// space, one time.
+    public static let messagesGroupingSeconds = 120.0
+    /// Past this long with no message, the next one gets a time line above it, as a day does.
+    public static let messagesTimeBreakSeconds = 3600.0
+    /// The composer grows to this many lines, then scrolls (placement §3, "a field that grows to
+    /// 5 lines").
+    public static let messagesComposerMaxLines = 5
+    /// The composer shows how many characters are left once this few remain of the 4,000 a
+    /// message holds (protocol §9): early enough to trim before Send turns off, late enough that
+    /// nobody writing a normal message ever sees a number.
+    public static let messagesComposerCountdownFrom = 200
+    /// A swipe on a bubble arms Reply after this travel; it follows the finger at half speed past it.
+    public static let messagesReplySwipeArm = 56.0
+    /// A reply swipe begins only when the finger comes down on the message itself (bubble, card,
+    /// photos, quote), grown by this much on every side: a thumb on a one-word bubble's rounded
+    /// corner still catches it, and the empty row beside it stays Back's (owner, 2026-12-07:
+    /// "only if I swipe the bubble of that message").
+    public static let messagesReplySwipeSlop = 4.0
+    /// From the press that lifts a message until its menu has closed, no row of the conversation
+    /// comes or goes, so the message lands in the row it left; rows that waited show when the
+    /// system reports the close over (about 1 s after it begins: `messages.menu.drop`, 0.97 s on
+    /// the iPhone 17 simulator, 2026-12-09). Should the system never report it, they show this
+    /// long after the close began.
+    public static let messagesMenuRowsHold: TimeInterval = 3
+    /// A press let go before its menu shows is never reported: the rows stop waiting this long
+    /// after the press began, unless the menu is up by then (it shows about 0.5 s into a press).
+    public static let messagesMenuPressWait: TimeInterval = 1.5
+    /// How far the conversation slides to show its times.
+    public static let messagesTimestampReveal = 64.0
+    /// Jump to Latest shows once the newest message is further below than this.
+    public static let messagesJumpThreshold = 320.0
+    /// A draft is written this long after the last keystroke, not on every one.
+    public static let messagesDraftSaveDelay: Duration = .milliseconds(400)
+    /// A link must sit unchanged in the composer this long before its card is built: no fetch
+    /// for half-typed addresses.
+    public static let messagesLinkSettle: Duration = .milliseconds(350)
+    /// Send, tapped while a link's card is still being read, waits this long for it and then
+    /// sends what is ready. 1.5 s is the card build's own budget for its text (plan §14) and the
+    /// longest a tap on Send can go unanswered without reading as stuck; a slow site never
+    /// holds a message longer (owner, 2026-12-07).
+    public static let messagesCardSendWait: Duration = .milliseconds(1500)
+    /// A link shared from another app: the Share extension reads its card within this long (it
+    /// starts while the person picks, so Send rarely waits), and so does the app for a record it
+    /// sends later. Longer than the composer's Send wait: the
+    /// share's title and picture from the other app fill a card the page did not give in time.
+    public static let messagesShareCardWait: Double = 4
+    /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
+    public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
+    /// How many conversations may be pinned (`messages.md` §5).
+    public static let messagesMaxPinned = 9
+    /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows
+    /// of about 200 messages").
+    public static let messagesMeasureWindow = 200
+    /// A tap on a quote of a message older than what is loaded reads back this many pages
+    /// (`MessagesThread.pageSize` each, about 600 messages) looking for it before it says the
+    /// original is not available: weeks of a busy chat, without reading a whole history.
+    public static let messagesQuoteSearchPages = 10
+    /// Review under "Not delivered to Leo" reads back this many pages (about 6,000 messages) for
+    /// the key change row that holds the message (review N6). Unlike a quote, the row must be
+    /// found, or Accept is nowhere on screen. Further back than this (months of a busy chat
+    /// without an Accept), one line says to scroll up for it.
+    public static let messagesKeyChangeSearchPages = 100
+    /// Older messages are asked for when the top of the history is this close.
+    public static let messagesLoadEarlierDistance = 800.0
+    /// Decoded card pictures kept in memory, in bytes: about a screen and a half of cards at 3x.
+    /// The rest decode again when scrolled back to (off the main thread).
+    public static let messagesPictureCacheBytes = 48 * 1024 * 1024
+    /// Decoded avatars kept in memory: a long list's rows and a few headers (about 8 MB at
+    /// row size). The rest decode again when they show (off the main thread).
+    public static let messagesAvatarCacheCount = 120
+    /// Send in Plain says "Sent" once its messages have left; this long without that (no
+    /// network), it says "Waiting to send" instead. A send online takes well under a second.
+    public static let messagesSendConfirmWait: Duration = .seconds(4)
+    /// After Retry, how long "Sending…" shows at the least before a message still "Not sent" is
+    /// shown as failed again ("Couldn't send · Try Again"). A refusal on the phone comes back
+    /// within milliseconds; this keeps "Sending…" readable, never a flicker, and never leaves the
+    /// tap without an answer (owner 2026-12-07). A send that goes shows Sent at once.
+    public static let messagesRetrySettle: Double = 1.2
+    /// Between a footer's clock ("Sends when Ana accepts") and its words: a caption's word space,
+    /// so the clock reads as the line's first word, not a mark beside it.
+    public static let messagesFooterGlyphGap: Double = 3
+    /// The page sheet's Send row shows this many recent people (placement, "up to four").
+    public static let messagesSendRowPeople = 4
+    /// A key change row's card ("Ana's identity changed." with Accept) on a wide screen: about a
+    /// phone's width, so its two lines and buttons stay together in the middle of the column.
+    public static let messagesKeyChangeMaxWidth = 360.0
+    /// Info opens at full height in a window shorter than this, in points: half of a short window
+    /// (the iPhone SE, the Duo's two screens) held only the avatar, with the group's name and its
+    /// members under the fold (final batch, 2026-12-06). Taller windows open it at half height,
+    /// where the name and the first rows show, and it can be pulled up.
+    public static let messagesInfoTallBelowHeight = 800.0
+}
+
+/// Photos, videos and files in a conversation (media-ui lane, owner 2026-12-07: "see how iOS
+/// stacks multiple and how previews look"). Sizes are points.
+extension FixedChoices {
+    /// One photo's bubble: at most this wide (a phone's bubble width caps it first) and this
+    /// tall; a tall photo narrows to keep its shape, never under `messagesMediaMinWidth`.
+    public static let messagesMediaMaxWidth = 260.0
+    public static let messagesMediaMaxHeight = 320.0
+    public static let messagesMediaMinWidth = 140.0
+    /// Shapes a photo's bubble keeps, width over height: past these it crops (a panorama, a
+    /// screenshot of a long page), as Messages does.
+    public static let messagesMediaAspects: ClosedRange<Double> = 0.5...2.0
+    /// Two or more photos stack as cards, Messages' way since iOS 17: the stack's box, and how
+    /// far the cards behind turn and peek out, so it reads as a pile at a glance.
+    public static let messagesStackWidth = 220.0
+    public static let messagesStackHeight = 250.0
+    public static let messagesStackTurn = 4.0
+    /// A sideways swipe of this many points on the stack's top card sends it to the back
+    /// (or a flick faster than `messagesStackFlick` points a second).
+    public static let messagesStackSwipe = 60.0
+    public static let messagesStackFlick = 400.0
+    /// The stack opened as a grid: two columns, the gap between tiles.
+    public static let messagesGridColumns = 2
+    public static let messagesGridGap = 3.0
+    /// A file's bubble: at most this wide; its icon's side.
+    public static let messagesFileMaxWidth = 280.0
+    public static let messagesFileIcon = 40.0
+    /// The composer's tray: a picked photo's side.
+    public static let messagesTrayThumb = 64.0
+    /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of
+    /// photos at 3x. The rest decode again off the main thread when scrolled back to.
+    public static let messagesMediaCacheBytes = 64 * 1024 * 1024
+    /// A bubble's picture is decoded at most this many pixels on its long side: a 260 pt bubble
+    /// at 3x. The viewer decodes the full file itself.
+    public static let messagesMediaBubblePixels = 800
+    /// The viewer's swipe down: past this share of the screen's height, or faster than
+    /// `messagesViewerDismissFlick` points a second, it closes; the picture shrinks to at most
+    /// this scale as it is pulled (ui-motion §4.1, rule 7).
+    public static let messagesViewerDismissShare = 0.28
+    public static let messagesViewerDismissFlick = 500.0
+    public static let messagesViewerMinScale = 0.8
+    /// The viewer's deepest zoom, and a double tap's.
+    public static let messagesViewerMaxZoom = 4.0
+    public static let messagesViewerDoubleTapZoom = 2.5
+    /// A typing bubble that ends holds its place this long for its person's message: the signal
+    /// and the message come one after the other, and the bubble turns into the message instead
+    /// of closing its room and opening it again. Under a third of a second, so a bubble that
+    /// ends with no message (the field cleared) still leaves as it should.
+    public static let messagesTypingHandoff = 0.3
+    /// A group's typing bubble shows at most this many faces beside it: three read at a glance,
+    /// and more would push the bubble across the screen.
+    public static let messagesTypingFaces = 3
+}

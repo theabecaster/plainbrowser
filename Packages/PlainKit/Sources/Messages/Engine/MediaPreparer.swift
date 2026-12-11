@@ -1,0 +1,182 @@
+import AVFoundation
+import BrowserCore
+import CoreGraphics
+import Foundation
+import ImageIO
+import MessagesCore
+import UniformTypeIdentifiers
+
+/// Makes a picked photo or video into what is sent (protocol §9 `media`): a photo downscaled to
+/// `FixedChoices.messagesPhotoMaxPixels` and written again as JPEG (PNG when it has transparency),
+/// which drops its location and every other metadata; a video compressed to H.264 MP4 without its
+/// metadata. Runs off the main thread and off the engine's actor (callers use a detached task):
+/// nothing here touches the store.
+enum MediaPreparer {
+    struct Prepared: Sendable, Equatable {
+        var file: URL
+        var mimeType: String
+        var width: Int
+        var height: Int
+        var durationMs: UInt64?
+        /// The inline stand-in, ≤ 2,048 bytes of JPEG.
+        var thumb: Data?
+        var byteSize: Int
+    }
+
+    enum Failure: Error, Equatable {
+        /// Not a picture or a video ImageIO or AVFoundation can read.
+        case unreadable
+        /// Over the server's size even at the smallest size tried.
+        case tooLarge
+    }
+
+    // MARK: Photos
+
+    static func preparePhoto(_ source: URL, into directory: URL) throws -> Prepared {
+        guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(image) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+              let w = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0
+        else { throw Failure.unreadable }
+        let longSide = min(max(w, h), FixedChoices.messagesPhotoMaxPixels)
+        // The thumbnail call applies the orientation, so the pixels are upright and the
+        // orientation tag (with every other tag) is not needed.
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: longSide, kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary
+        guard let pixels = CGImageSourceCreateThumbnailAtIndex(image, 0, options) else { throw Failure.unreadable }
+        let alpha = (properties[kCGImagePropertyHasAlpha] as? Bool) ?? false
+        let isPNG = (CGImageSourceGetType(image) as String?) == UTType.png.identifier
+        let png = alpha && isPNG
+        let out = directory.appending(path: Self.name(png ? "png" : "jpg"))
+        guard let destination = CGImageDestinationCreateWithURL(
+            out as CFURL, (png ? UTType.png : UTType.jpeg).identifier as CFString, 1, nil
+        ) else { throw Failure.unreadable }
+        CGImageDestinationAddImage(
+            destination, pixels, png ? nil : [kCGImageDestinationLossyCompressionQuality: FixedChoices.messagesPhotoQuality] as CFDictionary
+        )
+        guard CGImageDestinationFinalize(destination) else { throw Failure.unreadable }
+        let size = Self.size(of: out)
+        guard AttachmentCipher.sealedLength(plaintextLength: size) <= FixedChoices.messagesPhotoMaxBytes else {
+            try? FileManager.default.removeItem(at: out)
+            throw Failure.tooLarge
+        }
+        return Prepared(
+            file: out, mimeType: png ? "image/png" : "image/jpeg", width: pixels.width, height: pixels.height, thumb: thumb(of: pixels),
+            byteSize: size
+        )
+    }
+
+    /// The protocol's inline stand-in: a tiny JPEG of at most 2,048 bytes, blurred by its size.
+    static func thumb(of image: CGImage) -> Data? {
+        for side in [FixedChoices.messagesCardThumbPixels, 24, 16] {
+            let scale = Double(side) / Double(max(image.width, image.height))
+            let w = max(1, Int((Double(image.width) * scale).rounded())), h = max(1, Int((Double(image.height) * scale).rounded()))
+            guard let context = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return nil }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let small = context.makeImage() else { return nil }
+            let out = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(destination, small, [kCGImageDestinationLossyCompressionQuality: 0.5] as CFDictionary)
+            if CGImageDestinationFinalize(destination), out.length <= 2048 { return out as Data }
+        }
+        return nil
+    }
+
+    // MARK: Videos
+
+    /// Compressed at 720p, then smaller sizes until it fits the server's 100 MiB.
+    static func prepareVideo(_ source: URL, into directory: URL) async throws -> Prepared {
+        let asset = AVURLAsset(url: source)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)
+        else { throw Failure.unreadable }
+        let thumbImage = await firstFrame(asset)
+        for preset in [AVAssetExportPreset1280x720, AVAssetExportPreset960x540, AVAssetExportPreset640x480] {
+            guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
+            session.shouldOptimizeForNetworkUse = true
+            // Location and the camera's tags stay on the phone.
+            session.metadataItemFilter = .forSharing()
+            let out = directory.appending(path: Self.name("mp4"))
+            do {
+                try await session.export(to: out, as: .mp4)
+            } catch {
+                try? FileManager.default.removeItem(at: out)
+                if Task.isCancelled { throw CancellationError() }
+                continue
+            }
+            let size = Self.size(of: out)
+            guard AttachmentCipher.sealedLength(plaintextLength: size) <= FixedChoices.messagesVideoMaxBytes else {
+                try? FileManager.default.removeItem(at: out)
+                continue
+            }
+            let result = AVURLAsset(url: out)
+            let seconds = (try? await result.load(.duration)).map(CMTimeGetSeconds) ?? 0
+            var w = 0, h = 0
+            if let made = try? await result.loadTracks(withMediaType: .video).first,
+               let (size, t) = try? await made.load(.naturalSize, .preferredTransform) {
+                let shown = size.applying(t)
+                w = Int(abs(shown.width).rounded())
+                h = Int(abs(shown.height).rounded())
+            }
+            if w == 0 || h == 0 {
+                let shown = natural.applying(transform)
+                w = Int(abs(shown.width).rounded())
+                h = Int(abs(shown.height).rounded())
+            }
+            return Prepared(
+                file: out, mimeType: "video/mp4", width: max(1, w), height: max(1, h),
+                durationMs: UInt64(max(0, seconds.isFinite ? seconds : 0) * 1000), thumb: thumbImage.flatMap(thumb(of:)), byteSize: size
+            )
+        }
+        throw Failure.tooLarge
+    }
+
+    private static func firstFrame(_ asset: AVAsset) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 256, height: 256)
+        return try? await generator.image(at: .zero).image
+    }
+
+    // MARK: Files
+
+    /// A file's MIME type from its name, as the protocol writes it (lowercase `type/subtype`).
+    static func mimeType(forName name: String, given: String?) -> String {
+        if let given, FileRef.isMIMETypeString(given.lowercased()) { return given.lowercased() }
+        let ext = (name as NSString).pathExtension
+        if let type = UTType(filenameExtension: ext)?.preferredMIMEType?.lowercased(), FileRef.isMIMETypeString(type) { return type }
+        return "application/octet-stream"
+    }
+
+    /// A name a recipient can show and save as it is (protocol §9 `file`).
+    static func fileName(_ raw: String) -> String {
+        var name = MessageText.sanitized(raw).map { "/\\:\n".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }
+        name = name.trimmingCharacters(in: .whitespaces)
+        while name.hasPrefix(".") { name.removeFirst() }
+        if name.unicodeScalars.count > MessagesRules.maxFileNameScalars {
+            // The extension is kept: it is how the other phone knows what opens it.
+            let ext = (name as NSString).pathExtension
+            let keep = MessagesRules.maxFileNameScalars - (ext.isEmpty ? 0 : ext.unicodeScalars.count + 1)
+            name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(keep))) + (ext.isEmpty ? "" : "." + ext)
+        }
+        return name.isEmpty ? "File" : name
+    }
+
+    // MARK: Helpers
+
+    /// 32 random hex characters and the extension (storage S12.2).
+    static func name(_ ext: String) -> String {
+        Hex.encode(Crypto.random32().prefix(16)) + (ext.isEmpty ? "" : "." + ext)
+    }
+
+    static func size(of url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    }
+}

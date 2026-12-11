@@ -1,0 +1,17 @@
+# Site Comments link filter (docs/research/site-comments.md §10).
+# One host a line; a line starting with # is a comment. Owner-maintained.
+# A link to a listed host or to any subdomain of it is refused. The list
+# starts with the common URL shorteners, so the host a reader sees is
+# where the link really goes.
+bit.ly
+t.co
+tinyurl.com
+goo.gl
+ow.ly
+is.gd
+buff.ly
+rebrand.ly
+cutt.ly
+shorturl.at
+tiny.cc
+lnkd.in

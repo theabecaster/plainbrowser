@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>$(APP_DISPLAY_NAME)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<!-- What the app and its Messages extensions agree on (PlainKit, MessagesSharedEnvironment):
+	     the App Group, the shared Keychain group with the team prefix, the app's bundle id and
+	     the server. All follow the bundle suffix (project.yml). -->
+	<key>PlainAppGroup</key>
+	<string>$(PLAIN_APP_GROUP)</string>
+	<key>PlainKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>
+	<key>PlainAppBundleID</key>
+	<string>dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX)</string>
+	<key>PlainMessagesAPI</key>
+	<string>https://$(PLAIN_MESSAGES_API_HOST)</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.usernotifications.service</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+	</dict>
+</dict>
+</plist>

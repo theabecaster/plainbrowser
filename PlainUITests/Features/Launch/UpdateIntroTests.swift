@@ -1,0 +1,230 @@
+import XCTest
+
+/// The update intro (docs/research/update-intro.md) and the intro's Messages step
+/// (messages-placement.md §7), with screenshots of each state for the lead to read.
+/// `-PlainShowUpdateIntro` makes it due whatever the keys say; the splash must play, since an
+/// update intro comes in only as a launch splash ends.
+@MainActor
+final class UpdateIntroTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func launchUpdate(_ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash"] + extra
+        app.launch()
+        return app
+    }
+
+    /// Every screen (the Duo's open state shows on its inner screen, not the main one).
+    private func shot(_ name: String) {
+        let screens = XCUIScreen.screens
+        for screen in screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: Double) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private var tag: String { ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "light" }
+
+    private func assertSearchFieldFocused(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 5), "no search field", file: file, line: line)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "keyboard is not up after the update intro", file: file, line: line)
+        XCTAssertTrue(field.hasKeyboardFocus, "search field is not first responder", file: file, line: line)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro is still up", file: file, line: line)
+    }
+
+    /// One slide: "New in Plain", no Skip; Not Now ends in the focused search, keyboard up.
+    func testMessagesNotNowEndsInTheSearch() {
+        let app = launchUpdate()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
+        XCTAssertFalse(app.buttons["introSkip"].exists, "one slide has no Skip")
+        XCTAssertTrue(app.buttons["introMessagesApple"].exists)
+        XCTAssertFalse(app.buttons["introMessagesPasskey"].exists, "Apple is the only way in")
+        pause(1.2)
+        shot("update-messages-\(tag)")
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+        pause(0.8)
+        shot("update-closed-\(tag)")
+    }
+
+    /// Continue with Apple starts the sign-in and the step stays. An isolated run talks to the
+    /// dev server, so what follows the tap depends on it: the server answers and the system's
+    /// Apple sheet comes up over the step (the button busy under it), or it is out of reach and
+    /// the step says Messages can't be reached. Either way the step and its Not Now stay.
+    func testContinueWithAppleStartsTheSignIn() {
+        let app = launchUpdate()
+        let apple = app.buttons["introMessagesApple"]
+        XCTAssertTrue(apple.waitFor(timeout: 10))
+        // The step's parts are still arriving when the button first exists (`arrive()`): a tap on
+        // it while it moves highlights it and starts nothing. Tap once it rests.
+        XCTAssertTrue(apple.waitForStableFrame(), "Continue with Apple came to rest")
+        apple.tap()
+        let line = app.staticTexts["introMessagesLine"]
+        let started = NSPredicate { _, _ in line.exists || (apple.value as? String) == "In progress" }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: 8), .completed,
+                       "the tap neither started the sign-in nor said Messages can't be reached")
+        pause(0.6)
+        shot("update-messages-line-\(tag)")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].exists, "the step stays")
+        XCTAssertTrue(app.buttons["introNotNow"].exists)
+        // The system's alert (the simulator has no Apple Account) is SpringBoard's and outlives
+        // the app: closed here, or it sits over the next test's launch.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let close = springboard.alerts.buttons["Close"].exists ? springboard.alerts.buttons["Close"] : springboard.buttons["Close"]
+        if close.waitFor(timeout: 5) {
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the system's sign-in alert stayed")
+        }
+        app.terminate()
+    }
+
+    /// Two slides (a fixture): the rings and Skip on the first, Next to the second, no Skip on
+    /// the last; its own Not Now ends it.
+    func testTwoSlideFixture() {
+        let app = launchUpdate(["-PlainUpdateIntroFixture", "two"])
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10))
+        XCTAssertTrue(app.buttons["introSkip"].exists, "Skip between slides")
+        pause(1.2)
+        shot("update-fixture-first-\(tag)")
+        app.buttons["introNext"].tap()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
+        pause(1.2)
+        XCTAssertFalse(app.buttons["introSkip"].exists, "no Skip on the last slide")
+        shot("update-fixture-last-\(tag)")
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// One informational slide: Done closes it.
+    func testOneSlideFixtureDone() {
+        let app = launchUpdate(["-PlainUpdateIntroFixture", "one"])
+        let done = app.buttons["updateIntroDone"]
+        XCTAssertTrue(done.waitFor(timeout: 10))
+        pause(1.2)
+        shot("update-fixture-one-\(tag)")
+        done.tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// The build before: a page left open (no splash, so no update intro).
+    private func leaveAPage(_ server: TestServer, _ arguments: [String]) {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.typeText(server.address("/launch") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
+        XCUIApplication.leaveForAnotherApp()
+        // The app saves its tabs and launch picture on leaving; nothing shows that from outside.
+        pause(3)
+        app.terminate()
+    }
+
+    /// A double tap on the last tab's page during the splash: the splash keeps the first, the
+    /// second reaches the page and starts nothing, so the intro still comes in over the page.
+    func testADoubleTapOnThePageDuringTheSplashStillShowsIt() throws {
+        let server = try startTestServer()
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro"]
+        leaveAPage(server, arguments)
+        let app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash", "-PlainSplashHold", "20"]
+        app.launch()
+        pause(1.5)
+        app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).doubleTap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a double tap that started nothing deferred the update intro")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the last tab")
+    }
+
+    /// The first cold launch after an update shows it even when the launch reopens the last tab
+    /// (owner, 2026-12-07): the page waits behind it, and closing it returns to the page as it
+    /// was, the bar resting with no keyboard. The real keys and check decide
+    /// (`-PlainRespectUpdateIntroSeen`), so a later launch never shows it again.
+    func testShowsOverTheLastTabAndClosesToThePage() throws {
+        let server = try startTestServer()
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen"]
+        leaveAPage(server, arguments)
+
+        // The update's first cold launch opens the last tab, under the intro.
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the update intro did not show over the last tab")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the update intro")
+        pause(1.2)
+        shot("update-over-last-tab-\(tag)")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        pause(0.8)
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
+        XCTAssertEqual(app.buttons["addressPill"].firstMatch.value as? String, "http://" + server.address("/launch"))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab comes back with the bar resting, no keyboard")
+        let field = app.textFields["searchField"]
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the search took focus over the last tab")
+        shot("update-over-last-tab-closed-\(tag)")
+        app.terminate()
+
+        // Never twice: the next cold launch, with the same splash, shows the page alone.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro showed a second time")
+    }
+
+    /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still
+    /// comes in as the splash goes, and closes to the untouched search.
+    func testATouchDuringTheSplashStillShowsIt() {
+        let app = launchUpdate(["-PlainSplashHold", "20"])
+        pause(1)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro came before the splash ended")
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 3))
+        XCTAssertEqual((report.value as? String)?.hasPrefix("skipped"), true)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a touch during the splash deferred the update intro")
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// No splash, no update intro: it only comes in as a splash ends.
+    func testNoSplashNoUpdateIntro() {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists)
+    }
+
+    /// Onboarding's Messages step: Not Now goes on (here it is the last step, so the intro ends).
+    func testOnboardingMessagesStep() {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 15), "the Messages step did not show")
+        XCTAssertTrue(app.buttons["introSkip"].exists, "onboarding keeps Skip")
+        pause(1.2)
+        shot("onboarding-messages-\(tag)")
+        app.buttons["introNotNow"].tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 8))
+    }
+}

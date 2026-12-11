@@ -1,0 +1,1220 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import UIKit
+import UniformTypeIdentifiers
+import os
+
+/// The composer: a field that grows with its text up to `FixedChoices.messagesComposerMaxLines`,
+/// Send, and above the field what the next message carries: the message it answers, the message
+/// being edited, or the card of a link in the text (its text first, its picture after).
+final class ChatComposerView: UIView, UITextViewDelegate {
+    /// Send was tapped with something to send: the text (trimmed) with its picked names, and the
+    /// link's card when one is ready.
+    var onSend: (ComposerMessage, PostCard?) -> Void = { _, _ in }
+    /// Send was tapped with photos, videos or files in the tray: the text goes as their caption.
+    var onSendAttachments: (ComposerMessage, [ChatAttachmentDraft]) -> Void = { _, _ in }
+    /// The + menu picked where to add from.
+    var onAttach: (ComposerAttachSource) -> Void = { _ in }
+    /// Photos or videos were pasted into the field ("paste") or dropped on the composer ("drop"):
+    /// they join the tray as picked ones do. Nil where the composer takes words only.
+    var onMedia: (([NSItemProvider], String) -> Void)?
+    /// An item left the tray (its ×): its copy can go.
+    var onRemoveAttachment: (ChatAttachmentDraft) -> Void = { _ in }
+    /// The text changed by hand (for the draft).
+    var onTextChange: (String) -> Void = { _ in }
+    /// The reply or the edit above the field was dismissed.
+    var onCancelContext: () -> Void = {}
+    /// Builds the card for a link in the text.
+    var cardProvider: ((URL, @escaping @MainActor (PostCard) -> Void) async -> PostCard?)?
+
+    /// Return on the on-screen keyboard makes a new line, as in Messages; Return on a hardware
+    /// keyboard sends, and Shift-Return makes the new line (`ComposerTextView`).
+    let textView = ComposerTextView()
+    private let placeholder = UILabel()
+    /// `setWaiting`'s line, kept for when the field is writable.
+    private var waitingLine: String?
+    private let field = UIView()
+    private let sendButton = ChatSendButton(type: .system)
+    /// + beside the field: Photos, Camera, Files (`ComposerAttachSource`).
+    let attachButton = ChatSendButton(type: .system)
+    private let inputRow = UIStackView()
+    private let attachSlot = UIView()
+    private let tray = ComposerAttachmentTray()
+    /// What the next message carries besides its text, in the order picked.
+    private(set) var attachments: [ChatAttachmentDraft] = []
+    /// Characters left, once few are (`messagesComposerCountdownFrom`); below zero Send is off.
+    private let countdown = UILabel()
+    private let stack = UIStackView()
+    private let contextRow = ComposerContextRow()
+    private let cardRow = ComposerCardRow()
+    /// The notifications' second chance, over everything else (`showNotificationsLine`).
+    private let notificationsLine = ComposerNotificationsLine()
+    private let hairline = UIView()
+    private var textHeight: NSLayoutConstraint!
+
+    private(set) var isEditingMessage = false
+
+    // MARK: Group mentions (docs/research/group-mentions-design.md §3.2, §3.3)
+
+    /// The suggestions above the field.
+    let mentionList = ComposerMentionList()
+    /// The names in the field, the suggestions and their keys (`MentionFieldController`, shared
+    /// with Site Comments' field).
+    private(set) lazy var mentionField: MentionFieldController = makeMentionField()
+    /// The people `@` offers, in the order to offer them (current members but the user and
+    /// anyone blocked); empty in a DM, where `@` stays a character.
+    var mentionPeople: [ChatPerson] {
+        get { mentionField.people }
+        set { mentionField.people = newValue }
+    }
+    /// Whether `mentionPeople` is the conversation's answer (its members are loaded), not the
+    /// empty list of a group whose members have not come yet.
+    var mentionPeopleKnown: Bool {
+        get { mentionField.peopleKnown }
+        set { mentionField.peopleKnown = newValue }
+    }
+    /// The conversation's height between its header and the keyboard: the suggestions take a
+    /// share of it at most.
+    var mentionRoom: () -> CGFloat {
+        get { mentionField.room }
+        set { mentionField.room = newValue }
+    }
+    /// Bumped by every change of the text or its names: a send waiting for a card compares it.
+    var revision: Int {
+        get { mentionField.revision }
+        set { mentionField.revision = newValue }
+    }
+    private var card: PostCard?
+    private var cardURL: URL?
+    /// Links whose card the user dismissed: not offered again for this message.
+    private var dismissed: Set<URL> = []
+    private var cardTask: Task<Void, Never>?
+    /// The card of `cardURL` is still being read.
+    private var cardBuilding = false
+    /// Send was tapped while the card was being read: the wait for it, at most
+    /// `FixedChoices.messagesCardSendWait`.
+    private var sendWait: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        Paper.apply(to: self)
+        hairline.backgroundColor = Palette.paperHairline
+        hairline.alpha = 0
+
+        field.backgroundColor = Palette.paperCard
+        field.layer.cornerRadius = 20
+        field.layer.cornerCurve = .continuous
+        field.layer.borderWidth = 0.5
+        field.layer.borderColor = Palette.paperHairline.cgColor
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ChatComposerView, _) in
+            view.field.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
+        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatComposerView, _) in
+            view.reconcileMentions(restyle: true)
+            view.fitText()
+        }
+
+        textView.backgroundColor = .clear
+        textView.font = .preferredFont(forTextStyle: .body)
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textColor = Palette.ink
+        textView.tintColor = Palette.accentOnPaper
+        textView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 4)
+        textView.isScrollEnabled = false
+        textView.delegate = self
+        textView.onHardwareReturn = { [weak self] in
+            guard let self else { return }
+            // With the suggestions up, Return picks the highlighted person (design §3.2).
+            if !self.mentionList.isHidden, let person = self.mentionList.highlightedPerson { return self.pickMention(person, how: "key") }
+            self.send()
+        }
+        textView.onMentionKey = { [weak self] key in self?.mentionKey(key) ?? false }
+        textView.hasMentionList = { [weak self] in self.map { !$0.mentionList.isHidden } ?? false }
+        textView.takesMedia = { [weak self] in self?.takesMedia ?? false }
+        textView.editRevision = { [weak self] in self?.revision ?? 0 }
+        textView.plainTypingAttributes = { [weak self] in self?.mentionBaseAttributes ?? [:] }
+        textView.onMedia = { [weak self] providers in
+            // A photo pasted while the suggestions show: the person moved on from that `@`.
+            self?.dismissMentionSuggestions()
+            self?.onMedia?(providers, "paste")
+        }
+        addInteraction(UIDropInteraction(delegate: self))
+        textView.accessibilityIdentifier = "chat.composer.field"
+        textView.accessibilityLabel = MessagesWording.messagePlaceholder
+        placeholder.text = MessagesWording.messagePlaceholder
+        placeholder.font = .preferredFont(forTextStyle: .body)
+        placeholder.adjustsFontForContentSizeCategory = true
+        placeholder.textColor = Palette.placeholderInk
+        placeholder.isAccessibilityElement = false
+        // A read-only reason is longer than "Message": in a narrow column it shrinks a little,
+        // then ends with an ellipsis, never runs past the field.
+        placeholder.adjustsFontSizeToFitWidth = true
+        placeholder.minimumScaleFactor = 0.75
+
+        var configuration = UIButton.Configuration.filled()
+        configuration.image = UIImage(glyph: .send)
+        configuration.preferredSymbolConfigurationForImage = GlyphSize.plate(diameter: 30).configuration
+        configuration.baseBackgroundColor = Palette.ink
+        configuration.baseForegroundColor = MessagesDesign.ownText
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = .zero
+        sendButton.configuration = configuration
+        sendButton.accessibilityLabel = MessagesWording.send
+        sendButton.accessibilityIdentifier = "chat.composer.send"
+        sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
+
+        countdown.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold))
+        countdown.adjustsFontForContentSizeCategory = true
+        countdown.textColor = Palette.inkSecondary
+        countdown.textAlignment = .center
+        countdown.numberOfLines = 2
+        countdown.alpha = 0
+        countdown.accessibilityIdentifier = "chat.composer.countdown"
+
+        var plus = UIButton.Configuration.plain()
+        plus.image = UIImage(systemName: "plus")
+        plus.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+        plus.baseForegroundColor = Palette.inkSecondary
+        plus.background.backgroundColor = Palette.paperCard
+        plus.background.strokeColor = Palette.paperHairline
+        plus.background.strokeWidth = 0.5
+        plus.cornerStyle = .capsule
+        plus.contentInsets = .zero
+        attachButton.configuration = plus
+        attachButton.accessibilityLabel = MessagesWording.attach
+        attachButton.accessibilityIdentifier = "chat.composer.attach"
+        attachButton.showsMenuAsPrimaryAction = true
+        attachButton.menu = attachMenu()
+        inputRow.axis = .horizontal
+        inputRow.alignment = .bottom
+        inputRow.spacing = Spacing.s
+        // Centered on the field's first line, wherever the field grows to.
+        inputRow.isLayoutMarginsRelativeArrangement = false
+        attachButton.translatesAutoresizingMaskIntoConstraints = false
+        // In a slot of the field's one-line height, so the + sits on the first line's center.
+        attachSlot.addSubview(attachButton)
+        inputRow.addArrangedSubview(attachSlot)
+        inputRow.addArrangedSubview(field)
+        tray.isHidden = true
+        tray.onRemove = { [weak self] draft in self?.removeAttachment(draft.id) }
+
+        stack.axis = .vertical
+        stack.spacing = Spacing.s
+        contextRow.isHidden = true
+        cardRow.isHidden = true
+        contextRow.onClose = { [weak self] in self?.onCancelContext() }
+        cardRow.onClose = { [weak self] in self?.dropCard() }
+        mentionList.isHidden = true
+        mentionList.alpha = 0
+        mentionList.onPick = { [weak self] person in self?.pickMention(person, how: "tap") }
+        for view in [contextRow, cardRow, tray, mentionList, inputRow] { stack.addArrangedSubview(view) }
+        notificationsLine.isHidden = true
+        stack.insertArrangedSubview(notificationsLine, at: 0)
+        for view in [textView, placeholder, sendButton, countdown] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            field.addSubview(view)
+        }
+        for view in [hairline, stack] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        textHeight = textView.heightAnchor.constraint(equalToConstant: 38)
+        NSLayoutConstraint.activate([
+            hairline.topAnchor.constraint(equalTo: topAnchor),
+            hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hairline.heightAnchor.constraint(equalToConstant: 0.5),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.s),
+            stack.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Spacing.m),
+            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.m),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
+            textView.topAnchor.constraint(equalTo: field.topAnchor),
+            textView.bottomAnchor.constraint(equalTo: field.bottomAnchor),
+            textView.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: Spacing.xs),
+            textView.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -Spacing.xs),
+            textHeight,
+            placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 15),
+            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: 9),
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor, constant: -Spacing.m),
+            sendButton.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -5),
+            sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -5),
+            sendButton.widthAnchor.constraint(equalToConstant: 30),
+            sendButton.heightAnchor.constraint(equalToConstant: 30),
+            attachButton.widthAnchor.constraint(equalToConstant: 34),
+            attachButton.heightAnchor.constraint(equalToConstant: 34),
+            attachSlot.widthAnchor.constraint(equalToConstant: 34),
+            attachSlot.heightAnchor.constraint(equalToConstant: 38),
+            attachButton.centerXAnchor.constraint(equalTo: attachSlot.centerXAnchor),
+            attachButton.centerYAnchor.constraint(equalTo: attachSlot.centerYAnchor),
+            // Over Send, in the room the field has once its text runs to several lines.
+            countdown.centerXAnchor.constraint(equalTo: sendButton.centerXAnchor),
+            countdown.bottomAnchor.constraint(equalTo: sendButton.topAnchor, constant: -Spacing.xs),
+            countdown.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
+        ])
+        refresh(animated: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Text
+
+    var text: String {
+        get { textView.text ?? "" }
+        set {
+            // A read-only field takes no text: a saved draft can't hide the reason (review N11).
+            mentionField.forgetTokens()
+            textView.text = isReadOnly ? "" : newValue
+            textView.typingAttributes = mentionBaseAttributes
+            textChanged(byHand: false)
+        }
+    }
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Characters left of what one message holds (the protocol counts Unicode scalars).
+    private var remaining: Int { MessagesTextLimit.scalars - trimmed.unicodeScalars.count }
+    /// Nothing can be sent here (review N11): a draft or a card that arrives later never turns Send on.
+    private(set) var isReadOnly = false
+    private var canSend: Bool {
+        !isReadOnly && (!trimmed.isEmpty || (card != nil && !isEditingMessage) || (!attachments.isEmpty && !isEditingMessage)) && remaining >= 0
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        mentionField.changeCount += 1
+        textChanged(byHand: true)
+    }
+
+    func textChanged(byHand: Bool) {
+        revision += 1
+        reconcileMentions()
+        fitText()
+        refresh(animated: byHand)
+        if byHand { onTextChange(text) }
+        watchForLink()
+        refreshMentionSuggestions()
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        shouldChangeMentions(in: range, replacementText: text)
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        mentionSelectionChanged()
+    }
+
+    /// The field takes the height of its text, up to the line limit; past it, it scrolls.
+    func fitText() {
+        let font = textView.font ?? .preferredFont(forTextStyle: .body)
+        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 18
+        let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80
+        let fitted = ceil(textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let height = min(max(fitted, ceil(font.lineHeight) + 18), limit)
+        textView.isScrollEnabled = fitted > limit
+        guard textHeight.constant != height else { return }
+        textHeight.constant = height
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        fitText()
+        if waitingLine != nil, textView.isEditable { showWaitingLine() }
+    }
+
+    /// The waiting line as it fits the field: whole when it does (at the placeholder's smallest
+    /// scale), else the short form, so it never ends in an ellipsis. VoiceOver reads it whole.
+    private func showWaitingLine() {
+        guard let line = waitingLine else { return }
+        let room = field.bounds.width - 15 - Spacing.m
+        let width = (line as NSString).size(withAttributes: [.font: placeholder.font as Any]).width * placeholder.minimumScaleFactor
+        let shown = room <= 0 || width <= room ? line : MessagesWording.acceptToSend
+        if placeholder.text != shown { placeholder.text = shown }
+        textView.accessibilityLabel = line
+    }
+
+    func refresh(animated: Bool) {
+        placeholder.isHidden = !text.isEmpty
+        let left = remaining
+        // Past the limit Send stays in place, dimmed: the count above it says why.
+        let over = left < 0
+        let shows = canSend || over
+        sendButton.isEnabled = canSend
+        let counts = left <= FixedChoices.messagesComposerCountdownFrom
+        if counts {
+            // The number and what it means, stacked in Send's own column (words beside it would
+            // cover the text).
+            countdown.text = over ? String(localized: "\((-left).formatted())\nover") : String(localized: "\(left.formatted())\nleft")
+            countdown.textColor = over ? MessagesDesign.failed : Palette.inkSecondary
+            countdown.accessibilityLabel = over
+                ? String(localized: "\(-left) characters over the limit") : String(localized: "\(left) characters left")
+        }
+        countdown.isAccessibilityElement = counts
+        let changes = {
+            self.sendButton.alpha = shows ? (over ? 0.35 : 1) : 0
+            self.sendButton.transform = shows ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
+            self.countdown.alpha = counts ? 1 : 0
+        }
+        if animated, window != nil { Motion.animate(Motion.quick, changes: changes) } else { changes() }
+    }
+
+    /// Send's target is at least `Metrics.tapTarget` square around its 30 pt circle. The field
+    /// would clip it (a touch outside a view never reaches its subviews), so the composer takes
+    /// the touch for it: the extra room is the field's rim and the composer's own margin, never
+    /// the text.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if sendButton.isEnabled, sendButton.alpha > 0.5, !sendButton.isHidden {
+            let center = sendButton.convert(CGPoint(x: sendButton.bounds.midX, y: sendButton.bounds.midY), to: self)
+            let half = max(Metrics.tapTarget, sendButton.bounds.width) / 2
+            let target = CGRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2)
+            if target.contains(point) { return sendButton }
+        }
+        if !attachSlot.isHidden, attachButton.alpha > 0.5 {
+            let center = attachButton.convert(CGPoint(x: attachButton.bounds.midX, y: attachButton.bounds.midY), to: self)
+            let half = max(Metrics.tapTarget, attachButton.bounds.width) / 2
+            if CGRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2).contains(point) { return attachButton }
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    /// Nothing can be sent here: the field says why and takes no text.
+    /// What sending waits for, said in the empty field ("Waiting for you to accept Ana's new
+    /// key"): typing and sending still work, and what is sent goes after Accept.
+    func setWaiting(_ line: String?) {
+        guard waitingLine != line else { return }
+        waitingLine = line
+        guard textView.isEditable else { return }
+        placeholder.text = line ?? MessagesWording.messagePlaceholder
+        textView.accessibilityLabel = placeholder.text
+        // The reason is read: secondary text's contrast, as a read-only reason's.
+        placeholder.textColor = line == nil ? Palette.placeholderInk : Palette.inkSecondary
+        if line != nil { showWaitingLine() }
+    }
+
+    func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
+        let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? MessagesWording.messagePlaceholder
+        guard textView.isEditable == readOnly || placeholder.text != line else { return }
+        isReadOnly = readOnly
+        attachSlot.isHidden = readOnly || isEditingMessage
+        textView.isEditable = !readOnly
+        textView.isSelectable = !readOnly
+        if readOnly { textView.resignFirstResponder() }
+        placeholder.text = line
+        textView.accessibilityLabel = placeholder.text
+        // A draft and a link's card go with the field: the reason shows, and Send stays off.
+        if readOnly { reset() }
+        // The reason is read, not typed over: it keeps the secondary text's contrast, and the
+        // field says "nothing to type here" by its empty, unfocusable state.
+        placeholder.textColor = readOnly || waitingLine != nil ? Palette.inkSecondary : Palette.placeholderInk
+        if !readOnly { showWaitingLine() }
+    }
+
+    /// A hairline above the composer while messages are under it.
+    func setSeparated(_ separated: Bool) {
+        hairline.alpha = separated ? 1 : 0
+    }
+
+    /// The text as typed (marked text confirmed first) and its names: one snapshot, taken at the
+    /// tap (design §3.3, "Send is one snapshot").
+    func messageSnapshot() -> ComposerMessage {
+        if textView.markedTextRange != nil {
+            textView.unmarkText()
+            reconcileMentions()
+        }
+        return ComposerMessage(raw: text, mentions: mentions)
+    }
+
+    func send() {
+        guard canSend, !isReadOnly, sendWait == nil else { return }
+        let message = messageSnapshot()
+        hideMentionSuggestions()
+        if !attachments.isEmpty, !isEditingMessage {
+            // Photos go with the text as their caption; a link's card does not go with them.
+            return onSendAttachments(message, attachments)
+        }
+        if isEditingMessage { return onSend(message, nil) }
+        // A link whose card is still being read: Send waits for it, but only
+        // `FixedChoices.messagesCardSendWait`. The message then goes with what is ready (the
+        // whole card, its text without the picture, or the link as text) and is never changed
+        // after (docs/research/post-previews.md).
+        if cardProvider != nil, let url = ChatMeasurer.links(in: text).first?.url, url.scheme?.lowercased() == "https",
+           !dismissed.contains(url) {
+            if cardURL != url {
+                settleTask?.cancel()
+                buildCard(for: url)
+            }
+            if cardBuilding, let building = cardTask {
+                let revision = self.revision
+                sendWait = Task { [weak self] in
+                    // Whichever comes first, the card or the wait's end. Not a task group: a
+                    // group would wait for the build itself before returning.
+                    await withCheckedContinuation { (first: CheckedContinuation<Void, Never>) in
+                        let gate = SendGate(first)
+                        Task { @MainActor in
+                            await building.value
+                            gate.open()
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: FixedChoices.messagesCardSendWait)
+                            gate.open()
+                        }
+                    }
+                    guard !Task.isCancelled, let self else { return }
+                    self.sendWait = nil
+                    // The draft changed while Send waited (more typing, a name picked or broken, an
+                    // edit begun): that tap is over, and nothing goes until Send is tapped again.
+                    guard self.revision == revision, !self.isEditingMessage, !self.isReadOnly else { return }
+                    self.onSend(message, self.cardURL == url ? self.card : nil)
+                }
+                return
+            }
+        }
+        onSend(message, card)
+    }
+
+    /// Counts the messages written here: it moves when the composer is emptied (a send, a
+    /// read-only chat) and when an edit begins. What is pasted is for the message being written
+    /// then, and photos that are ready after it moved are dropped.
+    private(set) var messageCount = 0
+
+    /// After a send: an empty field, nothing above it.
+    func reset() {
+        messageCount += 1
+        textView.dropPendingWords()
+        sendWait?.cancel()
+        sendWait = nil
+        cardBuilding = false
+        cardTask?.cancel()
+        settleTask?.cancel()
+        card = nil
+        cardURL = nil
+        dismissed = []
+        cardRow.isHidden = true
+        attachments = []
+        tray.show([])
+        tray.isHidden = true
+        text = ""
+        hideMentionSuggestions()
+    }
+
+    // MARK: Photos, videos and files
+
+    /// The + menu: where to add from. Camera only where there is one (not on a simulator).
+    private func attachMenu() -> UIMenu {
+        var actions: [UIAction] = [
+            UIAction(title: MessagesWording.photos, image: UIImage(glyph: .photo)) { [weak self] _ in self?.onAttach(.photos) },
+        ]
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            actions.append(UIAction(title: MessagesWording.camera, image: UIImage(glyph: .camera)) { [weak self] _ in self?.onAttach(.camera) })
+        }
+        actions.append(UIAction(title: MessagesWording.files, image: UIImage(glyph: .files)) { [weak self] _ in self?.onAttach(.files) })
+        for action in actions { action.accessibilityIdentifier = "chat.attach.\(action.title.lowercased())" }
+        return UIMenu(children: actions)
+    }
+
+    /// Whether a paste or a drop may add photos and videos: where + shows (the composer can send
+    /// and no edit is under way).
+    var takesMedia: Bool { onMedia != nil && !isReadOnly && !isEditingMessage }
+
+    /// Photos and videos still free in the next message (10 at most, protocol §9).
+    var mediaSlotsLeft: Int { max(0, FixedChoices.messagesMaxMediaItems - attachments.filter { $0.kind != .file }.count) }
+
+    /// Picked items join the tray, in order.
+    func addAttachments(_ drafts: [ChatAttachmentDraft]) {
+        guard !drafts.isEmpty, !isReadOnly else { return }
+        var media = attachments.filter { $0.kind != .file }.count
+        for draft in drafts {
+            if draft.kind != .file {
+                guard media < FixedChoices.messagesMaxMediaItems else { continue }
+                media += 1
+            }
+            attachments.append(draft)
+        }
+        tray.show(attachments)
+        setTray(shown: true)
+        // The picked items take the place of a link's card: one or the other goes.
+        if cardURL != nil { clearCard() }
+        refresh(animated: true)
+    }
+
+    func removeAttachment(_ id: UUID) {
+        guard let draft = attachments.first(where: { $0.id == id }) else { return }
+        attachments.removeAll { $0.id == id }
+        onRemoveAttachment(draft)
+        tray.show(attachments)
+        if attachments.isEmpty { setTray(shown: false) }
+        refresh(animated: true)
+    }
+
+    private func setTray(shown: Bool) {
+        guard tray.isHidden == shown else { return }
+        Motion.animate(Motion.reveal, crossfading: self) {
+            self.tray.isHidden = !shown
+            self.superview?.layoutIfNeeded()
+        }
+    }
+
+    // MARK: Reply and edit
+
+    func showReply(to author: String, text: String) {
+        isEditingMessage = false
+        contextRow.show(symbol: "arrowshape.turn.up.left.fill", title: author, detail: text)
+        setContext(shown: true)
+    }
+
+    func showEditing(_ original: String) {
+        isEditingMessage = true
+        contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
+        sendButton.configuration?.image = UIImage(systemName: "checkmark")
+        messageCount += 1
+        textView.dropPendingWords()
+        // An edit changes words only: nothing to add.
+        attachSlot.isHidden = true
+        tray.isHidden = true
+        setContext(shown: true)
+        cardRow.isHidden = true
+    }
+
+    func clearContext() {
+        isEditingMessage = false
+        sendButton.configuration?.image = UIImage(glyph: .send)
+        attachSlot.isHidden = isReadOnly
+        tray.isHidden = attachments.isEmpty
+        setContext(shown: false)
+    }
+
+    private func setContext(shown: Bool) {
+        guard contextRow.isHidden == shown else { return refresh(animated: false) }
+        Motion.animate(Motion.reflow, crossfading: self) {
+            self.contextRow.isHidden = !shown
+            self.superview?.layoutIfNeeded()
+        }
+        refresh(animated: false)
+    }
+
+    // MARK: Notifications
+
+    /// The notifications' second chance: one line over the field until Turn On or × (each
+    /// hides it). `name` is the other person's in a one-to-one conversation, nil in a group.
+    func showNotificationsLine(name: String?, onTurnOn: @escaping () -> Void, onClose: @escaping () -> Void) {
+        notificationsLine.show(name: name)
+        notificationsLine.onTurnOn = { [weak self] in
+            self?.hideNotificationsLine()
+            onTurnOn()
+        }
+        notificationsLine.onClose = { [weak self] in
+            self?.hideNotificationsLine()
+            onClose()
+        }
+        setNotificationsLine(shown: true)
+    }
+
+    func hideNotificationsLine() {
+        setNotificationsLine(shown: false)
+    }
+
+    private func setNotificationsLine(shown: Bool) {
+        guard notificationsLine.isHidden == shown else { return }
+        Motion.animate(Motion.reflow, crossfading: self) {
+            self.notificationsLine.isHidden = !shown
+            self.superview?.layoutIfNeeded()
+        }
+        if shown { UIAccessibility.post(notification: .layoutChanged, argument: notificationsLine) }
+    }
+
+    // MARK: The link's card
+
+    /// The first link in the text gets a card once it has sat unchanged for a moment.
+    private func watchForLink() {
+        settleTask?.cancel()
+        guard !isEditingMessage, cardProvider != nil, attachments.isEmpty else { return }
+        let url = ChatMeasurer.links(in: text).first?.url
+        guard url != cardURL else { return }
+        // The link changed or went: the old card goes now, so a quick Send never carries it.
+        if cardURL != nil { clearCard() }
+        guard let url, !dismissed.contains(url) else { return }
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.messagesLinkSettle)
+            guard !Task.isCancelled, let self else { return }
+            self.buildCard(for: url)
+        }
+    }
+
+    private func buildCard(for url: URL) {
+        guard let cardProvider else { return }
+        cardTask?.cancel()
+        cardURL = url
+        card = nil
+        cardBuilding = true
+        // The row shows at once, with the link's site and a spinner where the picture goes: the
+        // wait is seen, and the row's place is taken before the card lands.
+        if url.scheme?.lowercased() == "https" { showCard(PostCard(url: url, platform: SocialLink(url)?.platform), loading: true) }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesComposerCard)
+        var ended = false
+        let end = {
+            guard !ended else { return }
+            ended = true
+            Signposts.signposter.endInterval(Signposts.messagesComposerCard, interval)
+        }
+        cardTask = Task { [weak self] in
+            let built = await cardProvider(url) { [weak self] card in
+                end()
+                guard let self, self.cardURL == url else { return }
+                self.card = card
+                self.showCard(card)
+            }
+            end()
+            guard !Task.isCancelled, let self, self.cardURL == url else { return }
+            self.cardBuilding = false
+            guard let built else { return self.clearCard() }
+            self.card = built
+            self.showCard(built)
+        }
+    }
+
+    private func showCard(_ card: PostCard, loading: Bool = false) {
+        cardRow.show(card, loading: loading)
+        if cardRow.isHidden {
+            Motion.animate(Motion.reflow, crossfading: self) {
+                self.cardRow.isHidden = false
+                self.superview?.layoutIfNeeded()
+            }
+        }
+        refresh(animated: true)
+    }
+
+    private func clearCard() {
+        cardTask?.cancel()
+        cardBuilding = false
+        card = nil
+        cardURL = nil
+        guard !cardRow.isHidden else { return }
+        Motion.animate(Motion.reflow, crossfading: self) {
+            self.cardRow.isHidden = true
+            self.superview?.layoutIfNeeded()
+        }
+        refresh(animated: true)
+    }
+
+    /// The × on the card: the link goes as plain text.
+    private func dropCard() {
+        if let cardURL { dismissed.insert(cardURL) }
+        clearCard()
+    }
+}
+
+// A photo or a video dragged from another app (iPad) lands in the tray, as a pasted one does.
+// Words dragged onto the field stay the text view's own.
+extension ChatComposerView: UIDropInteractionDelegate {
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        takesMedia && session.items.contains { ChatAttachmentPicking.isMedia($0.itemProvider) }
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: takesMedia ? .copy : .cancel)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        guard takesMedia else { return }
+        dismissMentionSuggestions()
+        onMedia?(session.items.map(\.itemProvider).filter(ChatAttachmentPicking.isMedia), "drop")
+    }
+}
+
+/// Opens once: the first of the card and the wait's end lets Send go.
+@MainActor
+private final class SendGate {
+    private var waiting: CheckedContinuation<Void, Never>?
+    init(_ waiting: CheckedContinuation<Void, Never>) { self.waiting = waiting }
+    func open() {
+        waiting?.resume()
+        waiting = nil
+    }
+}
+
+/// Where the + menu adds from.
+public enum ComposerAttachSource: String, Sendable { case photos, camera, files }
+
+/// The picked items above the field, before Send: photos and videos as small squares (a video
+/// with its length), files as chips with their icon, name and size, each with ×. Scrolls sideways.
+final class ComposerAttachmentTray: UIView {
+    var onRemove: (ChatAttachmentDraft) -> Void = { _ in }
+    private let scroll = UIScrollView()
+    private let row = UIStackView()
+    private var shown: [UUID] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.alwaysBounceHorizontal = true
+        // Clipped to the composer's column: an item scrolled past its edge never runs off screen.
+        scroll.clipsToBounds = true
+        row.axis = .horizontal
+        row.spacing = Spacing.s
+        row.alignment = .center
+        for view in [scroll, row] { view.translatesAutoresizingMaskIntoConstraints = false }
+        addSubview(scroll)
+        scroll.addSubview(row)
+        let side = CGFloat(FixedChoices.messagesTrayThumb)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.heightAnchor.constraint(equalToConstant: side + 8),
+            row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 2),
+            row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -2),
+            row.heightAnchor.constraint(equalToConstant: side),
+        ])
+        accessibilityIdentifier = "chat.composer.tray"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ drafts: [ChatAttachmentDraft]) {
+        guard drafts.map(\.id) != shown else { return }
+        let added = drafts.count > shown.count
+        shown = drafts.map(\.id)
+        for view in row.arrangedSubviews { view.removeFromSuperview() }
+        for draft in drafts {
+            let item = ComposerTrayItem(draft)
+            item.onRemove = { [weak self] in self?.onRemove(draft) }
+            row.addArrangedSubview(item)
+        }
+        if added {
+            layoutIfNeeded()
+            // The newest in view.
+            let end = max(0, scroll.contentSize.width - scroll.bounds.width)
+            scroll.setContentOffset(CGPoint(x: end, y: 0), animated: !Motion.prefersCrossfade && window != nil)
+        }
+    }
+}
+
+/// One picked item in the tray.
+private final class ComposerTrayItem: UIView {
+    var onRemove: () -> Void = {}
+    private let draft: ChatAttachmentDraft
+
+    init(_ draft: ChatAttachmentDraft) {
+        self.draft = draft
+        super.init(frame: .zero)
+        let side = CGFloat(FixedChoices.messagesTrayThumb)
+        layer.cornerRadius = 12
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: side).isActive = true
+        if draft.kind == .file {
+            backgroundColor = Palette.paperCard
+            layer.borderWidth = 0.5
+            layer.borderColor = Palette.paperHairline.cgColor
+            let icon = UIImageView(image: UIImage(systemName: ChatMediaView.symbol(for: ChatFile(
+                name: draft.name, mimeType: draft.typeIdentifier.flatMap { UTType($0)?.preferredMIMEType } ?? "", byteSize: draft.byteSize
+            ))))
+            icon.tintColor = Palette.accentOnPaper
+            icon.contentMode = .center
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title3)
+            let name = UILabel()
+            name.font = MessagesDesign.font(.footnote, weight: .semibold)
+            name.textColor = Palette.ink
+            name.text = draft.name
+            name.lineBreakMode = .byTruncatingMiddle
+            let size = UILabel()
+            size.font = .preferredFont(forTextStyle: .caption1)
+            size.textColor = Palette.inkSecondary
+            size.text = MessagesWording.size(draft.byteSize)
+            let text = UIStackView(arrangedSubviews: [name, size])
+            text.axis = .vertical
+            text.spacing = 1
+            let stack = UIStackView(arrangedSubviews: [icon, text])
+            stack.spacing = Spacing.s
+            stack.alignment = .center
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: 184),
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28),
+                stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 28),
+            ])
+        } else {
+            widthAnchor.constraint(equalToConstant: side).isActive = true
+            backgroundColor = Palette.iconLetterFill
+            let image = UIImageView()
+            image.contentMode = .scaleAspectFill
+            image.clipsToBounds = true
+            // Pinned to the square: a frame with flexible sides grew to twice the square once the
+            // item got its size (it starts at zero), and showed only the picture's top leading quarter.
+            image.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(image)
+            NSLayoutConstraint.activate([
+                image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
+                image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
+            if let data = draft.thumb {
+                Task { [weak image] in
+                    let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: Int(side * 3)) }.value
+                    image?.image = decoded
+                }
+            }
+            if draft.kind == .video {
+                let length = PaddedLabel()
+                length.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 10, weight: .semibold), maximumPointSize: 14)
+                length.textColor = .white
+                length.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+                length.insets = UIEdgeInsets(top: 1, left: 4, bottom: 1, right: 4)
+                length.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
+                length.layer.cornerRadius = 4
+                length.clipsToBounds = true
+                length.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(length)
+                NSLayoutConstraint.activate([
+                    length.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+                    length.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+                ])
+            }
+        }
+        var close = UIButton.Configuration.plain()
+        close.image = UIImage(glyph: .dismiss)
+        close.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+            .applying(UIImage.SymbolConfiguration(hierarchicalColor: draft.kind == .file ? Palette.inkSecondary : .white))
+        close.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 4)
+        let remove = UIButton(configuration: close)
+        // A 44 pt target in the item's corner; the × stays small in its top trailing corner.
+        remove.contentHorizontalAlignment = .trailing
+        remove.contentVerticalAlignment = .top
+        remove.accessibilityLabel = "\(MessagesWording.removeAttachment) \(draft.kind == .file ? draft.name : draft.kind == .video ? MessagesWording.video : MessagesWording.photo)"
+        remove.accessibilityIdentifier = "chat.composer.tray.remove"
+        remove.addAction(UIAction { [weak self] _ in self?.onRemove() }, for: .primaryActionTriggered)
+        remove.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(remove)
+        NSLayoutConstraint.activate([
+            remove.topAnchor.constraint(equalTo: topAnchor),
+            remove.trailingAnchor.constraint(equalTo: trailingAnchor),
+            remove.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            remove.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+        ])
+        isAccessibilityElement = false
+        accessibilityIdentifier = "chat.composer.tray.item"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The composer's text view: Return on a hardware keyboard sends (the Mac's and iPad Messages'
+/// rule), Shift-Return or Option-Return makes a new line, and the on-screen keyboard's Return makes
+/// a new line. Key commands, which only hardware keyboards send, ahead of the text system; text
+/// still being composed (marked text, as in Japanese input) keeps Return to confirm it.
+///
+/// Paste takes photos and videos too (the edit menu's Paste, Command-V): they go to `onMedia`,
+/// for the tray, and words pasted beside them go into the field. A plain text view offers no
+/// Paste at all while the pasteboard holds only a picture. The pasteboard's content is read on
+/// the person's Paste only; whether Paste shows is judged by its kinds (`holdsMedia`).
+final class ComposerTextView: UITextView {
+    var onHardwareReturn: () -> Void = {}
+    /// The suggestions' keys (↑ ↓ Tab Escape), only while they show.
+    var onMentionKey: (ComposerMentionKey) -> Bool = { _ in false }
+    var hasMentionList: () -> Bool = { false }
+    /// Whether photos and videos may be pasted now (not in an edit, not where words only go).
+    var takesMedia: () -> Bool = { false }
+    /// The pasted photos' and videos' providers, in the pasteboard's order.
+    var onMedia: ([NSItemProvider]) -> Void = { _ in }
+    /// The composer's count of changes to the text and its names (a pick leaves the words alone).
+    var editRevision: () -> Int = { 0 }
+    /// The field's plain look, for words put in by code beside a name.
+    var plainTypingAttributes: () -> [NSAttributedString.Key: Any] = { [:] }
+    /// The pasteboard Paste reads (tests give their own).
+    var pasteboard: UIPasteboard = .pasted
+    /// Which message the pasted words are for (`dropPendingWords`).
+    private var pasteGeneration = 0
+
+    override var keyCommands: [UIKeyCommand]? {
+        let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSends))
+        let shift = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(returnMakesNewLine))
+        let option = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(returnMakesNewLine))
+        var commands = [send, shift, option]
+        if hasMentionList() {
+            commands += [
+                UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(mentionUp)),
+                UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(mentionDown)),
+                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(mentionPick)),
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(mentionClose)),
+            ]
+        }
+        for command in commands { command.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + commands
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(returnSends) || action == #selector(returnMakesNewLine) {
+            // Composing: the text system's own Return confirms the text.
+            return markedTextRange == nil && isEditable
+        }
+        if [#selector(mentionUp), #selector(mentionDown), #selector(mentionPick), #selector(mentionClose)].contains(action) {
+            return markedTextRange == nil && hasMentionList()
+        }
+        if action == #selector(paste(_:)), isEditable, takesMedia(), pasteboard.holdsMedia { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    @objc private func mentionUp() { _ = onMentionKey(.up) }
+    @objc private func mentionDown() { _ = onMentionKey(.down) }
+    @objc private func mentionPick() { _ = onMentionKey(.pick) }
+    @objc private func mentionClose() { _ = onMentionKey(.close) }
+
+    /// Site Comments' field (comment-mentions design §1.6): what Copy and Cut take for a
+    /// selection (widened over every name it touches) and the words they put on the pasteboard,
+    /// each name as `@handle`. Nil: the text system's own Copy and Cut.
+    var plainCopy: ((NSRange) -> (range: NSRange, text: String))?
+    /// With `plainCopy`: Cut's removal of the range it took.
+    var plainCut: ((NSRange) -> Void)?
+
+    override func copy(_ sender: Any?) {
+        guard let plainCopy, selectedRange.length > 0 else { return super.copy(sender) }
+        pasteboard.string = plainCopy(selectedRange).text
+    }
+
+    override func cut(_ sender: Any?) {
+        guard let plainCopy, let plainCut, isEditable, selectedRange.length > 0 else { return super.cut(sender) }
+        let taken = plainCopy(selectedRange)
+        pasteboard.string = taken.text
+        plainCut(taken.range)
+    }
+
+    override func paste(_ sender: Any?) {
+        // Site Comments' field: words only, always in the plain look (never part of a name).
+        if plainCopy != nil {
+            guard isEditable, let words = pasteboard.string, !words.isEmpty else { return }
+            let plain = plainTypingAttributes()
+            if !plain.isEmpty { typingAttributes = plain }
+            return insertText(words)
+        }
+        guard isEditable, takesMedia(), pasteboard.holdsMedia else { return super.paste(sender) }
+        // The providers say what kinds they hold; their data is read off the main thread.
+        let providers = pasteboard.itemProviders
+        guard providers.contains(where: ChatAttachmentPicking.isMedia) else { return super.paste(sender) }
+        take(providers)
+    }
+
+    /// What was pasted, some of it photos or videos: those go to the tray, the words to the field.
+    func take(_ providers: [NSItemProvider]) {
+        let media = providers.filter(ChatAttachmentPicking.isMedia)
+        guard !media.isEmpty else { return }
+        onMedia(media)
+        // An item that is a picture goes as the picture alone (a copied web image also carries
+        // its address); items that are only words go into the field, where the caret is.
+        let words = ItemProviders(list: providers.filter { !ChatAttachmentPicking.isMedia($0) })
+        guard !words.list.isEmpty else { return }
+        // The words are for the text as it was at the paste, where the caret was: a message that
+        // went, an edit begun, the text or its names changed meanwhile (a pick can leave the
+        // words as they were), and they are not added.
+        let before = text ?? ""
+        let range = selectedTextRange
+        let generation = pasteGeneration
+        let revision = editRevision()
+        Task { [weak self] in
+            // Read off the main thread, as the photos are.
+            let pasted = await Task.detached(priority: .userInitiated) { await ChatAttachmentPicking.words(from: words.list) }.value
+            guard let self, !pasted.isEmpty, generation == self.pasteGeneration, self.isEditable, self.takesMedia(),
+                  self.text == before, self.editRevision() == revision, self.markedTextRange == nil
+            else { return }
+            if let range { self.selectedTextRange = range }
+            // Pasted words are plain words, in the plain look, never part of a name beside the
+            // caret (setting the selection takes the look of the character before it).
+            let plain = self.plainTypingAttributes()
+            if plain.isEmpty { self.typingAttributes[.plainMention] = nil } else { self.typingAttributes = plain }
+            self.insertText(pasted)
+        }
+    }
+
+    /// The message the paste was for is gone (sent, or an edit began): the words of every paste
+    /// still being read are not added.
+    func dropPendingWords() {
+        pasteGeneration += 1
+    }
+
+    @objc private func returnSends() { onHardwareReturn() }
+
+    @objc private func returnMakesNewLine() { insertText("\n") }
+}
+
+/// What the next message answers or edits: a symbol, who or what, one line of it, and ×.
+private final class ComposerContextRow: UIView {
+    var onClose: () -> Void = {}
+    private let symbol = UIImageView()
+    private let title = UILabel()
+    private let detail = UILabel()
+    private let close = UIButton(type: .system)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        symbol.tintColor = Palette.accentOnPaper
+        symbol.contentMode = .center
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+        symbol.setContentHuggingPriority(.required, for: .horizontal)
+        title.font = MessagesDesign.font(.footnote, weight: .semibold)
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = Palette.accentOnPaper
+        detail.font = .preferredFont(forTextStyle: .footnote)
+        detail.adjustsFontForContentSizeCategory = true
+        detail.textColor = Palette.inkSecondary
+        let text = UIStackView(arrangedSubviews: [title, detail])
+        text.axis = .vertical
+        text.spacing = 1
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(glyph: .dismiss)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+        configuration.baseForegroundColor = Palette.inkSecondary
+        configuration.contentInsets = .zero
+        close.configuration = configuration
+        close.accessibilityLabel = MessagesWording.cancel
+        close.accessibilityIdentifier = "chat.composer.context.close"
+        close.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .primaryActionTriggered)
+        let row = UIStackView(arrangedSubviews: [symbol, text, close])
+        row.spacing = Spacing.s
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            close.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            close.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
+        accessibilityIdentifier = "chat.composer.context"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(symbol name: String, title: String, detail: String) {
+        symbol.image = UIImage(systemName: name)
+        self.title.text = title
+        self.detail.text = detail
+    }
+}
+
+/// The card the message will carry, small: the picture's place, the author, a line of caption,
+/// and × to send the link as plain text. One line at accessibility sizes.
+final class ComposerCardRow: UIView {
+    var onClose: () -> Void = {}
+    private let picture = UIImageView()
+    private let mark = UIImageView()
+    private let author = UILabel()
+    private let caption = UILabel()
+    private let close = UIButton(type: .system)
+    private var shownData: Data?
+    /// Shown in the picture's place while the card is read.
+    private let spinner = UIActivityIndicatorView(style: .medium)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = Palette.paperCard
+        layer.cornerRadius = 14
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.borderColor = Palette.paperHairline.cgColor
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ComposerCardRow, _) in
+            view.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
+        }
+        picture.contentMode = .scaleAspectFill
+        picture.clipsToBounds = true
+        picture.layer.cornerRadius = Radius.medium
+        picture.layer.cornerCurve = .continuous
+        picture.backgroundColor = Palette.iconLetterFill
+        mark.tintColor = Palette.inkSecondary
+        mark.contentMode = .center
+        mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+        mark.setContentHuggingPriority(.required, for: .horizontal)
+        author.font = MessagesDesign.font(.footnote, weight: .semibold)
+        author.adjustsFontForContentSizeCategory = true
+        author.textColor = Palette.ink
+        caption.font = .preferredFont(forTextStyle: .footnote)
+        caption.adjustsFontForContentSizeCategory = true
+        caption.textColor = Palette.inkSecondary
+        let head = UIStackView(arrangedSubviews: [mark, author])
+        head.spacing = Spacing.xs
+        head.alignment = .center
+        let text = UIStackView(arrangedSubviews: [head, caption])
+        text.axis = .vertical
+        text.spacing = 2
+        text.alignment = .leading
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(glyph: .dismiss)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+        configuration.baseForegroundColor = Palette.inkSecondary
+        configuration.contentInsets = .zero
+        close.configuration = configuration
+        close.accessibilityLabel = String(localized: "Remove Preview")
+        close.accessibilityIdentifier = "chat.composer.card.close"
+        close.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .primaryActionTriggered)
+        let row = UIStackView(arrangedSubviews: [picture, text, close])
+        row.spacing = Spacing.s
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.s),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            picture.widthAnchor.constraint(equalToConstant: 40),
+            picture.heightAnchor.constraint(equalToConstant: 40),
+            close.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            close.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
+        spinner.color = Palette.inkSecondary
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        picture.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: picture.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: picture.centerYAnchor),
+        ])
+        accessibilityIdentifier = "chat.composer.card"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ card: PostCard, loading: Bool = false) {
+        mark.image = UIImage(systemName: card.markSymbol)
+        author.text = ChatCardLayout.authorText(card)
+        caption.text = ChatCardLayout.captionText(card) ?? ChatCardLayout.addressText(card.url)
+        caption.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        picture.isHidden = card.imageAspect == nil && card.imageData == nil && !loading
+        if loading { spinner.startAnimating() } else { spinner.stopAnimating() }
+        accessibilityValue = loading ? String(localized: "Loading preview") : nil
+        guard card.imageData != shownData else { return }
+        shownData = card.imageData
+        guard let data = card.imageData else {
+            picture.image = nil
+            return
+        }
+        Task { [weak self] in
+            let image = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: 160) }.value
+            guard let self, self.shownData == data, let image else { return }
+            UIView.transition(with: self.picture, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
+                self.picture.image = image
+            }
+        }
+    }
+}
+
+/// Send: a 30 pt circle drawn, with a `Metrics.tapTarget` square to press (the composer's
+/// `hitTest` routes touches around it here). A touch the composer hands it counts as inside, so
+/// the press tracks and the action fires.
+final class ChatSendButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let grow = max(0, (Metrics.tapTarget - min(bounds.width, bounds.height)) / 2)
+        return bounds.insetBy(dx: -grow, dy: -grow).contains(point)
+    }
+}
+#endif

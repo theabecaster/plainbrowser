@@ -1,0 +1,75 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The served documents are the repository's: docs/privacy.md and docs/terms.md.
+func TestLegalCopies(t *testing.T) {
+	for _, name := range []string{"privacy.md", "terms.md"} {
+		doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(doc) != string(copied) {
+			t.Errorf("server/internal/web/%s differs from docs/%s: copy it", name, name)
+		}
+	}
+}
+
+// The App Store's privacy policy URL and the terms the app links (guideline
+// 1.2, 5.1.1(i)): served on every web host, with no support address needed.
+func TestLegalPages(t *testing.T) {
+	s, _ := site(t, nil)
+	for path, want := range map[string][]string{
+		"/privacy": {"<title>Plain: Privacy Policy</title>", "<h1>Privacy</h1>", "<strong>Delete Account</strong>",
+			"<code>nytimes.com</code>", `<a href="https://plainbrowser.com/support">https://plainbrowser.com/support</a>.`,
+			"<strong>Who else handles it:</strong>"},
+		"/terms": {"<title>Plain: Terms of Use</title>", "<h1>Terms of Use</h1>", "<h2>What is not allowed</h2>",
+			"Plain does not tolerate objectionable content or abusive users.", "<ol>", "<li><strong>Child safety.</strong>",
+			"acts within 24 hours", `<a href="https://plainbrowser.com/support">`},
+	} {
+		rec := do(s, "GET", path)
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+			rec.Header().Get("Cache-Control") != "public, max-age=300" {
+			t.Fatalf("%s: %d %v", path, rec.Code, rec.Header())
+		}
+		webHeaders(t, rec, false)
+		body := rec.Body.String()
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: missing %s", path, w)
+			}
+		}
+		if strings.Contains(body, "<script") || strings.Contains(body, "**") || strings.Contains(body, "`") {
+			t.Errorf("%s: unrendered or unsafe: %s", path, body)
+		}
+		if rec := do(s, "HEAD", path); rec.Code != 200 || rec.Body.Len() != 0 {
+			t.Errorf("%s HEAD: %d", path, rec.Code)
+		}
+		if rec := do(s, "POST", path); rec.Code != 405 {
+			t.Errorf("%s POST: %d", path, rec.Code)
+		}
+	}
+	if rec := do(s, "GET", "/privacy/x"); rec.Code != 404 {
+		t.Errorf("/privacy/x: %d", rec.Code)
+	}
+}
+
+func TestRenderDoc(t *testing.T) {
+	got := renderDoc("# T <b>\n\npara one\nstill one & `a<b>**c**`\n\n- **x:** see https://e.com/a?b=1&c=2.\n- y\ncontinued\n1. one\n2. two\n\nend")
+	want := "<h1>T &lt;b&gt;</h1>\n" +
+		"<p>para one still one &amp; <code>a&lt;b&gt;**c**</code></p>\n" +
+		"<ul>\n<li><strong>x:</strong> see <a href=\"https://e.com/a?b=1&amp;c=2\">https://e.com/a?b=1&amp;c=2</a>.</li>\n" +
+		"<li>y continued</li>\n</ul>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n<p>end</p>\n"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

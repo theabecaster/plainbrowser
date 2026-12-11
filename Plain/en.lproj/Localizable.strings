@@ -1,0 +1,3 @@
+/* A message push before the Notification Service Extension opens it, and whenever it cannot
+   (docs/messages-api.md §13: alert.loc-key). It says nothing about the message. */
+"NEW_MESSAGE" = "New message";

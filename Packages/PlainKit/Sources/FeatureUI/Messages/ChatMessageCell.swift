@@ -1,0 +1,1100 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Messages
+import Observation
+import UIKit
+
+/// A person's or a group's round picture: the photo when there is one, else the initial on a soft
+/// wash of the brand's colors (the same wash for the same person everywhere), or the group glyph.
+/// A person's photo is the one in `person.avatar`, else the one Messages holds for their account
+/// (`ProfilePhotos`); the view follows that one by itself, so a photo that arrives while it shows
+/// fades in without the screen asking.
+final class ChatAvatarView: UIView {
+    private let imageView = UIImageView()
+    private let label = UILabel()
+    private let glyph = UIImageView()
+    private var shown: UUID?
+    /// The photo shown or on its way (`ProfilePhotoFile.id`, or the bytes' key).
+    private var shownPhoto: String?
+    private var person: ChatPerson?
+    /// The group shown, when it is one: its photo is looked up by the conversation's id.
+    private var group: ChatSummary?
+    private var observing = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        imageView.contentMode = .scaleAspectFill
+        label.textAlignment = .center
+        label.textColor = Palette.ink
+        label.adjustsFontSizeToFitWidth = true
+        glyph.contentMode = .center
+        glyph.tintColor = Palette.ink
+        for view in [label, glyph, imageView] { addSubview(view) }
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ person: ChatPerson) {
+        self.person = person
+        group = nil
+        observePhotos()
+        // The name can change under the same person (the handle first, then the profile's name).
+        let initial = person.name.first.map { String($0).uppercased() } ?? "?"
+        let file = person.avatar == nil ? ProfilePhotos.shared.file(for: person.id.uuidString) : nil
+        let photo = person.avatar.map(AvatarImages.key(for:)) ?? file?.id
+        guard shown != person.id || label.text != initial || shownPhoto != photo else { return }
+        let samePerson = shown == person.id
+        shown = person.id
+        shownPhoto = photo
+        backgroundColor = MessagesDesign.avatarTint(for: person.id)
+        glyph.isHidden = true
+        label.isHidden = false
+        label.text = initial
+        guard let photo else {
+            imageView.image = nil
+            return
+        }
+        let pixels = AvatarImages.pixels(for: bounds.width)
+        if let ready = AvatarImages.shared.cached(photo, pixels: pixels) {
+            imageView.image = ready
+            return
+        }
+        // A new photo of the same person keeps the old one until the new one is ready.
+        if !samePerson { imageView.image = nil }
+        let data = person.avatar
+        Task { [weak self] in
+            let image: UIImage? = if let data {
+                await AvatarImages.shared.image(data: data, key: photo, pixels: pixels)
+            } else if let file {
+                await AvatarImages.shared.image(file: file, pixels: pixels)
+            } else {
+                nil
+            }
+            guard let self, self.shownPhoto == photo, let image else { return }
+            UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
+                self.imageView.image = image
+            }
+        }
+    }
+
+    func show(_ summary: ChatSummary) {
+        if !summary.isGroup, let person = summary.people.first {
+            group = nil
+            return show(person)
+        }
+        person = nil
+        group = summary
+        observePhotos()
+        // A group's photo, where a person's would be; with none, the group's glyph as before.
+        let file = ProfilePhotos.shared.file(forGroup: summary.id.uuidString)
+        guard shown != summary.id || shownPhoto != file?.id || glyph.image == nil else { return }
+        let sameGroup = shown == summary.id
+        shown = summary.id
+        shownPhoto = file?.id
+        backgroundColor = MessagesDesign.avatarTint(for: summary.id)
+        label.isHidden = true
+        glyph.isHidden = false
+        glyph.image = UIImage(systemName: "person.2.fill")
+        guard let file else {
+            // The photo was removed: it fades back to the glyph where it stands.
+            if sameGroup, imageView.image != nil, window != nil {
+                UIView.transition(with: imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) { self.imageView.image = nil }
+            } else {
+                imageView.image = nil
+            }
+            return
+        }
+        let pixels = AvatarImages.pixels(for: bounds.width)
+        if let ready = AvatarImages.shared.cached(file.id, pixels: pixels), !sameGroup || window == nil {
+            imageView.image = ready
+            return
+        }
+        // A new photo of the same group keeps the one before until the new one is ready, then
+        // fades over it (or over the glyph).
+        if !sameGroup { imageView.image = nil }
+        let photo = file.id
+        Task { [weak self] in
+            let image = await AvatarImages.shared.image(file: file, pixels: pixels)
+            guard let self, self.shownPhoto == photo, self.group?.id == summary.id, let image else { return }
+            UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
+                self.imageView.image = image
+            }
+        }
+    }
+
+    /// Shows again when Messages' photos change (one arrived, one was removed).
+    private func observePhotos() {
+        guard !observing else { return }
+        observing = true
+        withObservationTracking {
+            _ = ProfilePhotos.shared.files
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.observing = false
+                if let person = self.person { self.show(person) } else if let group = self.group { self.show(group) }
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.width / 2
+        for view in [label, glyph, imageView] { view.frame = bounds }
+        label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
+        glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(bounds.width)).configuration
+    }
+}
+
+/// A label with room around its text: the reaction pill.
+private final class PillLabel: UILabel {
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.insetBy(dx: 8, dy: 4))
+    }
+}
+
+/// One row of a conversation: a separator or a notice (one centered line), or a message with its
+/// card, bubble, quote, reactions and state. Every frame comes measured (`ChatRowLayout`), so
+/// showing a row is assigning frames and strings: no Auto Layout, no text measuring while
+/// scrolling.
+final class ChatMessageCell: UICollectionViewCell {
+    static let reuseID = "chat.message"
+
+    /// Everything that moves with a swipe (the times stay behind, at the trailing edge).
+    private let body = UIView()
+    /// The message itself: its card, photos, bubble, quote, text, reactions and cover. A hold
+    /// lifts this view and nothing else, so the row's furniture (the sender's name and face, the
+    /// footer, who has read it, earlier versions) stays where it is behind the menu. It fills
+    /// `body`, so its parts keep the row's own coordinates.
+    let liftView = LiftView()
+    private let lineLabel = UILabel()
+    private let nameLabel = UILabel()
+    private let avatar = ChatAvatarView()
+    private(set) lazy var cardView: MessageCardView = {
+        let view = MessageCardView()
+        liftView.insertSubview(view, at: 0)
+        return view
+    }()
+    private var hasCardView = false
+    /// Photos, videos or a file (`ChatMediaView`), made the first time a row shows some.
+    private(set) lazy var mediaView: ChatMediaView = {
+        let view = ChatMediaView()
+        liftView.insertSubview(view, at: 0)
+        return view
+    }()
+    private var hasMediaView = false
+    /// The media view when this row has made one (never makes it).
+    var mediaViewIfLoaded: ChatMediaView? { hasMediaView ? mediaView : nil }
+    /// Earlier versions of an edited message ("Edited" opened them), reused.
+    private var editBubbles: [(bubble: UIView, label: UILabel)] = []
+    let bubbleView = UIView()
+    private let textLabel = UILabel()
+    private let quoteRule = UIView()
+    private let quoteAuthor = UILabel()
+    private let quoteText = UILabel()
+    private let reactions = PillLabel()
+    private let footerLabel = UILabel()
+    /// Beside "Sending…" after Retry: the send is moving (owner 2026-12-07: Retry "feels stuck").
+    private let footerSpinner = UIActivityIndicatorView(style: .medium)
+    /// The clock before "Sends when Ana accepts" (`Glyph.waiting`: in Messages, waiting to send).
+    private let footerGlyph = UIImageView()
+    private let timeLabel = UILabel()
+    private let replyGlyph = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left.circle.fill"))
+
+    private(set) var layout: ChatRowLayout?
+    private var picturedMessage: UUID?
+    /// A hidden message's cover (`HiddenMessages`), made the first time a row needs one.
+    private lazy var coverView: HiddenCoverView = {
+        let view = HiddenCoverView()
+        liftView.addSubview(view)
+        return view
+    }()
+    private var hasCoverView = false
+    /// A group's faces under the message (group-seen), made the first time a row has some.
+    private(set) lazy var seenView: ChatSeenFacesView = {
+        let view = ChatSeenFacesView()
+        body.addSubview(view)
+        return view
+    }()
+    private var hasSeenView = false
+    /// The faces' view when this row has made one (never makes it).
+    var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
+    /// The cover is moving between the message's size and its own (`beginCover`, `beginReveal`):
+    /// a reconfigure leaves its frame to the transition.
+    private var coverHeld = false
+    /// The message's parts waiting under a lifting cover, with their own alpha.
+    private var heldAlphas: [(view: UIView, alpha: CGFloat)] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addSubview(timeLabel)
+        contentView.addSubview(replyGlyph)
+        contentView.addSubview(body)
+        bubbleView.layer.cornerCurve = .continuous
+        bubbleView.layer.borderColor = Palette.paperHairline.cgColor
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (cell: ChatMessageCell, _) in
+            let hairline = Palette.paperHairline.resolvedColor(with: cell.traitCollection).cgColor
+            cell.bubbleView.layer.borderColor = hairline
+            cell.reactions.layer.borderColor = hairline
+        }
+        lineLabel.textAlignment = .center
+        lineLabel.textColor = Palette.inkSecondary
+        lineLabel.numberOfLines = 0
+        nameLabel.textColor = Palette.inkSecondary
+        textLabel.numberOfLines = 0
+        quoteText.numberOfLines = 2
+        quoteRule.layer.cornerRadius = 1.5
+        reactions.textAlignment = .center
+        reactions.backgroundColor = Palette.paperCard
+        reactions.layer.borderWidth = 0.5
+        reactions.layer.borderColor = Palette.paperHairline.cgColor
+        reactions.clipsToBounds = true
+        timeLabel.textColor = Palette.inkSecondary
+        timeLabel.font = MessagesDesign.font(.caption2)
+        timeLabel.adjustsFontForContentSizeCategory = true
+        timeLabel.alpha = 0
+        replyGlyph.tintColor = Palette.inkSecondary
+        replyGlyph.contentMode = .center
+        replyGlyph.alpha = 0
+        liftView.home = body
+        for view in [lineLabel, nameLabel, avatar, liftView, footerLabel] {
+            body.addSubview(view)
+        }
+        for view in [bubbleView, quoteRule, quoteAuthor, quoteText, textLabel, reactions] {
+            liftView.addSubview(view)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        setSwipe(reply: 0, armed: false, times: 0)
+        if hasMediaView { mediaView.setItemHidden(nil) }
+        if hasCoverView {
+            coverHeld = false
+            coverPending = false
+            coverView.layer.removeAllAnimations()
+            coverView.isHidden = true
+            releaseContent()
+        }
+        // A row reused as a separator or a notice never shows the last bubble's faces.
+        if hasSeenView { seenView.clear() }
+        // A row reused as a separator or a notice never shows the last bubble's spinner.
+        footerSpinner.stopAnimating()
+        footerGlyph.isHidden = true
+        bubbleView.alpha = 1
+        body.alpha = 1
+        alpha = 1
+        transform = .identity
+    }
+
+    /// The message this row shows, nil for a separator or a notice. Covered by Hide before its
+    /// new layout came (`beginCover`): the cover's copy, so a menu, a tap or VoiceOver can only
+    /// treat it as a cover.
+    var message: ChatMessage? {
+        guard case .bubble(_, let bubble) = layout?.row else { return nil }
+        return coverPending ? HiddenMessages.covered(bubble.message) : bubble.message
+    }
+
+    /// Hide covered this row before its covered layout arrived (`beginCover`).
+    private(set) var coverPending = false
+    /// The cover is up and is the message's whole face: a covered row, or one covered early.
+    private var coverShows: Bool { hasCoverView && !coverView.isHidden && (layout?.cover != nil || coverPending) }
+
+    func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures, media: ChatMediaContext = .empty) {
+        // The same message, no longer held for an accept: its footer changes in a crossfade.
+        let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
+        self.layout = layout
+        let width = bounds.width
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
+        body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
+        // Lifted into a menu, it is the menu's to place until it lands.
+        if liftView.superview === body { liftView.frame = body.bounds }
+
+        guard case .bubble(_, let bubble) = layout.row else {
+            coverHeld = false
+            for view in body.subviews where view !== lineLabel { view.isHidden = true }
+            lineLabel.isHidden = false
+            lineLabel.frame = layout.line
+            let isNotice = if case .notice = layout.row { true } else { false }
+            lineLabel.font = isNotice ? fonts.footer : fonts.separator
+            if case .separator(_, let text) = layout.row { lineLabel.text = text }
+            if case .notice(_, let text) = layout.row { lineLabel.text = text }
+            timeLabel.text = nil
+            isAccessibilityElement = true
+            accessibilityLabel = lineLabel.text
+            accessibilityTraits = isNotice ? .staticText : .header
+            return
+        }
+        let message = bubble.message
+        let own = message.isOwn
+        lineLabel.isHidden = true
+        liftView.isHidden = false
+
+        nameLabel.isHidden = layout.name == nil
+        if let frame = layout.name {
+            nameLabel.frame = placed(frame)
+            nameLabel.font = fonts.name
+            nameLabel.text = message.sender.name
+            nameLabel.textAlignment = rtl ? .right : .left
+        }
+        avatar.isHidden = layout.avatar == nil
+        if let frame = layout.avatar {
+            avatar.frame = placed(frame)
+            avatar.show(message.sender)
+        }
+
+        if let frame = layout.card, let cardLayout = layout.cardLayout, let card = message.card {
+            hasCardView = true
+            cardView.isHidden = false
+            cardView.frame = placed(frame)
+            cardView.configure(card, layout: cardLayout, fonts: fonts)
+            showPicture(of: message, pictures: pictures)
+        } else if hasCardView {
+            cardView.isHidden = true
+            picturedMessage = nil
+        }
+
+        if let frame = layout.media, let mediaLayout = layout.mediaLayout {
+            hasMediaView = true
+            mediaView.isHidden = false
+            mediaView.frame = placed(frame)
+            mediaView.configure(
+                message, layout: mediaLayout, fonts: fonts, pictures: media.pictures, stackTop: media.stackTop(message.id),
+                transfer: media.transfer(message.id)
+            )
+        } else if hasMediaView {
+            mediaView.isHidden = true
+        }
+        for (index, edit) in layout.edits.enumerated() {
+            if editBubbles.count <= index {
+                let bubble = UIView()
+                bubble.layer.cornerCurve = .continuous
+                let label = UILabel()
+                label.numberOfLines = 0
+                body.addSubview(bubble)
+                body.addSubview(label)
+                editBubbles.append((bubble, label))
+            }
+            let (bubble, label) = editBubbles[index]
+            bubble.isHidden = false
+            label.isHidden = false
+            bubble.frame = placed(edit.bubble)
+            // Quieter than the message: the same bubble, faded, as Messages shows earlier versions.
+            bubble.backgroundColor = (own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble).withAlphaComponent(own ? 0.45 : 0.6)
+            bubble.layer.cornerRadius = min(MessagesDesign.bubbleRadius, edit.bubble.height / 2)
+            label.frame = placed(edit.text)
+            label.attributedText = edit.string
+            label.alpha = 0.7
+        }
+        for index in layout.edits.count..<max(layout.edits.count, editBubbles.count) {
+            editBubbles[index].bubble.isHidden = true
+            editBubbles[index].label.isHidden = true
+        }
+
+        bubbleView.isHidden = layout.bubble == nil
+        if let frame = layout.bubble {
+            bubbleView.frame = placed(frame)
+            bubbleView.backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
+            bubbleView.layer.borderWidth = own ? 0 : 0.5
+            bubbleView.layer.cornerRadius = min(MessagesDesign.bubbleRadius, frame.height / 2)
+        }
+        if layout.cover != nil || !coverHeld { coverPending = false }
+        // No cover moving: what was held under one comes back (hidden anyway when covered).
+        if !coverHeld { releaseContent() }
+        if let frame = layout.cover {
+            hasCoverView = true
+            coverView.isHidden = false
+            coverView.setStyle(own: own)
+            if !coverHeld {
+                coverView.frame = placed(frame)
+                coverView.alpha = 1
+                coverView.setGlyphShown(true)
+            }
+            liftView.bringSubviewToFront(coverView)
+        } else if hasCoverView, !coverHeld {
+            coverView.isHidden = true
+        } else if hasCoverView, coverHeld {
+            // Show, mid-way: the message waits under its cover until the cover lifts (below).
+            liftView.bringSubviewToFront(coverView)
+        }
+        textLabel.isHidden = layout.text == nil
+        if let frame = layout.text {
+            textLabel.frame = placed(frame)
+            textLabel.attributedText = layout.attributedText
+            textLabel.textAlignment = layout.isEmojiOnly ? (own != rtl ? .right : .left) : .natural
+        }
+        let quote = message.quote
+        for view in [quoteRule, quoteAuthor, quoteText] { view.isHidden = layout.quote == nil || quote == nil }
+        if let frame = layout.quote, let quote {
+            let box = placed(frame)
+            let secondary = own ? MessagesDesign.ownTextSecondary : Palette.inkSecondary
+            quoteRule.backgroundColor = secondary
+            quoteRule.frame = CGRect(x: rtl ? box.maxX - 3 : box.minX, y: box.minY + 1, width: 3, height: box.height - 2)
+            let inner = CGRect(x: rtl ? box.minX : box.minX + 10, y: box.minY, width: box.width - 10, height: box.height)
+            quoteAuthor.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: layout.quoteAuthor.height)
+            quoteText.frame = CGRect(x: inner.minX, y: inner.minY + layout.quoteText.minY, width: inner.width, height: layout.quoteText.height)
+            quoteAuthor.font = fonts.quoteAuthor
+            quoteAuthor.textColor = own ? MessagesDesign.ownText : Palette.ink
+            quoteAuthor.text = quote.author
+            quoteText.font = quote.text == nil ? fonts.quote.italic : fonts.quote
+            quoteText.textColor = secondary
+            quoteText.text = quote.text ?? MessagesWording.originalGone
+        }
+
+        reactions.isHidden = layout.reactions == nil
+        if let frame = layout.reactions {
+            reactions.frame = placed(frame)
+            reactions.font = fonts.reaction
+            reactions.textColor = Palette.ink
+            reactions.text = layout.reactionText
+            reactions.layer.cornerRadius = frame.height / 2
+        }
+        footerLabel.numberOfLines = 0
+        footerLabel.isHidden = layout.footer == nil
+        if let frame = layout.footer {
+            footerLabel.frame = placed(frame)
+            footerLabel.textAlignment = own != rtl ? .right : .left
+            footerLabel.attributedText = Self.footer(
+                layout.footerText ?? "", retries: layout.footerRetries, warns: layout.footerWarns, edits: layout.footerEdits, fonts: fonts
+            )
+        }
+        if layout.footerWaits, let frame = layout.footer {
+            if footerGlyph.superview == nil {
+                footerGlyph.tintColor = Palette.inkSecondary
+                footerGlyph.contentMode = .center
+                body.addSubview(footerGlyph)
+            }
+            footerGlyph.image = UIImage(glyph: .waiting)
+            footerGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.footer, scale: .small)
+            // Before the words, on the side they start from; alone, at the bubble's edge.
+            let side = ChatRowLayout.footerGlyphSide(fonts)
+            let whole = placed(frame)
+            let gap = layout.footerText == nil ? 0 : ChatRowLayout.footerGlyphGap
+            let trailing = footerLabel.textAlignment == .right
+            // The words get the footer less the clock's room, so lines that wrap (a long name,
+            // large text) never run under it.
+            var text = whole
+            text.size.width -= side + gap
+            if trailing { text.origin.x += side + gap }
+            footerLabel.frame = text
+            let words = layout.footerText == nil ? 0 : min(ceil(footerLabel.attributedText?.size().width ?? 0), text.width)
+            let x = trailing ? text.maxX - words - gap - side : text.minX + words + gap
+            footerGlyph.frame = CGRect(x: x, y: whole.minY + (ceil(fonts.footer.lineHeight) - side) / 2, width: side, height: side)
+            footerGlyph.isHidden = false
+        } else {
+            footerGlyph.isHidden = true
+        }
+        if leftWaiting {
+            // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
+            for layer in [footerLabel.layer, footerGlyph.layer] {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = Motion.crossfadeDuration
+                layer.add(fade, forKey: "footerState")
+            }
+        }
+        if layout.footerBusy, !footerLabel.isHidden {
+            if footerSpinner.superview == nil {
+                footerSpinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+                footerSpinner.hidesWhenStopped = true
+                body.addSubview(footerSpinner)
+            }
+            // Before the words, on the side they start from.
+            let text = footerLabel.frame
+            let words = ceil(footerLabel.attributedText?.size().width ?? 0)
+            let start = footerLabel.textAlignment == .right ? text.maxX - words : text.minX + words
+            footerSpinner.center = CGPoint(x: footerLabel.textAlignment == .right ? start - 9 : start + 9, y: text.midY)
+            footerSpinner.startAnimating()
+        } else {
+            footerSpinner.stopAnimating()
+        }
+        // Who has read up to here (a group): their faces, at the trailing edge. A covered message
+        // keeps them: they say nothing about what it holds.
+        if let frame = layout.seen {
+            hasSeenView = true
+            seenView.isHidden = false
+            let strip = placed(frame)
+            seenView.frame = strip
+            func local(_ rect: CGRect) -> CGRect { placed(rect).offsetBy(dx: -strip.minX, dy: -strip.minY) }
+            seenView.show(
+                message.seenBy, faces: layout.seenFaces.map(local), more: layout.seenMore.map(local), moreText: layout.seenMoreText,
+                font: fonts.footerStrong
+            )
+        } else if hasSeenView {
+            seenView.clear()
+        }
+        // A message that did not leave is dimmed: it is not in the conversation yet.
+        let failed = bubble.status == .failed || bubble.status == .failedAgain
+        // Lightly: its text keeps its contrast, and the red line under it says what happened.
+        bubbleView.alpha = failed ? 0.82 : 1
+        if hasCardView { cardView.alpha = failed ? 0.7 : 1 }
+        if hasMediaView { mediaView.alpha = failed ? 0.7 : 1 }
+        if coverHeld, layout.cover == nil { holdContent() }
+
+        timeLabel.text = layout.time
+        timeLabel.sizeToFit()
+        let focus = layout.focus ?? layout.text ?? .zero
+        timeLabel.center = CGPoint(x: rtl ? -timeLabel.bounds.width / 2 - 4 : width + timeLabel.bounds.width / 2 + 4, y: focus.midY)
+        // Grows with the text, as every glyph beside messages does (ui-motion §2.2).
+        replyGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+        replyGlyph.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        replyGlyph.center = CGPoint(x: rtl ? width - 24 : 24, y: focus.midY)
+
+        isAccessibilityElement = true
+        accessibilityHint = nil
+        if message.isCovered || coverPending {
+            // Who and when, never what (docs/ui-reference.md, "Hidden messages").
+            accessibilityTraits = .button
+            accessibilityHint = MessagesWording.showHint
+            accessibilityLabel = [
+                MessagesWording.hiddenMessage, own ? MessagesWording.youName : message.sender.name, layout.time ?? "",
+                layout.footerSpoken ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
+            ].filter { !$0.isEmpty }.joined(separator: ", ")
+            accessibilityIdentifier = "chat.cover"
+            return
+        }
+        accessibilityTraits = message.card != nil || !message.media.isEmpty || message.file != nil ? .button : .staticText
+        var spoken: [String] = [own ? MessagesWording.youName : message.sender.name]
+        if let quote { spoken.append("\(MessagesWording.reply): \(quote.text ?? MessagesWording.originalGone)") }
+        if hasCardView, !cardView.isHidden, let label = cardView.accessibilityLabel { spoken.append(label) }
+        if hasMediaView, !mediaView.isHidden { spoken.append(mediaView.spokenDescription) }
+        if let text = layout.attributedText?.string { spoken.append(text) }
+        if let reactionText = layout.reactionText { spoken.append(reactionText) }
+        spoken.append(layout.time ?? "")
+        if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
+        if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
+        accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
+    }
+
+    private func placed(_ rect: CGRect) -> CGRect {
+        let width = bounds.width
+        return effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
+    }
+
+    // MARK: The cover (docs/ui-reference.md, "Hidden messages")
+
+    /// Hide: the cover is over the whole message at once, opaque from this frame on; nothing of
+    /// the content fades. `settleCover` then closes it to its own size with the row.
+    func beginCover() {
+        guard let layout, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
+        let own = bubble.message.isOwn
+        hasCoverView = true
+        coverHeld = true
+        // Covered in place already (`coveredInPlace`): nothing is pending.
+        coverPending = layout.cover == nil
+        // VoiceOver hears the cover from now on, never the message under it.
+        accessibilityLabel = MessagesWording.hiddenMessage
+        accessibilityValue = nil
+        accessibilityHint = MessagesWording.showHint
+        accessibilityIdentifier = "chat.cover"
+        coverView.layer.removeAllAnimations()
+        coverView.setStyle(own: own)
+        coverView.isHidden = false
+        coverView.alpha = 1
+        coverView.frame = placed(content)
+        coverView.setGlyphShown(true)
+        liftView.bringSubviewToFront(coverView)
+        // Nothing of the message shows around the cover either (its reactions, an edit's bubbles).
+        holdContent()
+    }
+
+    /// Show: the glyph goes first; `settleCover` then opens the cover to the message's size with
+    /// the row, and `endCoverTransition` lifts it off.
+    func beginReveal() {
+        guard hasCoverView, layout?.cover != nil, !coverPending else { return }
+        coverHeld = true
+        Motion.animate(Motion.quick) { self.coverView.setGlyphShown(false) }
+    }
+
+    /// Inside the row's animation: the cover takes its new size (its own, or the message's).
+    func settleCover() {
+        guard coverHeld, !coverPending, let layout, let target = layout.cover ?? layout.contentFrame else { return }
+        coverView.frame = placed(target)
+        coverView.setGlyphShown(layout.cover != nil)
+    }
+
+    /// After the row's animation: a covered row keeps its cover; a shown one sees it lifted off
+    /// as the message comes in under it.
+    func endCoverTransition() {
+        // Covered early and still waiting for its covered layout: the cover stays.
+        guard coverHeld, !coverPending else { return }
+        coverHeld = false
+        guard layout?.cover == nil else { return }
+        Motion.animate(Motion.quick) {
+            self.coverView.alpha = 0
+            self.releaseContent()
+        } completion: {
+            guard !self.coverHeld, self.layout?.cover == nil else { return }
+            self.coverView.isHidden = true
+            self.coverView.alpha = 1
+        }
+    }
+
+    /// What the message holds (not who sent it, when, or how its send stands) waits unseen, each
+    /// part keeping the alpha it comes back to.
+    private func holdContent() {
+        var parts: [UIView] = [bubbleView, textLabel, quoteRule, quoteAuthor, quoteText, reactions]
+        if hasCardView { parts.append(cardView) }
+        if hasMediaView { parts.append(mediaView) }
+        for (bubble, label) in editBubbles { parts += [bubble, label] }
+        // A part this configure set again (a failed send's dimming) keeps the new value.
+        heldAlphas = parts.map { part in (part, part.alpha > 0 ? part.alpha : heldAlphas.first { $0.view === part }?.alpha ?? 1) }
+        for part in parts { part.alpha = 0 }
+    }
+
+    private func releaseContent() {
+        for (view, alpha) in heldAlphas { view.alpha = alpha }
+        heldAlphas = []
+    }
+
+    /// The cover, at once and with no motion (Reduce Motion, or a cell that was not on screen).
+    func endCoverNow() {
+        guard coverHeld, !coverPending else { return }
+        coverHeld = false
+        coverView.layer.removeAllAnimations()
+        if let frame = layout?.cover {
+            coverView.frame = placed(frame)
+            coverView.setGlyphShown(true)
+        } else {
+            coverView.isHidden = true
+            releaseContent()
+        }
+    }
+
+    private static func footer(_ text: String, retries: Bool, warns: Bool, edits: Bool, fonts: ChatFonts) -> NSAttributedString {
+        let attributed = NSMutableAttributedString(string: text, attributes: [
+            .font: fonts.footer, .foregroundColor: retries || warns ? MessagesDesign.failed : Palette.inkSecondary,
+        ])
+        if edits {
+            // "Edited" opens the earlier versions: the accent says it can be tapped, as in Messages.
+            for word in [MessagesWording.edited, MessagesWording.hideEdits] {
+                let range = (text as NSString).range(of: word)
+                if range.location != NSNotFound { attributed.addAttribute(.foregroundColor, value: Palette.accentOnPaper, range: range) }
+            }
+        }
+        if retries || warns {
+            // The footer's action: Retry (Try Again after a second failure) on a failed send,
+            // Review on one held for a key change.
+            var range = (text as NSString).range(of: retries ? MessagesWording.retry : MessagesWording.review, options: .backwards)
+            if retries, range.location == NSNotFound { range = (text as NSString).range(of: MessagesWording.tryAgain, options: .backwards) }
+            if range.location != NSNotFound {
+                attributed.addAttributes([.font: fonts.footerStrong, .foregroundColor: Palette.accentOnPaper], range: range)
+            }
+        }
+        return attributed
+    }
+
+    /// The card's picture: at once when it is decoded, else the blurred stand-in now and the
+    /// picture fading in when it is ready.
+    private func showPicture(of message: ChatMessage, pictures: ChatPictures) {
+        let id = message.id
+        if let image = pictures.cached(id) {
+            picturedMessage = id
+            return cardView.setPicture(image, fades: false)
+        }
+        // The same message again (a reconfigure): what shows stays until the decode answers.
+        if picturedMessage != id {
+            cardView.setPicture(nil, fades: false)
+            pictures.loadThumb(message) { [weak self] thumb in
+                // Only while the picture itself has not landed.
+                guard let self, self.picturedMessage == id, let thumb, pictures.cached(id) == nil else { return }
+                self.cardView.setPicture(thumb, fades: false)
+            }
+        }
+        picturedMessage = id
+        guard ChatPictures.Source(message) != nil else { return }
+        pictures.load(message) { [weak self] image in
+            guard let self, self.picturedMessage == id, let image else { return }
+            self.cardView.setPicture(image, fades: true)
+        }
+    }
+
+    // MARK: VoiceOver (review M31)
+
+    /// The message's actions for VoiceOver: the conversation builds them from the same menu a
+    /// long press shows, only when VoiceOver asks, so scrolling never pays for them.
+    var accessibilityActionsProvider: (() -> [UIAccessibilityCustomAction])?
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let message else { return nil }
+            var actions = accessibilityActionsProvider?() ?? []
+            if let layout, let open = onOpenMention, !message.isCovered {
+                let text = (layout.attributedText?.string ?? "") as NSString
+                var seen = Set<UUID>()
+                for (range, mention) in layout.mentions where seen.insert(mention.person).inserted && NSMaxRange(range) <= text.length {
+                    let name = text.substring(with: range)
+                    actions.append(UIAccessibilityCustomAction(name: MessagesWording.openPerson(name)) { _ in
+                        open(mention)
+                        return true
+                    })
+                }
+            }
+            // "Seen by": every name with its handle, the list a tap on the faces opens.
+            if !message.seenBy.isEmpty {
+                let people = message.seenBy
+                actions.append(UIAccessibilityCustomAction(name: MessagesWording.seenByTitle) { _ in
+                    UIAccessibility.post(notification: .announcement, argument: MessagesWording.seenByList(people))
+                    return true
+                })
+            }
+            return actions
+        }
+        set {}
+    }
+
+    /// A cover's double tap shows its message (true: done).
+    var onActivateCover: (() -> Bool)?
+
+    override func accessibilityActivate() -> Bool {
+        if message?.isCovered == true, let onActivateCover, onActivateCover() { return true }
+        return super.accessibilityActivate()
+    }
+
+    /// A double tap lands on the bubble or the card, not on the row's empty half, so it opens
+    /// what a finger's tap would.
+    override var accessibilityActivationPoint: CGPoint {
+        get {
+            guard let view = focusView, view.window != nil else { return super.accessibilityActivationPoint }
+            let frame = UIAccessibility.convertToScreenCoordinates(view.bounds, in: view)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        set {}
+    }
+
+    /// The web links in the message's text, in order.
+    var links: [URL] { coverPending ? [] : layout?.links.map(\.url) ?? [] }
+
+    // MARK: Hit testing
+
+    /// What a touch at `point` (in the cell) is on.
+    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, none }
+
+    /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
+    /// what a menu about the message points at.
+    var focusFrame: CGRect? {
+        guard let focus = layout?.focus ?? layout?.text else { return nil }
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let placed = rtl ? CGRect(x: bounds.width - focus.maxX, y: focus.minY, width: focus.width, height: focus.height) : focus
+        return body.convert(placed, to: self)
+    }
+
+    func part(at point: CGPoint) -> Part {
+        guard let layout, case .bubble = layout.row else { return .none }
+        let inBody = convert(point, to: body)
+        if coverShows {
+            // Covered: only the cover and the send's footer answer.
+            if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
+            return coverView.frame.insetBy(dx: -8, dy: -8).contains(inBody) ? .cover : .none
+        }
+        if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
+        if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }
+        if hasMediaView, !mediaView.isHidden, mediaView.frame.insetBy(dx: -4, dy: -4).contains(inBody) {
+            let part = mediaView.part(at: body.convert(inBody, to: mediaView))
+            if part != .none { return .media(part) }
+        }
+        if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
+        if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
+            let inText = body.convert(inBody, to: textLabel)
+            if let mention = mention(at: inText) { return .mention(mention) }
+            if let url = link(at: inText) { return .link(url) }
+            return .bubble
+        }
+        return .none
+    }
+
+    /// Whether `point` (in the cell) is on the message itself: its bubble, card, photos or quote,
+    /// not the empty side of its row. A swipe toward the trailing edge there is a reply; anywhere
+    /// else in the conversation it is Back (Messages' rule). Frames only: asked as a swipe begins.
+    func isOnMessage(at point: CGPoint) -> Bool {
+        guard let layout, case .bubble = layout.row else { return false }
+        let inBody = convert(point, to: body)
+        let parts: [UIView?] = [
+            hasCardView ? cardView : nil, hasMediaView ? mediaView : nil, bubbleView, quoteText, quoteAuthor, hasCoverView ? coverView : nil,
+        ]
+        let slop = -CGFloat(FixedChoices.messagesReplySwipeSlop)
+        return parts.contains { part in
+            guard let part, !part.isHidden, part.superview === liftView else { return false }
+            return part.frame.insetBy(dx: slop, dy: slop).contains(inBody)
+        }
+    }
+
+    /// The link under a point in the text, found with TextKit at the tap (never while scrolling).
+    private func link(at point: CGPoint) -> URL? {
+        guard let layout, !layout.links.isEmpty, let character = character(at: point) else { return nil }
+        return layout.links.first { NSLocationInRange(character, $0.range) }?.url
+    }
+
+    /// The mention under a point in the text (group mentions): only on the name's own glyphs.
+    private func mention(at point: CGPoint) -> ChatMention? {
+        guard let layout, !layout.mentions.isEmpty, let character = character(at: point) else { return nil }
+        return layout.mentions.first { NSLocationInRange(character, $0.range) }?.mention
+    }
+
+    /// The character under a point in the text, when a glyph is there.
+    private func character(at point: CGPoint) -> Int? {
+        guard let layout, let text = layout.attributedText else { return nil }
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: textLabel.bounds.size)
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let glyph = manager.glyphIndex(for: point, in: container)
+        guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -4, dy: -4).contains(point)
+        else { return nil }
+        return manager.characterIndexForGlyph(at: glyph)
+    }
+
+    /// The mentions to open from VoiceOver, one action each ("Open Ana Martín").
+    var onOpenMention: ((ChatMention) -> Void)?
+
+    /// The reactions' pill, where the message has one: it overlaps the bubble's foot, so a lifted
+    /// message takes it whole (it was cut by the bubble's outline, design round 2026-12-06).
+    var reactionsView: UIView? { reactions.isHidden ? nil : reactions }
+
+    /// The view a menu lifts and a reply swipe is about: the card, else the bubble, else the text.
+    var focusView: UIView? {
+        guard let layout, case .bubble = layout.row else { return nil }
+        if hasMediaView, !mediaView.isHidden, layout.bubble == nil { return mediaView }
+        if hasMediaView, !mediaView.isHidden, layout.media != nil { return mediaView }
+        if hasCardView, !cardView.isHidden, layout.bubble == nil { return cardView }
+        if coverShows { return coverView }
+        if layout.bubble != nil { return bubbleView }
+        if hasCardView, !cardView.isHidden { return cardView }
+        return textLabel
+    }
+
+    // MARK: Swipes
+
+    /// - Parameters:
+    ///   - reply: how far the row has been pulled toward a reply, in points.
+    ///   - times: how far the conversation has been pulled to show its times.
+    func setSwipe(reply: CGFloat, armed: Bool, times: CGFloat) {
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let direction: CGFloat = rtl ? -1 : 1
+        let own = message?.isOwn ?? false
+        // The user's bubbles make room for the times; the others stay where they are.
+        let shift = reply * direction - (own ? times * direction : 0)
+        body.transform = shift == 0 ? .identity : CGAffineTransform(translationX: shift, y: 0)
+        timeLabel.transform = times == 0 ? .identity : CGAffineTransform(translationX: -times * direction, y: 0)
+        timeLabel.alpha = min(1, times / 24)
+        let arm = CGFloat(FixedChoices.messagesReplySwipeArm)
+        replyGlyph.alpha = message == nil ? 0 : min(1, max(0, (reply - 12) / (arm - 12)))
+        replyGlyph.tintColor = armed ? Palette.accentOnPaper : Palette.inkSecondary
+        let scale = armed ? 1.15 : 0.7 + 0.3 * min(1, reply / arm)
+        replyGlyph.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
+
+    /// The user's upload or a download moved: only the ring changes, nothing is measured again.
+    func setTransfer(_ fraction: Double?) {
+        guard hasMediaView, !mediaView.isHidden else { return }
+        mediaView.setTransfer(fraction)
+    }
+
+    /// The caption's bubble, when a message with photos has one (a lifted message shows both).
+    var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
+
+    /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover)
+    /// in its own corners, with a photo's caption (they are one message) and the reactions' pill
+    /// (it overlaps the bubble's foot). `hasPlate`: false for text that has no bubble behind it.
+    func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
+        guard let view = focusView else { return nil }
+        let frame = view.convert(view.bounds, to: liftView)
+        let radius = max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0)
+        let path = UIBezierPath(roundedRect: frame, cornerRadius: min(radius, frame.height / 2))
+        if let caption = captionView {
+            path.append(UIBezierPath(roundedRect: caption.convert(caption.bounds, to: liftView), cornerRadius: caption.layer.cornerRadius))
+        }
+        if let pill = reactionsView {
+            let pillFrame = pill.convert(pill.bounds, to: liftView)
+            path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+        }
+        return (path, view !== textLabel)
+    }
+
+    /// The row's furniture a hold leaves in place, where the row shows it (tests read it).
+    var furnitureViews: [UIView] {
+        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner]
+        if hasSeenView { views.append(seenView) }
+        for (bubble, label) in editBubbles { views += [bubble, label] }
+        return views.filter { !$0.isHidden && $0.superview != nil }
+    }
+
+    /// The sender's face beside the last message of their run (a group), when the row shows it.
+    var avatarView: UIView? { avatar.isHidden ? nil : avatar }
+
+    /// A short pulse on the bubble a quote jumped to.
+    func flash() {
+        guard let view = focusView else { return }
+        // Out on `quick`, back on `zoomReturn` (ui-motion §3, the pulse): once, never a loop.
+        guard !Motion.prefersCrossfade else { return }
+        Motion.animate(Motion.quick) {
+            view.transform = CGAffineTransform(scaleX: Motion.pulseScale, y: Motion.pulseScale)
+        } completion: {
+            Motion.animate(Motion.zoomReturn) { view.transform = .identity }
+        }
+    }
+}
+
+/// The part of a row a hold lifts. The system may keep it for the length of a menu; back in its
+/// row it fills the row again, whatever the row became meanwhile.
+final class LiftView: UIView {
+    weak var home: UIView?
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if let home, superview === home, frame != home.bounds { frame = home.bounds }
+    }
+}
+
+/// A hidden message's cover: a bubble in its sender's color with `eye.slash` in it, opaque, the
+/// same for every covered message.
+final class HiddenCoverView: UIView {
+    private let glyph = UIImageView(image: UIImage(systemName: "eye.slash"))
+    private var own: Bool?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        glyph.contentMode = .center
+        glyph.tintColor = Palette.inkSecondary
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        addSubview(glyph)
+        isAccessibilityElement = false
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: HiddenCoverView, _) in
+            view.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setStyle(own: Bool) {
+        guard self.own != own else { return }
+        self.own = own
+        backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
+        glyph.tintColor = own ? MessagesDesign.ownTextSecondary : Palette.inkSecondary
+        layer.borderWidth = own ? 0 : 0.5
+        layer.borderColor = Palette.paperHairline.resolvedColor(with: traitCollection).cgColor
+    }
+
+    func setGlyphShown(_ shown: Bool) {
+        glyph.alpha = shown ? 1 : 0
+        glyph.transform = shown ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = min(MessagesDesign.bubbleRadius, bounds.height / 2)
+        glyph.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        glyph.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+}
+
+/// What a cell needs to show a message's photos beyond its row: the decoded pictures, which card
+/// tops each stack, and how far each transfer has come. The conversation owns them.
+struct ChatMediaContext {
+    var pictures: ChatMediaPictures
+    var stackTop: (UUID) -> Int
+    var transfer: (UUID) -> Double?
+
+    @MainActor static let empty = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in nil })
+}
+
+/// The conversation's layout: one column of rows whose heights came measured. Finding the rows
+/// in a rectangle is a binary search, so a scroll over 1,000 rows costs the same as over 10.
+final class ChatCollectionLayout: UICollectionViewLayout {
+    private var tops: [CGFloat] = []
+    private var heights: [CGFloat] = []
+    private var total: CGFloat = 0
+    private var width: CGFloat = 0
+    /// Room under the last row.
+    static let bottomPadding: CGFloat = Spacing.s
+
+    func setHeights(_ heights: [CGFloat], width: CGFloat) {
+        self.heights = heights
+        self.width = width
+        tops = []
+        tops.reserveCapacity(heights.count)
+        var y: CGFloat = 0
+        for height in heights {
+            tops.append(y)
+            y += height
+        }
+        rowsHeight = y
+        total = y + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    private var rowsHeight: CGFloat = 0
+    /// Room kept under the last row, above the padding: the typing bubble's. Changing it moves
+    /// no row.
+    var footer: CGFloat = 0 {
+        didSet {
+            guard footer != oldValue else { return }
+            total = rowsHeight + footer + Self.bottomPadding
+            invalidateLayout()
+        }
+    }
+
+    /// Where the footer's room is, in the collection view's coordinates.
+    var footerFrame: CGRect { CGRect(x: originX, y: rowsHeight, width: width, height: footer) }
+
+    var contentHeight: CGFloat { total }
+
+    func frame(at index: Int) -> CGRect? {
+        guard heights.indices.contains(index) else { return nil }
+        return CGRect(x: originX, y: tops[index], width: width, height: heights[index])
+    }
+
+    /// The column is centered where the view is wider than it.
+    private var originX: CGFloat { max(0, (((collectionView?.bounds.width ?? width) - width) / 2).rounded()) }
+
+    override var collectionViewContentSize: CGSize { CGSize(width: max(width, collectionView?.bounds.width ?? width), height: total) }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard !heights.isEmpty else { return [] }
+        // The first row whose bottom is past the rectangle's top.
+        var low = 0
+        var high = heights.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if tops[mid] + heights[mid] < rect.minY { low = mid + 1 } else { high = mid }
+        }
+        var attributes: [UICollectionViewLayoutAttributes] = []
+        var index = low
+        let originX = originX
+        while index < heights.count, tops[index] <= rect.maxY {
+            let item = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+            item.frame = CGRect(x: originX, y: tops[index], width: width, height: heights[index])
+            attributes.append(item)
+            index += 1
+        }
+        return attributes
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let frame = frame(at: indexPath.item) else { return nil }
+        let item = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+        item.frame = frame
+        return item
+    }
+
+    /// Only a new width moves the rows (the column is centered in it).
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        newBounds.width != collectionView?.bounds.width
+    }
+}
+#endif

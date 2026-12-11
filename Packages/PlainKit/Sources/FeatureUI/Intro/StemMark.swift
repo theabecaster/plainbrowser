@@ -1,0 +1,410 @@
+#if canImport(UIKit)
+import DesignSystem
+import UIKit
+
+/// The Stem mark drawn with Core Animation layers, so it can assemble on the splash: the stem and
+/// ring draw like a written P, the dawn rises in the window, and the coral fold folds over along
+/// its crease. Static elsewhere (the default-browser step, the empty-tab card).
+///
+/// It wears the chosen app icon's colors (`SplashTheme`, the generator's values), so the mark in
+/// the app is the icon on the Home Screen: Dawn's cream paper, coral fold and dawn by default.
+///
+/// Every animation runs on the render server at up to 120 Hz; the main thread only starts them.
+final class StemMarkView: UIView {
+    private let geometry = StemGeometry()
+    /// Fills the view; the whole mark's settle animates here, apart from the canvas's fit.
+    private let stage = CALayer()
+    /// The 1024 canvas, scaled to fit the mark's box into the view.
+    private let canvas = CALayer()
+    /// The assembly's timed steps (mask off, landing, done), cancelled by a skip.
+    private var pending: [Task<Void, Never>] = []
+    private let viewLayer = CALayer()
+    private let sky = CAGradientLayer()
+    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
+    private let glow = CAGradientLayer()
+    private let sun = CAGradientLayer()
+    private let rim = CAShapeLayer()
+    private let planet = CAGradientLayer()
+    /// The ring and the flap; masked by the drawing stroke while the P is written.
+    private let ringGroup = CALayer()
+    private let paper = CALayer()
+    private let flapShadow = CALayer()
+    private let flap = CATransformLayer()
+    private let flapFront = CALayer()
+    private let flapBack = CAGradientLayer()
+    private let drawMask = CALayer()
+    private let stemStroke = CAShapeLayer()
+    private let bowlStroke = CAShapeLayer()
+    /// The ring's soft shadow on the paper under it, so cream paper holds its edge on cream paper.
+    private let shade = CALayer()
+    /// A soft glow of the icon's own field color around an ink ring (Paper), so the dark ring holds
+    /// its edge on dark paper as it does on the icon's cream. Off for paper rings.
+    private let halo = CALayer()
+    private let shadowed: Bool
+    /// The icon whose colors the mark wears.
+    private(set) var theme: SplashTheme
+    /// The paper's fills on the ring and on the flap's front: body, top-left light, warm lower right.
+    private var paperFills: [(body: CAGradientLayer, light: CAGradientLayer, warm: CAGradientLayer)] = []
+
+    /// Total length of `assemble()`: under the 1.2 s budget.
+    static let assembleDuration: CFTimeInterval = 1.12
+
+    /// - Parameters:
+    ///   - shadowed: casts the ring's shadow on the paper under it (the intro's paper).
+    ///   - theme: the app icon whose colors it wears (`SplashTheme.theme(for: AppIcons.current)`).
+    init(shadowed: Bool = false, theme: SplashTheme = .dawn) {
+        self.shadowed = shadowed
+        self.theme = theme
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityLabel = "Plain"
+        accessibilityTraits = .image
+        build()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let box = StemGeometry.box
+        let scale = min(bounds.width / box.width, bounds.height / box.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stage.frame = bounds
+        canvas.bounds = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+        canvas.anchorPoint = CGPoint(x: box.midX / 1024, y: box.midY / 1024)
+        canvas.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        canvas.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+        CATransaction.commit()
+    }
+
+    // MARK: Building
+
+    private func build() {
+        layer.addSublayer(stage)
+        stage.addSublayer(canvas)
+        let full = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+        let g = geometry
+        let c = StemGeometry.center
+        let r = StemGeometry.inner + 10
+
+        // A shadow path, not the layers' alpha: no offscreen pass.
+        let outline = CGMutablePath()
+        outline.addPath(g.paper)
+        outline.addPath(g.flap)
+        halo.frame = full
+        halo.shadowPath = outline
+        halo.shadowRadius = 22
+        halo.shadowOffset = .zero
+        canvas.addSublayer(halo)
+        if shadowed {
+            shade.frame = full
+            shade.shadowPath = outline
+            shade.shadowColor = BrandArt.ink.cgColor
+            shade.shadowOpacity = 0.14
+            shade.shadowRadius = 40
+            shade.shadowOffset = CGSize(width: 0, height: 22)
+            canvas.addSublayer(shade)
+        }
+
+        // The view: sky, the sun's glow, the sun, the planet's mint rim and the planet.
+        viewLayer.frame = full
+        let windowMask = CAShapeLayer()
+        windowMask.path = g.window
+        viewLayer.mask = windowMask
+        let viewBox = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+        sky.frame = viewBox
+        sky.locations = [0, 0.6, 1]
+        sky.startPoint = CGPoint(x: 0.5, y: 0)
+        sky.endPoint = CGPoint(x: 0.5, y: (g.horizonY - viewBox.minY) / viewBox.height)
+        let sr = StemGeometry.sunRadius
+        glow.frame = SunArt.hazeRect(center: g.sunCenter, radius: sr)
+        sun.frame = SunArt.sunRect(center: g.sunCenter, radius: sr)
+        let pr: CGFloat = 520
+        let planetCenter = CGPoint(x: g.sunCenter.x, y: g.horizonY + pr)
+        rim.path = CGPath(ellipseIn: CGRect(x: planetCenter.x - pr - 4, y: planetCenter.y - pr - 4,
+                                            width: 2 * pr + 8, height: 2 * pr + 8), transform: nil)
+        rim.opacity = 0.9
+        rim.shadowOpacity = 0.9
+        rim.shadowRadius = 6
+        rim.shadowOffset = .zero
+        planet.type = .radial
+        planet.frame = CGRect(x: planetCenter.x - pr, y: planetCenter.y - pr, width: 2 * pr, height: 2 * pr)
+        planet.cornerRadius = pr
+        planet.masksToBounds = true
+        // Centred on the sun (the planet's top), reaching the window's bottom.
+        planet.startPoint = CGPoint(x: 0.5, y: 0)
+        planet.endPoint = CGPoint(x: 0.5 + (viewBox.maxY - g.horizonY + 40) / (2 * pr), y: (viewBox.maxY - g.horizonY + 40) / (2 * pr))
+        for sub in [sky, glow, sun, rim, planet] { viewLayer.addSublayer(sub) }
+        canvas.addSublayer(viewLayer)
+
+        // The paper: soft top-left light and warm lower right, like the icon's ring.
+        ringGroup.frame = full
+        paper.frame = full
+        let paperMask = CAShapeLayer()
+        paperMask.path = g.paper
+        paper.mask = paperMask
+        for sub in paperFill(full) { paper.addSublayer(sub) }
+        // The flap's contact shadow on the ring, under the lifted edge.
+        flapShadow.frame = full
+        flapShadow.shadowPath = g.flap
+        flapShadow.shadowRadius = 9
+        flapShadow.shadowOffset = CGSize(width: 3, height: 9)
+        flapShadow.shadowOpacity = 0.32
+        paper.addSublayer(flapShadow)
+        ringGroup.addSublayer(paper)
+
+        // The flap turns about the crease: paper on the front, coral on the back. The back is
+        // double-sided, so after a half turn its far side shows, mirrored onto the flap's place.
+        flap.bounds = full
+        flap.anchorPoint = CGPoint(x: g.creasePoint.x / 1024, y: g.creasePoint.y / 1024)
+        flap.position = g.creasePoint
+        flapBack.frame = full
+        flapBack.locations = [0, 0.18, 0.6, 1]
+        let edge = g.creasePoint + g.normal * (StemGeometry.outer - StemGeometry.creaseDistance)
+        flapBack.startPoint = CGPoint(x: g.creasePoint.x / 1024, y: g.creasePoint.y / 1024)
+        flapBack.endPoint = CGPoint(x: edge.x / 1024, y: edge.y / 1024)
+        let backMask = CAShapeLayer()
+        backMask.path = g.cap
+        flapBack.mask = backMask
+        flapBack.isDoubleSided = true
+        flapFront.frame = full
+        let frontMask = CAShapeLayer()
+        frontMask.path = g.cap
+        flapFront.mask = frontMask
+        for sub in paperFill(full) { flapFront.addSublayer(sub) }
+        flapFront.isDoubleSided = false
+        flapFront.zPosition = 0.5
+        flap.addSublayer(flapBack)
+        flap.addSublayer(flapFront)
+        ringGroup.addSublayer(flap)
+        canvas.addSublayer(ringGroup)
+
+        // The stroke that writes the P: up the stem, then round the bowl, clockwise from the left.
+        drawMask.frame = full
+        let x = c.x - StemGeometry.outer + StemGeometry.stemWidth / 2
+        let stemPath = CGMutablePath()
+        stemPath.move(to: CGPoint(x: x, y: StemGeometry.box.maxY + 10))
+        stemPath.addLine(to: CGPoint(x: x, y: c.y))
+        stemStroke.path = stemPath
+        stemStroke.lineWidth = StemGeometry.stemWidth + 24
+        let bowl = UIBezierPath(arcCenter: c, radius: 270, startAngle: .pi, endAngle: 3 * .pi, clockwise: true)
+        bowlStroke.path = bowl.cgPath
+        bowlStroke.lineWidth = 150
+        for stroke in [stemStroke, bowlStroke] {
+            stroke.frame = full
+            stroke.fillColor = nil
+            stroke.strokeColor = UIColor.black.cgColor
+            stroke.lineCap = .butt
+            drawMask.addSublayer(stroke)
+        }
+        paint()
+        showAssembled()
+    }
+
+    /// Paper's linear body, its top-left light and its warm lower right (colored by `paint()`).
+    private func paperFill(_ full: CGRect) -> [CALayer] {
+        let box = StemGeometry.box
+        let body = CAGradientLayer()
+        body.frame = full
+        body.locations = [0, 0.5, 1]
+        body.startPoint = CGPoint(x: box.minX / 1024, y: box.minY / 1024)
+        body.endPoint = CGPoint(x: (box.minX + box.width * 0.35) / 1024, y: box.maxY / 1024)
+        let light = CAGradientLayer()
+        light.type = .radial
+        let lr = StemGeometry.outer * 1.2
+        light.frame = CGRect(x: box.minX + 60 - lr, y: box.minY + 40 - lr, width: 2 * lr, height: 2 * lr)
+        light.startPoint = CGPoint(x: 0.5, y: 0.5)
+        light.endPoint = CGPoint(x: 1, y: 1)
+        let warm = CAGradientLayer()
+        warm.type = .radial
+        let wr = StemGeometry.outer * 1.6
+        warm.frame = CGRect(x: box.maxX - wr, y: box.maxY - wr, width: 2 * wr, height: 2 * wr)
+        warm.startPoint = CGPoint(x: 0.5, y: 0.5)
+        warm.endPoint = CGPoint(x: 1, y: 1)
+        paperFills.append((body, light, warm))
+        return [body, light, warm]
+    }
+
+    /// Wears another icon's colors, at once (no animation).
+    func apply(_ theme: SplashTheme) {
+        guard theme != self.theme else { return }
+        self.theme = theme
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        paint()
+        CATransaction.commit()
+    }
+
+    /// Every color of the mark, from `theme`: the icon's paper, fold and the view in its window.
+    private func paint() {
+        let t = theme
+        sky.colors = t.sky.map(\.cgColor)
+        glow.paint(SunArt.hazeStops(t.sunColors))
+        sun.paint(SunArt.sunStops(t.sunColors))
+        rim.fillColor = t.rim.cgColor
+        rim.shadowColor = t.rim.cgColor
+        planet.colors = t.planet.map(\.cgColor)
+        flapShadow.shadowColor = t.flapShade.cgColor
+        flapBack.colors = t.curl.map(\.cgColor)
+        halo.shadowColor = t.field[0].cgColor
+        halo.shadowOpacity = t.hasInkRing ? 0.7 : 0
+        for fill in paperFills {
+            fill.body.colors = t.paper.map(\.cgColor)
+            fill.light.colors = [UIColor.white.withAlphaComponent(t.highlight).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
+            fill.warm.colors = [t.paperWarm.alpha(0.38).cgColor, t.paperWarm.alpha(0).cgColor]
+        }
+    }
+
+    // MARK: States
+
+    /// Removes every animation: the mark as the icon shows it.
+    func showAssembled() {
+        pending.forEach { $0.cancel() }
+        pending = []
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [stage, canvas, viewLayer, sky, glow, sun, ringGroup, flap, flapShadow, stemStroke, bowlStroke, shade, halo] as [CALayer] {
+            layer.removeAllAnimations()
+        }
+        ringGroup.mask = nil
+        flap.transform = Self.folded
+        flapShadow.opacity = 1
+        CATransaction.commit()
+    }
+
+    /// The flap after its half turn about the crease.
+    private static var folded: CATransform3D {
+        let g = StemGeometry()
+        return CATransform3DMakeRotation(.pi, g.axis.x, g.axis.y, 0)
+    }
+
+    /// Plays the assembly once (about 1.1 s). `onLanded` runs when the fold lands, for a haptic.
+    /// Under Reduce Motion it is a short fade-in of the finished mark instead.
+    func assemble(onLanded: @escaping @MainActor () -> Void, completion: @escaping @MainActor () -> Void) {
+        showAssembled()
+        let now = CACurrentMediaTime()
+        if Motion.prefersCrossfade {
+            add(basic("opacity", from: 0, to: 1, at: now, duration: Motion.crossfadeDuration), to: stage)
+            after(Motion.crossfadeDuration, completion)
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Write the P: stem up, then the bowl round from the left.
+        ringGroup.mask = drawMask
+        flap.transform = CATransform3DIdentity
+        flapShadow.opacity = 0
+        CATransaction.commit()
+
+        let write = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.25, 1)
+        let stem = basic("strokeEnd", from: 0, to: 1, at: now, duration: 0.2, timing: CAMediaTimingFunction(name: .easeIn))
+        add(stem, to: stemStroke)
+        add(basic("strokeEnd", from: 0, to: 1, at: now + 0.16, duration: 0.46, timing: write), to: bowlStroke)
+
+        // The whole mark settles from slightly small.
+        add(spring("transform.scale", from: 0.9, to: 1, at: now, duration: 1.0), to: stage, additive: true)
+
+        // The dawn: the window lights from night, the sun rises, its glow blooms.
+        add(basic("opacity", from: 0, to: 1, at: now + 0.18, duration: 0.4), to: viewLayer)
+        let night = BrandArt.nightSky.map(\.cgColor)
+        add(basic("colors", from: night, to: theme.sky.map(\.cgColor), at: now + 0.2, duration: 0.7, timing: write), to: sky)
+        add(basic("position.y", from: sun.position.y + 96, to: sun.position.y, at: now + 0.28, duration: 0.72, timing: write), to: sun)
+        add(basic("opacity", from: 0, to: 1, at: now + 0.45, duration: 0.55), to: glow)
+
+        // The fold: a half turn about the crease, starting as the bowl closes.
+        let perspective: CATransform3D = {
+            var t = CATransform3DIdentity
+            t.m34 = -1 / 1500
+            return t
+        }()
+        let foldStart = now + 0.6
+        let fold = CAKeyframeAnimation(keyPath: "transform")
+        let steps = 24
+        // Keyframes so the perspective holds through the turn (a plain interpolation of two
+        // matrices would flatten it at the half-way point).
+        fold.values = (0...steps).map { k -> NSValue in
+            let angle = CGFloat.pi * CGFloat(k) / CGFloat(steps)
+            let g = geometry
+            return NSValue(caTransform3D: CATransform3DConcat(CATransform3DMakeRotation(angle, g.axis.x, g.axis.y, 0), perspective))
+        }
+        fold.beginTime = foldStart
+        fold.duration = 0.46
+        fold.timingFunction = CAMediaTimingFunction(controlPoints: 0.5, 0, 0.2, 1)
+        fold.fillMode = .backwards
+        fold.preferredFrameRateRange = Self.frameRate
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        flap.transform = Self.folded
+        flapShadow.opacity = 1
+        CATransaction.commit()
+        flap.add(fold, forKey: "fold")
+        add(basic("opacity", from: 0, to: 1, at: foldStart + 0.32, duration: 0.2), to: flapShadow)
+        // The ring's shadow comes as the paper lands.
+        add(basic("opacity", from: 0, to: 1, at: foldStart, duration: 0.45), to: shade)
+        add(basic("opacity", from: 0, to: 1, at: foldStart, duration: 0.45), to: halo)
+
+        // The drawing mask must be gone before the flap swings inside the band.
+        // The swing stays inside the stroke's wide band until well past a quarter turn.
+        after(foldStart - now + 0.04) { [weak self] in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self?.ringGroup.mask = nil
+            CATransaction.commit()
+        }
+        after(foldStart + 0.4 - now, onLanded)
+        after(Self.assembleDuration, completion)
+    }
+
+    /// The window's circle, where the dawn shows through the ring, in `target`'s coordinates.
+    func windowRect(in target: UIView) -> CGRect {
+        let c = StemGeometry.center, r = StemGeometry.inner
+        return canvas.convert(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), to: target.layer)
+    }
+
+    /// Runs `body` after `seconds` unless a skip (`showAssembled`) cancels it first.
+    private func after(_ seconds: CFTimeInterval, _ body: @escaping @MainActor () -> Void) {
+        pending.append(Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            body()
+        })
+    }
+
+    static let frameRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+
+    private func basic(
+        _ keyPath: String, from: Any, to: Any, at time: CFTimeInterval, duration: CFTimeInterval,
+        timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeOut)
+    ) -> CABasicAnimation {
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.fromValue = from
+        animation.toValue = to
+        animation.beginTime = time
+        animation.duration = duration
+        animation.timingFunction = timing
+        animation.fillMode = .backwards
+        animation.preferredFrameRateRange = Self.frameRate
+        return animation
+    }
+
+    private func spring(_ keyPath: String, from: CGFloat, to: CGFloat, at time: CFTimeInterval, duration: CFTimeInterval) -> CASpringAnimation {
+        let animation = CASpringAnimation(perceptualDuration: duration, bounce: 0)
+        animation.keyPath = keyPath
+        animation.fromValue = from - to
+        animation.toValue = 0
+        animation.beginTime = time
+        animation.duration = animation.settlingDuration
+        animation.fillMode = .backwards
+        animation.preferredFrameRateRange = Self.frameRate
+        return animation
+    }
+
+    private func add(_ animation: CAAnimation, to layer: CALayer, additive: Bool = false) {
+        if additive, let property = animation as? CAPropertyAnimation { property.isAdditive = true }
+        layer.add(animation, forKey: (animation as? CAPropertyAnimation)?.keyPath)
+    }
+}
+#endif

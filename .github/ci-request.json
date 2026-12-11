@@ -1,0 +1,14 @@
+{
+  "tests": [
+    "PlainUITests/CommentMentionsTests"
+  ],
+  "shards": 3,
+  "devices": [
+    "17"
+  ],
+  "matrix": "none",
+  "rows": "",
+  "matrixTests": [],
+  "unit": false,
+  "packageIOS": false
+}

@@ -1,0 +1,10 @@
+.DS_Store
+build/
+DerivedData/
+.build/
+*.xcodeproj
+xcuserdata/
+scripts/local.env
+Config/Signing.local.xcconfig
+.claude/worktrees/
+node_modules/

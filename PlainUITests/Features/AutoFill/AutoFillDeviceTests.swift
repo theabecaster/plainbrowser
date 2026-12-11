@@ -1,0 +1,37 @@
+import XCTest
+
+/// The Keychain's guard on a real phone (docs/research/autofill.md, "Device checks"). The
+/// simulator's Keychain skips access control, so this runs on hardware only: the app saves a test
+/// card (4242…) in the real Keychain, shows that it is listed but cannot be read while nobody
+/// answers the system's ask, and removes it. With no passcode on the phone it shows that a card
+/// is refused. Nothing of the phone's settings or the owner's data is touched.
+@MainActor
+final class AutoFillDeviceTests: XCTestCase {
+    func testTheKeychainGuardsACardOnHardware() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("The simulator's Keychain skips access control; checked on the phone")
+        #else
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAutoFillKeychainProbe"]
+        app.launch()
+        let label = app.staticTexts["autoFill.probe"]
+        XCTAssertTrue(label.waitFor(timeout: 30), "the probe did not answer")
+        let report = label.label
+        let attachment = XCTAttachment(string: report)
+        attachment.name = "autofill-keychain-probe"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("[plain-measure] autofill keychain probe: \(report.replacingOccurrences(of: "\n", with: "; "))")
+        if report.contains("passcode: none") {
+            XCTAssertTrue(report.contains("save card: refused, no passcode"), report)
+        } else {
+            XCTAssertTrue(report.contains("save card: ok"), report)
+            XCTAssertTrue(report.contains("listed without ask: yes"), report)
+            XCTAssertTrue(report.contains("read without ask: refused"), report)
+            XCTAssertTrue(report.contains("raw read: refused"), report)
+        }
+        XCTAssertTrue(report.contains("card removed: yes"), report)
+        XCTAssertTrue(report.contains("address: saved, listed, removed"), report)
+        #endif
+    }
+}

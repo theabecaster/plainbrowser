@@ -1,0 +1,168 @@
+{
+  "comment": "Device budgets (docs/plan.md section 2, reasons and sources in docs/research/perf-goals.md). Each metric: its test and the xcresult metric that measures it (filter, scale to the unit), its perf-log column, target (the best realistic number), fail (an absolute regression guard), slack (the ratchet's noise floor, in the metric's unit) and why. Device runs fail at `fail`, or past the ratchet: more than ratchet.tolerance (or slack, whichever is larger) worse than the metric's best in the last ratchet.window passing device rows of the same OS build (the perf log's OS column; an OS update starts a fresh baseline). A metric whose iterations spread more than ratchet.rsdLimit (relative standard deviation) reruns its test once, unless its standard deviation is under ratchet.rerunFloorSlacks x its slack (rerunFloorWhy). On a simulator the gate fails on a regression larger than simRegressionTolerance against the previous sim row of the same runtime build instead.",
+  "simRegressionTolerance": 0.20,
+  "ratchet": {
+    "tolerance": 0.10, "window": 5, "rsdLimit": 0.10, "rerunFloorSlacks": 1,
+    "rerunFloorWhy": "A metric over rsdLimit is not rerun when its standard deviation is under rerunFloorSlacks x its slack: on a tiny median a small jitter reads as a large RSD (suggestions: 4.6 ms median, 49% RSD, about 2 ms of jitter against 8.3 ms slack, 2026-12-03), yet noise inside slack cannot move the ratchet, which already allows slack. A rerun then only costs time and a chance to flake."
+  },
+  "simAb": {
+    "rounds": 3, "maxRounds": 8, "minEffect": 0.05, "confidence": 0.95,
+    "maxLoadPerCore": 0.75, "loadWaitSeconds": 600, "quietWaitSeconds": 2400, "deadlineSeconds": 9000,
+    "baseCacheMB": 3000,
+    "appCode": ["Packages/PlainKit/Sources/", "Packages/PlainKit/Package.swift", "Packages/PlainKit/Package.resolved", "Plain/", "PlainWidgets/", "PlainShare/", "PlainNotifications/", "Brand/", "Config/", "project.yml"],
+    "launchOnly": ["Packages/PlainKit/Sources/WidgetUI/", "Packages/PlainKit/Sources/BrowserImport/", "Packages/PlainKit/Sources/Intelligence/", "PlainWidgets/", "PlainShare/", "PlainNotifications/", "Brand/"],
+    "scopeWhy": "What perf-ab.sh measures by default. appCode: everything that goes into the measured Release app (the package's sources and manifest, the app target, the extensions it embeds, the icons, the build configs, project.yml as a whole since it also holds the app's settings); a diff outside it (tests, scripts, docs, server, tools) cannot move a metric, so the A/B measures nothing. launchOnly: app code that is linked or bundled, so it can move launch and memory (metrics marked launch), but never runs during the measured interactions: the widget, share and notification extensions and their WidgetUI views, import from another browser (only on an import), Browse for Me and summaries (only on request), the icons. Any other app code can move every metric (conservative: ShellUI wires every engine module into every interaction). baseCacheMB: the per-host cache of base Release builds (~/plain-lanes/.perf-base/<sha>), least recently used out first; one build's products are a few hundred MB.",
+    "why": "scripts/perf-ab.sh, the simulator A/B (docs/research/sim-accuracy.md): base and candidate Release builds measured in alternating rounds on one simulator of one test Mac, holding both of its job slots, taken together or not at all. A metric is worse only when the 95% interval of the median difference is above 0 and the difference passes max(slack, minEffect x the base median); it is the same when the whole interval sits inside that margin. Inconclusive metrics get more rounds (their tests only) up to maxRounds. Before each run the host's 1-minute load must be under maxLoadPerCore x its cores, waited for at most loadWaitSeconds; both slots are waited for at most quietWaitSeconds while holding neither (the builds run first, in one slot). Past either wait the A/B refuses rather than measure a busy host. The whole job (builds and rounds, from the moment it gets a slot) stops at deadlineSeconds. minEffect 5%: in the A/A (2026-12-04, docs/research/sim-accuracy.md) two builds of the same source differed by up to 2% in launch and the launch and swipe tests moved 10-15 ms between rounds; 5% of a simulator launch (about 2x the device) is still under half the device ratchet's 10%."
+  },
+  "metrics": {
+    "launchMs": {
+      "launch": true,
+      "label": "main() to first frame, responsive (ms)",
+      "column": "Launch ms",
+      "test": "PerfTests/testLaunch()",
+      "filter": ".identifier | endswith(\"OSSignpost-launch.firstFrame.duration\")",
+      "scale": 1000,
+      "target": 150,
+      "fail": 300,
+      "slack": 8.3,
+      "why": "Apple's launch goal is 400 ms from the icon tap to the first frame, about 100 ms of it the system's, which leaves 300 ms for the app (WWDC19 423): fail there. Pre-main time is not in this interval, so a lean UIKit app reaches its first frame in about half the app's share: target 150, under today's 225."
+    },
+    "searchFieldMs": {
+      "launch": true,
+      "label": "main() to search field focused (ms)",
+      "column": "Field ms",
+      "test": "PerfTests/testLaunchToSearchFieldReady()",
+      "filter": ".identifier | endswith(\"OSSignpost-launch.duration\")",
+      "scale": 1000,
+      "target": 150,
+      "fail": 300,
+      "slack": 8.3,
+      "why": "The field takes focus before the first frame, so it shares the launch budget: Apple's 300 ms app share fails, 150 is the lean-app target (today 198)."
+    },
+    "hitchMsPerS": {
+      "label": "Page scroll hitch ratio (ms/s)",
+      "column": "Hitch ms/s",
+      "test": "PerfTests/testPageScrollHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "A scroll of an ordinary page drops no frame in a perfect app, and Plain already measures 0. Apple's 2020 tiers call under 5 ms/s good and 10 critical (its current page: 10 good, 25 warning); fail at 5, the stricter line. Slack 1 ms/s: one 8 ms hitch per 8 s of scrolling."
+    },
+    "galleryMs": {
+      "label": "Tabs button to gallery visibly settled (ms)",
+      "column": "Gallery ms",
+      "test": "PerfTests/testGalleryOpen()",
+      "filter": ".identifier | endswith(\"OSSignpost-gallery.show.duration\")",
+      "scale": 1000,
+      "target": 330,
+      "fail": 410,
+      "slack": 8.3,
+      "why": "Ends when the page is within 0.5 pt of its card (TabGalleryTransition), not at Core Animation's settle, and starts at the tap (getting the gallery ready counts, since 2026-11-27). The 0.3 s spring with bounce 0.1 (2026-11-28, docs/research/motion-audit.md) comes within 0.5 pt in ~0.3 s, the floor. On it the Duo read 323.9-332.8 ms over 15 device rows (2026-11-30 to 12-04, median ~324.5) and the simulator A/Bs ~300-317. Target 330: the Duo's best plus under one 120 Hz frame. Fail 410: ~25% over the Duo's median, room for a slower phone (the 14 Pro) getting the gallery ready, still far under the 499+ the old spring read. Was 610/750, set for the old 0.42 s spring (device 574-680). Tightened 2026-12-08 from the perf log; the device pass confirms them."
+    },
+    "swipeMs": {
+      "label": "Bar swipe: finger lift to page settled (ms)",
+      "column": "Swipe ms",
+      "test": "PerfTests/testBarSwipe()",
+      "filter": ".identifier | endswith(\"OSSignpost-tab.swipeSettle.duration\")",
+      "scale": 1000,
+      "target": 320,
+      "fail": 600,
+      "slack": 8.3,
+      "why": "From the finger lifting (tab.swipeSettle), so the test's scripted drag is left out. Ends when the page is within 0.5 pt of the neighbour and moving less than 0.5 pt a frame, plus the hand-off (tab.swipeHandoff, ~10-15 ms). The 0.28 s / bounce 0.08 spring (2026-11-27) rests in ~0.26-0.30 s on any width, the Duo's inner page included; the old 0.35 s / 0.12 spring overshot 2-3 pt there and crept back (the ~200 ms in today's 526). Target 320, fail 600."
+    },
+    "lastTabMs": {
+      "launch": true,
+      "label": "main() to first frame with the last tab (ms)",
+      "column": "Last tab ms",
+      "test": "PerfTests/testLaunchToLastTab()",
+      "filter": ".identifier | endswith(\"OSSignpost-launch.firstFrame.duration\")",
+      "scale": 1000,
+      "target": 150,
+      "fail": 300,
+      "slack": 8.3,
+      "why": "The cold-launch budget, with the last tab's picture (decoded off the main thread) and the resting bar on the first frame (today 214)."
+    },
+    "focusMs": {
+      "label": "Address pill tap to keyboard at rest (ms)",
+      "column": "Focus ms",
+      "test": "PerfTests/testAddressBarFocus()",
+      "filter": ".identifier | endswith(\"OSSignpost-urlBar.ready.duration\")",
+      "scale": 1000,
+      "target": 510,
+      "fail": 600,
+      "slack": 8.3,
+      "why": "Ends at keyboardDidShow, so the system keyboard's rise is inside: 0.5 s on iOS 27.2 (the simulator's fastest runs end 1 ms after it). The best possible is that rise starting on the tap's own frame: 500 plus one 120 Hz frame, 510. Fail 600: the rise plus the 100 ms that reads as a delay (Nielsen; Apple's hang threshold)."
+    },
+    "suggestionsMs": {
+      "label": "Keystroke to local suggestions shown (ms)",
+      "column": "Suggest ms",
+      "test": "PerfTests/testKeystrokeToSuggestions()",
+      "filter": ".identifier | endswith(\"OSSignpost-search.suggestions.duration\")",
+      "scale": 1000,
+      "target": 8.3,
+      "fail": 50,
+      "slack": 8.3,
+      "why": "A keystroke's local rows (a database read off the main thread, then one list update) should land on the next 120 Hz frame: target 8.3. RAIL keeps input handling within 50 ms so the visible response fits in 100 ms: fail 50."
+    },
+    "linkPaintMs": {
+      "label": "Link tap to next page's first paint (ms)",
+      "column": "Link paint ms",
+      "test": "PerfTests/testLinkTapToFirstPaint()",
+      "filter": ".identifier == \"dev.plain.linkPaint\"",
+      "scale": 1,
+      "target": 100,
+      "fail": 200,
+      "slack": 8.3,
+      "why": "A tap on a link to the next page's first contentful paint, for a small page served on the phone itself, so the network is left out and what remains is the app's navigation handling and WebKit's load, layout and paint. Target 100: the instant threshold (Nielsen; Apple's hang line). Fail 200: Core Web Vitals' 'good' interaction to next paint (INP)."
+    },
+    "galleryTabMs": {
+      "label": "Gallery card tap to page settled (ms)",
+      "column": "Gallery tab ms",
+      "test": "PerfTests/testGalleryTabOpen()",
+      "filter": ".identifier | endswith(\"OSSignpost-gallery.openTab.duration\")",
+      "scale": 1000,
+      "target": 315,
+      "fail": 390,
+      "slack": 8.3,
+      "why": "The gallery's open in reverse: the same spring (0.3 s, bounce 0.1 since 2026-11-28; was 0.42 s), which visibly rests (within 0.5 pt) at ~0.3 s. On it the Duo read 306.4-313.4 ms over 15 device rows (2026-11-30 to 12-04, median ~308.5) and the simulator A/Bs ~300-305. Target 315: the Duo's best plus under one 120 Hz frame. Fail 390: ~25% over the Duo's median, as the gallery's open. Was 610/750, set for the old spring (device 555). Tightened 2026-12-08 from the perf log; the device pass confirms them."
+    },
+    "newTabMs": {
+      "label": "New Tab to keyboard at rest (ms)",
+      "column": "New tab ms",
+      "test": "PerfTests/testNewTabToSearchField()",
+      "filter": ".identifier | endswith(\"OSSignpost-tab.newReady.duration\")",
+      "scale": 1000,
+      "target": 510,
+      "fail": 600,
+      "slack": 8.3,
+      "why": "Like the address bar's focus: the new tab and its field are ready on the tap's frame and the system keyboard's 0.5 s rise is the rest. Target 510, fail 600."
+    },
+    "memoryMB": {
+      "launch": true,
+      "label": "App memory with 10 tabs (MB)",
+      "column": "Memory MB",
+      "test": "PerfTests/testMemoryWithTenTabs()",
+      "filter": ".identifier | endswith(\".physical_absolute\")",
+      "scale": 0.0009765625,
+      "target": 60,
+      "fail": 150,
+      "slack": 2,
+      "why": "The app process's footprint (XCTMemoryMetric's absolute physical) with ten local pages in tabs, after the gallery showed all ten cards. WebKit's own processes hold the pages and are not counted. A lean UIKit shell is ~40 MB, and ten thumbnails at 2x card size ~1.3 MB each: target 60. Fail 150, twice the simulator's reading, until device rows exist; the ratchet then holds it near its best."
+    },
+    "heavyHitchMsPerS": {
+      "label": "Heavy darkened page scroll hitch ratio (ms/s)",
+      "column": "Heavy hitch ms/s",
+      "test": "PerfTests/testHeavyPageScrollHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 10,
+      "slack": 1,
+      "why": "A large light-only page (6,300 elements, 4,000 rules) darkened by dark pages: scrolling is composited off the main thread, so a perfect app drops nothing, target 0 (docs/research/dark-mode.md: dark pages must add no hitch). No device number yet: fail at 10, Apple's current 'good' ceiling, and the ratchet tightens it from the first passing device row."
+    }
+  }
+}

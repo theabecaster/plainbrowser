@@ -1,0 +1,107 @@
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+/// The queue is acknowledged after a batch commits, without waiting for attachment bytes (storage
+/// S6.4, S6.8; MS-052, MS-058). That is safe only because the commit itself holds what the bytes
+/// need: the attachment's row with its ref (id, key, hash). Kill point: the row is acknowledged
+/// and the download is still on its way when Plain is killed. The next run fetches it from the
+/// row, so nothing is lost although the server no longer has the queue row.
+@Suite(.serialized) struct AckDurabilityTests {
+    private struct Phones {
+        let server: FakeServer
+        let ana: TestDevice
+        let ben: TestDevice
+        let benSecrets: InMemorySecretStore
+        let directory: URL
+        let conversation: String
+    }
+
+    /// Ana and Ben in a DM; Ben's phone keeps its folder and Keychain so it can be launched again.
+    private func phones() async throws -> Phones {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-ack-\(UUID().uuidString)")
+        let ana = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let secrets = InMemorySecretStore()
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let conversation = try await ana.engine.openConversation(withAccount: await ben.accountID)
+        _ = await ana.send("hi", in: conversation)
+        try await eventually("Ben has hi") { await ben.texts(in: conversation) == ["hi"] }
+        return Phones(server: server, ana: ana, ben: ben, benSecrets: secrets, directory: directory, conversation: conversation)
+    }
+
+    /// Ben's phone is killed: its engine stops and a new one opens the same folder and Keychain.
+    private func relaunch(_ p: Phones) async throws -> TestDevice {
+        await p.ben.engine.setActive(false)
+        await p.ben.probe.stop()
+        let back = await TestDevice.make(transport: p.server, baseURL: Pair.base, secret: "x", secrets: p.benSecrets, directory: p.directory)
+        try await eventually("Ben is back") { await back.probe.account.isReady }
+        await back.engine.setActive(true)
+        return back
+    }
+
+    private func card(_ d: TestDevice, _ conversation: String) async -> MessageCard? {
+        let item = await d.engine.messages(conversationID: conversation, limit: 50).items.last
+        if case .card(let card, _)? = item?.content { return card }
+        return nil
+    }
+
+    /// A card's picture: before, its ref lived only in memory until the fetch ended, so a kill
+    /// after the acknowledgement lost the picture for good.
+    @Test func aCardPictureSurvivesAKillAfterTheAck() async throws {
+        let p = try await phones()
+        defer { try? FileManager.default.removeItem(at: p.directory) }
+        let picks = MediaTests.Picks()
+        await p.server.hold("/v1/attachments/", of: "ben")
+        let jpeg = try Data(contentsOf: picks.photo(600, 400))
+        let link = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", imageAspect: 1.5)
+        let id = Identifiers.makeClientID(nowMs: await p.ana.engine.nowMs).uuidString
+        #expect(await p.ana.engine.send(OutgoingMessage(text: "this one", card: link, cardImage: jpeg), id: id, sentAt: Date(), conversationID: p.conversation))
+        try await eventually("Ben has the card", seconds: 20) { await p.ben.texts(in: p.conversation).last == "card:https://example.com/trail:this one" }
+        // The fetch is on its way, and the row is acknowledged: the server holds no copy any more.
+        try await eventually("the fetch waits") { await p.server.waitingCount("/v1/attachments/") == 1 }
+        try await eventually("acknowledged") { await p.server.queuedEnvelopes("ben") == 0 }
+        #expect(await card(p.ben, p.conversation)?.imageFile == nil)
+
+        let back = try await relaunch(p)
+        // The new run asks for the picture from what the commit kept.
+        try await eventually("the new run fetches it", seconds: 20) { await p.server.waitingCount("/v1/attachments/") == 2 }
+        await p.server.release("/v1/attachments/")
+        try await eventually("the picture is there", seconds: 20) { await card(back, p.conversation)?.imageFile != nil }
+        await back.engine.setActive(false)
+        await back.probe.stop()
+        await p.ana.engine.setActive(false)
+        await p.ana.probe.stop()
+    }
+
+    /// A photo: its row (with the ref) commits with the message, so the same kill loses nothing.
+    @Test func aPhotoSurvivesAKillAfterTheAck() async throws {
+        let p = try await phones()
+        defer { try? FileManager.default.removeItem(at: p.directory) }
+        let picks = MediaTests.Picks()
+        await p.server.hold("/v1/attachments/", of: "ben")
+        _ = await MediaTests().send([OutgoingAttachment(kind: .photo, file: picks.photo())], text: "look", from: p.ana, in: p.conversation)
+        try await eventually("Ben has the photo's message", seconds: 20) { await p.ben.texts(in: p.conversation).last == "media:1:look" }
+        try await eventually("the fetch waits") { await p.server.waitingCount("/v1/attachments/") >= 1 }
+        try await eventually("acknowledged") { await p.server.queuedEnvelopes("ben") == 0 }
+        let before = await p.server.waitingCount("/v1/attachments/")
+
+        let back = try await relaunch(p)
+        try await eventually("the new run fetches it", seconds: 20) { await p.server.waitingCount("/v1/attachments/") > before }
+        await p.server.release("/v1/attachments/")
+        try await eventually("the photo is stored", seconds: 20) {
+            let item = await back.engine.messages(conversationID: p.conversation, limit: 50).items.last
+            return MediaTests.media(item).first?.state == .ready
+        }
+        await back.engine.setActive(false)
+        await back.probe.stop()
+        await p.ana.engine.setActive(false)
+        await p.ana.probe.stop()
+    }
+}

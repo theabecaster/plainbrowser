@@ -1,0 +1,24 @@
+<!doctype html><meta charset=utf-8><title>Zahlung</title>
+<form id="paymentForm" action="/buchung/zahlung" method="post">
+  <table>
+    <tr><td>Anrede</td><td><select name="pax[0].salutation" data-expect="-"><option>Herr</option><option>Frau</option></select></td></tr>
+    <tr><td>Vorname</td><td><input type="text" name="pax[0].firstName" data-expect="givenName"></td></tr>
+    <tr><td>Nachname</td><td><input type="text" name="pax[0].lastName" data-expect="familyName"></td></tr>
+    <tr><td>Geburtsdatum</td><td><input type="text" name="pax[0].dob" placeholder="TT.MM.JJJJ" data-expect="-"></td></tr>
+    <tr><td>E-Mail-Adresse</td><td><input type="text" name="contact.mail" data-expect="email"></td></tr>
+    <tr><td>Mobiltelefon</td><td><input type="text" name="contact.msisdn" data-expect="phone"></td></tr>
+    <tr><td>Straße und Hausnummer</td><td><input type="text" name="invoice.str" data-expect="line1"></td></tr>
+    <tr><td>PLZ</td><td><input type="text" name="invoice.plz" maxlength="5" data-expect="postalCode"></td></tr>
+    <tr><td>Ort</td><td><input type="text" name="invoice.ort" data-expect="city"></td></tr>
+    <tr><td>Land</td><td><select name="invoice.land" data-expect="country"><option value="DE">Deutschland</option><option value="AT">Österreich</option><option value="CH">Schweiz</option></select></td></tr>
+    <tr><td>Karteninhaber</td><td><input type="text" name="fop.holder" data-expect="cardName"></td></tr>
+    <tr><td>Kartennummer</td><td><input type="text" name="fop.no" maxlength="19" data-expect="cardNumber"></td></tr>
+    <tr><td>Gültig bis</td><td>
+      <select name="fop.expM" data-expect="cardExpiryMonth"><option value="">MM</option><option>01</option><option>02</option><option>03</option><option>04</option><option>05</option><option>06</option><option>07</option><option>08</option><option>09</option><option>10</option><option>11</option><option>12</option></select>
+      <select name="fop.expY" data-expect="cardExpiryYear"><option value="">JJ</option><option>26</option><option>27</option><option>28</option><option>29</option><option>30</option><option>31</option></select></td></tr>
+    <tr><td>Prüfziffer</td><td><input type="text" name="fop.sec" maxlength="4" data-expect="cardCode"></td></tr>
+    <tr><td>Vielfliegernummer</td><td><input type="text" name="pax[0].ffn" data-expect="-"></td></tr>
+    <tr><td>Gutscheincode</td><td><input type="text" name="voucher" data-expect="-"></td></tr>
+  </table>
+  <button>Jetzt zahlungspflichtig buchen</button>
+</form>

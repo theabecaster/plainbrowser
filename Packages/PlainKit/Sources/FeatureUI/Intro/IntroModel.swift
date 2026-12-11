@@ -1,0 +1,368 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Observation
+import os
+import PerfSignposts
+import SwiftUI
+import UIKit
+
+/// The intro's state: which step is up, the demo toggle and the picked icon. The view controller
+/// owns it; the SwiftUI steps read and change it.
+@Observable
+final class IntroModel {
+    enum Step: String, CaseIterable {
+        case promise, inside, icon, blocking, browseForMe, messages, defaultBrowser
+    }
+
+    /// The first-run intro, or an update intro (docs/research/update-intro.md §4.1): the same
+    /// steps, views and motion; the update flavor has fixed slides, "New in Plain" in the rings'
+    /// place, Skip only between slides, and "Done" at the end.
+    enum Flavor {
+        case firstRun
+        case update(UpdateIntro)
+    }
+
+    let flavor: Flavor
+    var isUpdate: Bool { if case .update = flavor { true } else { false } }
+
+    /// The steps in order. Browse for Me only where Apple Intelligence can run (`IntroSetup`),
+    /// decided once before the first step; the icon step only where the icon can change
+    /// (`AppIconSupport`: not for an iPhone app on a Mac); Messages only where it ships
+    /// (`FixedChoices.updateIntroMessagesShips`); the default-browser step only when its prompts
+    /// are on. An update intro's slides are fixed.
+    private(set) var steps: [Step]
+    /// The step on screen; nil during the splash and after the intro ends.
+    private(set) var step: Step?
+    /// The blocking demo: on is the clean page.
+    var blockingOn = false
+    /// The demo has run its one automatic flip (it never plays again after the user flips it).
+    var blockingDemoPlayed = false
+    /// The icon picked on the icon step (the current Home Screen icon to start).
+    var icon: AppIconChoice
+    /// The previews, decoded off the main thread when the intro starts.
+    var iconPreviews: [AppIconChoice: UIImage] = [:]
+    /// The safe area's height, set by the view controller: the steps leave room for the dawn
+    /// from it (`IntroLayout`).
+    var safeHeight: CGFloat = 0
+    /// How the steps lay out (`IntroLayout.Mode`), set by the view controller in the same pass
+    /// that places the dawn and the mark.
+    var mode = IntroLayout.Mode.phone
+    /// The safe area's leading x in the view: the steps (laid out inside the safe area) place the
+    /// wide mode's columns, which are in the view's coordinates, from it.
+    var safeMinX: CGFloat = 0
+    /// The page the steps are on (`IntroLayout.spread`): its top from the safe area's top, and its
+    /// height (the safe area's on a phone). Set by the view controller with the mode.
+    var spreadTop: CGFloat = 0
+    var spreadHeight: CGFloat = 0
+    /// The step that was on screen when the mode last changed (a fold, an unfold, a rotation): its
+    /// parts are rebuilt in the new arrangement and show at once instead of arriving again.
+    var modeChangedOnStep: Step?
+    /// The window can be a foldable's (`IntroRules.showsUnfoldRow`), set by the view controller
+    /// from its traits: only then does "What's inside" promise two pages side by side.
+    var canUnfold = false
+    /// The on-device model's last answer; nil until the first one.
+    private(set) var aiAvailability: AIAvailability?
+    /// Apple Intelligence became ready while the intro was up (turned on in Settings, or the
+    /// model finished downloading): the step shows its check mark.
+    private(set) var aiBecameReady = false
+    /// The Browse for Me demo has run its one automatic play.
+    var browseDemoPlayed = false
+
+    /// Runs on every step change, for the view controller's mark, field and VoiceOver.
+    @ObservationIgnored var onStepChange: ((Step?) -> Void)?
+    /// Runs once when the user finishes or skips; true for a completion (Let's Go), false for
+    /// Skip, Not Now and Set as Default.
+    @ObservationIgnored var onFinish: ((Bool) -> Void)?
+    @ObservationIgnored private var didFinish = false
+    /// How an update intro was left, for its close (`onFinish` reports a completion only).
+    private(set) var exitReason = UpdateIntroCloseReason.done
+
+    // MARK: Messages (IntroMessagesStep)
+
+    /// The step's sign-in (Passport's flow, in place on the step), made by the view controller
+    /// when the step comes and dropped when it goes.
+    var messagesFlow: PassportFlow?
+    /// What the step says when it has no sign-in (no engine wired).
+    private(set) var messagesLine: String?
+    /// Bumped whenever a step is left and at the end: a callback from a step that was left draws
+    /// nothing and cannot advance (update-intro.md §3.4, "Slide generation").
+    private(set) var slideGeneration = 0
+
+    /// A field of the sign-in is open (the keyboard is up): the step makes room for it.
+    var messagesEngaged: Bool { messagesFlow?.formPhase.isEngaged ?? false }
+
+    /// A Messages field is open in the phone's layout: the dawn window closes to a band for the
+    /// keyboard (`IntroLayout.windowHeight`).
+    var typingOnPhone: Bool { mode == .phone && step == .messages && messagesEngaged }
+
+    /// The view controller moves the dawn window when `typingOnPhone` changes (the steps' SwiftUI
+    /// reports it: the flow lives in the step).
+    @ObservationIgnored var onTypingChange: (() -> Void)?
+
+    init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice, messagesStep: Bool = IntroModel.offersMessagesStep()) {
+        flavor = .firstRun
+        steps = Self.initialSteps(defaultBrowserStep: defaultBrowserStep, iconStep: iconStep, messagesStep: messagesStep)
+        self.icon = icon
+    }
+
+    /// An update intro: its slides, fixed. No icon step, so the icon is only the mark's colors.
+    init(update intro: UpdateIntro, slides: [Step], icon: AppIconChoice) {
+        flavor = .update(intro)
+        steps = slides
+        self.icon = icon
+    }
+
+    /// Messages is in onboarding where it ships (every build since the Messages release). An
+    /// isolated test run gets it only with `-PlainIntroMessages` (Debug), as the default-browser
+    /// step needs its own argument there: the intro's walk-throughs keep their fixed steps.
+    static func offersMessagesStep(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        if TestIsolation.mode(for: arguments) != .off {
+            #if DEBUG
+            return arguments.contains("-PlainIntroMessages")
+            #else
+            return false
+            #endif
+        }
+        return FixedChoices.updateIntroMessagesShips
+    }
+
+    /// The steps before the model's answer (Browse for Me is added by `setAIAvailability`).
+    static func initialSteps(defaultBrowserStep: Bool, iconStep: Bool, messagesStep: Bool = false) -> [Step] {
+        Step.allCases.filter { step in
+            switch step {
+            case .browseForMe: false
+            case .icon: iconStep
+            case .messages: messagesStep
+            case .defaultBrowser: defaultBrowserStep
+            case .promise, .inside, .blocking: true
+            }
+        }
+    }
+
+    /// Skip shows on every onboarding step, and on every update slide but the last (whose own
+    /// exit is the way out; one slide has none).
+    var showsSkip: Bool { !isUpdate || (steps.count > 1 && !isLastStep) }
+
+    /// What the Browse for Me step asks of the user now; nil when the step is left out.
+    var browseForMe: IntroSetup.BrowseForMe? { aiAvailability.flatMap(IntroSetup.browseForMe) }
+
+    /// A new answer from the model. Before the first step it decides whether the Browse for Me
+    /// step is in the intro (after the blocking demo, before the default-browser step); later it
+    /// only changes what the step shows, so the steps never change under the user.
+    func setAIAvailability(_ answer: AIAvailability) {
+        guard answer != aiAvailability, !isUpdate else { return }
+        let before = aiAvailability
+        if step == nil, !didFinish {
+            let wanted = IntroSetup.browseForMe(answer) != nil
+            if wanted, !steps.contains(.browseForMe), let blocking = steps.firstIndex(of: .blocking) {
+                steps.insert(.browseForMe, at: blocking + 1)
+            } else if !wanted {
+                steps.removeAll { $0 == .browseForMe }
+            }
+        }
+        if answer == .available, let before, before != .available, steps.contains(.browseForMe), step != nil {
+            withAnimation(Motion.prefersCrossfade ? IntroMotion.crossfade : IntroMotion.enter) {
+                aiAvailability = answer
+                aiBecameReady = true
+            }
+        } else {
+            withAnimation(IntroMotion.crossfade) { aiAvailability = answer }
+        }
+    }
+
+    /// The system said Plain already is the default browser: the default-browser step leaves the
+    /// intro, unless it is on screen (a step never goes from under the user).
+    func dropDefaultBrowserStep() {
+        guard step != .defaultBrowser, !didFinish else { return }
+        steps.removeAll { $0 == .defaultBrowser }
+    }
+
+    var isLastStep: Bool { step == steps.last }
+
+    /// The splash ended: show the first step.
+    func start() {
+        guard step == nil, !didFinish else { return }
+        go(to: Self.debugStart(in: steps) ?? steps.first)
+    }
+
+    /// Debug, isolated runs only: `-PlainIntroStart <step>` opens the intro on that step, for
+    /// captures driven without UI tests (the Duo's inner screen as a resizable window).
+    private static func debugStart(in steps: [Step]) -> Step? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainIntroStart"),
+              index + 1 < arguments.count, let step = Step(rawValue: arguments[index + 1]), steps.contains(step)
+        else { return nil }
+        return step
+        #else
+        return nil
+        #endif
+    }
+
+    func next() {
+        guard let step, let index = steps.firstIndex(of: step) else { return }
+        if index + 1 < steps.count {
+            go(to: steps[index + 1])
+        } else {
+            finish()
+        }
+    }
+
+    func skip() {
+        Signposts.signposter.emitEvent(Signposts.introSkip, "\(self.step?.rawValue ?? "splash", privacy: .public)")
+        finish(completed: false, reason: .skip)
+    }
+
+    // MARK: Messages
+
+    /// The step has no sign-in to show: it says so over Not Now.
+    func messagesUnreachable() {
+        messagesLine = messagesUnreachableLine
+    }
+
+    /// The sign-in on the step ended. A step that was left in the meantime takes nothing from it.
+    func passportEnded(_ outcome: PassportSignInOutcome, generation: Int) {
+        guard generation == slideGeneration, step == .messages, !didFinish else { return }
+        switch outcome {
+        case .finished:
+            next()
+        case .notNow:
+            messagesNotNow()
+        case .banned:
+            if isUpdate { finish(completed: false, reason: .banned) } else { next() }
+        }
+    }
+
+    /// A link arrived: the intro is over with no exit of its own, and nothing a step started
+    /// draws again.
+    func cut() {
+        didFinish = true
+        slideGeneration += 1
+    }
+
+    /// Not Now: on to the next step, or the end on the last one (no completion).
+    func messagesNotNow() {
+        Signposts.signposter.emitEvent(Signposts.introMessagesAction, "notNow")
+        notNow()
+    }
+
+    /// A step's Not Now: the next step, or on the last one, the end without a completion.
+    func notNow() {
+        if isLastStep { finish(completed: false, reason: .notNow) } else { next() }
+    }
+
+    /// The escape gesture or Esc (update-intro.md §4.2): Skip where it shows, else the step's own
+    /// way out.
+    func escape() {
+        guard step != nil, !didFinish else { return }
+        if showsSkip {
+            skip()
+        } else if step == .messages {
+            notNow()
+        } else {
+            finish(completed: false, reason: .escape)
+        }
+    }
+
+    /// Ends the intro. Let's Go plays the one success that marks a completion, as the dissolve
+    /// starts; Skip, Not Now and Set as Default (which leaves for Settings) end it silently.
+    func finish(completed: Bool = true, reason: UpdateIntroCloseReason? = nil) {
+        guard !didFinish else { return }
+        didFinish = true
+        exitReason = reason ?? (completed ? .done : .notNow)
+        slideGeneration += 1
+        if completed { Haptic.success.play() }
+        go(to: nil)
+        onFinish?(completed)
+    }
+
+    private func go(to next: Step?) {
+        if next != step {
+            slideGeneration += 1
+            messagesLine = nil
+        }
+        withAnimation(Motion.prefersCrossfade ? IntroMotion.crossfade : IntroMotion.exit) { step = next }
+        onStepChange?(next)
+        guard let next else { return }
+        let interval = Signposts.signposter.beginAnimationInterval(Signposts.introStep, "\(next.rawValue, privacy: .public)")
+        Task {
+            try? await Task.sleep(for: .seconds(IntroMotion.stepSettle))
+            Signposts.signposter.endInterval(Signposts.introStep, interval)
+        }
+    }
+
+    /// An icon change is in flight; picks wait for it (the system takes one at a time).
+    private(set) var isChangingIcon = false
+
+    /// Shows the pick at once, then asks the system; a refusal puts the old choice back, so the
+    /// same tile can be tried again.
+    func pick(_ choice: AppIconChoice) {
+        guard choice != icon, !isChangingIcon else { return }
+        let previous = icon
+        icon = choice
+        isChangingIcon = true
+        // The check moves to the tile: a tick. A refusal puts it back with a bump.
+        Haptic.selection.play()
+        Task {
+            let changed = await AppIcons.set(choice)
+            isChangingIcon = false
+            if !changed {
+                icon = previous
+                Haptic.nothingThere.play()
+            }
+        }
+    }
+
+    func loadPreviews() async {
+        guard steps.contains(.icon) else { return }
+        for choice in AppIconChoice.allCases where iconPreviews[choice] == nil {
+            iconPreviews[choice] = await AppIcons.preview(choice)
+        }
+    }
+}
+
+extension UpdateIntroSlide {
+    /// The intro step this slide is.
+    var step: IntroModel.Step {
+        switch self {
+        case .messages: .messages
+        case .inside: .inside
+        }
+    }
+}
+
+/// The intro's motion, in one place (docs/research/intro.md has the reasoning).
+enum IntroMotion {
+    /// A step leaving: it lifts off like a sheet of paper, fading as it rises a little. 0.3 s
+    /// (was 0.38, 2026-11-28, motion audit: the step change read as a wait).
+    static let exit = Animation.smooth(duration: 0.3)
+    /// A step's parts arriving, one after another.
+    /// 0.42 s (was 0.52, motion audit): each part 90% in by ~0.26 s, still unhurried.
+    static let enter = Animation.spring(duration: 0.42, bounce: 0)
+    /// The first part starts after the old step is half gone, so the paper is never empty for long
+    /// (0.12 s with the 0.3 s exit; was 0.16 with 0.38).
+    static let enterDelay: Double = 0.12
+    /// Between one part and the next.
+    static let stagger: Double = 0.065
+    /// When a step change has settled (for its signpost): the last part's arrival.
+    static let stepSettle: Double = 0.72
+    /// The Reduce Motion crossfade.
+    static let crossfade = Motion.crossfadeAnimation
+    /// How far a part rises as it arrives, and how far a leaving step lifts.
+    static let rise: CGFloat = 16
+    static let lift: CGFloat = 10
+    /// The dawn moving to a step's place (and the mark with it on the promise step).
+    static let dawn = Animation.spring(duration: 0.85, bounce: 0)
+    /// The window changing shape between steps: quicker, so it is out of the way before the next
+    /// step's headline arrives under it.
+    static let dawnStep = Animation.spring(duration: 0.42, bounce: 0)
+    /// The blocking demo's page reflow.
+    static let reflow = Animation.spring(duration: 0.55, bounce: 0)
+    /// The longest the first step waits after the splash for the model's answer (it is usually in
+    /// long before the splash ends).
+    static let aiAnswerWait: Duration = .milliseconds(400)
+    /// How often the Browse for Me step reads the answer again while the model is getting ready.
+    static let aiRecheck: Duration = .seconds(2)
+}
+#endif

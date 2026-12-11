@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add Friends Mockups</title>
+<!-- Mockups for docs/research/add-friends-redesign.md. Plain's paper palette (DesignSystem/Palette.swift),
+     iPhone 17 points (402 x 874). Static: each frame is one state. -->
+<style>
+:root{
+  --paper:#FFF6E6; --card:#FFF9EE; --ink:#0A2133; --ink2:rgba(10,33,51,.72); --ink3:rgba(10,33,51,.42);
+  --hair:rgba(10,33,51,.12); --accent:#2366F0; --accentSoft:rgba(35,102,240,.10); --red:#C8372D; --ok:#1F8A5B;
+  --page:#E9E1D2; --frame:#14171C;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#0A2133; --card:#11293D; --ink:#FFF6E6; --ink2:rgba(255,246,230,.76); --ink3:rgba(255,246,230,.45);
+    --hair:rgba(255,246,230,.14); --accent:#8DB6FF; --accentSoft:rgba(141,182,255,.14); --red:#FF8A80; --ok:#6FD3A4;
+    --page:#05111B; --frame:#000;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#0A2133; --card:#11293D; --ink:#FFF6E6; --ink2:rgba(255,246,230,.76); --ink3:rgba(255,246,230,.45);
+  --hair:rgba(255,246,230,.14); --accent:#8DB6FF; --accentSoft:rgba(141,182,255,.14); --red:#FF8A80; --ok:#6FD3A4;
+  --page:#05111B; --frame:#000;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.35 -apple-system,system-ui,"SF Pro Text",sans-serif}
+header.doc{max-width:1200px;margin:0 auto;padding:28px 16px 8px}
+header.doc h1{font:600 28px/1.2 ui-serif,"New York",Georgia,serif;margin:0 0 6px}
+header.doc p{margin:0;color:var(--ink2);max-width:62ch}
+.grid{max-width:1400px;margin:0 auto;padding:16px;display:flex;flex-wrap:wrap;gap:28px;justify-content:center}
+figure{margin:0;width:340px}
+figcaption{margin-top:10px;font-size:13px;color:var(--ink2)}
+figcaption b{color:var(--ink);display:block;font-size:14px;margin-bottom:2px}
+.phone{width:340px;height:740px;border-radius:44px;background:var(--frame);padding:10px;box-shadow:0 18px 40px rgba(0,0,0,.18)}
+.screen{position:relative;width:100%;height:100%;border-radius:36px;overflow:hidden;background:var(--paper)}
+.status{height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font:600 14px system-ui}
+.sheet{position:absolute;inset:44px 0 0 0;background:var(--paper);border-radius:22px 22px 0 0;box-shadow:0 -1px 0 var(--hair)}
+.dim{position:absolute;inset:0;background:rgba(10,33,51,.28)}
+.title{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 10px}
+.title h2{font:700 20px/1.2 -apple-system,system-ui;margin:0}
+.title .done{color:var(--ink);font-weight:600}
+.title .lead{width:40px}
+.body{padding:0 14px}
+.field{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:12px;padding:10px 12px;box-shadow:0 0 0 1px var(--hair) inset}
+.field .at{color:var(--ink3)}
+.field .ph{color:var(--ink3);flex:1}
+.field .typed{flex:1}
+.field .caret{display:inline-block;width:2px;height:17px;background:var(--accent);vertical-align:-3px;margin-left:1px}
+.icon{width:22px;height:22px;display:inline-grid;place-items:center;color:var(--accent);flex:none}
+.sec{margin:16px 4px 6px;font-size:13px;color:var(--ink2);display:flex;justify-content:space-between;align-items:center}
+.card{background:var(--card);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:10px 12px;min-height:56px}
+.row + .row{box-shadow:0 -1px 0 var(--hair)}
+.av{width:40px;height:40px;border-radius:50%;flex:none;display:grid;place-items:center;font:600 17px ui-serif,"New York",Georgia,serif;color:#fff}
+.av.a{background:#E07A5F}.av.b{background:#3D7DD8}.av.c{background:#4C9A7A}.av.d{background:#8A6BC8}.av.e{background:#D49A2A}.av.me{background:var(--ink);color:var(--paper)}
+.who{flex:1;min-width:0}
+.who .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who .h{font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{font-weight:600;color:var(--accent);padding:8px 4px;white-space:nowrap}
+.pill{font-weight:600;font-size:14px;color:#fff;background:var(--accent);border-radius:999px;padding:7px 14px;white-space:nowrap}
+.pill.ghost{background:var(--accentSoft);color:var(--accent)}
+.pill.done{background:transparent;color:var(--ink2);padding:7px 4px}
+.x{color:var(--ink3);font-size:18px;padding:0 4px}
+.line{font-size:13px;color:var(--ink2);padding:4px 6px}
+.pulse{width:40px;display:grid;place-items:center}
+.pulse i{display:block;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 6px var(--accentSoft),0 0 0 13px rgba(35,102,240,.05)}
+.me{display:flex;align-items:center;gap:12px;padding:12px}
+.qr{width:44px;height:44px;border-radius:8px;background:
+  conic-gradient(from 90deg at 30% 30%, var(--ink) 25%, transparent 0) 0 0/11px 11px, var(--paper);box-shadow:0 0 0 1px var(--hair) inset;flex:none}
+.big{margin:8px auto 0;width:300px;height:189px;border-radius:20px;background:#FFF6E6;box-shadow:0 0 0 1px rgba(10,33,51,.08) inset;display:grid;place-items:center;position:relative}
+.big .code{width:150px;height:150px;border-radius:8px;background:
+  conic-gradient(from 90deg at 30% 30%, #0A2133 25%, transparent 0) 0 0/12px 12px,#FFF6E6}
+.big .mark{position:absolute;left:14px;top:12px;font:700 14px ui-serif,"New York",Georgia,serif;color:#0A2133}
+.cta{display:block;text-align:center;background:var(--accent);color:#fff;font-weight:600;border-radius:14px;padding:14px;margin:12px 4px 0}
+.cta.soft{background:var(--card);color:var(--accent);box-shadow:0 0 0 1px var(--hair) inset}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:28px;background:var(--card);border-radius:999px;padding:10px 16px;font-size:14px;box-shadow:0 6px 18px rgba(0,0,0,.12);white-space:nowrap}
+.kbd{position:absolute;left:0;right:0;bottom:0;height:300px;background:#D3D6DB;border-top:1px solid rgba(0,0,0,.08)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .kbd{background:#2B2E33}}
+.list .row{min-height:64px}
+.hdr{display:flex;align-items:center;gap:16px;padding:12px 18px}
+.hdr .sp{flex:1}
+.hdr .t{font:700 26px/1 -apple-system,system-ui}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--accent);font-weight:600}
+.web{background:#FFF6E6;color:#0A2133;height:100%;padding:120px 26px 0;text-align:center;font:17px/1.4 ui-serif,"New York",Georgia,serif}
+.web .av{margin:0 auto 14px;width:72px;height:72px;font-size:30px}
+.web h3{font-size:30px;margin:0 0 6px}
+.web p{margin:0 0 22px;color:rgba(10,33,51,.72)}
+.web a{display:block;margin:10px 0;padding:14px;border-radius:14px;background:#2973FF;color:#fff;font:600 17px system-ui;text-decoration:none}
+.web a.sec2{background:transparent;color:#2366F0;box-shadow:0 0 0 1px rgba(10,33,51,.12) inset}
+.menu{position:absolute;right:18px;top:250px;width:230px;background:var(--card);border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.2);overflow:hidden}
+.menu div{padding:12px 14px;display:flex;justify-content:space-between}
+.menu div + div{box-shadow:0 -1px 0 var(--hair)}
+.menu .new{color:var(--accent);font-weight:600}
+.menu .red{color:var(--red)}
+.note{font-size:12px;color:var(--ink3);text-align:center;margin-top:10px}
+section.part{max-width:1400px;margin:0 auto;padding:8px 16px 0}
+section.part h2{font:600 20px ui-serif,"New York",Georgia,serif;margin:22px 0 0}
+section.part p{margin:4px 0 0;color:var(--ink2);max-width:70ch}
+.svg{display:inline-block;width:20px;height:20px}
+</style>
+</head>
+<body>
+<header class="doc">
+  <h1>Add Friends</h1>
+  <p>One screen for every way to add someone. Search at the top, requests in place, people nearby live, your code one tap away. Mockups for <code>docs/research/add-friends-redesign.md</code>; iPhone 17, light (dark follows the system).</p>
+</header>
+
+<section class="part"><h2>1. The screen</h2><p>Opened from the Messages list's new Add Friends button, the empty list, New Message, the Passport, a group's Add People, or a link.</p></section>
+<div class="grid">
+
+<!-- A1 first run -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+<div class="dim"></div><div class="sheet">
+  <div class="title"><span class="lead"></span><h2>Add Friends</h2><span class="done">Done</span></div>
+  <div class="body">
+    <div class="field"><span class="at">@</span><span class="ph">Username</span></div>
+    <div class="sec"><span>Nearby</span></div>
+    <div class="card"><div class="row">
+      <div class="pulse"><i></i></div>
+      <div class="who"><div class="n" style="white-space:normal">See people nearby</div><div class="h" style="white-space:normal">You see each other while you both have Add Friends open.</div></div>
+      <span class="pill ghost">Turn On</span>
+    </div></div>
+    <div class="sec"><span>In person</span></div>
+    <div style="display:flex;gap:10px"><div class="card" style="flex:1;text-align:center;padding:14px 6px"><div class="icon" style="width:auto"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/></svg></div><div style="font-size:14px;font-weight:500;margin-top:6px">Show My Code</div></div><div class="card" style="flex:1;text-align:center;padding:14px 6px"><div class="icon" style="width:auto"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></svg></div><div style="font-size:14px;font-weight:500;margin-top:6px">Scan Code</div></div></div>
+    <div class="card" style="margin-top:10px"><div class="row" style="min-height:46px"><span class="icon"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 15V4M8 8l4-4 4 4M6 12v7a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-7"/></svg></span><div class="who"><div class="n" style="font-weight:400">Share My Link</div></div></div></div>
+  </div>
+</div></div></div>
+<figcaption><b>A1. First time</b>Nothing asked yet. Search, Nearby (asks Local Network only on Turn On), and Show My Code / Scan Code side by side. No requests section until one arrives.</figcaption></figure>
+
+<!-- A2 live -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+<div class="dim"></div><div class="sheet">
+  <div class="title"><span class="lead"></span><h2>Add Friends</h2><span class="done">Done</span></div>
+  <div class="body">
+    <div class="field"><span class="at">@</span><span class="ph">Username</span></div>
+    <div class="sec"><span>Friend Requests</span></div>
+    <div class="card">
+      <div class="row"><div class="av a">M</div><div class="who"><div class="n">Mara Klein</div><div class="h">@mara.k · “hey it’s mara from…”</div></div><span class="pill">Accept</span><span class="x">•••</span></div>
+    </div>
+    <div class="sec"><span>Nearby <span style="color:var(--ink3)">· Visible to people nearby</span></span><span style="color:var(--ink3)">•••</span></div>
+    <div class="card">
+      <div class="row"><div class="av b">L</div><div class="who"><div class="n">Leo Martínez</div><div class="h">@leo</div></div><span class="pill">Add</span></div>
+      <div class="row"><div class="av c">S</div><div class="who"><div class="n">Sam Okafor</div><div class="h">@sam · Requested</div></div><span class="btn">Message</span></div>
+    </div>
+    <div class="sec"><span>In person</span></div>
+    <div style="display:flex;gap:10px"><div class="card" style="flex:1;text-align:center;padding:14px 6px"><div class="icon" style="width:auto"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/></svg></div><div style="font-size:14px;font-weight:500;margin-top:6px">Show My Code</div></div><div class="card" style="flex:1;text-align:center;padding:14px 6px"><div class="icon" style="width:auto"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></svg></div><div style="font-size:14px;font-weight:500;margin-top:6px">Scan Code</div></div></div>
+    <div class="card" style="margin-top:10px"><div class="row" style="min-height:46px"><span class="icon"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 15V4M8 8l4-4 4 4M6 12v7a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-7"/></svg></span><div class="who"><div class="n" style="font-weight:400">Share My Link</div></div></div></div>
+    <div class="sec"><span>Requested</span></div>
+    <div class="card"><div class="row"><div class="av d">B</div><div class="who"><div class="n">Ben</div><div class="h">@ben · 2 days ago</div></div><span class="btn">Message</span></div></div>
+  </div>
+</div></div></div>
+<figcaption><b>A2. Live</b>Friend requests on top with Accept and a visible ••• (Delete, Report, Block). Nearby is running (it starts by itself once turned on); Add turns into “Requested” with Message. Sent requests wait at the bottom.</figcaption></figure>
+
+<!-- A3 typing -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+<div class="dim"></div><div class="sheet">
+  <div class="title"><span class="lead"></span><h2>Add Friends</h2><span class="done">Done</span></div>
+  <div class="body">
+    <div class="field"><span class="at">@</span><span class="typed">ben<span class="caret"></span></span><span style="color:var(--ink3)">✕</span></div>
+    <div class="card" style="margin-top:12px"><div class="row"><div class="av d">B</div><div class="who"><div class="n">Ben</div><div class="h">@ben</div></div><span class="pill">Add</span></div></div>
+    <div class="sec" style="margin-top:22px"><span>Not found</span></div>
+    <div class="card"><div class="row"><div class="who"><div class="n" style="font-weight:500;white-space:normal">No account found for @benn.</div><div class="h" style="white-space:normal">Your link also gets them Plain.</div></div><span class="btn">Share My Link</span></div></div>
+    <div class="note">(second state of the same row, for illustration)</div>
+  </div>
+  <div class="kbd"></div>
+</div></div></div>
+<figcaption><b>A3. Typing a username</b>The result shows under the field after a short pause, with Add in the row. No second sheet. Not found offers your link, which is also the invite.</figcaption></figure>
+
+<!-- A4 my code -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+<div class="dim"></div><div class="sheet">
+  <div class="title"><span class="lead"></span><h2>My Code</h2><span class="done">Done</span></div>
+  <div class="body">
+    <div class="big"><span class="mark">✻ Plain</span><div class="code"></div></div>
+    <p style="text-align:center;color:var(--ink2);margin:14px 0 0">Let a friend scan this with Plain or their Camera.</p>
+    <div class="card" style="margin-top:16px"><div class="row"><div class="av b">L</div><div class="who"><div class="n">Leo scanned your code</div><div class="h">@leo</div></div><span class="pill">Accept</span><span class="x">✕</span></div></div>
+    <span class="cta soft">Scan Their Code</span>
+    <span class="cta soft" style="margin-top:8px">Share My Link</span>
+  </div>
+</div></div></div>
+<figcaption><b>A4. Showing your code</b>The card’s back, big. Who scanned it arrives in place with Accept (their scan sent a request). Scan and Share are right under it, so two people swap in one go.</figcaption></figure>
+
+<!-- A5 scan result -->
+<figure><div class="phone"><div class="screen" style="background:#1d2a33"><div class="status" style="color:#fff"><span>9:41</span><span></span></div>
+<div class="sheet" style="top:auto;bottom:0;height:330px">
+  <div class="title"><span class="lead"></span><h2></h2><span class="done">Done</span></div>
+  <div class="body" style="text-align:center">
+    <div class="av d" style="margin:0 auto;width:72px;height:72px;font-size:30px">B</div>
+    <div style="font:600 24px ui-serif,'New York',Georgia,serif;margin-top:10px">Ben</div>
+    <div style="color:var(--ink2)">@ben</div>
+    <span class="cta" style="margin-top:22px">Add</span>
+    <div class="note">After Add: “Requested” and Message, in the same place.</div>
+  </div>
+</div></div></div>
+<figcaption><b>A5. A scan or a link</b>The person, big, and one button. No “Add a Friend” title, no seal, no “Checking…” unless the check is slow. Verification happens silently.</figcaption></figure>
+
+</div>
+
+<section class="part"><h2>2. Where it opens from</h2><p>One name, one screen, the same everywhere.</p></section>
+<div class="grid">
+
+<!-- B1 messages list -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+  <div class="hdr"><span style="color:var(--accent)">✎</span><span style="color:var(--accent)">
+    <svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-3.5 3-6 7-6s7 2.5 7 6M19 8v6M16 11h6"/></svg></span>
+    <span class="sp"></span><span style="width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--paper);display:grid;place-items:center;font:600 13px ui-serif">A</span><span class="done" style="font-weight:600">Done</span></div>
+  <div style="padding:2px 18px 10px;font:700 28px/1.1 -apple-system,system-ui">Messages</div>
+  <div class="list" style="padding:0 6px">
+    <div class="row"><span class="icon"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="19" cy="7" r="3" fill="currentColor" stroke="none"/></svg></span><div class="who"><div class="n" style="color:var(--accent)">2 friend requests</div></div><span style="color:var(--ink3)">›</span></div>
+    <div class="row"><div class="av a">A</div><div class="who"><div class="n">Ana Reyes</div><div class="h">See you at 7!</div></div><span class="h" style="font-size:13px;color:var(--ink2)">9:12</span></div>
+    <div class="row"><div class="av b">L</div><div class="who"><div class="n">Leo Park</div><div class="h">You: that’s the one</div></div><span style="font-size:13px;color:var(--ink2)">Yesterday</span></div>
+    <div class="row"><div class="av c">R</div><div class="who"><div class="n">Run club</div><div class="h">Mia: Sunday 8am?</div></div><span style="font-size:13px;color:var(--ink2)">Mon</span></div>
+  </div>
+</div></div>
+<figcaption><b>B1. Messages list</b>Add Friends (person with a plus) sits next to New Message, always. The requests row opens Add Friends at its requests. The Passport moves to your own picture, trailing.</figcaption></figure>
+
+<!-- B2 passport -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+<div class="dim"></div><div class="sheet">
+  <div class="title"><span class="lead"></span><h2>Passport</h2><span class="done">Done</span></div>
+  <div class="body">
+    <div class="big" style="width:300px;height:189px;background:var(--card)"><span class="mark" style="color:var(--ink)">✻</span><span style="position:absolute;left:16px;bottom:14px;font:600 24px ui-serif,'New York',Georgia,serif">@abe</span></div>
+    <div class="card" style="margin-top:16px"><div class="row"><div class="av me">A</div><div class="who"><div class="n">Abe</div><div class="h">Friends see this.</div></div><span style="color:var(--ink3)">›</span></div></div>
+    <div class="card" style="margin-top:14px"><div class="row"><span class="icon">
+      <svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-3.5 3-6 7-6s7 2.5 7 6M19 8v6M16 11h6"/></svg></span><div class="who"><div class="n" style="font-weight:400">Add Friends</div></div><span style="color:var(--ink2)">2</span><span style="color:var(--ink3)">›</span></div></div>
+    <div class="card" style="margin-top:14px">
+      <div class="row"><div class="who"><div class="n" style="font-weight:400">Notifications</div></div><span style="color:var(--ink2)">On</span></div>
+      <div class="row"><div class="who"><div class="n" style="font-weight:400">Read Receipts</div></div></div>
+      <div class="row"><div class="who"><div class="n" style="font-weight:400">Blocked</div></div><span style="color:var(--ink2)">None</span></div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="row"><div class="who"><div class="n" style="font-weight:400">Sign Out</div></div></div><div class="row"><div class="who"><div class="n" style="font-weight:400;color:var(--red)">Delete Account</div></div></div></div>
+  </div>
+</div></div></div>
+<figcaption><b>B2. Passport</b>Five rows (Scan a Code, Share My Link, Add a Friend, Requests, People Nearby) become one: Add Friends, with the request count. The card still flips to its code.</figcaption></figure>
+
+<!-- B3 site comment menu -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+<div class="dim"></div><div class="sheet" style="top:120px">
+  <div class="title"><span class="lead"></span><h2>Comments</h2><span class="done">Done</span></div>
+  <div class="body">
+    <div class="card"><div class="row" style="align-items:flex-start"><div class="who"><div class="h" style="font-weight:600;color:var(--ink)">@leo · 2h</div><div style="margin-top:4px">The second half of this piece is the best writing on it I’ve read.</div></div><span style="color:var(--ink3)">•••</span></div></div>
+  </div>
+  <div class="menu" style="top:130px"><div>Reply</div><div>Like</div><div>Copy Text</div><div class="new">Add @leo <span>＋</span></div><div>Report…</div><div class="red">Block @leo</div></div>
+</div></div></div>
+<figcaption><b>B3. Site Comments</b>Today a name you see in comments is a dead end. The menu gets Add @leo (or Message, for a friend), which opens Add Friends with Leo found.</figcaption></figure>
+
+<!-- B4 web page -->
+<figure><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span></span></div>
+  <div class="web"><div class="av d">A</div><h3>@abe</h3><p>Message @abe on Plain.</p><a>Get Plain</a><a class="sec2">Open in Plain</a><p style="font-size:14px;margin-top:16px">Have Plain? Open it. New here? Get it, then come back to this page.</p></div>
+</div></div>
+<figcaption><b>B4. A link, without Plain</b>Says what the link is for in one line. Today the page is “@abe”, Get Plain, “Then come back here and tap Open in Plain.”, Open in Plain: no reason given, and the instruction stands in front of the button someone with Plain needs.</figcaption></figure>
+
+</div>
+<p class="note" style="padding-bottom:40px">Mockups only: shapes, order and words. Sizes, fonts and motion follow Plain’s existing tokens when built.</p>
+</body>
+</html>

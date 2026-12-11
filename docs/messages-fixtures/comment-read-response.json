@@ -1,0 +1,26 @@
+{
+  "mode": "open",
+  "comments": [
+    {
+      "id": "0193b000-0000-7000-8000-000000000021",
+      "author": {
+        "account_id": "0193a1b2-0000-4000-8000-0000000000a1",
+        "handle": "ana"
+      },
+      "body": "Worth reading: https://example.com/a",
+      "created_at": 1796385600000,
+      "like_count": 3,
+      "reply_count": 2,
+      "state": "visible"
+    },
+    {
+      "id": "0193b000-0000-7000-8000-000000000020",
+      "created_at": 1796385540000,
+      "like_count": 0,
+      "reply_count": 1,
+      "state": "deleted"
+    }
+  ],
+  "next": "AAZhzZn9yQABk7AAAABwAIAAAAAAAAAg",
+  "index": "qiqEWAGTsAAAAHAAgAAAAAAAAAkQX74VAZOwAAAAcACAAAAAAAAACKoqhFgBk7AAAABwAIAAAAAAAAAH-lCjqAGTsAAAAHAAgAAAAAAAAAY"
+}

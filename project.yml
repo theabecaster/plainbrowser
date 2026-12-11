@@ -1,0 +1,282 @@
+# Source of truth for Plain.xcodeproj, which is generated and not tracked.
+# Run `xcodegen generate` after cloning and after adding, moving or deleting files.
+name: Plain
+options:
+  bundleIdPrefix: dev.abrahamgonzalez
+  deploymentTarget:
+    iOS: "27.2"
+  createIntermediateGroups: true
+# Signing team comes from the gitignored Config/Signing.local.xcconfig.
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    # iPhone and iPad. On an iPad-size window Plain lays out as on the Duo's inner screen (top
+    # bar, strip or rail, side pane, split panes), from the window's size classes and bounds,
+    # never the device; a narrow window (Slide Over, a Split View third, a small Stage Manager
+    # window) gets the phone layout (docs/decisions.md, "iPad: the Duo's inner screen").
+    TARGETED_DEVICE_FAMILY: "1,2"
+    # Local device installs pass PLAIN_BUNDLE_SUFFIX=.dev and PLAIN_DISPLAY_SUFFIX=" Dev"
+    # (scripts/install-duo.sh, perf-gate.sh --device), so "Plain Dev" sits beside the TestFlight
+    # app instead of replacing it and never touches its data. TestFlight and Xcode Cloud leave both
+    # empty. The app, its widget extension and their App Group all follow the suffix, so Plain Dev
+    # and the TestFlight app never share a group. Project level: the command line sets it for
+    # every target at once.
+    PLAIN_BUNDLE_SUFFIX: ""
+    PLAIN_DISPLAY_SUFFIX: ""
+    # Read by both entitlements files and both Info.plists (PlainAppGroup, PlainShared.AppGroup).
+    PLAIN_APP_GROUP: group.dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX)
+    # iCloud sync's container (docs/decisions.md, "iCloud sync"): one for Plain and Plain Dev. Plain
+    # Dev (development signing) uses its Development environment, TestFlight its Production one, so
+    # the two never see each other's data. Read by the entitlements and Info.plist
+    # (PlainCloudContainer, CloudSync.CloudKitSync).
+    PLAIN_CLOUD_CONTAINER: iCloud.dev.abrahamgonzalez.plainbrowser
+    # Messages' Keychain group, shared by the app and its Messages extensions (the session token
+    # and device keys; docs/messages-auth.md §7.1). It follows the suffix, so Plain Dev and the
+    # TestFlight app never share it. Read by the entitlements and Info.plist (PlainKeychainGroup).
+    PLAIN_KEYCHAIN_GROUP: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).shared
+    # Messages' dev sign-in (docs/decisions.md, "Messages: dev sign-in"): the dev server's secret,
+    # from the gitignored Config/Signing.local.xcconfig (PLAIN_DEV_AUTH_SECRET), reaches the
+    # Info.plist (PlainDevAuthSecret) in Debug builds only, for the simulator and its tests. A
+    # Release build, Plain Dev on a phone included, never carries it and signs in with Apple.
+    PLAIN_DEV_AUTH_SECRET_DEBUG: ""
+  configs:
+    Debug:
+      PLAIN_DEV_AUTH_SECRET_DEBUG: $(PLAIN_DEV_AUTH_SECRET)
+packages:
+  PlainKit:
+    path: Packages/PlainKit
+targets:
+  # A thin wrapper: launch, scene and window. Everything else lives in Packages/PlainKit.
+  Plain:
+    type: application
+    platform: iOS
+    sources:
+      - path: Plain
+      # The app icon, an Icon Composer document. actool compiles it into the layered icon and
+      # the flat ones older systems use.
+      - path: Brand/AppIcon.icon
+      # Alternate icons the user can pick (first-run intro, Settings > App Icon), named in
+      # ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES below.
+      - path: Brand/AppIcon-Night.icon
+      - path: Brand/AppIcon-Coral.icon
+      - path: Brand/AppIcon-Paper.icon
+      # The controls' intent: App Intents opens the app only when the intent is in both targets.
+      - path: PlainWidgets/OpenPlainIntent.swift
+    dependencies:
+      # The widget extension, embedded in PlugIns.
+      - target: PlainWidgets
+      # Messages' extensions (docs/decisions.md, "Messages: extensions"): the Notification Service
+      # Extension and the Share extension, embedded in PlugIns.
+      - target: PlainNotifications
+      - target: PlainShare
+      # Messages' engine: push registration, the inline reply and the Share extension's records.
+      - package: PlainKit
+        product: Messages
+      - package: PlainKit
+        product: ShellUI
+      # The first-run intro (shown once, before the browser).
+      - package: PlainKit
+        product: FeatureUI
+      - package: PlainKit
+        product: Storage
+      - package: PlainKit
+        product: PerfSignposts
+      # App Intents, widget links and Handoff: the commands, the App Group file, the Spotlight sync.
+      - package: PlainKit
+        product: PlainShared
+      - package: PlainKit
+        product: SystemSync
+      # iCloud sync: favorites, the reading list, history, profiles and open tabs.
+      - package: PlainKit
+        product: CloudSync
+    settings:
+      base:
+        # PLAIN_BUNDLE_SUFFIX and PLAIN_DISPLAY_SUFFIX: project settings above.
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX)
+        # The App Group shared with the widget extension (docs/development.md, "Widgets and App Group"),
+        # and the web-browser entitlement, which Apple granted to the TestFlight app's id only:
+        # Plain Dev (.dev) signs with Plain/Plain.dev.entitlements, which leaves it out.
+        CODE_SIGN_ENTITLEMENTS: Plain/Plain$(PLAIN_BUNDLE_SUFFIX).entitlements
+        PRODUCT_NAME: Plain
+        # The name under the icon.
+        APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # actool compiles these into the app and lists them under CFBundleAlternateIcons, so
+        # UIApplication.setAlternateIconName can switch to them. Names match FeatureUI's AppIconChoice.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Night AppIcon-Coral AppIcon-Paper
+        INFOPLIST_FILE: Plain/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        # UI code: MainActor by default, like the package's UI targets. (Not on the UI tests:
+        # XCTestCase's overrides are nonisolated, so those classes say @MainActor themselves.)
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+  # The search widget (Home Screen, StandBy, Lock Screen) and the Control Center controls. A thin
+  # wrapper: the views and timeline are PlainKit's WidgetUI. Nothing in it runs at app launch.
+  PlainWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PlainWidgets
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    dependencies:
+      - package: PlainKit
+        product: WidgetUI
+      - package: PlainKit
+        product: PlainShared
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        # Under the app's id, so Plain Dev's extension is .dev.widgets.
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).widgets
+        PRODUCT_NAME: PlainWidgets
+        APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)
+        INFOPLIST_FILE: PlainWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: PlainWidgets/PlainWidgets.entitlements
+        SKIP_INSTALL: YES
+        # The intent's perform runs on the main actor in both targets.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+  # Messages' Notification Service Extension (docs/research/messages-notifications.md §4): it opens
+  # a message push for display with the shared Keychain group and the App Group's trust snapshot,
+  # and writes nothing. A thin wrapper over PlainKit's Messages (Notifications/).
+  PlainNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PlainNotifications
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    dependencies:
+      - package: PlainKit
+        product: Messages
+      - sdk: UserNotifications.framework
+      - sdk: Intents.framework
+    settings:
+      base:
+        # Under the app's id, so Plain Dev's extension is .dev.notifications.
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).notifications
+        PRODUCT_NAME: PlainNotifications
+        APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)
+        INFOPLIST_FILE: PlainNotifications/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: PlainNotifications/PlainNotifications.entitlements
+        SKIP_INSTALL: YES
+        # The server the extension's one fetch goes to: Plain Dev talks to dev, Plain to
+        # production (the suffix picks the setting: ".dev" reads PLAIN_MESSAGES_API_HOST__dev).
+        PLAIN_MESSAGES_API_HOST_: api.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
+  # "Plain" in every app's share sheet (docs/research/messages-placement.md §4): a link into a
+  # Plain chat. It seals and posts the message itself (docs/decisions.md, "Share sheet: Send
+  # sends"); a record it could not send goes through the App Group to the app's outbox.
+  PlainShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PlainShare
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    dependencies:
+      - package: PlainKit
+        product: Messages
+      - package: PlainKit
+        product: DesignSystem
+      - package: PlainKit
+        product: PerfSignposts
+      # Read Later and Add to Favorites: the App Group's share-saves inbox (Foundation only).
+      - package: PlainKit
+        product: PlainShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).share
+        PRODUCT_NAME: PlainShare
+        # The name in the share sheet: "Plain" ("Plain Dev" for the device build).
+        APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)
+        INFOPLIST_FILE: PlainShare/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: PlainShare/PlainShare.entitlements
+        SKIP_INSTALL: YES
+        PLAIN_MESSAGES_API_HOST_: api.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
+  # Hosted unit tests: App Intents performed inside the app. No package products of its own: it
+  # uses the app's copies (a second copy would be a second CommandInbox).
+  PlainTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PlainTests
+      # The Share extension's views, compiled into the tests too: an extension cannot be loaded
+      # into a test, so ShareSheetTests lays its screen out in the host app.
+      - path: PlainShare
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    dependencies:
+      - target: Plain
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser.tests
+        GENERATE_INFOPLIST_FILE: YES
+      configs:
+        # @testable needs a Debug app. The perf gate builds the scheme's tests in Release, where
+        # this bundle compiles empty (the Smoke plan runs it in Debug).
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: "*"
+  # UI smoke tests and the launch/hitch perf tests the perf gate runs on the device.
+  PlainUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: PlainUITests
+        excludes:
+          - "*.xctestplan"
+          - Info.plist
+    dependencies:
+      - target: Plain
+      # Signpost names, shared with the app so the metrics measure exactly what the app emits.
+      - package: PlainKit
+        product: PerfSignposts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        # Merged into the generated one: the app's link scheme (PlainLinkScheme), for SystemTests.
+        INFOPLIST_FILE: PlainUITests/Info.plist
+        TEST_TARGET_NAME: Plain
+schemes:
+  Plain:
+    build:
+      targets:
+        Plain: all
+        PlainUITests: [test]
+        PlainTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      testPlans:
+        # Every UI test except the perf tests: the full UI suite, tier 3 (docs/testing.md).
+        - path: PlainUITests/Smoke.xctestplan
+          defaultPlan: true
+        # About 30 end-to-end flows on phone-size screens, plus PlainTests: tier 2, before dev.
+        - path: PlainUITests/Check.xctestplan
+        # The tests that need a window at least 600 pt wide, on an iPad simulator.
+        - path: PlainUITests/Wide.xctestplan
+        # Only the perf tests. scripts/perf-gate.sh runs it on the device in Release.
+        - path: PlainUITests/Perf.xctestplan
+        # Only the Messages phase 0 proof drivers. scripts/proofs-duo.sh run-all runs it on the
+        # device in Debug (the proofs exist only in Debug builds).
+        - path: PlainUITests/Proofs.xctestplan
+    archive:
+      config: Release

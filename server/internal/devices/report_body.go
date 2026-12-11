@@ -1,0 +1,274 @@
+package devices
+
+import (
+	"encoding/base64"
+	"math"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+
+	"plainbrowser.com/server/internal/ids"
+)
+
+// Body validation for report items (protocol §9, §12). Only the kinds a
+// report can show are accepted: text, card, media, file and edit. Every other
+// kind, and every body that breaks a rule of its kind, is "Could not be
+// verified": it is never shown as text and never supports a ban.
+
+type bodyCheck struct {
+	m  map[string]any
+	ok bool
+}
+
+// str reads a string member of min to max scalars. Controls and bidi
+// controls are not an error (a recipient strips them); the owner's output
+// escapes them.
+func (c *bodyCheck) str(name string, required bool, min, max int) string {
+	v, has := c.m[name]
+	if !has {
+		c.ok = c.ok && !required
+		return ""
+	}
+	s, isString := v.(string)
+	if !isString || !utf8.ValidString(s) {
+		c.ok = false
+		return ""
+	}
+	// Limits count scalars after the controls a recipient strips.
+	n := 0
+	for _, r := range s {
+		if r == '\n' || !Escaped(r) {
+			n++
+		}
+	}
+	if n < min || n > max {
+		c.ok = false
+	}
+	return s
+}
+
+// integer reads an integer member in 0 to 2^53 − 1.
+func (c *bodyCheck) integer(name string, required bool) {
+	v, has := c.m[name]
+	if !has {
+		c.ok = c.ok && !required
+		return
+	}
+	f, isNumber := v.(float64)
+	if !isNumber || f < 0 || f > 9007199254740991 || f != math.Trunc(f) {
+		c.ok = false
+	}
+}
+
+func (c *bodyCheck) boolean(name string) {
+	if v, has := c.m[name]; has {
+		if _, isBool := v.(bool); !isBool {
+			c.ok = false
+		}
+	}
+}
+
+func isID(v any) bool {
+	s, isString := v.(string)
+	if !isString || s != strings.ToLower(s) {
+		return false
+	}
+	_, err := ids.Parse(s)
+	return err == nil
+}
+
+func b64Len(v any, n int) bool {
+	s, isString := v.(string)
+	if !isString {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	return err == nil && len(raw) == n
+}
+
+// attachmentRef checks one attachment ref.
+func attachmentRef(v any) bool {
+	m, isObject := v.(map[string]any)
+	if !isObject {
+		return false
+	}
+	c := bodyCheck{m: m, ok: true}
+	for _, name := range []string{"size", "w", "h", "expires_at"} {
+		c.integer(name, true)
+	}
+	typ, _ := m["type"].(string)
+	switch typ {
+	case "image/heic", "image/jpeg", "image/png":
+		c.integer("duration_ms", false)
+	case "video/mp4":
+		c.integer("duration_ms", true)
+	default:
+		return false
+	}
+	if thumb, has := m["thumb"]; has {
+		s, isString := thumb.(string)
+		if !isString {
+			return false
+		}
+		raw, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			raw, err = base64.RawStdEncoding.DecodeString(s)
+		}
+		if err != nil || len(raw) > 2048 {
+			return false
+		}
+	}
+	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32)
+}
+
+// fileRef checks a file ref (protocol §9 "File ref"): an attachment ref's
+// id, key, sha256, size and expires_at; a lowercase RFC 6838 type; a name
+// a recipient can show. The rules are the app's FileRef (MessagesCore).
+func fileRef(v any) bool {
+	m, isObject := v.(map[string]any)
+	if !isObject {
+		return false
+	}
+	c := bodyCheck{m: m, ok: true}
+	c.integer("size", true)
+	c.integer("expires_at", true)
+	typ, _ := m["type"].(string)
+	name, isString := m["name"].(string)
+	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32) &&
+		mimeType(typ) && isString && fileName(name)
+}
+
+// mimeType: type/subtype, 3 to 127 bytes, one slash with something on
+// each side, RFC 6838 restricted-name characters, lowercase.
+func mimeType(s string) bool {
+	if len(s) < 3 || len(s) > 127 || strings.Count(s, "/") != 1 || s[0] == '/' || s[len(s)-1] == '/' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || strings.IndexByte("/!#$&-^_.+", b) >= 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// fileName: after the app's MessageText.sanitized (C0 and C1 controls
+// but U+000A, and the bidi controls, removed; then NFC), 1 to 255 scalars,
+// no '/', '\\', ':' or line feed, no leading '.', and no space or tab at
+// either end. U+007F and U+FEFF stay, as in the app; the terminal output
+// escapes them separately (Safe).
+func fileName(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if !strippedByApp(r) {
+			b.WriteRune(r)
+		}
+	}
+	name := []rune(norm.NFC.String(b.String()))
+	if len(name) < 1 || len(name) > 255 || name[0] == '.' {
+		return false
+	}
+	space := func(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }
+	if space(name[0]) || space(name[len(name)-1]) {
+		return false
+	}
+	for _, r := range name {
+		if r == '/' || r == '\\' || r == ':' || r == '\n' {
+			return false
+		}
+	}
+	return true
+}
+
+// strippedByApp is MessageText.isStripped (protocol §9 text rules).
+func strippedByApp(r rune) bool {
+	switch {
+	case r == '\n':
+		return false
+	case r <= 0x1f, r >= 0x80 && r <= 0x9f:
+		return true
+	case r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
+
+// card checks a card's members (also an edit's card_data).
+func (c *bodyCheck) card() {
+	url := c.str("url", true, 1, 2048)
+	if !strings.HasPrefix(url, "https://") || len(url) > 2048 {
+		c.ok = false
+	}
+	c.str("title", false, 0, 300)
+	c.str("caption", false, 0, 1000)
+	c.str("author", false, 0, 100)
+	c.str("handle", false, 0, 100)
+	c.boolean("video")
+	c.integer("duration_ms", false)
+	c.integer("pages", false)
+	if image, has := c.m["image"]; has && !attachmentRef(image) {
+		c.ok = false
+	}
+}
+
+// validBody reports whether body, already parsed with the strict JSON
+// rules, is a text, card, media, file or edit that keeps every rule of its
+// kind.
+func validBody(body map[string]any) bool {
+	c := bodyCheck{m: body, ok: true}
+	switch kind, _ := body["t"].(string); kind {
+	case "text":
+		c.str("text", true, 1, 4000)
+		if mentions, has := body["mentions"]; has {
+			list, isList := mentions.([]any)
+			if !isList || len(list) > 32 {
+				return false
+			}
+			for _, v := range list {
+				if !isID(v) {
+					return false
+				}
+			}
+		}
+	case "card":
+		c.card()
+		c.str("text", false, 0, 4000)
+	case "media":
+		items, isList := body["items"].([]any)
+		if !isList || len(items) < 1 || len(items) > 10 {
+			return false
+		}
+		for _, v := range items {
+			if !attachmentRef(v) {
+				return false
+			}
+		}
+		c.str("text", false, 0, 4000)
+	case "file":
+		if !fileRef(body["file"]) {
+			return false
+		}
+		c.str("text", false, 0, 4000)
+	case "edit":
+		if !isID(body["target"]) {
+			return false
+		}
+		switch mode, _ := body["mode"].(string); mode {
+		case "text":
+			c.str("text", true, 1, 4000)
+		case "card_data":
+			c.card()
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+	return c.ok
+}

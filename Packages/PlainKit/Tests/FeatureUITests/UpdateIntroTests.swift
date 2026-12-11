@@ -1,0 +1,529 @@
+import BrowserCore
+import Foundation
+import Testing
+@testable import FeatureUI
+
+// The update intro mechanism (docs/research/update-intro.md §12.2) and its Messages instance
+// (messages-update-intro.md §7): keys, arguments, rules, the attempt's state machine, eligibility.
+
+private func freshDefaults() -> UserDefaults {
+    let name = "UpdateIntroTests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return defaults
+}
+
+private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool = true) -> UpdateIntro {
+    UpdateIntro(id: id, sequence: sequence, slides: [.messages], ships: ships, eligibility: AlwaysEligible())
+}
+
+@Suite struct UpdateIntroGateTests {
+    @Test func markedOncePerID() {
+        let defaults = freshDefaults()
+        let first = intro("a-2026-12", sequence: 1)
+        #expect(!UpdateIntroGate.isSeen(first, defaults: defaults))
+        UpdateIntroGate.markSeen(first, defaults: defaults)
+        #expect(UpdateIntroGate.isSeen(first, defaults: defaults))
+        // A new intro is its own: someone who saw the old one sees the new one once.
+        let second = intro("b-2027-01", sequence: 2)
+        #expect(!UpdateIntroGate.isSeen(second, defaults: defaults))
+    }
+
+    /// A downgrade to a build whose intro is older than one current here before never shows it,
+    /// whether the newer one was seen, deferred or off.
+    @Test func newestRetiresOlderIntros() {
+        let defaults = freshDefaults()
+        UpdateIntroGate.raiseNewest(to: intro("b-2027-01", sequence: 2), defaults: defaults)
+        #expect(UpdateIntroGate.isSeen(intro("a-2026-12", sequence: 1), defaults: defaults))
+        // Raising never lowers.
+        UpdateIntroGate.raiseNewest(to: intro("a-2026-12", sequence: 1), defaults: defaults)
+        #expect(defaults.integer(forKey: UpdateIntroGate.newestKey) == 2)
+        // The current one stays unseen: raising is not marking.
+        #expect(!UpdateIntroGate.isSeen(intro("b-2027-01", sequence: 2), defaults: defaults))
+    }
+
+    /// Writers in any order leave the same keys.
+    @Test func writesMerge() {
+        let one = freshDefaults(), two = freshDefaults()
+        let a = intro("a-2026-12", sequence: 1), b = intro("b-2027-01", sequence: 2)
+        UpdateIntroGate.markSeen(a, defaults: one)
+        UpdateIntroGate.markSeen(b, defaults: one)
+        UpdateIntroGate.markSeen(b, defaults: two)
+        UpdateIntroGate.markSeen(a, defaults: two)
+        UpdateIntroGate.markSeen(a, defaults: two)
+        #expect(one.dictionary(forKey: UpdateIntroGate.seenKey) as? [String: Int] == ["a-2026-12": 1, "b-2027-01": 2])
+        #expect(two.dictionary(forKey: UpdateIntroGate.seenKey) as? [String: Int] == ["a-2026-12": 1, "b-2027-01": 2])
+        #expect(one.integer(forKey: UpdateIntroGate.newestKey) == 2)
+        #expect(two.integer(forKey: UpdateIntroGate.newestKey) == 2)
+    }
+
+    /// A new user's onboarding (finish or skip) spends the current intro, whatever its ships flag.
+    @Test func onboardingMarksTheCurrentIntro() throws {
+        let defaults = freshDefaults()
+        let current = try #require(UpdateIntros.current)
+        UpdateIntroGate.onboardingFinished(defaults: defaults)
+        #expect(UpdateIntroGate.isSeen(current, defaults: defaults))
+    }
+}
+
+@Suite struct UpdateIntrosHistoryTests {
+    /// Ids and sequences are never reused: the committed list of every intro ever declared.
+    @Test func idsAndSequencesAreUniqueAndIncreasing() throws {
+        let history = UpdateIntros.history
+        #expect(Set(history.map(\.id)).count == history.count)
+        #expect(zip(history, history.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
+        let current = try #require(UpdateIntros.current)
+        #expect(history.contains { $0.id == current.id && $0.sequence == current.sequence })
+        #expect(current.sequence == history.last?.sequence)
+        #expect(!current.slides.isEmpty)
+    }
+
+    @Test func messagesIsTheFirst() {
+        #expect(UpdateIntro.messages.id == "messages-2026-12")
+        #expect(UpdateIntro.messages.sequence == 1)
+        #expect(UpdateIntro.messages.slides == [.messages])
+    }
+
+    /// The Messages release (owner, 2026-12-06): the TestFlight app (the bundle id without `.dev`,
+    /// as under `swift test`) ships the update intro, so updaters meet Messages once.
+    @Test func messagesShipsInEveryBuild() {
+        #expect(UpdateIntro.messages.ships)
+        #expect(FixedChoices.updateIntroMessagesShips)
+    }
+
+    #if os(iOS)
+    /// Onboarding has the Messages step for a real user; an isolated test run only when asked.
+    @MainActor @Test func onboardingOffersMessagesOutsideTestRuns() {
+        #expect(IntroModel.offersMessagesStep(arguments: []))
+        #expect(!IntroModel.offersMessagesStep(arguments: ["-PlainInMemoryStore"]))
+        #if DEBUG
+        #expect(IntroModel.offersMessagesStep(arguments: ["-PlainInMemoryStore", "-PlainIntroMessages"]))
+        #endif
+    }
+    #endif
+}
+
+@Suite struct UpdateIntroOverrideTests {
+    @Test func realLaunch() {
+        #expect(UpdateIntroOverride.from([]) == .none)
+        #expect(UpdateIntroOverride.from([UpdateIntroOverride.skipArgument]) == .off)
+    }
+
+    /// Isolation turns it off; the due argument works in any build, isolated only.
+    @Test func isolatedRuns() {
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore"]) == .off)
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore", "-PlainUpdateIntroDue", "scripted"]) == .due(scriptedCheck: true))
+        #expect(UpdateIntroOverride.from(["-PlainTestStore", "-PlainUpdateIntroDue", "real"]) == .due(scriptedCheck: false))
+        // Outside an isolated run it never reaches a user.
+        #expect(UpdateIntroOverride.from(["-PlainUpdateIntroDue", "scripted"]) == .none)
+        // Skip wins over everything.
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore", "-PlainUpdateIntroDue", "scripted", "-PlainSkipUpdateIntro"]) == .off)
+    }
+
+    #if DEBUG
+    @Test func debugArguments() {
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore", "-PlainShowUpdateIntro"]) == .show)
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore", "-PlainRespectUpdateIntroSeen"]) == .respectSeen)
+        // Due comes before Show, Show before Respect.
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore", "-PlainShowUpdateIntro", "-PlainUpdateIntroDue", "real"]) == .due(scriptedCheck: false))
+        #expect(UpdateIntroOverride.from(["-PlainInMemoryStore", "-PlainRespectUpdateIntroSeen", "-PlainShowUpdateIntro"]) == .show)
+        // Not outside an isolated run.
+        #expect(UpdateIntroOverride.from(["-PlainShowUpdateIntro"]) == .none)
+    }
+
+    @Test func fixtures() {
+        let isolated = ["-PlainInMemoryStore", "-PlainUpdateIntroFixture"]
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+    }
+    #endif
+}
+
+@Suite struct UpdateIntroRulesTests {
+    private func might(
+        _ current: UpdateIntro? = intro(), override: UpdateIntroOverride = .none, introSeen: Bool = true, seen: Bool = false,
+        onboarded: Bool = false, instance: Bool = true, command: Bool = false, splash: Bool = true
+    ) -> Bool {
+        UpdateIntroRules.mightShow(
+            current: current, override: override, introSeen: introSeen, seen: seen, onboardedThisLaunch: onboarded,
+            instanceMightShow: instance, launchedForCommand: command, hasSplash: splash)
+    }
+
+    /// update-intro.md §2.4 and §3.1, one row each. The opening screen is not an input (owner,
+    /// 2026-12-07): `.search`, `.searchOverLastTab` and `.lastTab` all may show it.
+    @Test func whoAndWhen() {
+        #expect(might())
+        #expect(!might(nil), "no current intro")
+        #expect(!might(intro(ships: false)), "ships off")
+        #expect(!might(introSeen: false), "never finished onboarding: still a new user")
+        #expect(!might(seen: true), "seen")
+        #expect(!might(onboarded: true), "never onboarding and an update intro in one launch")
+        #expect(!might(instance: false))
+        #expect(!might(command: true), "a link always wins")
+        #expect(!might(splash: false), "no splash: a return, a new window, a link")
+        #expect(!might(override: .off))
+    }
+
+    /// The forced arguments skip the keys and the ships flag, never the splash or the link.
+    @Test func forcedArguments() {
+        #expect(might(intro(ships: false), override: .show, introSeen: false, seen: true))
+        #expect(might(intro(ships: false), override: .due(scriptedCheck: false), seen: true))
+        #expect(!might(override: .show, command: true))
+        #expect(!might(override: .due(scriptedCheck: true), splash: false))
+        // Respect: the keys decide, in a build where it does not ship.
+        #expect(might(intro(ships: false), override: .respectSeen))
+        #expect(!might(intro(ships: false), override: .respectSeen, seen: true))
+    }
+
+    private func validate(
+        ending: String = "metal", check: UpdateIntroCheck? = .show, override: UpdateIntroOverride = .none, seen: Bool = false,
+        stillDue: Bool = true, blocker: String? = nil, slot: Bool = true
+    ) -> String? {
+        UpdateIntroRules.validate(ending: ending, check: check, override: override, seen: seen, stillDue: stillDue, blocker: blocker) { slot }
+    }
+
+    /// §3.4 validation, a step each.
+    @Test func validation() {
+        #expect(validate() == nil)
+        #expect(validate(ending: "iris") == nil)
+        #expect(validate(ending: "crossfade") == nil)
+        // Owner, 2026-12-07: a touch, typing or a resize that cut the splash short, and a splash
+        // whose pictures were late, still show it; only the app leaving defers it.
+        #expect(validate(ending: "skipped") == nil)
+        #expect(validate(ending: "missed") == nil)
+        #expect(validate(ending: "left") == "splash:left")
+        #expect(validate(check: nil) == "late")
+        #expect(validate(seen: true) == "seen")
+        #expect(validate(stillDue: false) == "stillDue")
+        #expect(validate(blocker: "inactive") == "inactive")
+        #expect(validate(blocker: "busy") == "busy")
+        #expect(validate(slot: false) == "tipSlot")
+        // Forced: steps 2 (scripted and Show only) and 3 pass by force; 1, 4, 5, 6 always run.
+        #expect(validate(check: nil, override: .show, seen: true, stillDue: false) == nil)
+        #expect(validate(check: nil, override: .due(scriptedCheck: false)) == "late")
+        #expect(validate(override: .due(scriptedCheck: false), seen: true) == nil)
+        #expect(validate(ending: "left", override: .show) == "splash:left")
+        #expect(validate(blocker: "keys") == "keys")
+        #expect(validate(override: .show, blocker: "busy") == "busy")
+    }
+
+    /// The tip slot is claimed only when everything else passed: a failed validation never
+    /// spends the launch's one tip.
+    @Test func tipSlotClaimedLast() {
+        var claimed = false
+        _ = UpdateIntroRules.validate(ending: "metal", check: .show, override: .none, seen: true, stillDue: true, blocker: nil) {
+            claimed = true
+            return true
+        }
+        #expect(!claimed)
+    }
+
+    /// A splash that ends before the check answered waits for it (a `missed` splash always
+    /// does); the app leaving never waits.
+    @Test func waitsForTheCheck() {
+        #expect(UpdateIntroRules.waitsForCheck(ending: "missed", check: nil))
+        #expect(UpdateIntroRules.waitsForCheck(ending: "skipped", check: nil))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "metal", check: .show))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "left", check: nil))
+    }
+}
+
+/// A scene for the attempt, recording what it was asked to do.
+@MainActor
+private final class FakeHost: UpdateIntroHost {
+    var blocker: String?
+    var slot = true
+    var searchUnchanged = true
+    var releases: [Bool] = []
+    var presented: [Int] = []
+    var dismissed: [(UpdateIntroCloseReason, Bool)] = []
+
+    func updateIntroBlocker() -> String? { blocker }
+    func claimUpdateIntroTipSlot() -> Bool { slot }
+    var updateIntroSearchUnchanged: Bool { searchUnchanged }
+    func releaseUpdateIntroHold(reload: Bool) { releases.append(reload) }
+    func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) { presented.append(generation) }
+    func dismissUpdateIntro(_ reason: UpdateIntroCloseReason, restoreFocus: Bool, generation: Int) {
+        dismissed.append((reason, restoreFocus))
+    }
+}
+
+@MainActor
+@Suite struct UpdateIntroAttemptTests {
+    private func pending(_ intro: UpdateIntro = intro(), override: UpdateIntroOverride = .none) -> (UpdateIntroAttempt, FakeHost, UserDefaults) {
+        let defaults = freshDefaults()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        let host = FakeHost()
+        #expect(attempt.begin(intro, override: override, host: host))
+        return (attempt, host, defaults)
+    }
+
+    @Test func showsOnANaturalEndAfterShow() {
+        let (attempt, host, defaults) = pending()
+        attempt.checkAnswered(.show, generation: attempt.generation)
+        attempt.splashEnded("metal")
+        #expect(attempt.phase == .shown)
+        #expect(host.presented == [attempt.generation])
+        // Counted the moment it is visible.
+        #expect(UpdateIntroGate.isSeen(intro(), defaults: defaults))
+        #expect(host.releases.isEmpty, "the hold stays while it is up")
+    }
+
+    @Test func onlyOncePerProcess() {
+        let (attempt, host, _) = pending()
+        #expect(!attempt.begin(intro(), override: .none, host: host))
+    }
+
+    @Test func checkAnswers() {
+        let (notNeeded, notNeededHost, defaults) = pending()
+        notNeeded.checkAnswered(.notNeeded("session"), generation: notNeeded.generation)
+        #expect(notNeeded.phase == .abandoned)
+        #expect(UpdateIntroGate.isSeen(intro(), defaults: defaults), "not needed marks it")
+        #expect(notNeededHost.releases == [true])
+
+        let (notNow, _, notNowDefaults) = pending()
+        notNow.checkAnswered(.notNow("offline"), generation: notNow.generation)
+        #expect(notNow.phase == .abandoned)
+        #expect(!UpdateIntroGate.isSeen(intro(), defaults: notNowDefaults), "not now writes nothing")
+        // A late splash end after an abandon does nothing.
+        notNow.splashEnded("metal")
+        #expect(notNow.phase == .abandoned)
+    }
+
+    /// The splash ended first: the intro waits for the check, then shows (a `missed` splash ends
+    /// before the first frame, the check starts after it).
+    @Test func waitsForALateCheck() {
+        for ending in ["missed", "metal", "skipped"] {
+            let (attempt, host, defaults) = pending()
+            attempt.splashEnded(ending, checkWait: .seconds(60))
+            #expect(attempt.phase == .pending, "\(ending)")
+            #expect(host.presented.isEmpty)
+            attempt.checkAnswered(.show, generation: attempt.generation)
+            #expect(attempt.phase == .shown, "\(ending)")
+            #expect(UpdateIntroGate.isSeen(intro(), defaults: defaults))
+        }
+        // A late "not needed" still marks it; a late "not now" defers it.
+        let (needed, _, neededDefaults) = pending()
+        needed.splashEnded("missed", checkWait: .seconds(60))
+        needed.checkAnswered(.notNeeded("session"), generation: needed.generation)
+        #expect(needed.phase == .abandoned)
+        #expect(UpdateIntroGate.isSeen(intro(), defaults: neededDefaults))
+    }
+
+    /// A forced run's scripted check answers as the check starts, after the first frame: a
+    /// `missed` splash (before the first frame) waits for it, as in a real launch.
+    @Test func aMissedSplashWaitsForTheFirstFrame() {
+        let (attempt, host, _) = pending(override: .show)
+        attempt.splashEnded("missed", checkWait: .seconds(60))
+        #expect(attempt.phase == .pending)
+        #expect(host.presented.isEmpty)
+        attempt.startCheck()
+        #expect(attempt.phase == .shown)
+    }
+
+    /// The app leaves the foreground while the attempt waits (for the check, or before its
+    /// splash ended): next cold launch. A shown intro stays.
+    @Test func leavingEndsAPendingAttempt() {
+        let (waiting, waitingHost, defaults) = pending()
+        waiting.splashEnded("missed", checkWait: .seconds(60))
+        waiting.sceneLeft(FakeHost())
+        #expect(waiting.phase == .pending, "only the owner scene's leaving")
+        waiting.sceneLeft(waitingHost)
+        #expect(waiting.phase == .abandoned)
+        waiting.checkAnswered(.show, generation: waiting.generation)
+        #expect(waitingHost.presented.isEmpty)
+        #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
+
+        let (shown, shownHost, _) = pending(override: .show)
+        shown.startCheck()
+        shown.splashEnded("metal")
+        shown.sceneLeft(shownHost)
+        #expect(shown.phase == .shown)
+    }
+
+    /// A check that does not answer within the wait: abandoned, nothing written; its answer
+    /// arriving later is ignored.
+    @Test func checkPastTheWaitIsLate() async throws {
+        let (attempt, host, defaults) = pending()
+        attempt.splashEnded("metal", checkWait: .milliseconds(20))
+        #expect(attempt.phase == .pending)
+        for _ in 0 ..< 100 where attempt.phase == .pending { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(attempt.phase == .abandoned)
+        #expect(host.presented.isEmpty)
+        #expect(host.releases == [true])
+        attempt.checkAnswered(.notNeeded("session"), generation: attempt.generation)
+        #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
+    }
+
+    /// Every ending but the app leaving shows it (owner, 2026-12-07).
+    @Test func everyEnding() {
+        for ending in ["metal", "iris", "crossfade", "skipped", "missed"] {
+            let (attempt, host, _) = pending(override: .show)
+            attempt.startCheck()
+            attempt.splashEnded(ending)
+            #expect(attempt.phase == .shown, "\(ending) \(attempt.phase) \(host.presented)")
+        }
+        let (attempt, host, _) = pending(override: .show)
+        attempt.startCheck()
+        attempt.splashEnded("left")
+        #expect(attempt.phase == .abandoned)
+        #expect(host.releases == [true])
+    }
+
+    /// A key that reached the app, a finger still down, or a launch screen the person changed
+    /// (typed, closed the search, opened the bar or another tab, tapped a link): the next cold
+    /// launch.
+    @Test func aKeyOrAChangeDefersIt() {
+        for blocker in ["keys", "touching", "busy"] {
+            let (attempt, host, defaults) = pending(override: .show)
+            host.blocker = blocker
+            attempt.startCheck()
+            attempt.splashEnded("skipped")
+            #expect(attempt.phase == .abandoned, "\(blocker)")
+            #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
+        }
+    }
+
+    /// An abandon gives a still-focused field its keyboard back, typed into or not; only a
+    /// command or the scene leaving keeps it down.
+    @Test func abandonReloadsUnlessAbrupt() {
+        let (attempt, host, _) = pending(override: .show)
+        host.searchUnchanged = false
+        host.blocker = "busy"
+        attempt.startCheck()
+        attempt.splashEnded("skipped")
+        #expect(host.releases == [true])
+        let (gone, goneHost, _) = pending(override: .show)
+        gone.sceneDisconnected(goneHost)
+        #expect(goneHost.releases == [false])
+    }
+
+    @Test func commands() {
+        // Before validation.
+        let (before, beforeHost, _) = pending(override: .show)
+        before.commandArrived()
+        #expect(before.phase == .abandoned)
+        #expect(beforeHost.releases == [false], "a command's page: no keyboard")
+        before.splashEnded("metal")
+        #expect(beforeHost.presented.isEmpty)
+
+        // While it is up: removed at once, no focus.
+        let (shown, shownHost, _) = pending(override: .show)
+        shown.startCheck()
+        shown.splashEnded("metal")
+        shown.commandArrived()
+        #expect(shown.phase == .closing(.command))
+        #expect(shownHost.dismissed.map(\.0) == [.command])
+        #expect(shownHost.dismissed.map(\.1) == [false])
+
+        // During the dissolve: the close turns abrupt once; a second command does nothing more.
+        let (closing, closingHost, _) = pending(override: .show)
+        closing.startCheck()
+        closing.splashEnded("metal")
+        closing.close(.done)
+        closing.commandArrived()
+        closing.commandArrived()
+        #expect(closing.phase == .closing(.command))
+        #expect(closingHost.dismissed.map(\.0) == [.done, .command])
+        #expect(closingHost.dismissed.map(\.1) == [true, false])
+        closing.closed(generation: closing.generation)
+        #expect(closing.phase == .closed)
+        // After closed: nothing.
+        closing.commandArrived()
+        #expect(closingHost.dismissed.count == 2)
+    }
+
+    @Test func closeIsIdempotentAndGenerationChecked() {
+        let (attempt, host, _) = pending(override: .show)
+        attempt.startCheck()
+        attempt.splashEnded("metal")
+        attempt.close(.notNow, generation: attempt.generation + 1)
+        #expect(attempt.phase == .shown, "a stale presentation's close does nothing")
+        attempt.close(.notNow, generation: attempt.generation)
+        attempt.close(.done)
+        #expect(attempt.phase == .closing(.notNow))
+        #expect(host.dismissed.count == 1)
+        attempt.closed(generation: attempt.generation - 1)
+        #expect(attempt.phase == .closing(.notNow))
+    }
+
+    @Test func focusComesBackOnlyToAnUnchangedSearch() {
+        let (attempt, host, _) = pending(override: .show)
+        attempt.startCheck()
+        attempt.splashEnded("metal")
+        host.searchUnchanged = false
+        attempt.close(.done)
+        #expect(host.dismissed.first?.1 == false)
+    }
+
+    @Test func onlyTheOwnerScenesDisconnection() {
+        let (attempt, host, _) = pending(override: .show)
+        attempt.sceneDisconnected(FakeHost())
+        #expect(attempt.phase == .pending)
+        attempt.sceneDisconnected(host)
+        #expect(attempt.phase == .abandoned)
+    }
+
+    @Test func validationFailures() {
+        let (busy, busyHost, defaults) = pending(override: .show)
+        busyHost.blocker = "busy"
+        busy.startCheck()
+        busy.splashEnded("metal")
+        #expect(busy.phase == .abandoned)
+        #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
+
+        let (slot, slotHost, _) = pending(override: .show)
+        slotHost.slot = false
+        slot.startCheck()
+        slot.splashEnded("metal")
+        #expect(slot.phase == .abandoned)
+    }
+
+    @Test func replayAfterTheLaunch() {
+        let defaults = freshDefaults()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        let host = FakeHost()
+        #expect(attempt.replay(intro(), host: host))
+        #expect(attempt.phase == .shown)
+        #expect(!attempt.replay(intro(), host: host), "not while one is up")
+        attempt.close(.done)
+        attempt.closed(generation: attempt.generation)
+        #expect(attempt.replay(intro(), host: host))
+        #expect(host.presented.count == 2)
+    }
+}
+
+@Suite struct MessagesUpdateEligibilityTests {
+    private func eligibility(
+        session: MessagesPresence = .absent, key: MessagesPresence = .absent, online: Bool = true, signedIn: Bool = false
+    ) -> MessagesUpdateEligibility {
+        MessagesUpdateEligibility(probe: MessagesUpdateProbe(
+            session: { session }, accountKey: { key }, hasSession: { signedIn }, networkSatisfied: { online }))
+    }
+
+    /// messages-update-intro.md §1.2, every outcome.
+    @Test func checks() async {
+        #expect(await eligibility().check() == .show)
+        #expect(await eligibility(session: .present).check() == .notNeeded("session"))
+        #expect(await eligibility(key: .present).check() == .notNeeded("accountKey"))
+        #expect(await eligibility(session: .present, key: .unavailable).check() == .notNeeded("session"))
+        #expect(await eligibility(session: .unavailable, key: .present).check() == .notNeeded("accountKey"))
+        #expect(await eligibility(session: .unavailable).check() == .notNow("keychain"))
+        #expect(await eligibility(key: .unavailable).check() == .notNow("keychain"))
+        #expect(await eligibility(online: false).check() == .notNow("offline"))
+    }
+
+    /// The live reads answer true, false or nil (unreadable).
+    @Test func presenceFromAKeychainRead() {
+        #expect(MessagesPresence(true) == .present)
+        #expect(MessagesPresence(false) == .absent)
+        #expect(MessagesPresence(nil) == .unavailable)
+    }
+
+    @MainActor @Test func stillDueUntilASignIn() {
+        #expect(eligibility().stillDue())
+        #expect(!eligibility(signedIn: true).stillDue())
+        #expect(eligibility().mightShow())
+    }
+}

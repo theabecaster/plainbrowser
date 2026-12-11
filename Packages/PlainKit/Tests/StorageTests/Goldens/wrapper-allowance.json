@@ -1,0 +1,14 @@
+{
+  "readWrapper" : [
+    ["PRAGMA query_only = 1", "PRAGMA query_only=1", "PRAGMA query_only = ON", "PRAGMA query_only = true"],
+    ["PRAGMA query_only = 0", "PRAGMA query_only=0", "PRAGMA query_only = OFF", "PRAGMA query_only = false"]
+  ],
+  "rule" : "Transaction statements compare by kind and position; the spellings in one list are the same statement. The read wrapper pair is required where S0 has it (in-memory reads); its spellings in one list are the same statement, and it must bracket exactly one read-only transaction. Nothing else is allowed to differ outside sql-allowlist.json.",
+  "transactionEquivalents" : [
+    ["BEGIN DEFERRED TRANSACTION", "BEGIN DEFERRED", "BEGIN", "BEGIN TRANSACTION"],
+    ["BEGIN IMMEDIATE TRANSACTION", "BEGIN IMMEDIATE"],
+    ["BEGIN EXCLUSIVE TRANSACTION", "BEGIN EXCLUSIVE"],
+    ["COMMIT TRANSACTION", "COMMIT", "END", "END TRANSACTION"],
+    ["ROLLBACK TRANSACTION", "ROLLBACK"]
+  ]
+}

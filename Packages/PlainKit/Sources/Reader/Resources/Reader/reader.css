@@ -1,0 +1,240 @@
+/* Plain reader view. No settings: text size follows Dynamic Type (-apple-system-body), colors
+   follow light and dark mode, and the accent is Lagoon Blue (#2973FF). Served from the
+   plain-reader: scheme, never the network. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #FFF6E6; /* Paper, the app background (DesignSystem Palette.background) */
+  --text: #1F1B16;
+  --secondary: #6A6259;
+  --rule: rgba(31, 27, 22, 0.12);
+  --tint: rgba(31, 27, 22, 0.05);
+  --accent: #2973FF;
+  --selection: rgba(41, 115, 255, 0.22);
+  --accent-text: #2366F0; /* Palette.accentOnPaper: the accent as text on the paper */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0A2133; /* Deep Lagoon */
+    --text: #E3E7EB;
+    --secondary: #95A2AD;
+    --rule: rgba(227, 231, 235, 0.14);
+    --tint: rgba(227, 231, 235, 0.07);
+    --selection: rgba(41, 115, 255, 0.38);
+    --accent-text: #8DB6FF;
+  }
+}
+
+/* Dynamic Type: the root size is the system body size, so every rem and em below scales. */
+html {
+  font: -apple-system-body;
+  -webkit-text-size-adjust: 100%;
+  /* The app's paper texture (DesignSystem PaperTexture), which averages to --bg. The tile is 256
+     device pixels: 1:1 at 3x, scaled at 2x. It scrolls with the page: never `fixed`, which
+     repaints on every scroll. Relative, so it comes from the reader scheme like this file. */
+  background: var(--bg) url(paper-day.png) repeat;
+  background-size: calc(256px / 3);
+}
+
+@media (prefers-color-scheme: dark) {
+  html { background-image: url(paper-night.png); }
+}
+
+@media (max-resolution: 2.5dppx) {
+  html { background-size: 128px; }
+}
+
+/* Increase Contrast: flat paper. */
+@media (prefers-contrast: more) {
+  html { background-image: none; }
+}
+
+/* Reduce Transparency: flat paper too. WebKit has no prefers-reduced-transparency, so the app
+   sets this class from the system setting (ReaderSchemeHandler) and follows its changes. */
+html.reduce-transparency { background-image: none; }
+
+body {
+  margin: 0;
+  color: var(--text);
+  font-family: ui-serif, "New York", Georgia, serif;
+  font-size: 1.125rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: var(--selection); }
+
+body > article {
+  /* About 70 characters a line where the screen is wide (the Duo's inner screen at Full Width,
+     an iPad), where 66ch gave 80 to 95: this serif's letters average narrower than its "0"
+     (48ch measured 58). A phone's column is narrower than this, so it is unchanged there. */
+  max-width: 58ch;
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 4rem;
+}
+
+/* Header: site and byline, title, a short accent rule. */
+body > article > header { margin-bottom: 1.5rem; }
+body > article > header::after {
+  content: "";
+  display: block;
+  width: 2.5rem;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  margin-top: 1.25rem;
+}
+.meta {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--secondary);
+  margin: 0 0 0.6rem;
+}
+.meta .site { font-weight: 600; }
+body > article > header h1 {
+  font-size: 1.65em;
+  line-height: 1.18;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+  margin: 0;
+  text-wrap: balance;
+}
+/* The site's section label over the title (Ars' "Biz & IT"), and the one-sentence summary under
+   it: taken out of the body during extraction, so neither reads as a heading. */
+.eyebrow {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin: 0 0 0.35rem;
+}
+.dek {
+  font-size: 1.05em;
+  line-height: 1.45;
+  color: var(--secondary);
+  margin: 0.6rem 0 0;
+  text-wrap: pretty;
+}
+
+/* Body text. */
+.content p { margin: 0 0 1.05em; text-wrap: pretty; hyphens: auto; -webkit-hyphens: auto; }
+.content h2, .content h3, .content h4, .content h5, .content h6 {
+  line-height: 1.25;
+  font-weight: 700;
+  margin: 1.25em 0 0.5em;
+  text-wrap: pretty;
+}
+.content h2 { font-size: 1.3em; }
+.content h3 { font-size: 1.12em; }
+.content h4, .content h5, .content h6 { font-size: 1em; }
+.content > :first-child, .content > div > :first-child { margin-top: 0; }
+
+.content a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.18em;
+}
+.content a:active { color: var(--accent); }
+
+.content ul, .content ol { padding-inline-start: 1.4em; margin: 0 0 1.05em; }
+.content li { margin: 0.3em 0; }
+.content li > p { margin: 0; }
+
+.content blockquote {
+  margin: 1.5em 0;
+  padding: 0 0 0 1em;
+  border-inline-start: 3px solid var(--accent);
+  color: var(--secondary);
+  font-style: italic;
+}
+
+.content hr { border: 0; border-top: 1px solid var(--rule); margin: 2em 0; }
+
+/* Media: never wider than the text column. */
+.content img, .content video, .content svg, .content canvas, .content iframe, .content picture {
+  max-width: 100%;
+  height: auto;
+}
+.content img { border-radius: 8px; }
+.content figure { margin: 1.6em 0; }
+.content figure img, .content p > img:only-child { display: block; margin: 0 auto; }
+.content figcaption, .content .caption {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--secondary);
+  margin-top: 0.6em;
+}
+
+/* Code. */
+.content code, .content kbd, .content samp, .content pre {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.content code {
+  font-size: 0.85em;
+  background: var(--tint);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.content pre {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  background: var(--tint);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  margin: 1.4em 0;
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+.content pre p { margin: 0; }
+.content pre code { font-size: inherit; background: none; padding: 0; border-radius: 0; }
+
+/* Tables scroll sideways instead of widening the page. */
+.content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  margin: 1.4em 0;
+}
+.content th, .content td {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.4em 0.6em;
+  text-align: start;
+  vertical-align: top;
+}
+
+.content sup, .content sub { line-height: 0; }
+
+/* Narrow: the Duo's side pane (about 250 pt). The header gives the first screen back to the text
+   (a smaller meta line, title and rule), and a two-column table (an infobox) fits the
+   column and wraps instead of being cut at its edge; a wider table still scrolls sideways.
+   Phones are wider than this, so they are unchanged. */
+@media (max-width: 320px) {
+  body { font-size: 1.0625rem; line-height: 1.55; }
+  body > article { padding: 1rem 0.875rem 3rem; }
+  body > article > header { margin-bottom: 1rem; }
+  body > article > header::after { width: 2rem; height: 2px; margin-top: 0.75rem; }
+  .meta { font-size: 0.75rem; margin-bottom: 0.4rem; overflow-wrap: anywhere; }
+  .eyebrow { font-size: 0.6875rem; }
+  body > article > header h1 { font-size: 1.3em; line-height: 1.2; letter-spacing: -0.006em; }
+  .dek { font-size: 0.95em; margin-top: 0.45rem; }
+  .content table { font-size: 0.75rem; }
+  .content table:not(:has(tr > :nth-child(3))) { display: table; width: 100%; table-layout: fixed; }
+  .content th, .content td { padding: 0.3em 0.35em; overflow-wrap: anywhere; }
+  .content figure { margin: 1.2em 0; }
+  .content pre { font-size: 0.75rem; padding: 0.6rem 0.7rem; }
+}

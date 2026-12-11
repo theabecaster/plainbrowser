@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- A browser opens http pages too. Only web content is exempt; the app's own requests
+		     (search suggestions) stay on ATS. HTTPS upgrade is on (FixedChoices). -->
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<!-- Web links: Apple's first requirement for the default-browser entitlement, granted
+	     2026-12-02 to the TestFlight app's id. Plain Dev lacks it, so iOS routes no http or https
+	     link to Plain Dev (docs/research/sign-in.md). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>Web site URL</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+		<!-- Plain's own links: the widgets open search, a favorite or a tab with them
+		     (PlainShared.PlainLink). Each does only what a tap in Plain does. Plain Dev's scheme is
+		     plainbrowser.dev, so its widgets never open the TestFlight app (or the reverse). -->
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>Plain link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>plainbrowser$(PLAIN_BUNDLE_SUFFIX)</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Handoff: web pages continued from another device. iOS sends them to the default browser,
+	     so they reach Plain once it can be the default (docs/research/system-integration.md).
+	     "Open in New Window" asks for a scene with Plain's window activity (ShellUI's Windows). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>NSUserActivityTypeBrowsingWeb</string>
+		<string>dev.abrahamgonzalez.plainbrowser.window</string>
+		<!-- Import from another browser (BrowserKit): the system launches Plain with another
+		     browser's data. Import only: Plain doesn't export (docs/research/import.md). -->
+		<string>BEBrowserDataExchangeImportActivity</string>
+		<!-- Communication notifications (the sender's name and avatar on a message's notification):
+		     the intent the Notification Service Extension donates
+		     (docs/research/messages-notifications.md §7). -->
+		<string>INSendMessageIntent</string>
+	</array>
+	<!-- The App Group and the link scheme, from project.yml (they follow the bundle suffix):
+	     PlainShared.AppGroup and PlainLink read them. -->
+	<key>PlainAppGroup</key>
+	<string>$(PLAIN_APP_GROUP)</string>
+	<key>PlainLinkScheme</key>
+	<string>plainbrowser$(PLAIN_BUNDLE_SUFFIX)</string>
+	<!-- Messages' shared Keychain group, with the team prefix (project.yml, PLAIN_KEYCHAIN_GROUP):
+	     the engine reads it. -->
+	<key>PlainKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>$(APP_DISPLAY_NAME)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>PlainDevAuthSecret</key>
+	<string>$(PLAIN_DEV_AUTH_SECRET_DEBUG)</string>
+	<!-- Export compliance (docs/app-store-readiness.md, "Encryption"): Messages' end-to-end
+	     encryption and iCloud sync's use only the encryption in Apple's operating system
+	     (CryptoKit, Security, URLSession). Apple's table for that case: "No documentation required
+	     in App Store Connect". A crypto library of Plain's own, or a standard algorithm implemented
+	     here, would make this YES and need the French declaration. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!-- Downloads go to Documents/Downloads; these two make it Plain's folder in the Files app. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- Asked only when a site needs them; Plain then remembers each site's answer. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Websites you allow can use the camera for calls and photos. In Messages, Plain uses it to take photos and videos you send, your profile photo or a group's photo, and to scan a friend's code. AutoFill uses it to read a card you scan.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your device. In Messages, it records the sound of videos you take.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>The microphone in the search field turns what you say into text. It happens on your device; nothing you say is sent anywhere.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites you allow can see your location, for maps and places nearby.</string>
+	<!-- Never NSBluetoothAlwaysUsageDescription: WebKit treats it as a prohibited usage string for
+	     a browser and turns off Plain's page scripts (Dark Pages, Reader, post frames). People
+	     Nearby finds phones over Wi-Fi with Bonjour instead (docs/research/nearby.md). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Pages on your network, such as a router or a printer, open when you go to them. People Nearby uses it to find people next to you.</string>
+	<!-- People Nearby's Bonjour service, advertised and browsed only while its drop-down is open. -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_plain-nearby._tcp</string>
+	</array>
+	<!-- Private tabs lock when you leave; Face ID opens them again, and shows hidden messages (docs/decisions.md). -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID unlocks your private tabs after you leave Plain, shows your hidden messages, and confirms it's you before a saved card is filled or shown.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Photos and videos you save from websites and Messages go to your photo library. Plain can only add to it, never see it.</string>
+	<!-- Windows: the iPhone Duo's inner screen and iPad-size windows take more than one
+	     (docs/decisions.md, "Open in New Window"). -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<!-- Audio, AirPlay and Picture in Picture, as Safari has them: a page's sound goes on with the
+	     screen locked or in another app, a fullscreen video moves to picture in picture when the
+	     user leaves, and lock-screen controls work. WebKit sets the audio session itself and
+	     pauses a video (not in PiP or AirPlay) when the app leaves the screen
+	     (docs/research/media-playback.md). Listen to Page uses it too: the voice reading a page
+	     goes on with the screen locked, with its own Now Playing (docs/decisions.md, "Listen to
+	     Page"). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<!-- iCloud sync: CKSyncEngine's silent pushes. -->
+		<string>remote-notification</string>
+		<!-- Messages' background refresh (MessagesBackgroundRefresh): prekeys stay ahead while
+		     Plain is not opened for weeks. -->
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).messages-refresh</string>
+	</array>
+	<!-- iCloud sync's container (PLAIN_CLOUD_CONTAINER in project.yml), read by CloudKitSync. -->
+	<key>PlainCloudContainer</key>
+	<string>$(PLAIN_CLOUD_CONTAINER)</string>
+	<!-- iPad: every orientation and no UIRequiresFullScreen, so Plain takes part in Split View,
+	     Slide Over, Stage Manager and freely resizable windows. Its layout follows the window's
+	     size classes and bounds (docs/decisions.md, "iPad: the Duo's inner screen"). -->
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<!-- A trackpad or mouse scrolls and points as UIKit's own events (pointer hover, two-finger
+	     scroll), not as touches. -->
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>message</string>
+		<string>googlegmail</string>
+		<string>ms-outlook</string>
+		<string>readdle-spark</string>
+		<string>ymail</string>
+		<string>protonmail</string>
+		<string>fastmail</string>
+	</array>
+</dict>
+</plist>

@@ -1,0 +1,70 @@
+#if canImport(UIKit)
+import BrowserCore
+import FeatureUI
+import Messages
+import MessagesCore
+import UIKit
+import WebEngine
+
+// Comment mentions in the window (docs/research/comment-mentions-design.md §3): a mention row's
+// tap, and a mention card's tap in the chat.
+
+extension BrowserViewController: CommentMentionWindow {
+    public var isReadyForCommentMention: Bool {
+        canOpenMessages && session.tabs.isSessionLoaded
+    }
+
+    /// The tab on screen, the switcher and the address field: what a person starting something
+    /// else changes. Sheets are left out: the window's own (an update intro) may come meanwhile,
+    /// and every sheet gives way to the route anyway.
+    public var commentMentionMark: AnyHashable {
+        AnyHashable([currentTab?.id.uuidString ?? "", isShowingGallery ? "gallery" : "", isEditingAddress ? "editing" : ""])
+    }
+
+    /// A mention row's tap, checked: whatever covers the window gives way (a sheet, the switcher,
+    /// Messages on a phone, the address field), then the page loads as content arriving from
+    /// outside Plain in a regular tab with no opener (the window's fallback on screen, else a new
+    /// tab; from the private side the window changes mode first), then the thread opens over it
+    /// at the comment. Beside the page (the side pane) Messages stays.
+    public func openCommentMention(
+        _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
+        signpost: CommentMentionSignpost
+    ) {
+        guard let url = target.page ?? URL(string: "https://\(target.host)/") else { return otherwise() }
+        let open = { [weak self] in
+            guard let self else { return }
+            // The check again, in the turn that opens the tab.
+            guard check() else { return otherwise() }
+            if self.isShowingGallery { self.dismissGalleryFading() }
+            self.hideMessagesSurface(animated: false)
+            self.endAddressEditing()
+            let tab = self.tabForArrivingContent(private: false)
+            tab.load(url)
+            tab.markArrivedFromOutside()
+            self.siteCommentsUI.mentionOpen = signpost
+            self.showSiteComments(host: target.host, openAt: target.comment)
+        }
+        let root = navigationController ?? self
+        if let sheet = root.presentedViewController, !sheet.isBeingDismissed {
+            root.dismiss(animated: true, completion: open)
+        } else if let sheet = root.presentedViewController, let transition = sheet.transitionCoordinator {
+            // Already going (a swipe down): once it has gone.
+            transition.animate(alongsideTransition: nil) { _ in open() }
+        } else {
+            open()
+        }
+    }
+
+    /// The card in the chat (design §3, "The card in the chat"): a mention card (the engine set
+    /// `commentMention` only where 2.1's rules (a) to (c) hold) opens its kept page instead of
+    /// the site's root. Nil for any other card, a comment card in a group or a request included,
+    /// whose `page` is never used.
+    func messagesMentionCard(_ post: MessagesPost) -> (host: String, comment: UUID, page: URL?)? {
+        guard let model = messagesModel as? MessagesServiceModel,
+              let item = model.engineMessage(post.message, in: post.conversation),
+              case .card(let card, _) = item.content, let mention = card.commentMention,
+              let named = SiteCommentLink.target(of: card.url) else { return nil }
+        return (named.host, named.comment, mention.page.flatMap { CommentMentionRules.page($0.absoluteString, host: named.host) })
+    }
+}
+#endif

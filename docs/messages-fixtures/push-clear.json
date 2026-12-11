@@ -1,0 +1,26 @@
+{
+  "_headers": {
+    "apns-collapse-id": "m.CQ-WkdKb1nN3-IxWdD_zZg",
+    "apns-expiration": "0",
+    "apns-priority": "10",
+    "apns-push-type": "alert",
+    "apns-topic": "<bundle id>"
+  },
+  "aps": {
+    "alert": {
+      "loc-key": "NEW_MESSAGE"
+    },
+    "badge": 0,
+    "category": "msg",
+    "interruption-level": "passive",
+    "mutable-content": 1,
+    "target-content-id": "CQ-WkdKb1nN3-IxWdD_zZg",
+    "thread-id": "CQ-WkdKb1nN3-IxWdD_zZg"
+  },
+  "p": {
+    "k": "c",
+    "r": "CQ-WkdKb1nN3-IxWdD_zZg",
+    "rs": 44,
+    "s": 44
+  }
+}

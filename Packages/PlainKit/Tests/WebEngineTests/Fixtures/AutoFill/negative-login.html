@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>Sign in</title>
+<form action="/session" method="post">
+  <label for="login_field">Username or email address</label><input type="text" name="login" id="login_field" autocomplete="username" data-expect="-">
+  <label for="password">Password</label><input type="password" name="password" id="password" autocomplete="current-password" data-expect="-">
+  <label for="otp">Authentication code</label><input type="text" name="app_otp" id="otp" autocomplete="one-time-code" inputmode="numeric" data-expect="-">
+  <input type="submit" value="Sign in">
+</form>

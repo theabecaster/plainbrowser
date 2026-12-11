@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><title>Datos de envío</title>
+<form action="/pedido/envio" method="post">
+  <label>Nombre<input type="text" name="nombre" data-expect="givenName"></label>
+  <label>Apellidos<input type="text" name="apellidos" data-expect="familyName"></label>
+  <label>Correo electrónico<input type="text" name="correo" data-expect="email"></label>
+  <label>Teléfono móvil<input type="text" name="tlf" data-expect="phone"></label>
+  <label>Dirección<input type="text" name="dir" data-expect="line1"></label>
+  <label>Piso, puerta (opcional)<input type="text" name="dir2" data-expect="-"></label>
+  <label>Código postal<input type="text" name="cp" data-expect="postalCode"></label>
+  <label>Población<input type="text" name="poblacion" data-expect="city"></label>
+  <label>Provincia<select name="prov" data-expect="state"><option>Madrid</option><option>Barcelona</option><option>Valencia</option></select></label>
+  <label>DNI / NIE<input type="text" name="dni" data-expect="-"></label>
+  <button>Continuar</button>
+</form>

@@ -1,0 +1,164 @@
+import BrowserCore
+import Foundation
+import PlainSQLite
+@testable import ShellUI
+@testable import Storage
+import Testing
+import WebEngine
+
+/// Per-site choices are remembered automatically (AGENTS.md): each store answers from memory, keeps
+/// its choices in Storage across a relaunch, and Clear History and Data takes every site's choices
+/// with it (docs/privacy.md): the rows in Storage and what the in-memory stores answer from.
+@MainActor @Suite(.serialized) struct SiteSettingsClearTests {
+    /// One launch's stores over `database`.
+    @MainActor private struct Stores {
+        let contentModes: StorageSiteContentModeStore
+        let zooms: StorageSitePageZoomStore
+        let cookies: StorageSiteCookieBannersStore
+        let appearances: StoragePageAppearanceStore
+        let hiddenItems: StorageHiddenItemsStore
+        let popups: StorageSitePopupStore
+
+        init(_ database: AppDatabase, defaults: UserDefaults) {
+            let provider: DatabaseProvider = { database }
+            contentModes = StorageSiteContentModeStore(database: provider)
+            zooms = StorageSitePageZoomStore(database: provider)
+            cookies = StorageSiteCookieBannersStore(database: provider)
+            appearances = StoragePageAppearanceStore(database: provider, defaults: defaults)
+            hiddenItems = StorageHiddenItemsStore(database: provider, defaults: defaults)
+            popups = StorageSitePopupStore(database: provider)
+        }
+
+        func load() async {
+            await contentModes.load()
+            await zooms.load()
+            await cookies.load()
+            _ = await appearances.load()
+            await hiddenItems.load()
+            await popups.load()
+        }
+
+        func writesFinished() async {
+            await contentModes.writesFinished()
+            await zooms.writesFinished()
+            await cookies.writesFinished()
+            await appearances.writesFinished()
+            await hiddenItems.writesFinished()
+            await popups.writesFinished()
+        }
+    }
+
+    /// A defaults suite of the test's own (the stores' launch copies), removed after.
+    private func withDefaults(_ body: @MainActor (UserDefaults) async throws -> Void) async throws {
+        let suite = "plain-site-clear-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try await body(defaults)
+    }
+
+    @Test func choicesAreRememberedAcrossARelaunch() async throws {
+        let database = try AppDatabase.inMemory()
+        try await withDefaults { defaults in
+            let first = Stores(database, defaults: defaults)
+            await first.load()
+            first.contentModes.setContentMode(.desktop, forSite: "a.example")
+            first.zooms.setPageZoom(1.25, forSite: "a.example")
+            first.zooms.setPageZoom(0.9, forSite: "b.example")
+            first.cookies.setCookieBannersOff(true, forSite: "a.example")
+            first.appearances.setAppearance(.off, forSite: "a.example")
+            first.hiddenItems.setItems(["#promo"], forSite: "a.example")
+            first.popups.setPopupsAllowed(true, forSite: "a.example")
+            first.popups.setPopupsAllowed(true, forSite: "c.example")
+            first.popups.setPopupsAllowed(false, forSite: "c.example")
+            await first.writesFinished()
+
+            // The launch copies go: the next launch reads Storage only.
+            defaults.removeObject(forKey: StoragePageAppearanceStore.launchKey)
+            defaults.removeObject(forKey: StorageHiddenItemsStore.launchKey)
+            let next = Stores(database, defaults: defaults)
+            // A choice made before the stored ones arrive wins over them.
+            next.zooms.setPageZoom(1.5, forSite: "b.example")
+            next.popups.setPopupsAllowed(true, forSite: "b.example")
+            await next.load()
+            #expect(next.popups.allowedSites == ["a.example", "b.example"], "the stored one and the one made before the load")
+            #expect(next.contentModes.contentMode(forSite: "a.example") == .desktop)
+            #expect(next.zooms.pageZoom(forSite: "a.example") == 1.25)
+            #expect(next.zooms.pageZoom(forSite: "b.example") == 1.5)
+            #expect(next.cookies.offSites == ["a.example"])
+            #expect(next.appearances.choices.sites == ["a.example": .off])
+            #expect(next.hiddenItems.choices.sites == ["a.example": ["#promo"]])
+            #expect(next.contentModes.contentMode(forSite: "b.example") == nil)
+        }
+    }
+
+    @Test func clearHistoryAndDataForgetsSiteChoicesInStorageAndMemory() async throws {
+        let database = try AppDatabase.inMemory()
+        try await withDefaults { defaults in
+            let stores = Stores(database, defaults: defaults)
+            await stores.load()
+
+            stores.contentModes.setContentMode(.desktop, forSite: "a.example")
+            stores.zooms.setPageZoom(1.5, forSite: "a.example")
+            stores.cookies.setCookieBannersOff(true, forSite: "a.example")
+            stores.appearances.setDefault(.dark)
+            stores.appearances.setAppearance(.off, forSite: "a.example")
+            stores.hiddenItems.setItems(["#promo"], forSite: "a.example")
+            stores.popups.setPopupsAllowed(true, forSite: "a.example")
+            try await database.setSitePermission(false, "location", forSite: "https://a.example")
+            try await database.saveBlockingAllowList(["a.example"])
+
+            let clearer = LiveBrowsingDataClearer(database: database, settle: {})
+            try await clearer.clearHistoryAndData()
+
+            #expect(stores.contentModes.contentMode(forSite: "a.example") == nil)
+            #expect(stores.zooms.pageZoom(forSite: "a.example") == nil)
+            #expect(stores.cookies.offSites.isEmpty)
+            #expect(stores.appearances.choices.sites.isEmpty)
+            #expect(stores.appearances.choices.defaultAppearance == .dark, "the default is a setting and stays")
+            #expect(stores.hiddenItems.choices.sites.isEmpty)
+            #expect(!stores.popups.popupsAllowed(forSite: "a.example"))
+
+            // The stores' queued writes landed before their own clear: nothing comes back.
+            await stores.writesFinished()
+            #expect(try await database.siteContentModes().isEmpty)
+            #expect(try await database.sitePageZooms().isEmpty)
+            #expect(try await database.cookieBannersOffSites().isEmpty)
+            #expect(try await database.sitePageAppearances().isEmpty)
+            #expect(try await database.siteHiddenItems().isEmpty)
+            #expect(try await database.popupsAllowedSites().isEmpty)
+            #expect(try await database.sitePermissions(forSite: "https://a.example").isEmpty)
+            #expect(try await database.blockingAllowList().isEmpty)
+
+            // Nor on the next launch, from Storage or the launch copies.
+            let next = Stores(database, defaults: defaults)
+            await next.load()
+            #expect(next.zooms.pageZoom(forSite: "a.example") == nil)
+            #expect(next.appearances.choices.sites.isEmpty)
+            #expect(next.hiddenItems.choices.sites.isEmpty)
+            #expect(next.popups.allowedSites.isEmpty)
+
+            // A choice after the clear is remembered as usual.
+            stores.cookies.setCookieBannersOff(true, forSite: "b.example")
+            #expect(stores.cookies.offSites == ["b.example"])
+        }
+    }
+
+    /// A pop-up choice whose write fails stays in memory and is written once Storage takes writes
+    /// again (`ChoiceWrites`): never only in memory while the database can take it.
+    @Test func aPopupChoiceThatFailsToWriteGoesAgain() async throws {
+        let database = try AppDatabase.inMemory()
+        let store = StorageSitePopupStore(database: { database })
+        await store.load()
+        try await database.writer.write { db in
+            try db.execute(sql: "CREATE TEMP TRIGGER fail_setting BEFORE INSERT ON main.setting BEGIN SELECT RAISE(ABORT, 'injected write failure'); END")
+        }
+        store.setPopupsAllowed(true, forSite: "a.example")
+        await store.writesFinished()
+        #expect(store.popupsAllowed(forSite: "a.example"), "the choice holds for this launch")
+        #expect(try await database.popupsAllowedSites().isEmpty)
+
+        try await database.writer.write { db in try db.execute(sql: "DROP TRIGGER temp.fail_setting") }
+        await store.writesFinished()
+        #expect(try await database.popupsAllowedSites() == ["a.example"])
+    }
+}

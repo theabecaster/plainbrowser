@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>Payment details</title>
+<form name="frmPayment" action="pay.asp" method="post">
+  <b>Cardholder's Name</b><br><input type="text" name="txtCCName" size="30"  data-expect="cardName"><br>
+  <b>Card Type</b><br><select name="selCardType" data-expect="cardType"><option>Visa</option><option>MasterCard</option><option>American Express</option></select><br>
+  <b>Credit Card Number</b><br>
+  <input type="text" name="txtCCNum1" size="4" maxlength="4" data-expect="cardNumber"> -
+  <input type="text" name="txtCCNum2" size="4" maxlength="4" data-expect="cardNumber"> -
+  <input type="text" name="txtCCNum3" size="4" maxlength="4" data-expect="cardNumber"> -
+  <input type="text" name="txtCCNum4" size="4" maxlength="4" data-expect="cardNumber"><br>
+  <b>Expiration Date</b><br>
+  <input type="text" name="txtExpMonth" size="2" maxlength="2" placeholder="MM" data-expect="cardExpiryMonth"> /
+  <input type="text" name="txtExpYear" size="4" maxlength="4" placeholder="YYYY" data-expect="cardExpiryYear"><br>
+  <b>CVV2</b><br><input type="text" name="txtCVV2" size="4" maxlength="4" data-expect="cardCode"><br>
+  <b>Billing Zip Code</b><br><input type="text" name="txtBillZip" size="10" data-expect="postalCode"><br>
+  <input type="submit" value="Submit Payment">
+</form>

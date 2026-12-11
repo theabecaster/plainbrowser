@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plain Dev's entitlements (PLAIN_BUNDLE_SUFFIX=.dev: scripts/install-duo.sh, perf-gate.sh
+  --device). The same as Plain.entitlements without com.apple.developer.web-browser: Apple granted
+  that key to dev.abrahamgonzalez.plainbrowser only, and signing Plain Dev with it fails
+  provisioning. So Plain Dev can't be the default browser, and its passkeys and the system's password
+  AutoFill on web fields don't work (Plain's own address and card AutoFill does); check those in
+  the TestFlight app.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(PLAIN_APP_GROUP)</string>
+	</array>
+	<!-- iCloud sync (docs/decisions.md, "iCloud sync"): CloudKit in Plain's own container, and
+	     the silent pushes CKSyncEngine hears changes by. Xcode signs App Store builds with the
+	     production push environment. -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>$(PLAIN_CLOUD_CONTAINER)</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
+	<key>aps-environment</key>
+	<string>development</string>
+	<!-- Messages (docs/messages-auth.md §3, §4, §7.1). Sign in with Apple for the Passport.
+	     Associated domains: passkeys on Plain's own relying party. No applinks: iOS ignores
+	     universal links for a default browser, so Passport links (/@handle) arrive as pages
+	     Plain is asked to open, and Plain recognises them itself. The Keychain group is shared with the
+	     Messages extensions (project.yml, PLAIN_KEYCHAIN_GROUP). -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:dev.plainbrowser.com?mode=developer</string>
+	</array>
+	<!-- Communication notifications: a message's notification shows the sender's avatar
+	     (the Messages push lane's intents donation). -->
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>
+	</array>
+</dict>
+</plist>

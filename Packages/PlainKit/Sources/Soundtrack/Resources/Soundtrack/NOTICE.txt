@@ -1,0 +1,36 @@
+Plain intro soundtrack
+======================
+
+The music clips in this folder were composed for Plain and rendered from recordings of real
+instruments. Only the rendered audio ships; no sample library is included in Plain.
+
+Instruments
+-----------
+
+Nylon guitar: Spanish Classical Guitar, FreePats project (roberto@zenvoid.org). CC0 1.0.
+  https://freepats.zenvoid.org/Guitar/acoustic-guitar.html
+Guitar hand noises: Shinyguitar, Karoryfer Samples (D. Smolken). CC0 1.0.
+  https://github.com/sfzinstruments/karoryfer.shinyguitar
+Upright bass: Sneakybass, Karoryfer Samples (D. Smolken). CC0 1.0.
+  https://github.com/sfzinstruments/karoryfer.sneakybass
+Brushes: Swirly Drums, Karoryfer Samples. CC0 1.0.
+  https://github.com/sfzinstruments/karoryfer.swirly-drums
+Shaker and vibraphone: Versilian Community Sample Library, Versilian Studios (Sam Gossner). CC0 1.0.
+  https://github.com/sgossner/VCSL
+Rhodes: samples from jRhodes3d by Jeff Learman (a 1977 Rhodes Mark I Stage 73). CC BY 4.0.
+  https://github.com/sfzinstruments/jlearman.jRhodes3d
+
+Room
+----
+
+Impulse response "Small Drum Room" from IM Reverbs, Voxengo (Aleksey Vaneev). Free to use,
+commercial use included.
+  https://www.voxengo.com/impulses/
+
+Timing
+------
+
+The guitar's timing (how the fingers and the thumb land in the bar) follows measurements of
+bossa nova comping in GuitarSet: Q. Xi, R. Bittner, J. Pauwels, X. Ye, J. P. Bello,
+"GuitarSet: A Dataset for Guitar Transcription", ISMIR 2018. CC BY 4.0.
+  https://zenodo.org/records/3371780

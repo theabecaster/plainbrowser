@@ -65,7 +65,9 @@ private extension CardInput {
     }
 
     func registerUndo(back text: String, selection: NSRange) {
-        undoManager?.registerUndo(withTarget: self, selector: Selector(("undoCardEdit:")),
+        // Both field classes answer it (`@objc(undoCardEdit:)`); a protocol extension can't name
+        // it with #selector.
+        undoManager?.registerUndo(withTarget: self, selector: NSSelectorFromString("undoCardEdit:"),
                                   object: [text, selection.location, selection.length] as NSArray)
     }
 

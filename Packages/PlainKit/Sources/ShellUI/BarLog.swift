@@ -10,7 +10,9 @@ public enum BarLog {
     static let argument = "-PlainBarLog"
     /// The hidden element each window carries: value `"<count> <event>,<event>,…"`, the last 8,
     /// oldest first. Events: `down` (the first finger on the bar), `held` (a change waited for the
-    /// lift), `in`, `out`.
+    /// lift), `in`, `out`; the swipe up's first points (`TabSwipe`): `lift` (the page began to
+    /// follow), `swipe` (the swipe took it over), `rest-<why>` (it went back: `lift`, `sideways`,
+    /// `state`, `touch`, `down`, `bump`, `pan`, `hold`); the taught swipe up: `hint`, then `rest-shown`.
     static let identifier = "plainBarLog"
 
     private static let views = NSHashTable<UIView>.weakObjects()

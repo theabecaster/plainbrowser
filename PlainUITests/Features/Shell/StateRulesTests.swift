@@ -227,7 +227,8 @@ final class StateRulesTests: XCTestCase {
 
         // The row on screen, left to right. VoiceOver's own order is not readable here: the test
         // tree lists the pill before Back, and VoiceOver sorts by place (to check on a device).
-        let row = ["back", "forward", "addressPill", "tabs", "more"]
+        // Tabs is the grabber on the pill's top edge, not in the row (2026-12-11).
+        let row = ["back", "forward", "addressPill", "more"]
         let frames = row.map { app.buttons[$0].firstMatch.frame }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "the row in order: \(row)")
@@ -281,6 +282,18 @@ final class StateRulesTests: XCTestCase {
         return Array(recent.suffix(max(0, min(after - before, recent.count))))
     }
 
+    /// The phone bar's tabs slot: the grabber's band on the pill's top edge, centred on it, as
+    /// wide as the pill (88 pt at least), above the row and never over the pill's glass.
+    private func assertGrabber(_ grabber: XCUIElement, onTopOf pill: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(grabber.exists, "the grabber shows", file: file, line: line)
+        XCTAssertEqual(grabber.label, "Tabs", file: file, line: line)
+        let band = grabber.frame
+        XCTAssertEqual(band.maxY, pill.minY, accuracy: 1, "on the pill's top edge", file: file, line: line)
+        XCTAssertEqual(band.height, 20, accuracy: 0.5, "the 20 pt band", file: file, line: line)
+        XCTAssertEqual(band.midX, pill.midX, accuracy: 1, "centred on the pill", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(band.width, min(88, pill.width) - 0.5, file: file, line: line)
+    }
+
     private func barLog(_ log: XCUIElement) -> (count: Int, recent: [String]) {
         let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
         let count = parts.first.flatMap { Int($0) } ?? 0
@@ -289,10 +302,11 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// The phone bar (every iPhone but the Duo; owner, 2026-11-29): one row, Back, the pill, then
-    /// Tabs and More, with no "+" and no empty Forward slot. Forward joins Back's capsule while
-    /// there is somewhere forward, and only the pill's leading end moves for it: Back, Tabs and
-    /// More keep their frames. New Tab is the page sheet's first tab chip and the tabs menu's
-    /// first item.
+    /// Messages and More, with no "+" and no empty Forward slot; Tabs is the grabber on the pill's
+    /// top edge (owner, 2026-12-11). Forward joins Back's capsule while there is somewhere
+    /// forward, and only the pill's leading end moves for it: Back and More keep their frames, the
+    /// grabber stays centred on the pill. New Tab is the page sheet's first tab chip and the tabs
+    /// menu's first item.
     func testPhoneBarIsOneRowAndForwardJoinsBack() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -313,15 +327,15 @@ final class StateRulesTests: XCTestCase {
         pause(0.8)
         XCTAssertFalse(app.buttons["newTab"].exists, "no + in the phone bar")
         XCTAssertFalse(forward.exists, "no Forward, and no slot for it, with nowhere forward")
-        let rest = (back: back.frame, pill: pill.frame, tabs: tabs.frame, more: more.frame)
-        for frame in [rest.back, rest.tabs, rest.more] {
+        let rest = (back: back.frame, pill: pill.frame, more: more.frame)
+        for frame in [rest.back, rest.more] {
             XCTAssertEqual(frame.midY, rest.pill.midY, accuracy: 2, "one row")
             XCTAssertGreaterThanOrEqual(frame.width, 44, "a 44 pt target")
             XCTAssertGreaterThanOrEqual(frame.height, 44, "a 44 pt target")
         }
         XCTAssertLessThan(rest.back.maxX, rest.pill.minX + 1, "Back, then the pill")
-        XCTAssertLessThan(rest.pill.maxX, rest.tabs.minX + 1, "the pill, then Tabs")
-        XCTAssertLessThan(rest.tabs.maxX, rest.more.minX + 1, "Tabs, then More")
+        XCTAssertLessThan(rest.pill.maxX, rest.more.minX + 1, "the pill, then More")
+        assertGrabber(tabs, onTopOf: rest.pill)
         XCTAssertFalse(back.isEnabled, "Back stays, dimmed")
 
         // Somewhere forward: the link's page, then Back.
@@ -335,7 +349,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
         XCTAssertTrue(forward.waitForStableFrame(), "Forward settled")
         XCTAssertEqual(back.frame, rest.back, "Back never moves")
-        XCTAssertEqual(tabs.frame, rest.tabs, "Tabs never moves")
+        assertGrabber(tabs, onTopOf: pill.frame)
         XCTAssertEqual(more.frame, rest.more, "More never moves")
         XCTAssertEqual(forward.frame.minX, rest.back.maxX, accuracy: 1, "Forward sits beside Back")
         XCTAssertGreaterThanOrEqual(forward.frame.width, 44)

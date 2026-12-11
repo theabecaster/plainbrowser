@@ -33,6 +33,7 @@
         "TypeInPlaceTests/testTypingOverTheAddressLoadsInTheSameTab()",
         "TabsTests/testGalleryShowsEveryTabFlickClosesOneAndReopenBringsItBack()",
         "TabsTests/testSwipingTheAddressBarSwitchesTabs()",
+        "PhoneBarGrabberTests/testGrabberTapOpensTheSwitcher()",
         "TabsTests/testRelaunchRestoresEveryTab()",
         "NewTabTests/testBarPlusOpensANewTabWithTheField()",
         "TabCloseTests/testTheLastCloseLeavesAnEmptyTabThatReopenFills()",

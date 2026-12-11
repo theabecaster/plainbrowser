@@ -86,7 +86,7 @@ Macs".
 
 The Check plan names one test per flow, the fastest that proves it: launch, the intro, relaunch,
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
-switcher, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
+switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
 blocked page, import, History, Appearance, the edge swipe back, and a link from another app.
 

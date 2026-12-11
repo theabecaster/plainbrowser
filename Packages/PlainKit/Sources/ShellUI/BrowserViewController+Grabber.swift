@@ -55,6 +55,7 @@ extension BrowserViewController {
 
     /// A hold on the grabber: the tabs menu, as Tabs' long press was.
     func grabberHeld() {
+        tabsUI.swipe.endPreLift(animated: true, reason: "hold")
         grabber.menuButton.menu = tabsMenu()
         grabber.menuButton.performPrimaryAction()
     }

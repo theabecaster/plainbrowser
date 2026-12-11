@@ -264,6 +264,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 lift.card = SwitcherPreview.estimatedCard(for: lift.page)
                 lift.interval = Signposts.signposter.beginInterval(lift.name)
                 preLift = lift
+                BarLog.record("lift")
             } else if abs(delta.x) >= line || delta.y >= line {
                 // A sideways swipe, a tap's slide, a scroll down: never a lift.
                 preLift = nil
@@ -283,6 +284,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// under Reduce Motion, where the swipe moves nothing until it lands.
     private func preLiftAllowed(_ browser: BrowserViewController) -> Bool {
         browser.usesSingleRow && !browser.chromeOnTop && !Motion.prefersCrossfade && swipe == nil
+            && browser.presentedViewController == nil && !browser.isEditingAddress
             && browser.collapseProgress == 0 && browser.acceptsBarGestures && browser.rules.swipeUpOpensGallery
             && galleryTransition == nil
     }
@@ -316,6 +318,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         preLift = nil
         UIView.performWithoutAnimation { browser.pageClip.transform = .identity }
         if let interval = lift.interval { Signposts.signposter.endInterval(lift.name, interval, "swipe") }
+        BarLog.record("swipe")
         return CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
     }
 
@@ -328,6 +331,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         if lift.isHint { stopHintLink(shown: reason.description == "shown") }
         guard lift.anchor != nil, let browser else { return }
         if let interval = lift.interval { Signposts.signposter.endInterval(lift.name, interval, "\(reason)") }
+        BarLog.record("rest-\(reason)")
         let clip = browser.pageClip
         let restore = {
             clip.transform = .identity
@@ -356,6 +360,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         lift.card = SwitcherPreview.estimatedCard(for: lift.page)
         lift.interval = Signposts.signposter.beginInterval(lift.name)
         preLift = lift
+        BarLog.record("hint")
         hintEnded = ended
         hintStart = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(hintFrame(_:)))

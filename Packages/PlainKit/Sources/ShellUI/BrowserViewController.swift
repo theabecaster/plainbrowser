@@ -284,6 +284,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.searchQuery = { [weak self] url in self?.data.searchEngine.query(inResults: url) }
         pill.onLongPress = { [weak self] in
             guard let self else { return }
+            // A hold is not a swipe up: any first points of one settle back as the sheet rises.
+            self.tabsUI.swipe.endPreLift(animated: true, reason: "hold")
             self.showPageSheet(from: self.pill)
         }
         // Reload in the pill (docs/decisions.md, "Reload in the pill").

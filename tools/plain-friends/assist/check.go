@@ -214,13 +214,15 @@ var (
 var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "․", ".", "。", ".", "﹒", ".")
 
 // Normalize makes the text the checks read: compatibility forms folded
-// (full-width letters and signs become plain ones), invisible format
-// characters (zero-width spaces and joiners, soft hyphens) removed, quotes
-// and dashes made plain, and runs of spaces made one.
+// (full-width letters and signs become plain ones), invisible characters
+// removed (hiddenRune: zero-width spaces and joiners, soft hyphens, tag
+// characters, variation selectors), quotes and dashes made plain, and runs
+// of spaces made one. What goes to a provider is normalized too
+// (providerText, mask.go).
 func Normalize(text string) string {
 	t := norm.NFKC.String(text)
 	t = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
+		if hiddenRune(r) {
 			return -1
 		}
 		if unicode.IsSpace(r) {
@@ -231,6 +233,26 @@ func Normalize(text string) string {
 	t = quotes.Replace(t)
 	t = strings.Join(strings.Fields(t), " ")
 	return undotLinks(t)
+}
+
+// hiddenRune reports a character that shows nothing and can carry hidden
+// words: a format character (Cf: zero-width spaces and joiners, bidi marks,
+// soft hyphens), the whole tag block U+E0000 to U+E007F ("ASCII smuggling":
+// tag letters spell an instruction no one sees), a variation selector
+// (U+FE00 to U+FE0F, U+E0100 to U+E01EF, the Mongolian U+180B to U+180F;
+// they are marks, not Cf, and can encode bytes) and the combining grapheme
+// joiner U+034F.
+func hiddenRune(r rune) bool {
+	switch {
+	case unicode.Is(unicode.Cf, r),
+		r >= 0xE0000 && r <= 0xE007F,
+		r >= 0xFE00 && r <= 0xFE0F,
+		r >= 0xE0100 && r <= 0xE01EF,
+		r >= 0x180B && r <= 0x180F,
+		r == 0x034F:
+		return true
+	}
+	return false
 }
 
 // Word edges that work next to any letter: Go's \b is ASCII-only, so

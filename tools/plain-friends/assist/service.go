@@ -623,10 +623,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountLocal+localName(o))
 		return o, nil
 	}
-	// From here on the question is masked (mask.go): the moderation, the
-	// retrieval, the provider and the stored thread see "[email]", never the
-	// address.
-	q.Text = maskPersonal(q.Text)
+	// From here on the question is normalized and masked (providerText,
+	// mask.go): the moderation, the retrieval, the provider and the stored
+	// thread see "[email]", never the address, and no hidden characters.
+	q.Text = providerText(q.Text)
 
 	var thread []Turn
 	abe := q.Abe
@@ -661,7 +661,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		}
 	}
 	// Earlier turns stored before masking, scripted turns and Abe's words are
-	// masked too.
+	// normalized and masked too.
 	thread = maskTurns(thread)
 	req := BuildRequest(h, q.Text, lang, thread)
 	req.Abe = ownerTurns(maskAll(abe))

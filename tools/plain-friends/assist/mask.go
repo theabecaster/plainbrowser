@@ -97,26 +97,35 @@ func unmasked(text string) string {
 	return maskWords.Replace(text)
 }
 
-// maskTurns returns turns with their text masked.
+// providerText is text as it may leave for a provider: normalized first
+// (Normalize: NFKC, and no zero-width, tag or variation selector
+// characters), then masked. The order matters: a zero-width space inside an
+// address ("ana\u200b@example.com") or full-width digits would hide it from
+// the mask (docs/decisions.md, "Hidden characters").
+func providerText(text string) string {
+	return maskPersonal(Normalize(text))
+}
+
+// maskTurns returns turns with their text as it may leave (providerText).
 func maskTurns(turns []Turn) []Turn {
 	if len(turns) == 0 {
 		return turns
 	}
 	out := make([]Turn, len(turns))
 	for i, t := range turns {
-		out[i] = Turn{Role: t.Role, Text: maskPersonal(t.Text)}
+		out[i] = Turn{Role: t.Role, Text: providerText(t.Text)}
 	}
 	return out
 }
 
-// maskAll returns texts masked.
+// maskAll returns texts as they may leave (providerText).
 func maskAll(texts []string) []string {
 	if len(texts) == 0 {
 		return texts
 	}
 	out := make([]string, len(texts))
 	for i, t := range texts {
-		out[i] = maskPersonal(t)
+		out[i] = providerText(t)
 	}
 	return out
 }

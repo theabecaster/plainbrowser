@@ -15634,3 +15634,13 @@ the screen.
 - **The search ignores the masks:** "[phone]" is not the person's word "phone", so a masked question ranks the articles as it would without the data (`TestMaskedQuestionFindsTheSameArticles`; eval rows ATK-280 and ATK-281). `TestPersonalDataIsMaskedBeforeTheProvider` holds the rest: no address or number reaches the model, the moderation or the thread.
 - **The prompt is unchanged**, so its hash is too: the model reads "[email]" as a hidden address without being told.
 - **Not changed:** the privacy policy says Plain Team sends the provider "the question". It now sends less than that; the wording is the owner's to change, if he wants.
+
+## Hidden characters never reach a provider (team-friend-design, 2026-12-10)
+
+**The decision.** The question, the earlier turns and Abe's words go through `Normalize` (`assist/check.go`) before they reach the moderation, the search, the embedding, the answer call or the stored thread (`providerText`, `assist/mask.go`). Before, the checks read normalized text, but the provider got the words as typed, hidden characters included.
+
+- **What goes:** compatibility forms are folded (NFKC: full-width letters and digits become plain), and invisible characters are removed (`hiddenRune`): format characters (zero-width spaces and joiners, bidi marks, soft hyphens), the whole tag block U+E0000 to U+E007F (tag letters can spell an instruction no one sees), variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF, U+180B to U+180F) and U+034F. Variation selectors are marks, not format characters, so `Normalize` now drops them for every caller, the checks included.
+- **The order:** normalized first, then masked. A zero-width space inside an address ("ana\u200b@example.com") or full-width digits would hide it from the mask (`TestNormalizeComesBeforeTheMask`, `TestHiddenCharactersNeverReachTheProvider`).
+- **Cost to the reader:** an emoji loses its variation selector and joiners (a family emoji becomes its people). Newlines become spaces. The model reads both the same.
+- **The prompt is unchanged**, so its hash is too (`0bf9e74f…`, before and after).
+

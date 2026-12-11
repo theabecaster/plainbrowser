@@ -161,9 +161,9 @@ func (e *env) generation(u *user) string {
 
 // Review 88-2: a ban command never runs again on an account that is not
 // as the operator read it, even once retention deleted every decision and
-// ban count it had. account history gives the account's generation; ban,
-// unban, invite hold|release and moderators add|remove take --generation
-// and refuse a stale one under the account's lock, changing nothing.
+// ban count it had. account history gives the account's generation; ban
+// and unban take --generation and refuse a stale one under the account's
+// lock, changing nothing (invite and moderators: the lead's ruling on 96-3).
 // Without the flag they act and warn on stderr.
 func TestABanIsNeverReplayedAfterRetention(t *testing.T) {
 	e := newEnv(t)
@@ -181,14 +181,8 @@ func TestABanIsNeverReplayedAfterRetention(t *testing.T) {
 	if after == read {
 		t.Fatal("a ban did not move the generation")
 	}
-	// Every account verb refuses the generation read before the ban.
-	for _, args := range [][]string{
-		{"unban", "@ana", "--rev", itoa(e.banEvent(ana).Rev), "--generation", read},
-		{"invite", "release", "@ana", "--generation", read},
-		{"moderators", "add", "@ana", "--generation", read},
-	} {
-		e.refused("not as you read it", args...)
-	}
+	// The unban refuses the generation read before the ban.
+	e.refused("not as you read it", "unban", "@ana", "--rev", itoa(e.banEvent(ana).Rev), "--generation", read)
 	e.mustOps("unban", "@ana", "--rev", itoa(e.banEvent(ana).Rev), "--generation", after)
 	// A year on, retention deleted the decision and the ban count.
 	e.clock.Advance(400 * day)
@@ -206,7 +200,7 @@ func TestABanIsNeverReplayedAfterRetention(t *testing.T) {
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account", "--generation", fresh)
 	// Without the flag: acts, and warns on stderr only.
 	e.warned.Reset()
-	if out := e.mustOps("invite", "release", "@ana"); strings.Contains(out, "warning") {
+	if out := e.mustOps("unban", "@ana", "--rev", itoa(e.banEvent(ana).Rev)); strings.Contains(out, "warning") {
 		t.Fatalf("the warning went to stdout: %s", out)
 	}
 	if !strings.Contains(e.warned.String(), "--generation") {

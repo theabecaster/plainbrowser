@@ -39,7 +39,7 @@ func TestAGenerationNeverRepeatsOnceItsCountIsForgotten(t *testing.T) {
 	if g := e.generation(ana); g == read {
 		t.Fatalf("the generation %s came back after the ban count was forgotten", g)
 	}
-	e.refused("not as you read it", "invite", "release", "@ana", "--generation", read)
+	e.refused("not as you read it", "ban", "@ana", "--rule", "3", "--reason", "account", "--generation", read)
 }
 
 // 91-2: account history never pairs a state with a later generation: a ban
@@ -57,7 +57,7 @@ func TestAccountHistoryNeverCertifiesALaterBan(t *testing.T) {
 	if h["banned"] != false {
 		t.Fatalf("the state was read after the ban: %v", h["banned"])
 	}
-	e.refused("not as you read it", "invite", "release", "@ana", "--generation", h["generation"].(string))
+	e.refused("not as you read it", "unban", "@ana", "--generation", h["generation"].(string))
 }
 
 // 91-4: a stale generation is refused on every path, even where the

@@ -488,6 +488,13 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		// Again after the decisions' locks, which a send may have held
+		// (review 78, as HandleAppeal): the session and the window's start
+		// at the moment the acknowledgment acts.
+		now = s.now()
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
+			return err
+		}
 		byID := map[ids.ID]*modevents.Event{}
 		for _, ev := range list {
 			if want[ev.ID] > ev.Rev {

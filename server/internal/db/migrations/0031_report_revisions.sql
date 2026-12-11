@@ -119,6 +119,10 @@ BEGIN
     END IF;
     IF NEW.command IN ('comments hold', 'comments remove', 'comments restore')
        AND NEW.note ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        -- The comment's lock first (review 77), as every change of it takes:
+        -- a backfill holds it from its read of the log to its decision, so
+        -- the count lands before the read or after the decision.
+        PERFORM 1 FROM comments WHERE id = NEW.note::uuid FOR SHARE;
         INSERT INTO target_changes (target, n, last) VALUES ('c:' || NEW.note, 1, 'update')
         ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = 'update';
     END IF;

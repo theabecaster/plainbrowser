@@ -352,7 +352,7 @@ public final class NoticesCenter {
         let started = ledger.start()
         listEpoch += 1
         do {
-            let page = try await call { try await client.list() }
+            let page = try await call { () async throws(NoticesError) in try await client.list() }
             guard generation == self.generation else { return }
             lastRead = now()
             listFresh = true
@@ -418,7 +418,7 @@ public final class NoticesCenter {
         let task = Task { [weak self] in
             guard let self else { return }
             do throws(NoticesError) {
-                let entry = try await self.call { try await self.client.one(id) }
+                let entry = try await self.call { () async throws(NoticesError) in try await self.client.one(id) }
                 guard generation == self.generation else { return }
                 self.apply(.entry(entry), at: started)
             } catch {
@@ -500,7 +500,7 @@ public final class NoticesCenter {
         isLoadingMore = true
         defer { if generation == self.generation { isLoadingMore = false } }
         do {
-            let page = try await call { try await client.list(before: cursor) }
+            let page = try await call { () async throws(NoticesError) in try await client.list(before: cursor) }
             guard generation == self.generation else { return }
             let current = list == ledger.list
             let arriving = page.notices.contains { !ledger.isListed($0.id) }
@@ -715,7 +715,7 @@ public final class NoticesCenter {
                 let answer: [ModerationNotice]
                 let started = ledger.start()
                 do {
-                    answer = try await call { try await client.seen(batch) }
+                    answer = try await call { () async throws(NoticesError) in try await client.seen(batch) }
                 } catch {
                     guard generation == self.generation, !Task.isCancelled else { return (false, said) }
                     handle(error, line: true)
@@ -1094,7 +1094,7 @@ public final class NoticesCenter {
         // The field's end may end the entry's place on the list (`derive`).
         defer { if generation == self.generation { derive() } }
         do {
-            let answer = try await call { try await client.appeal(id, text: text, phase: phase, rev: rev) }
+            let answer = try await call { () async throws(NoticesError) in try await client.appeal(id, text: text, phase: phase, rev: rev) }
             guard generation == self.generation else { return }
             // The server answers with this entry and its appeal (its contract): anything else
             // keeps the words, and the arrow tries again.
@@ -1173,7 +1173,7 @@ public final class NoticesCenter {
                 let listed = ledger.start()
                 let page: NoticesPage
                 do {
-                    page = try await call { try await client.list() }
+                    page = try await call { () async throws(NoticesError) in try await client.list() }
                 } catch {
                     guard generation == self.generation else { return }
                     probeFailed(error)
@@ -1190,7 +1190,7 @@ public final class NoticesCenter {
                 }
                 let probed = ledger.start()
                 do {
-                    let entry = try await call { try await client.one(id) }
+                    let entry = try await call { () async throws(NoticesError) in try await client.one(id) }
                     guard generation == self.generation else { return }
                     apply(.entry(entry), at: probed)
                     stays()

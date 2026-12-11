@@ -18,7 +18,7 @@
   "sent": "Done, it's with Abe. He reads these himself.",
   "tooMany": "That's a lot for today. Try again tomorrow?",
   "tooManyAll": "Abe's got a lot to read today. Try again tomorrow?",
-  "cantReach": "I can't reach Plain Team safely. Update Plain and try again.",
+  "cantReach": "Can't reach Plain Team safely right now. Update Plain and try again.",
   "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so."
  },
  "es": {
@@ -40,7 +40,7 @@
   "sent": "Listo, ya lo tiene Abe. Los lee él mismo.",
   "tooMany": "Eso es mucho por hoy. ¿Lo intentas mañana?",
   "tooManyAll": "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?",
-  "cantReach": "No puedo conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
+  "cantReach": "No se puede conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
   "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo."
  }
 }

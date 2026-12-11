@@ -449,6 +449,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard visible != isVisible else { return }
         isVisible = visible
         model.setVisible(visible, conversation: conversationID)
+        // A scroll whose end UIKit never reported (the screen left under the finger): over now,
+        // and the rows it held show.
+        if userScrolls, !collectionView.isDragging, !collectionView.isDecelerating { endUserScroll() }
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
     }
@@ -659,9 +662,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             heldRows = new
             return
         }
-        // Under the person's scroll every change waits for it to rest, but an earlier page: the
-        // scroll is going up into it.
-        if userScrolls, hasShownFirstRows, !(rows.first.map { first in new.first?.id != first.id && new.contains { $0.id == first.id } } ?? false) {
+        // Under the person's scroll every change waits for it to rest, but an earlier page (the
+        // scroll is going up into it) and a new width (a fold, a rotation: the rows must fit).
+        if userScrolls, hasShownFirstRows, measuredWidth == layout.width,
+           !(rows.first.map { first in new.first?.id != first.id && new.contains { $0.id == first.id } } ?? false) {
             heldRows = new
             return
         }

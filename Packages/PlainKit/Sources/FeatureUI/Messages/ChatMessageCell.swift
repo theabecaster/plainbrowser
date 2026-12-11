@@ -1019,7 +1019,7 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     private var tops: [CGFloat] = []
     private var heights: [CGFloat] = []
     private var total: CGFloat = 0
-    private var width: CGFloat = 0
+    private(set) var width: CGFloat = 0
     /// Room under the last row.
     static let bottomPadding: CGFloat = Spacing.s
 

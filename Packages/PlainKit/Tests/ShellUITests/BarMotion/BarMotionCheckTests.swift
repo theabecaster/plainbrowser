@@ -29,10 +29,105 @@ struct BarMotionCheckTests {
         #expect(lateSteps >= 1, "the recorded step over a stall: \(lateSteps)")
     }
 
-    /// A frame written and read back is the same frame, to the precision the line keeps.
-    @Test func aFrameReadsBackAsWritten() throws {
-        let line = BarScrollMotionStalls.runs[0].gestures[0].frames.split(separator: "\n")[20]
-        let sample = try #require(BarMotionCheck.sample(fromReport: String(line)))
-        #expect(BarMotionCheck.report(sample) == String(line))
+    /// A frame as the live probe notes it (two decimals for a rect, four for the progress),
+    /// written and read back, is the same frame: the replay judges what the live test judged.
+    @Test func aLiveFrameReadsBackAsWritten() throws {
+        let live = BarMotionCheck.Sample(
+            time: 1234.5678, offset: 812.33, tracking: true, progress: 0.4567,
+            drawn: CGRect(x: 60.37, y: 850.12, width: 284.66, height: 36.49),
+            model: CGRect(x: 61.04, y: 849.87, width: 283.91, height: 36.51),
+            barTop: 790.25, barAlpha: 0.98, animations: 0, inset: 48.75, keys: "",
+            host: CGRect(x: 12.34, y: 0, width: 150.67, height: 36.49), hostAlpha: 0.87,
+            wideHost: CGRect(x: 10.01, y: 0, width: 190.99, height: 36.49), wideHostAlpha: 0.13,
+            hostText: "example.com", wideHostText: "example.com", morphing: false)
+        let line = BarMotionCheck.report(live)
+        let read = try #require(BarMotionCheck.sample(fromReport: line))
+        #expect(BarMotionCheck.report(read) == line)
+        #expect(read.progress == live.progress)
+        #expect(BarMotionCheck.distance(read.drawn, live.drawn) < 0.001)
+        #expect(BarMotionCheck.distance(read.model, live.model) < 0.001)
+        #expect(abs(read.offset - live.offset) < 0.001)
+    }
+
+    // MARK: - The allowances' edges: frames a buggy bar would draw, each failed
+
+    /// One tick, in samples of the probe's 60 Hz.
+    private static let tick = 1.0 / 60
+
+    /// A frame at `ticks` ticks, its progress, and the glass's x drawn and set (100 × 20 pt).
+    private static func frame(_ ticks: Double, _ progress: Double, drawn: CGFloat, model: CGFloat) -> BarMotionCheck.Sample {
+        BarMotionCheck.Sample(time: ticks * tick, offset: 0, tracking: false, progress: progress,
+                              drawn: CGRect(x: drawn, y: 0, width: 100, height: 20), model: CGRect(x: model, y: 0, width: 100, height: 20),
+                              barTop: 0, barAlpha: 1, animations: 0, inset: 0, keys: "",
+                              host: .zero, hostAlpha: 0, wideHost: .zero, wideHostAlpha: 0,
+                              hostText: "", wideHostText: "", morphing: false)
+    }
+
+    private static func judged(_ frames: [BarMotionCheck.Sample]) -> BarMotionCheck.Judgement {
+        var check = BarMotionCheck()
+        check.learn(frames)
+        return check.judge(frames)
+    }
+
+    /// The bar moving 22 pt a frame (0.1 of progress), drawn a frame behind its model, with a
+    /// missed tick (three ticks) before each frame in `late` and the frame after drawn on its own
+    /// model: the catch-up a stall makes, the step over the stall's span. `jump`: the model of the
+    /// frame after the first late one set that much further (a bar that skips).
+    private static func catchUps(late: [Int], count: Int = 20, jump: CGFloat = 0) -> [BarMotionCheck.Sample] {
+        var frames: [BarMotionCheck.Sample] = []
+        var ticks = 0.0, extra: CGFloat = 0
+        var models: [CGFloat] = []
+        for k in 0..<count {
+            ticks += late.contains(k) ? 3 : (k == 0 ? 0 : 1)
+            if let first = late.first, k == first + 1 { extra += jump }
+            models.append(22 * CGFloat(k) + extra)
+            let catchUp = late.contains(k - 1)
+            let drawn = k == 0 ? models[0] : (catchUp ? models[k] : models[k - 1])
+            frames.append(frame(ticks, 0.1 * Double(k), drawn: drawn, model: models[k]))
+        }
+        return frames
+    }
+
+    /// One catch-up after a stall passes, by the step allowance over the stall's span.
+    @Test func aCatchUpAfterAStallPasses() {
+        let result = Self.judged(Self.catchUps(late: [3]))
+        #expect(result.steps.isEmpty, "\(result.steps)")
+        #expect(result.lateSteps == 1)
+    }
+
+    /// A catch-up further than the bar's travel over the stall's span fails: the allowance is the
+    /// span's progress, never any step.
+    @Test func aCatchUpPastTheSpanFails() {
+        let result = Self.judged(Self.catchUps(late: [3], jump: 20))
+        #expect(result.steps.contains { $0.hasPrefix("frame 4: stepped") }, "\(result.steps)")
+    }
+
+    /// Allowances after missed ticks on more than a tenth of the frames fail, whichever allowance.
+    @Test func catchUpsOnMoreThanATenthFail() {
+        let result = Self.judged(Self.catchUps(late: [3, 8, 13]))
+        #expect(result.steps.contains { $0.contains("more than a tenth") }, "\(result.steps)")
+    }
+
+    /// A turn under a stall: the late frame draws the model sampled two frames before (a frame
+    /// of lag), which lies on the curve between the two samples. It fails: a sampled model drawn
+    /// late is never read as one the probe missed.
+    @Test func aLateModelAtATurnFails() {
+        var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
+                      Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(5, 0, drawn: 22, model: 0)]
+        for k in 6...21 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") }, "\(result.steps)")
+        #expect(result.relaxed == 0)
+    }
+
+    /// The same turn with the late frame on a model the probe never sampled (half way between
+    /// two it did) passes: what the allowance is for.
+    @Test func anUnsampledModelAtATurnPasses() {
+        var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
+                      Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(5, 0, drawn: 11, model: 0)]
+        for k in 6...25 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+        let result = Self.judged(frames)
+        #expect(!result.steps.contains { $0.hasPrefix("frame 3: drawn") }, "\(result.steps)")
+        #expect(result.relaxed == 1)
     }
 }

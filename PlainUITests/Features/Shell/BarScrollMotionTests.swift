@@ -87,14 +87,32 @@ final class BarScrollMotionTests: XCTestCase {
         // A one-step reveal: ⌘L brings a hidden bar back at once and opens the field (the key asked
         // for the field, not for the bar). The frames are checked up to the field's opening: the
         // glass at its resting width and the resting host from the first frame at rest.
-        check("fast flick down for the reveal", probe, state, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
-        let start = CACurrentMediaTime()
-        app.typeKey("l", modifierFlags: .command)
-        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
-        let all = samples(probe)
-        let reveal = all.filter { $0.time >= start }
-        attach(reveal, named: "one-step reveal")
-        if let first = reveal.firstIndex(where: { $0.progress == 0 }) {
+        // Under load the probe can miss the reveal frame's tick: its first frame at rest is then
+        // already the morph's, which says nothing about the reveal. Such a try is no evidence
+        // either way: the reveal is tried again, up to four times, and four tries with none
+        // sampled fail. A morph that starts before the reveal is drawn shows the glass off its
+        // resting rect in the reveal's own frame, and a frame that followed the one before it on
+        // time is always judged.
+        var judged = false
+        for attempt in 1...4 where !judged {
+            check(attempt == 1 ? "fast flick down for the reveal" : "fast flick down for reveal \(attempt)", probe, state, reaches: 1.9) {
+                webView.swipeUp(velocity: .fast)
+            }
+            let start = CACurrentMediaTime()
+            app.typeKey("l", modifierFlags: .command)
+            XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+            let all = samples(probe)
+            let reveal = all.filter { $0.time >= start }
+            attach(reveal, named: attempt == 1 ? "one-step reveal" : "one-step reveal \(attempt)")
+            defer {
+                app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                if !judged { waitForRest(state) }
+            }
+            guard let first = reveal.firstIndex(where: { $0.progress == 0 }) else {
+                XCTFail("one-step reveal: the bar never came back to rest")
+                judged = true
+                continue
+            }
             let after = reveal[first...].prefix(2)
             // The small pill's drawing is gone with the bar's return, whatever the field does next.
             XCTAssertTrue(after.allSatisfy { $0.wideHostAlpha == 0 }, "one-step reveal: the small pill's host left with the bar")
@@ -102,31 +120,25 @@ final class BarScrollMotionTests: XCTestCase {
             // the search sheet's morph scales the pill toward the field: every edge within a point
             // of the resting glass. The morph may begin in that same frame (its first scale is
             // still 1: under load, 3 runs of 5 sampled it so), so the frame is judged by the glass
-            // it set, not by whether the morph has begun. Under load the probe can miss that
-            // frame's tick: its first frame at rest is then already the morph's, which says
-            // nothing about the reveal. That is allowed only after a missed tick, never in a frame
-            // that followed the one before it on time (a morph that starts before the reveal is
-            // drawn shows the glass off its resting rect in the reveal's own frame).
+            // it set, not by whether the morph has begun.
             let revealFrame = reveal[first]
             let before: Sample? = first > 0 ? reveal[first - 1] : all.last { $0.time < revealFrame.time }
             let gap = before.map { revealFrame.time - $0.time } ?? 0
-            let tick = BarMotionCheck.tick(all)
-            if revealFrame.morphing && gap > 1.5 * tick {
-                summaries.append(String(format: "one-step reveal: from %.2f to 0; the reveal's frame was not sampled (a tick %.0f ms late), its first frame at rest is the morph's", before?.progress ?? -1, gap * 1000))
-            } else {
-                let m = revealFrame.model
-                XCTAssertLessThanOrEqual(distance(m, resting), 1,
-                                         String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",
-                                                m.minX, m.minY, m.width, m.height, resting.minX, resting.minY, resting.width, resting.height))
-                // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
-                // next frames are the field opening).
-                summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass set %.1f,%.1f %.1fx%.1f in the first frame at rest (the morph %@)",
-                                        before?.progress ?? -1, m.minX, m.minY, m.width, m.height, revealFrame.morphing ? "begun at scale 1" : "not begun"))
+            if revealFrame.morphing && gap > 1.5 * BarMotionCheck.tick(all) {
+                summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0; the reveal's frame was not sampled (a tick %.0f ms late), tried again", attempt, before?.progress ?? -1, gap * 1000))
+                if attempt == 4 { XCTFail("one-step reveal: the reveal's frame was not sampled in 4 tries") }
+                continue
             }
-        } else {
-            XCTFail("one-step reveal: the bar never came back to rest")
+            judged = true
+            let m = revealFrame.model
+            XCTAssertLessThanOrEqual(distance(m, resting), 1,
+                                     String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",
+                                            m.minX, m.minY, m.width, m.height, resting.minX, resting.minY, resting.width, resting.height))
+            // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
+            // next frames are the field opening).
+            summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0 in one frame; glass set %.1f,%.1f %.1fx%.1f in the first frame at rest (the morph %@)",
+                                    attempt, before?.progress ?? -1, m.minX, m.minY, m.width, m.height, revealFrame.morphing ? "begun at scale 1" : "not begun"))
         }
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
 
         // "Viewport heights 730 to 778, resizes N", noted, not asserted: the page's inset changes at
         // rest and as a reveal starts (engine rule 4), and with it the layout viewport's height

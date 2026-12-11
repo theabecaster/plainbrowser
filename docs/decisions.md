@@ -15722,4 +15722,3 @@ the screen.
 **The terms finding.** findahelpline.com's terms (updated 9 July 2025) are for "personal use only", and without written permission forbid to "Access or reference findahelpline.com ... for commercial purposes" and to "Embed our service in your app".
 
 **The result.** Plain Team is an app-help tool, not a directory: no link and no button. The fixed safety line stays as it is (call the local emergency number or a crisis line near you; Report or Block someone hurting you in a chat).
-||||||| 57837666d

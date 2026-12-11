@@ -293,6 +293,58 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await client.list() }
     }
 
+    /// An entry with a revision below 1 is not used: no acknowledgment could name it, and one
+    /// sent would have the server refuse its whole batch (review 120-2).
+    @Test func anEntryWithoutARevisionIsNotUsed() async {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let entry = sameEntry.replacingOccurrences(of: #""rev":1"#, with: #""rev":0"#)
+        let client = NoticesClient(transport: Answer(body: #"{"notices":["# + entry + #"],"unseen":0,"next":null}"#), now: { Self.now })
+        await #expect(throws: NoticesError.server) { try await client.list() }
+    }
+
+    /// More entries than a page holds is not used; a comment longer than the server takes, or a
+    /// note longer than a moderator can write, shows only that much (review 121-1).
+    @Test func aPageIsBoundedAndItsWordsClipped() async throws {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let many = (0...FixedChoices.noticesSeenBatch).map { sameEntry.replacingOccurrences(of: #""id":"r1""#, with: #""id":"r\#($0)""#) }
+        let crowded = NoticesClient(transport: Answer(body: #"{"notices":["# + many.joined(separator: ",") + #"],"unseen":0,"next":null}"#), now: { Self.now })
+        await #expect(throws: NoticesError.server) { try await crowded.list() }
+        let long = String(repeating: "é", count: FixedChoices.noticesTextScalars + 10)
+        let note = String(repeating: "n", count: FixedChoices.noticesNoteScalars + 10)
+        let entry = sameEntry.replacingOccurrences(of: #""state":"active""#, with: #""text":""# + long + #"","appeal":{"state":"upheld","at":0,"note":""# + note + #""},"state":"active""#)
+        let client = NoticesClient(transport: Answer(body: #"{"notices":["# + entry + #"],"unseen":0,"next":null}"#), now: { Self.now })
+        let notice = try #require(try await client.list().notices.first)
+        #expect(notice.text?.unicodeScalars.count == FixedChoices.noticesTextScalars)
+        #expect(notice.appeal?.note?.unicodeScalars.count == FixedChoices.noticesNoteScalars)
+    }
+
+    /// The account's Notices answers are read with a bound: a body past it is refused as it
+    /// arrives, never held whole (review 121-1).
+    @Test func anAccountAnswerPastItsBoundIsRefused() async throws {
+        let server = FakeServer()
+        let ana = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        try await ana.signUp(name: "Ana", handle: "ana")
+        let request = URLRequest(url: Pair.base.appending(path: "/v1/account/notices"))
+        await server.answerRaw("/v1/account/notices", Data(repeating: 0x20, count: FixedChoices.noticesAnswerBytes))
+        #expect(try await ana.engine.accountData(for: request).1.statusCode == 200)
+        await server.answerRaw("/v1/account/notices", Data(repeating: 0x20, count: FixedChoices.noticesAnswerBytes + 1))
+        await #expect(throws: URLError.self) { try await ana.engine.accountData(for: request) }
+    }
+
     /// A page without the unseen total is not used: it decides whether the toast reads on
     /// (review 114-3).
     @Test func aPageWithoutTheUnseenTotalIsNotUsed() async {

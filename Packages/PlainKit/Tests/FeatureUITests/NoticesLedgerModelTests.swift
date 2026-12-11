@@ -432,6 +432,10 @@ private final class NoticesModel {
     private func check() async {
         let exchanges = await server.exchanges
         let facts = Array(exchanges.prefix(applied))
+        // One row per entry: the list is derived from the ledger, which holds each entry once
+        // (review 120-3: a direct write that appends an entry again shows here).
+        let ids = center.notices.map(\.id)
+        if Set(ids).count != ids.count { fail("L1: an entry shows twice: \(ids)") }
         // L1. A newer fact is one the app had a whole step to apply (`facts`). A presence the
         // server sent this step counts too: the app may show an entry the answer it just took
         // presents, and that presence is newer than an older absence (an entry added after a

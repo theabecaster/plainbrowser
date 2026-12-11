@@ -19,8 +19,19 @@ extension FixedChoices {
     /// often: each read costs one of the account's 120 an hour, and a decision is never
     /// minutes-urgent. Each activation reads once whatever this says (design §7).
     public static let noticesRefreshInterval: TimeInterval = 30
-    /// The acknowledgment names at most 50 entries a call (the server's bound).
+    /// The acknowledgment names at most 50 entries a call (the server's bound), and a page holds
+    /// at most as many: a page with more is not used.
     public static let noticesSeenBatch = 50
+    /// A Notices answer is read up to this many bytes and refused past it, as it arrives (review
+    /// 121-1): the activation's read runs unasked, so a broken answer must never take the memory.
+    /// A full page is far below it: 50 entries, each a comment of at most 2,000 bytes and a note
+    /// of at most 1,120, even with every character escaped, is about 1 MB.
+    public static let noticesAnswerBytes = 2 << 20
+    /// A comment's words show at most this many characters (Unicode scalars), the server's own
+    /// bound on a comment: anything longer is not the server's and is clipped there.
+    public static let noticesTextScalars = 500
+    /// A moderator's note to an appeal, at most this many (the server's bound).
+    public static let noticesNoteScalars = 280
     /// An acknowledgment can answer a newer revision of the same entry, which is acknowledged in
     /// turn; this many rounds at most, so a server that keeps moving never holds the screen.
     public static let noticesSeenRounds = 3

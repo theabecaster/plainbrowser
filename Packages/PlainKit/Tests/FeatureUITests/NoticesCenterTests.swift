@@ -1807,6 +1807,42 @@ import Testing
         #expect(center.canSend("h1"), "the arrow tries again")
     }
 
+    /// The appeal was already in (another phone's): the words are spent with the decision they
+    /// named, before the acknowledgment waits, so a kill then keeps no words without their
+    /// decision (review 120-1).
+    @Test func anAppealAlreadyInDropsTheWordsBeforeItsAcknowledgmentWaits() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let other = NoticesCenter(client: NoticesClient(transport: server, now: { Self.now }), now: { Self.now })
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        await other.becameActive()
+        other.startAppeal("r1")
+        other.drafts["r1"] = "Sent from the other phone."
+        await other.sendAppeal("r1")
+        #expect(await server.entry("r1")?.appeal != nil)
+        center.rowAppeared("r1")
+        center.startAppeal("r1")
+        center.drafts["r1"] = "It was my own shop, not spam."
+        await server.holdSeen(true)
+        let send = Task { await center.sendAppeal("r1") }
+        do {
+            #expect(try await Self.held(server, 1), "the acknowledgment waits")
+            #expect(center.drafts["r1"] == nil)
+            #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil, "nothing saved without its decision")
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        await send.value
+        #expect(center.appeals["r1"] == nil && center.drafts["r1"] == nil)
+    }
+
     /// Sent, the words are not kept.
     @Test func aSentAppealKeepsNoDraft() async throws {
         let (defaults, name) = Self.scratchDefaults()

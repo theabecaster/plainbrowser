@@ -1,4 +1,5 @@
 import Foundation
+import BrowserCore
 
 /// The JSON of docs/messages-api.md §12b, as sent. Every enumerated value arrives as a string and
 /// becomes `.unknown` when this build does not know it; unknown members are ignored (§3).
@@ -86,6 +87,11 @@ enum NoticesWire {
         var retry_after_s: Double?
     }
 
+    /// At most `limit` characters (Unicode scalars): longer is not the server's (review 121-1).
+    static func clip(_ text: String, _ limit: Int) -> String {
+        text.unicodeScalars.count <= limit ? text : String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit)))
+    }
+
     static func date(_ ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }
     static func ms(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
 
@@ -93,7 +99,7 @@ enum NoticesWire {
         ModerationNotice(
             id: wire.id.lowercased(), rev: wire.rev, kind: kind(wire.kind), phase: wire.phase.map(phase), rule: wire.rule,
             auto: wire.auto, basis: wire.basis.map(basis), at: date(wire.at), changedAt: date(wire.changed_at),
-            host: wire.host, text: wire.text, state: state(wire.state), restored: wire.restored,
+            host: wire.host, text: wire.text.map { clip($0, FixedChoices.noticesTextScalars) }, state: state(wire.state), restored: wire.restored,
             outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal,
             appealUntil: wire.appeal_until.map(date), seen: wire.seen, toast: wire.toast,
             claimed: wire.claimed
@@ -113,7 +119,7 @@ enum NoticesWire {
     private static func appeal(_ wire: Appeal) -> ModerationNotice.Appeal {
         ModerationNotice.Appeal(
             state: appealState(wire.state), at: date(wire.at), answeredAt: wire.answered_at.map(date),
-            answer: wire.answer.map(answer), note: wire.note
+            answer: wire.answer.map(answer), note: wire.note.map { clip($0, FixedChoices.noticesNoteScalars) }
         )
     }
 

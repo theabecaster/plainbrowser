@@ -1214,11 +1214,15 @@ public final class NoticesCenter {
                     appeals[id] = .failed(.couldNotSend)
                     return
                 }
+                // The words are spent: they and the decision they named go together, before
+                // anything waits, so no kill or account change keeps the words without it
+                // (review 120-1). The field shows them while it closes, as after a 200.
+                sentWords[id] = drafts[id]
+                drafts[id] = nil
                 targets[id] = nil
                 apply(.entry(entry), at: started)
                 await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
-                drafts[id] = nil
                 appeals[id] = nil
             case .appealClosed(let entry):
                 // The words stay with the decision they were written for (as above).

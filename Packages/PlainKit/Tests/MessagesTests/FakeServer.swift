@@ -154,6 +154,9 @@ actor FakeServer: MessagesTransport {
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
     var failures: [String: Int] = [:]
+    /// Answers given as they are (200), by path: a body the real server never sends.
+    var rawAnswers: [String: Data] = [:]
+    func answerRaw(_ path: String, _ body: Data) { rawAnswers[path] = body }
     var timeouts: [String: Int] = [:]
     /// Requests whose path contains the key are applied, then their answer is lost.
     var lostAnswers: [String: Int] = [:]
@@ -509,6 +512,9 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let raw = rawAnswers[path] {
+            return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }

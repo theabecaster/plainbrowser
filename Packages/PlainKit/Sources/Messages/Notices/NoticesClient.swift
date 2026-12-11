@@ -65,8 +65,10 @@ public actor NoticesClient {
         let data = try await send(request("GET", address, body: nil), notFound: .unavailable)
         guard let page = try? JSONDecoder().decode(NoticesWire.List.self, from: data) else { throw .server }
         let notices = page.notices.map(NoticesWire.value)
-        // One row per entry (the server's contract): a page naming one twice is not used.
-        guard Set(notices.map(\.id)).count == notices.count else { throw .server }
+        // One row per entry (the server's contract): a page naming one twice is not used, nor one
+        // with a revision below 1, which no acknowledgment could name (review 120-2).
+        guard notices.count <= FixedChoices.noticesSeenBatch, Set(notices.map(\.id)).count == notices.count,
+              notices.allSatisfy(Self.wellFormed) else { throw .server }
         // The account's unseen total is always sent (it decides whether the toast reads on): a page
         // without it is not used (review 114-3).
         guard let unseen = page.unseen else { throw .server }
@@ -92,7 +94,7 @@ public actor NoticesClient {
         // Only entries asked for, each once (the contract): an answer naming another, or one
         // twice, is not used, so it never takes an asked entry for gone.
         let ids = notices.map(\.id)
-        guard Set(ids).count == ids.count, Set(ids).isSubset(of: keys.map(\.id)) else { throw .server }
+        guard Set(ids).count == ids.count, Set(ids).isSubset(of: keys.map(\.id)), notices.allSatisfy(Self.wellFormed) else { throw .server }
         return notices
     }
 
@@ -108,9 +110,12 @@ public actor NoticesClient {
     /// Every answer about one entry names that entry (the contract): another's is not used, and
     /// the caller shows "Couldn't send. Try again." with the words kept.
     private static func checked(_ notice: ModerationNotice, entry id: String) throws(NoticesError) -> ModerationNotice {
-        guard notice.id == id else { throw .server }
+        guard notice.id == id, wellFormed(notice) else { throw .server }
         return notice
     }
+
+    /// An entry a later call can name: an id and a revision of at least 1 (the server's start).
+    static func wellFormed(_ notice: ModerationNotice) -> Bool { !notice.id.isEmpty && notice.rev >= 1 }
 
     // MARK: Pieces
 
@@ -168,7 +173,8 @@ public actor NoticesClient {
             return .notSignedIn
         case 409:
             // The conflict names the entry asked about (the contract); anything else is not used.
-            guard let body, let notice = body.notice.map(NoticesWire.value), entry.map({ $0 == notice.id }) ?? true else { return .server }
+            guard let body, let notice = body.notice.map(NoticesWire.value), entry.map({ $0 == notice.id }) ?? true,
+                  wellFormed(notice) else { return .server }
             switch body.error {
             case "changed": return .changed(notice)
             // An appeal is in: the entry carries it.

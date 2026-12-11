@@ -795,7 +795,8 @@ actor MessagesEngine: MessagesBackend {
         request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
         let data: Data, response: HTTPURLResponse
         do {
-            (data, response) = try await config.transport.data(for: request)
+            // Bounded (review 121-1): a body past it throws as it arrives, as a timeout does.
+            (data, response) = try await config.transport.data(for: request, limit: FixedChoices.noticesAnswerBytes)
         } catch let error as URLError {
             throw error
         } catch {

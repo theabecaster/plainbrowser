@@ -390,6 +390,43 @@ import UIKit
         #expect(script.chats.isEmpty, "cancelled, not the chat path")
     }
 
+    /// Codex code round 4, item 2: the person starts something during the catch-up, and the
+    /// catch-up then fails, runs past its wait, or finds no card. Theirs still wins: no chat path.
+    @Test func test31e_c4_2_somethingStartedDuringTheCatchUpWinsOverEveryChatPath() async throws {
+        for outcome in ["failed", "past the wait", "no card", "another tab"] {
+            let script = Script()
+            let window = try #require(script.window)
+            window.isReadyForCommentMention = true
+            script.onCatchUp = { [unowned window] in
+                if outcome == "another tab" { window.mark = "tab 2" } else { window.actions += 1 }
+            }
+            switch outcome {
+            case "failed", "another tab": script.caughtUp = false
+            case "past the wait": script.caughtUp = nil
+            default: script.stored = false
+            }
+            let route = CommentMentionRoute(script.environment(catchUpWait: .milliseconds(50)))
+            route.take(tap())
+            try await settled(route)
+            #expect(script.chats.isEmpty, "\(outcome): cancelled, not the chat path")
+            #expect(window.opened.isEmpty, "\(outcome)")
+            script.gate.open()
+        }
+    }
+
+    /// The same outcomes with nothing started: the chat path, as before.
+    @Test func test31e_c4_2_withNothingStartedTheChatPathStays() async throws {
+        for outcome in ["failed", "no card"] {
+            let script = Script()
+            script.window?.isReadyForCommentMention = true
+            if outcome == "failed" { script.caughtUp = false } else { script.stored = false }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await settled(route)
+            #expect(script.chats.count == 1, "\(outcome)")
+        }
+    }
+
     /// Codex code round 3, item 2: something the person starts while a sheet gives way, before
     /// the opening turn, wins too.
     @Test func test31e_c3_2_anActionDuringTheSheetsDismissalWins() async throws {

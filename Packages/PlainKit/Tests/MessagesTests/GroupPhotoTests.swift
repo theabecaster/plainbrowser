@@ -8,7 +8,8 @@ import Testing
 /// member sets it, the server holds only ciphertext, and every member's phones end on the same
 /// picture: after changes at the same moment, an outage, a member added later (also once the
 /// server's copy is gone), a member removed, a new phone and a second phone of an account.
-@Suite(.serialized) struct GroupPhotoTests {
+// A wait that never ends fails the test instead of holding the run.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct GroupPhotoTests {
     let server = FakeServer()
     let clock = TestClock()
     static let base = URL(string: "https://fake.invalid")!

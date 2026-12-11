@@ -49,11 +49,12 @@ import Testing
         let conversation = try await ana.engine.openConversation(withAccount: friend.id)
         let picks = MediaTests.Picks()
         let tasks = ana.engine.tasks
-        // A wake: the first photo's upload fails, and its retry waits on the ladder (seconds).
-        await server.fail("PUT /bucket/", times: 1000)
-        _ = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: ana, in: conversation)
-        try await eventually("a transfer's retry waits") { tasks.running[.wake, default: 0] > 0 }
-        // A transfer: the second photo's upload waits on the server.
+        // A wake: a message's bundle is refused, and the outbox waits for its next try on the
+        // retry ladder (seconds, then longer).
+        await server.holdBundles(of: "ana", true)
+        _ = await ana.send("hello", in: conversation)
+        try await eventually("the outbox waits for a retry") { tasks.running[.wake, default: 0] > 0 }
+        // A transfer: a photo's upload waits on the server.
         await server.hold("/v1/attachments", of: "ana")
         _ = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: ana, in: conversation)
         try await eventually("an upload waits on the server") { await server.waitingCount("/v1/attachments") > 0 }
@@ -69,7 +70,12 @@ import Testing
         }
         Task { await ana.engine.publishAll() }
         try await eventually("a publish round is held") { await gate.entered > 0 }
-        try await eventually("one task of every kind") { Set(tasks.running.keys) == Set(EngineTasks.Kind.allCases) }
+        do {
+            try await eventually("one task of every kind") { Set(tasks.running.keys) == Set(EngineTasks.Kind.allCases) }
+        } catch {
+            Issue.record("running: \(tasks.running)")
+            throw error
+        }
         return (ana, ben, gate, picks)
     }
 

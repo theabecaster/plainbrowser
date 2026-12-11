@@ -30,7 +30,8 @@ extension MessagesEngine {
 /// 2026-12-08). Ana asks Ben. Her phone ends the wait, counts him a friend and sends him her name
 /// only on his device's signed word: his accept statement, or a message he wrote her. The
 /// server's bare word counts until the cut-over and never after.
-@Suite(.serialized) struct AcceptProofTests {
+// A wait that never ends fails the test instead of holding the run.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct AcceptProofTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
     private let media = MediaTests()

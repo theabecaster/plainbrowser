@@ -7,7 +7,8 @@ import Testing
 /// What can't go into a DM request until the other side accepts (api §8, §9: one message, its
 /// link card's picture only, no photos or files): it waits, calmly, and goes by itself at the accept. Never
 /// "Not sent" (owner 2026-12-07: "cant send messages they aren't going through to Gabriela").
-@Suite(.serialized) struct PendingRequestSendTests {
+// A wait that never ends fails the test instead of holding the run.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct PendingRequestSendTests {
     private let media = MediaTests()
 
     /// A request to Ben with its one message sent.

@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
 /// Profile photos between friends (protocol §9 `profile`, docs/decisions.md "Messages: profile
 /// photos"): sealed attachments the server can't read, kept by friends, sent again to new members
 /// and new phones, and outliving the server's 30 days.
-@Suite(.serialized) struct ProfilePhotoTests {
+// A wait that never ends fails the test instead of holding the run.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct ProfilePhotoTests {
     let server = FakeServer()
     let clock = TestClock()
     static let base = URL(string: "https://fake.invalid")!

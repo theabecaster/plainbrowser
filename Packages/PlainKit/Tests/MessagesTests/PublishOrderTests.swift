@@ -8,7 +8,8 @@ import Testing
 /// after it: what goes out last is never older than the last call. The tests hold a round at a
 /// stage (a hook) and change the store meanwhile; a call "has entered" when the engine's count
 /// of calls says so, never after a sleep.
-@Suite(.serialized) struct PublishOrderTests {
+// A wait that never ends fails the test instead of holding the run.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct PublishOrderTests {
     let server = FakeServer()
     let root = FileManager.default.temporaryDirectory.appending(path: "plain-publish-order-tests-\(UUID().uuidString)")
     /// A phone in `root` did not shut down: `end` keeps the folder, a store may be open in it.
@@ -257,9 +258,14 @@ import Testing
         await w.gate.hold(at: .afterRead)
         let a = Task { await w.ana.engine.publishAll() }
         try await eventually("A holds its read", seconds: 30) { await w.gate.isHeld }
-        await w.ana.engine.signOut()
-        try await eventually("signed out", seconds: 30) { await w.ana.probe.conversations.isEmpty }
+        // Sign Out erases only once every task the engine started ended (`EngineTasks`): it
+        // waits for the round, which is held. Released once Sign Out cancelled the rest.
+        let tasks = w.ana.engine.tasks
+        let leaving = Task { await w.ana.engine.signOut() }
+        try await eventually("Sign Out waits for the round alone", seconds: 30) { tasks.isClosed && tasks.running == [.pump: 1] }
         await w.gate.release()
+        await leaving.value
+        try await eventually("signed out", seconds: 30) { await w.ana.probe.conversations.isEmpty }
         await a.value
         try await quiet(w.ana)
         // The S1 it had read never shows: the lists stay the signed-out ones.

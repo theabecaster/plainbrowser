@@ -9,7 +9,8 @@ import Testing
 /// the sheet calls) runs here against the scripted server beside the app's real engine: two
 /// processes in life, two objects here, sharing only what they share on a phone: the App Group
 /// folder, the Keychain's shared items and the server.
-@Suite(.serialized) struct ShareSendTests {
+// A wait that never ends fails the test instead of holding the run.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct ShareSendTests {
     struct World {
         let pair: Pair
         let files: MessagesSharedFiles

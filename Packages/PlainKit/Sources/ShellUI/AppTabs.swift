@@ -24,7 +24,7 @@ public final class AppTabs {
     public private(set) var store: TabStore
     private let database: DatabaseProvider
     private var loading: Task<Void, Never>?
-    /// `loading` has ended (with the session in, or without: no database, or a read that failed).
+    /// A read has ended (with the session in, or without: no database, or a read that failed).
     private var isLoadDone = false
     /// The write that follows `loading`, which every save on leaving before it ends waits for
     /// (`flush`).
@@ -33,6 +33,13 @@ public final class AppTabs {
     private var writeWaiters: [WaitOnce] = []
     /// How many saves are waiting for `flushAfterLoad` (AppTabsLoadTests).
     var flushWaiters: Int { writeWaiters.count }
+    /// Called each time `flushWaiters` changes: AppTabsLoadTests wait on it, never on a time.
+    var onFlushWaitersChange: () -> Void = {}
+    /// The last write a save started once the session was in (`flush`). It goes on when the save
+    /// stops waiting for it (AppTabsLoadTests wait on it).
+    private(set) var lastWrite: Task<Void, Never>?
+    /// Called when a save starts `lastWrite`: AppTabsLoadTests wait on it, never on a time.
+    var onWriteStart: () -> Void = {}
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -44,10 +51,21 @@ public final class AppTabs {
     private var unbound: [WindowID] = []
     /// A window claimed before the load that became a saved one.
     private var remapped: [WindowID: WindowID] = [:]
+    /// Saved windows that took a scene's window id at a late load (`performLoad(isRetry:)`): the
+    /// private tabs file still names them by their saved id.
+    private var savedWindowIDs: [WindowID: WindowID] = [:]
+    /// Private tabs that came back while the session was unread, into a window other than their
+    /// saved one (it was not open then), by that saved window's id: at the late load each goes to
+    /// the window that took its saved one, unless the user had it on screen or in a split.
+    private var privateHomes: [TabID: WindowID] = [:]
     /// Windows that had tabs opened in them before the load: their own tabs stay on screen.
     private var openedBeforeLoad: Set<WindowID> = []
     /// Windows whose scene the system discarded before the load: closed once it is in.
     private var discardedBeforeLoad: Set<WindowID> = []
+    /// Profiles deleted while the session was unread: their deletion could not be written then,
+    /// so their data stayed. It goes once the late read has written the deletion
+    /// (`takeProfileDeletionsToFinish`).
+    private var profileDeletionsToFinish: Set<ProfileID> = []
     private var engines: [WeakEngine] = []
     /// The window ids every open scene session names (`UIApplication.openSessions`, through
     /// `SceneState`); windows outside it are orphans. Nil: none are.
@@ -164,12 +182,13 @@ public final class AppTabs {
     /// Writes what is waiting, once the saved session is in: until then the store has no writer,
     /// and tabs opened before it are written by the load. Call when the app moves to the
     /// background. The read starts here when nothing has started it yet (the app left before the
-    /// session's start). Before it is in, every call waits for one shared write that follows it
-    /// (each caller in its own background task), so leaving again adds no second write. A caller
-    /// whose task is cancelled (its background time ran out: `BrowserSession.saveTabs`) stops
-    /// waiting at once; the write still goes once the read is in.
+    /// session's start), or starts again when the last one failed. Before the session is in, every
+    /// call waits for one shared write that follows the read (each caller in its own background
+    /// task), so leaving again adds no second write. A caller whose task is cancelled (its
+    /// background time ran out: `BrowserSession.saveTabs`) stops waiting at once, before or after
+    /// the read; the write still goes.
     func flush() async {
-        guard isLoadDone else {
+        guard isLoaded else {
             if flushAfterLoad == nil {
                 flushAfterLoad = Task {
                     await load()
@@ -178,39 +197,87 @@ public final class AppTabs {
                     let waiting = writeWaiters
                     writeWaiters = []
                     for waiter in waiting { waiter.resume() }
+                    onFlushWaitersChange()
                 }
             }
             let waiter = WaitOnce()
             writeWaiters.append(waiter)
+            onFlushWaitersChange()
             await withTaskCancellationHandler {
                 await withCheckedContinuation { waiter.set($0) }
             } onCancel: {
                 waiter.resume()
             }
             writeWaiters.removeAll { $0 === waiter }
+            onFlushWaitersChange()
             return
         }
-        await store.flush()
+        // One task for the write, as `waitUnlessCancelled` makes; kept so a later look can wait
+        // for it (AppTabsLoadTests).
+        let waiter = WaitOnce()
+        lastWrite = Task { [store] in
+            await store.flush()
+            waiter.resume()
+        }
+        onWriteStart()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter.set($0) }
+        } onCancel: {
+            waiter.resume()
+        }
     }
 
-    /// Reads the saved session once, off the main thread, and puts it in the store with every tab
-    /// opened meanwhile. Later calls wait for the first.
+    /// Reads the saved session, off the main thread, and puts it in the store with every tab
+    /// opened meanwhile. Calls during a read wait for it; calls once the session is in return at
+    /// once. After a read that failed (or a database that did not open) the next call reads again:
+    /// the app coming back to the foreground (`retryLoad`) or leaving (`flush`).
     func load() async {
         if let loading { return await loading.value }
+        guard !isLoaded else { return }
+        let isRetry = isLoadDone
         let task = Task {
-            await performLoad()
+            await performLoad(isRetry: isRetry)
             isLoadDone = true
+            loading = nil
+            // The windows whose restore ended without the session take it now.
+            if isRetry, isLoaded {
+                for engine in engines.compactMap(\.engine) { engine.sessionLoadedLate() }
+            }
         }
         loading = task
         await task.value
     }
 
-    private func performLoad() async {
+    /// Reads the saved session again when the last read failed. Call when the app comes back to
+    /// the foreground: the tabs opened since launch join the session and are written, so none
+    /// lives in memory only for longer than a trip to the background.
+    /// The profiles whose data is still to go, once each: deleted while the session was unread,
+    /// and the session is in now. The caller removes their data after checking the deletion is
+    /// written, as a deletion does (`BrowserViewController.finishProfileDeletion`).
+    func takeProfileDeletionsToFinish() -> Set<ProfileID> {
+        guard isLoaded else { return [] }
+        defer { profileDeletionsToFinish = [] }
+        return profileDeletionsToFinish
+    }
+
+    /// Returns whether the session is in now and was not before.
+    @discardableResult
+    func retryLoad() async -> Bool {
+        guard isLoadDone, !isLoaded else { return false }
+        await load()
+        return isLoaded
+    }
+
+    /// `isRetry`: an earlier read failed, so each scene has saved its in-memory window's id with
+    /// itself (`SceneDelegate`, on leaving) and the app may be ended before it saves again. A
+    /// saved window such a window takes then takes its id, not the other way round, so the scene's
+    /// record stays right.
+    private func performLoad(isRetry: Bool = false) async {
         guard let database = await database() else { return }
         // A read that failed leaves the saved session alone: a write would replace it with what
-        // the store holds, losing every saved tab it never got. The store then keeps this
-        // launch's tabs in memory only, as when the database can't open, and the next launch
-        // reads the session again. Private tabs are kept apart and still come back.
+        // the store holds, losing every saved tab it never got. The store keeps this launch's tabs
+        // until the session is read again (`retryLoad`, `flush`): they join it then and are
+        // written. Private tabs are kept apart and still come back.
         guard let saved = try? await database.loadTabSession() else {
             if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
             return
@@ -219,6 +286,8 @@ public final class AppTabs {
         let current = store
         var session = saved
         var remapped: [WindowID: WindowID] = [:]
+        // Saved windows that took an in-memory window's id (`isRetry`).
+        var renamed: [WindowID: WindowID] = [:]
         // Windows another open scene session names wait for that session.
         var taken = sessionWindowIDs?() ?? []
         // Windows that connected with a saved id keep theirs.
@@ -226,15 +295,23 @@ public final class AppTabs {
             taken.insert(window.id)
         }
         for window in current.windows {
-            let hasTabs = !current.tabs(in: window.id).isEmpty
+            // Regular tabs of any profile (a profile switched to meanwhile keeps its own).
+            let hasTabs = !window.tabIDs.isEmpty
             var target = session.windows.firstIndex { $0.id == window.id }
             if target == nil, unbound.contains(window.id) {
                 // A new scene takes the first saved window no other scene has.
                 target = session.windows.firstIndex { !taken.contains($0.id) }
             }
             if let target {
-                let id = session.windows[target].id
+                var id = session.windows[target].id
                 taken.insert(id)
+                if isRetry, id != window.id {
+                    renamed[id] = window.id
+                    session.windows[target].id = window.id
+                    id = window.id
+                    // Under its new id too: no other window takes it again.
+                    taken.insert(id)
+                }
                 if id != window.id { remapped[window.id] = id }
                 if hasTabs {
                     // The user's tabs join the saved window and stay on screen.
@@ -242,6 +319,7 @@ public final class AppTabs {
                     session.windows[target].panes = window.panes
                     session.windows[target].focusedPane = window.focusedPane
                     session.windows[target].splits += window.splits
+                    session.windows[target].profileID = window.profileID
                     openedBeforeLoad.insert(id)
                 }
             } else {
@@ -249,34 +327,94 @@ public final class AppTabs {
                     id: window.id, tabIDs: window.tabIDs, panes: window.panes, focusedPane: window.focusedPane,
                     profileID: window.profileID, splits: window.splits
                 ))
+                // An in-memory window's own: no other window takes it.
+                taken.insert(window.id)
                 if hasTabs { openedBeforeLoad.insert(window.id) }
             }
         }
         session.tabs += current.session.tabs
+        // Saved tabs closed in a window that took another id reopen there.
+        if !renamed.isEmpty {
+            for batch in session.recentlyClosed.indices {
+                for index in session.recentlyClosed[batch].tabs.indices {
+                    let window = session.recentlyClosed[batch].tabs[index].windowID
+                    session.recentlyClosed[batch].tabs[index].windowID = renamed[window] ?? window
+                }
+            }
+        }
+        // Tabs closed before the read (after a failed one, a whole stretch of use) stay reopenable
+        // in the window they closed in, and a profile made meanwhile keeps its tabs.
+        let before = current.session
+        session.recentlyClosed += before.recentlyClosed.map { batch in
+            var batch = batch
+            for index in batch.tabs.indices {
+                batch.tabs[index].windowID = remapped[batch.tabs[index].windowID] ?? batch.tabs[index].windowID
+            }
+            return batch
+        }
+        let madeProfiles = before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
+        session.profiles += madeProfiles
+        // A profile named meanwhile (renamed here, or by iCloud sync) keeps that name: it is newer
+        // than the saved one, written by an earlier launch.
+        var renamedProfiles = false
+        for profile in before.profiles where current.namedProfileIDs.contains(profile.id) {
+            guard let index = session.profiles.firstIndex(where: { $0.id == profile.id }),
+                  session.profiles[index].name != profile.name else { continue }
+            session.profiles[index].name = profile.name
+            renamedProfiles = true
+        }
         self.remapped = remapped
+        savedWindowIDs = renamed
         claimed = Set(claimed.map { remapped[$0] ?? $0 })
         let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
         store = loaded
         wireStore()
+        // A saved profile deleted meanwhile (here, or by iCloud sync) goes, with its saved and
+        // archived tabs, as it would have with the session in (writes).
+        for profile in current.deletedProfileIDs where loaded.profile(profile) != nil {
+            loaded.deleteProfile(profile)
+        }
+        profileDeletionsToFinish = current.deletedProfileIDs
+        // A profile made meanwhile with a saved one's name gets a numbered name, as a synced one
+        // does (writes when it renames).
+        if !madeProfiles.isEmpty || renamedProfiles { loaded.applyRemoteProfiles([]) }
         // Empty tabs come back like any tab (state rules, principle 7).
         // Private tabs opened before the session loaded stay (the store never saves them), with
         // their splits.
+        // Those the private file brought back while the session was unread go to the window that
+        // took their saved one, while no window has made their engine tab (it stays with its
+        // web view and history).
+        let homes = privateHomes.filter { id, _ in
+            privateTabs.holdsRestoration(for: id) && !engines.contains { $0.engine?.privateHistory(of: id) != nil }
+        }.mapValues { renamed[$0] ?? $0 }
+        privateHomes = [:]
         for window in current.windows {
-            loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id)
+            loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id, homes: homes)
         }
+        // A list's fallback tab (the empty tab Plain made, docs/state-rules.md) stays one, and an
+        // empty half stays one (and only those: an empty tab the user paired is not).
+        for id in current.fallbackTabIDs { loaded.markFallback(id) }
+        loaded.keepEmptyHalves(of: current)
         isLoaded = true
         unbound = []
         if !discardedBeforeLoad.isEmpty {
-            let discarded = discardedBeforeLoad
+            // By the ids they have now: a window that took a saved one at load closes that one.
+            let discarded = Set(discardedBeforeLoad.map { remapped[$0] ?? $0 })
             discardedBeforeLoad = []
             closeDiscarded(discarded)
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
-        // Tabs opened before the load are in the store now; written at once, since no change may
-        // follow (the app left, or ended, right after them).
-        if !openedBeforeLoad.isEmpty { store.save() }
+        // Tabs opened (or closed, or a profile made) before the load are in the store now; written
+        // at once, since no change may follow (the app left, or ended, right after them).
+        if !openedBeforeLoad.isEmpty || !before.recentlyClosed.isEmpty || !madeProfiles.isEmpty || renamedProfiles
+            || !renamed.isEmpty {
+            store.save()
+        }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+        // Private tabs read while the session was unread are kept under their saved windows' old
+        // ids: written again under the ids those windows have now, and where they went.
+        if !renamed.isEmpty || !homes.isEmpty { privateTabs.scheduleSave() }
     }
 
     private func wirePrivateTabs() {
@@ -304,7 +442,11 @@ public final class AppTabs {
             guard let self, let fallback = claimedWindows.first ?? store.windows.first?.id else { return }
             // A window closed for good took its private tabs with it; one merged into another
             // (no scene names it any more) gives them to the first window, as its regular tabs.
-            for window in windows where !closedWindows.contains(window.id) {
+            for saved in windows {
+                // A saved window that took a scene's id at a late load goes by that id.
+                var window = saved
+                window.id = savedWindowIDs[saved.id] ?? saved.id
+                guard !closedWindows.contains(window.id) else { continue }
                 let entries = window.tabs.map {
                     TabEntry(
                         id: $0.id, url: $0.url, title: $0.title, isPrivate: true, createdAt: $0.createdAt,
@@ -313,6 +455,10 @@ public final class AppTabs {
                 }
                 let target = store.window(window.id) != nil ? window.id : fallback
                 store.restorePrivateTabs(entries, in: target)
+                // The session is unread (the read failed): its window may still come.
+                if !isLoaded, target != window.id {
+                    for entry in entries where store.windowID(of: entry.id) == target { privateHomes[entry.id] = window.id }
+                }
                 for split in window.splits ?? [] where split.tabs.count == 2 {
                     store.pair(split.tabs[0], split.tabs[1], focused: split.focused, in: target, show: false)
                 }
@@ -416,6 +562,22 @@ public final class AppTabs {
         weak var engine: EngineTabs?
     }
 }
+/// Runs `work` in a task of its own and waits for it, unless the caller's task is cancelled
+/// first: then the wait ends at once and `work` goes on (a save whose background time ran out,
+/// `BrowserSession.saveTabs`, while a write is slow).
+func waitUnlessCancelled(_ work: @escaping @MainActor () async -> Void) async {
+    let waiter = WaitOnce()
+    Task {
+        await work()
+        waiter.resume()
+    }
+    await withTaskCancellationHandler {
+        await withCheckedContinuation { waiter.set($0) }
+    } onCancel: {
+        waiter.resume()
+    }
+}
+
 /// Resumes a wait once: the first of the write ending and the waiter's cancellation (`flush`).
 nonisolated final class WaitOnce: Sendable {
     private let state = Mutex<(continuation: CheckedContinuation<Void, Never>?, isDone: Bool)>((nil, false))

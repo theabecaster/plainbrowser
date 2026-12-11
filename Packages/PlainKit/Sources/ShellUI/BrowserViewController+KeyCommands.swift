@@ -257,16 +257,18 @@ extension BrowserViewController {
     /// scroll it, which WebKit does itself) while a hardware keyboard is attached, else the
     /// browser (so the system's undo finds the last close). Never takes them from a field, a
     /// page's form or a sheet. Runs on the next turn, after UIKit has settled who has them.
-    /// `fromBrowser`: the browser holding them counts as free (Messages over the window has just
-    /// gone, and the page under it gets its keys back).
+    /// The browser holding them counts as free: it is only their home while no page can have
+    /// them (Messages, a post's viewer or the switcher over the page took them). Each of those
+    /// gives them back by coming here when it goes, whichever way it goes (Codex r65, second
+    /// round 24: a viewer closed by a tab switch or Open as Tab left them on the browser).
     /// Never the page while Messages owns the keys or a post's viewer covers it: a key would act
     /// on a page out of sight (second round 23: Space scrolled the page under a widened viewer).
-    func claimKeyFocusIfFree(fromBrowser: Bool = false) {
+    func claimKeyFocusIfFree() {
         DispatchQueue.main.async { [weak self] in
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
                   !isEditingAddress else { return }
             let holder = KeyFocusProbe.current()
-            guard holder == nil || (fromBrowser && holder === self) else { return }
+            guard holder == nil || holder === self else { return }
             if GCKeyboard.coalesced != nil, !isShowingGallery, !messagesOwnsTheKeys, !isShowingPostViewer,
                let tab = currentTab,
                !session.tabs.isEmpty(tab.id),
@@ -284,7 +286,7 @@ extension BrowserViewController {
     /// opened it under Messages). Only the browser's page: a field asked for meanwhile (⌘L
     /// during Back's zoom, second round 22), one inside Messages and a post's viewer, which
     /// stays on screen with Messages (its form, second round 23), keep them. Messages gone,
-    /// the page gets them back (`claimKeyFocusIfFree(fromBrowser:)`).
+    /// the page gets them back (`claimKeyFocusIfFree`).
     func messagesTakesTheKeys() {
         guard let holder = KeyFocusProbe.current() as? UIView,
               sequence(first: holder, next: \.superview).contains(where: { $0 is WKWebView }) else { return }

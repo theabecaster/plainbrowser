@@ -472,8 +472,10 @@ extension BrowserViewController {
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
-        // The page it covered is VoiceOver's again.
+        // The page it covered is VoiceOver's again, and gets its keys back (next turn, once the
+        // close, a tab switch or Open as Tab has put the page on screen).
         updatePostViewerAccessibility()
+        claimKeyFocusIfFree()
     }
 
     /// The pool releases everything it held for a viewer's page.
@@ -562,8 +564,6 @@ extension BrowserViewController {
         viewer.rules.closeEnded(closed: true, now: Date())
         clearPostViewer()
         UIAccessibility.post(notification: .screenChanged, argument: nil)
-        // The page it covered, if on screen, gets its keys back.
-        claimKeyFocusIfFree(fromBrowser: true)
         guard let tab, viewer.rules.warm != nil else { return releasePostViewerPage(tab) }
         // Nothing plays off screen.
         session.pool.pausePostViewerPage(tab)

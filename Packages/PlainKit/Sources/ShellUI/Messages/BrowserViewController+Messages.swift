@@ -445,7 +445,7 @@ extension BrowserViewController {
                 signposter.emitEvent(Signposts.messagesClose)
                 surface.view.endEditing(true)
                 // The page under it gets its keys back (a hardware keyboard: Space scrolls it).
-                claimKeyFocusIfFree(fromBrowser: true)
+                claimKeyFocusIfFree()
             }
         }
         state.surfaceGeneration += 1
@@ -1152,7 +1152,7 @@ extension BrowserViewController {
         // `messagesBeginBack` took the keys from the page: whatever the end, once it is settled,
         // a page on screen gets them back (Codex r63: landing wide or on another tab, Messages
         // never covered it, so nothing else would give them back). Not under Messages.
-        defer { claimKeyFocusIfFree(fromBrowser: true) }
+        defer { claimKeyFocusIfFree() }
         // The window may have changed sides while the zoom ran: where Messages shows follows.
         // (Runs last: after the page asked for, below, has had its room.)
         defer { messagesFollowLayout() }

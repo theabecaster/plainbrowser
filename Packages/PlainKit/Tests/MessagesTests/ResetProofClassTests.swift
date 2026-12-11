@@ -10,6 +10,8 @@ import Testing
 /// ordered pair of the steps that can destroy one (`steps`, inventory S1 to S6), offline, so no
 /// answer settles it on the way. After each step the token must still be where the phone looks;
 /// once the network is back and the phone has started twice, it must be a proof in the vault.
+/// With no fault set, each sign-in and Sign Out must also go through: a guard that stops one
+/// keeps the token but leaves the person stuck.
 /// A new row or step adds its cases here by itself.
 struct ResetProofClassTests {
     typealias Row = ResetProofModelTests.Row
@@ -33,6 +35,6 @@ struct ResetProofClassTests {
 
     @Test(arguments: cases) func theProofSurvivesEveryPairOfSteps(_ c: Case) async throws {
         let plan: [Step] = [.offline(true), Self.steps[c.first], Self.steps[c.second]]
-        try await ResetProofModelTests.run(plan, row: c.row, note: "class case \(c)")
+        try await ResetProofModelTests.run(plan, row: c.row, stepsWork: true, note: "class case \(c)")
     }
 }

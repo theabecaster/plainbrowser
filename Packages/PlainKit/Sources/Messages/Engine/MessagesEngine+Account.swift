@@ -1991,6 +1991,12 @@ extension MessagesEngine {
             vaultGeneration += 1
             try? config.secrets.deleteEverything(account: account)
         } else {
+            // The sweep before the session's item goes with the device's items (auth §7.8,
+            // reset-extra-inventory.md): the session ends here, so its token goes to the vault
+            // too. Every caller has swept first and stops before this when the vault cannot take
+            // the token (Sign Out), or erases a session whose token is a pending sign-out (a
+            // launch finishing one) or another account's (a switch, whose proofs go by design).
+            try? sweepTokens(ending: true)
             // A joined key goes first, before the session's token it is recognized by: noted on
             // disk, then deleted, so a stop or a locked phone between the two never leaves it on
             // the phone with nothing to finish the erase (the note is tried again at the next
@@ -2026,13 +2032,12 @@ extension MessagesEngine {
         emit(.joinCode(.idle))
         emit(.pendingJoins([]))
         emit(.setupProblem(nil))
-        // The check goes once the vault holds its token (the sweep; an older build kept a proof
-        // there, review rx-adv8): a vault that cannot take it leaves the check where it is.
+        // The check goes once the vault holds its token (the sweep above; an older build kept a
+        // proof there, review rx-adv8): a vault that cannot take it leaves the check where it is.
         // Delete Account keeps nothing.
         if deleteAccountKey {
             try? vault.dropCheck()
         } else {
-            try? sweepTokens()
             try? vault.releaseCheck()
         }
         session = nil

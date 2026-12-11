@@ -124,6 +124,10 @@ struct ResetProofModelTests {
         [.offline(true), .signOut, .reinstall, .start, .offline(false), .signIn],
         [.reinstall, .faults(read: [], write: ["vault", "signOut"], delete: []), .signIn, .faults(read: [], write: [], delete: []), .signIn],
         [.reinstall, .faults(read: [], write: ["vault", "signOut"], delete: []), .start, .signIn, .faults(read: [], write: [], delete: [])],
+        // A Sign Out offline whose token the Keychain will not keep as a pending sign-out, with
+        // and without room in the vault: the vault has it before the erase, or nothing is erased.
+        [.offline(true), .faults(read: [], write: ["signOut"], delete: []), .signOut, .faults(read: [], write: [], delete: [])],
+        [.offline(true), .faults(read: [], write: ["vault", "signOut"], delete: []), .signOut, .faults(read: [], write: [], delete: [])],
     ]
 
     @Test(arguments: Array(lostCopies.indices)) func theClassOfLostCopiesIsNeverLost(index: Int) async throws {
@@ -131,7 +135,10 @@ struct ResetProofModelTests {
         try await Self.run(plan, note: "fixed run \(index): \(plan)")
     }
 
-    static func run(_ plan: [Step], row: Row = .liveSession, note: String) async throws {
+    /// `stepsWork`: no fault is set, so each step must also do its job. A guard that refuses to
+    /// destroy what the vault did not take keeps the token, but a sign-in or a Sign Out it stops
+    /// leaves the person stuck, so the sweep must have taken it first.
+    static func run(_ plan: [Step], row: Row = .liveSession, stepsWork: Bool = false, note: String) async throws {
 
         let server = FakeServer()
         let clock = Clock()
@@ -246,8 +253,16 @@ struct ResetProofModelTests {
                 await engine.boot()
                 await engine.handleSessionError(bare)
             case .start: await start(engine)
-            case .signIn: await signIn(engine)
-            case .signOut: await signOut(engine)
+            case .signIn:
+                await signIn(engine)
+                if stepsWork {
+                    let now = await engine.session
+                    #expect(now != nil && now?.invalid != true, "the sign-in was stopped after step \(i); \(note)")
+                    #expect(try store.read(.session).map { $0 != proof } == true, "the sign-in kept no new session after step \(i); \(note)")
+                }
+            case .signOut:
+                await signOut(engine)
+                if stepsWork { #expect(await engine.session == nil, "the Sign Out was stopped after step \(i); \(note)") }
             case .retry:
                 await engine.boot()
                 await engine.retryPendingSignOut()

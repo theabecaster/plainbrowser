@@ -287,8 +287,12 @@ struct NewDeviceJoinTests {
         let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
         try await new.engine.signInForDevelopment(name: "ana")
         try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        try await eventually("the stream") { await old.probe.connection == .connected }
         await new.engine.startJoinCode(isPad: true)
         _ = try await shownCode(new)
+        // The stream's row first: its event landing while the list is on its way makes the read go
+        // out again, after the clock moved (Actions run 48692832755: `left` 599).
+        try await eventually("the stream's row") { await !old.engine.joins.pending.isEmpty }
         let live = "/v1/account/joins/live"
         await server.holdAnswers(live)
         let read = Task { await old.engine.refreshLiveJoins() }

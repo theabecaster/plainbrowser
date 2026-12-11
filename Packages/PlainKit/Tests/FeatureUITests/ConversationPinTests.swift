@@ -712,6 +712,8 @@ import UIKit
     func hideAgainDuringAMeasureNeverShowsTheMessageAgain(withTheGalleryOpen gallery: Bool) async throws {
         var messages = history(260)
         messages[250].isHidden = true
+        // A line with a bubble: emoji-only rows' covers are HideCoverInPlaceTests'.
+        messages[250].text = "Running late, start without me"
         if gallery {
             messages[250].text = ""
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-gallery-\(UUID()).jpg")
@@ -743,8 +745,6 @@ import UIKit
         while controller.measuredMessages.last?.id != theirs.id, ContinuousClock.now < deadline { await Task.yield() }
         hidden = true
         controller.endHiddenVisit("again")
-        // The message is "👍", emoji only, with no bubble: it covers too (this test found that
-        // Hide left such a message readable until the next measure).
         #expect(covered(), "Hide Again covers at once")
         if gallery {
             // It closes at once; UIKit lets the presenter go at the end of that turn.

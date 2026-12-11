@@ -85,6 +85,20 @@ import Testing
         #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .none)
     }
 
+    /// A gallery grant that went unhidden and then left the gallery (it closed) goes too, so a
+    /// later Hide elsewhere never finds it shown (Codex rounds 43 and 44).
+    @Test func anUnhiddenGalleryGrantGoesWhenTheGalleryCloses() {
+        var visit = HiddenVisit()
+        visit.confirm()
+        let item = UUID()
+        visit.showElsewhere([item])
+        visit.noteElsewhere([(item, true, false)])
+        visit.noteElsewhere([(item, false, false)])
+        #expect(visit.shown.contains(item) && !visit.shownElsewhere.contains(item))
+        #expect(visit.noteElsewhere([]) == [item])
+        #expect(!visit.shown.contains(item) && visit.grantedElsewhere.isEmpty)
+    }
+
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {
         let loaded = [Self.text("b"), Self.text("c")]
         let state = HiddenVisitState()

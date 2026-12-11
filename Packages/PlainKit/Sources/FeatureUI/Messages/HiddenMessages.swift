@@ -66,9 +66,11 @@ nonisolated struct HiddenVisit: Equatable {
     private(set) var mayShow = false
     /// Hidden messages shown in this visit (a tap, Show All, the user's own sends here).
     private(set) var shown: Set<UUID> = []
-    /// Of `shown`, those Show All found loaded outside this history (the chat's gallery) and, as
-    /// last told (`noteElsewhere`), still hidden: they keep the chat open like a shown message
-    /// here.
+    /// Of `shown`, those Show All found loaded outside this history (the chat's gallery), hidden
+    /// or not since: they go when the gallery no longer has them (`noteElsewhere`).
+    private(set) var grantedElsewhere: Set<UUID> = []
+    /// Of those, the ones still hidden as last told: they keep the chat open like a shown
+    /// message here.
     private(set) var shownElsewhere: Set<UUID> = []
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
@@ -143,6 +145,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// they show. Their hiding as it stands is told by `noteElsewhere`.
     mutating func showElsewhere(_ ids: Set<UUID>) {
         shown.formUnion(ids)
+        grantedElsewhere.formUnion(ids)
         shownElsewhere.formUnion(ids)
     }
 
@@ -156,8 +159,10 @@ nonisolated struct HiddenVisit: Equatable {
     @discardableResult
     mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)], loadedHere: Set<UUID> = []) -> Set<UUID> {
         let told = Set(items.map(\.id))
-        var again = shownElsewhere.subtracting(told).subtracting(loadedHere)
-        for item in items where shown.contains(item.id) {
+        // Every grant from there no longer among them goes, hidden or not as last told (Codex
+        // rounds 43 and 44): a Hide of it while it is nowhere to be judged must not find it shown.
+        var again = grantedElsewhere.subtracting(told).subtracting(loadedHere)
+        for item in items where grantedElsewhere.contains(item.id) {
             let marked = marks[item.id] ?? item.marked
             if let was = shownWasHidden[item.id], (marked && !was.marked) || (item.byChat && !was.byChat) {
                 again.insert(item.id)
@@ -167,8 +172,10 @@ nonisolated struct HiddenVisit: Equatable {
             if marked || item.byChat { shownElsewhere.insert(item.id) } else { shownElsewhere.remove(item.id) }
         }
         shown.subtract(again)
-        // Paged into the history since: the history judges them from now on.
+        grantedElsewhere.subtract(again)
         shownElsewhere.subtract(again)
+        // Paged into the history since: the history judges them from now on.
+        grantedElsewhere.subtract(loadedHere)
         shownElsewhere.subtract(loadedHere)
         for id in again { shownWasHidden[id] = nil }
         return again
@@ -183,6 +190,7 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func hide(_ id: UUID) {
         marks[id] = true
         shown.remove(id)
+        grantedElsewhere.remove(id)
         shownElsewhere.remove(id)
         shownWasHidden[id] = nil
     }
@@ -200,6 +208,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// Hide Again, or the visit ending: everything covers and the next show asks.
     mutating func end() {
         shown = []
+        grantedElsewhere = []
         shownElsewhere = []
         shownWasHidden = [:]
         mayShow = false

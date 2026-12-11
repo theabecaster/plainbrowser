@@ -180,6 +180,7 @@ extension ConversationViewController {
     /// stops keeping the chat open.
     func noteGalleryItems(_ items: [(id: UUID, isHidden: Bool, carriesMedia: Bool)]) {
         let hides = hidesMedia
+        galleryHidden = Set(items.lazy.filter { $0.isHidden || (hides && $0.carriesMedia) }.map(\.id))
         let raw = model.messages(in: conversationID)
         // Those loaded here are the history's own to judge (`coverRehidden`).
         let loaded = Set(raw.lazy.map(\.id))
@@ -248,8 +249,10 @@ extension ConversationViewController {
         // What the tap found, here or in the gallery, loaded here now (a gallery item may have
         // paged in during the ask: Codex round 39).
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(Set(ids).union(elsewhere))
-        // The gallery's, not loaded here: shown as they are, the history has nothing to move.
-        let others = elsewhere.subtracting(raw.lazy.map(\.id)).subtracting(hiddenVisit.shown)
+        // The gallery's, not loaded here and still there and hidden as it last told (one deleted
+        // or unhidden during the ask is not: Codex rounds 43 and 44): shown as they are, the
+        // history has nothing to move.
+        let others = elsewhere.intersection(galleryHidden).subtracting(raw.lazy.map(\.id)).subtracting(hiddenVisit.shown)
         guard !covered.isEmpty || !others.isEmpty else {
             // What was asked for went during the ask (unsent, deleted): the answer opens nothing,
             // so the chat stays covered and the next show asks (Codex UX round 1).

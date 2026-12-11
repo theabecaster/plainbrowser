@@ -172,7 +172,10 @@ extension MessagesEngine: HandoffOutbox {
             }
             return out
         }) else {
-            failClosed(files: files, own: own)
+            // A read cut short by a cancel (a close, the loops stopping) says nothing about the
+            // store: the file on disk stays what the last write made. Removing it made the Share
+            // sheet list nothing until the next write (ShareSnapshotTests under load).
+            if !Task.isCancelled { failClosed(files: files, own: own) }
             return
         }
         let inputs = SnapshotInputs(

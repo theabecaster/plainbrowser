@@ -22,6 +22,7 @@ import (
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/wordlist"
 )
@@ -87,6 +88,11 @@ func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 	}
 	fmt.Fprintln(out, "config ok")
 	fmt.Fprintln(out, cfg.BlockedWords.Summary())
+	// Plain Team's cloud answers, when there is a Plain Team: a provider
+	// with no processor name never gets them, and the line says so.
+	if cfg.Team.Account != ids.Nil {
+		fmt.Fprintln(out, cfg.Team.AISummary())
+	}
 	return 0
 }
 

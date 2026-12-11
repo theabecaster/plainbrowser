@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 )
@@ -60,12 +61,26 @@ func (e *Env) teamAccount() ids.ID {
 	return e.Auth.Cfg.TeamAccount
 }
 
+// teamProcessor is the processor's name for provider, "" when none.
+func (e *Env) teamProcessor(provider string) string {
+	if e.Auth == nil {
+		return ""
+	}
+	return e.Auth.Cfg.TeamProcessors[provider]
+}
+
 // teamAssist sets the kill switch, logged.
 func (e *Env) teamAssist(ctx context.Context, value, provider string) error {
 	switch value {
 	case "on":
 		if !slices.Contains(auth.TeamProviders, provider) {
 			return errors.New("team assist on needs --provider " + strings.Join(auth.TeamProviders, "|"))
+		}
+		// The consent card names who processes the questions: with no name
+		// the app would get articles anyway (auth.TeamAssistFor), so say so.
+		if e.teamProcessor(provider) == "" {
+			return errors.New("team assist on --provider " + provider + " needs " + config.ProcessorVar(provider) +
+				" (the processor's name the consent card shows)")
 		}
 		if _, err := e.Pool.Exec(ctx, `UPDATE team_state SET assist = 'on', provider = $1`, provider); err != nil {
 			return err
@@ -96,9 +111,16 @@ func (e *Env) teamStatus(ctx context.Context) error {
 	}
 	assist, provider := auth.TeamAssist(ctx, e.Pool)
 	if provider != "" {
-		assist += " (" + provider + ")"
+		if e.teamProcessor(provider) == "" {
+			assist += " (" + provider + "), but " + config.ProcessorVar(provider) + " is unset: the app gets articles"
+		} else {
+			assist += " (" + provider + ")"
+		}
 	}
 	e.printf("assist    %s\n", assist)
+	if e.Auth != nil {
+		e.printf("ai off    %d storefronts, and wherever the app sends none\n", len(e.Auth.Cfg.TeamOffStorefronts))
+	}
 	now := e.Clock.Now()
 	if team != ids.Nil {
 		var devs int

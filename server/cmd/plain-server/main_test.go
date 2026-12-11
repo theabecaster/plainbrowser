@@ -137,3 +137,28 @@ func TestWordsEncode(t *testing.T) {
 		}
 	}
 }
+
+// check-config flags Plain Team's cloud answers that cannot run: with the
+// account set and no processor name, a warning line (still exit 0: answers
+// from the help alone are a valid setup). Without the account, no line.
+func TestCheckConfigFlagsNoProcessorName(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	vars := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
+		"PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	get := func(k string) string { return vars[k] }
+	var out, errOut bytes.Buffer
+	if code := checkConfig(get, &out, &errOut); code != 0 || strings.Contains(out.String(), "plain team") {
+		t.Fatalf("no account: %d %q", code, out.String())
+	}
+	vars["PLAIN_TEAM_ACCOUNT"] = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
+	out.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "plain team: warning: no processor name") {
+		t.Fatalf("no name: %d %q", code, out.String())
+	}
+	vars["PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC"] = "Example Co."
+	out.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "plain team: processor names: anthropic") ||
+		strings.Contains(out.String(), "Example Co.") {
+		t.Fatalf("a name: %d %q", code, out.String())
+	}
+}

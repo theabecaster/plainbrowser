@@ -373,6 +373,94 @@ import WebKit
         #expect(app.store.tabs(in: y, private: true).isEmpty, "the closed window's private tabs stay closed")
     }
 
+    @Test func aWindowMadeWhileUnreadIsNotTakenByAnotherOnALateRead() async throws {
+        // No saved window: each in-memory window is added to the session as it is.
+        let database = try AppDatabase.inMemory()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let x = app.claim(saved: nil)
+        let y = app.claim(saved: nil)
+        app.sessionWindowIDs = { [y] }
+        await app.load()
+        let closing = app.store.open(URL(string: "https://example.com/x"), in: x)
+        let staying = app.store.open(URL(string: "https://example.com/y"), in: y)
+        app.release(x)
+        app.discard([x])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.tabs(in: y).map(\.id) == [staying], "Y did not take the window X was added as")
+        #expect(app.store.recentlyClosed.flatMap { $0.tabs.map(\.entry.id) }.contains(closing))
+    }
+
+    @Test func privateTabsReadWhileUnreadGoToTheWindowThatTookTheirsOnALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let (a, b) = try await twoSavedWindows(in: database)
+        let inA = privateTab("a"), inB = privateTab("b")
+        #expect(await database.privateTabs.write([
+            SavedPrivateWindow(id: a, tabs: [inA]), SavedPrivateWindow(id: b, tabs: [inB]),
+        ]))
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let x = app.claim(saved: nil)
+        let y = app.claim(saved: nil)
+        app.sessionWindowIDs = { [y] }
+        await app.load()
+        await app.privateTabs.reading?.value
+        // Neither saved window is open while the session is unread: both come back in X.
+        try #require(Set(app.store.tabs(in: x, private: true).map(\.id)) == [inA.id, inB.id])
+        // X takes A and Y takes B at the late read; X's scene goes for good first.
+        app.release(x)
+        app.discard([x])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.tabs(in: y, private: true).map(\.id) == [inB.id], "B's private tab is Y's, not closed with X")
+        #expect(app.store.tabs[inA.id] == nil, "A's private tab closed with X, which took A")
+    }
+
+    @Test func privateTabsKeepTheirOpenerAfterALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        let opener = app.store.open(URL(string: "https://example.com/a"), in: window, isPrivate: true)
+        let child = app.store.open(URL(string: "https://example.com/b"), in: window, opener: opener)
+        _ = app.store.open(URL(string: "https://example.com/c"), in: window, isPrivate: true)
+        app.store.select(child)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.selectedTabID(in: window) == child)
+        app.store.close(child)
+        #expect(app.store.selectedTabID(in: window) == opener, "closing the child returns to its opener")
+    }
+
+    @Test func emptyHalvesStayAsTheyWereAfterALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        // A split with the empty half Plain made, then off screen behind a split of a page and an
+        // empty tab the user opened.
+        _ = app.store.open(URL(string: "https://example.com/a"), in: window)
+        app.store.split(window, showing: nil)
+        let empty = app.store.open(in: window, inBackground: true)
+        let page = app.store.open(URL(string: "https://example.com/b"), in: window, inBackground: true)
+        app.store.pair(page, empty, focused: 1, in: window, show: true)
+        let halves = app.store.emptyHalfTabIDs
+        try #require(halves.count == 1 && !halves.contains(empty))
+        try #require(app.store.window(window)?.panes == [page, empty])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.emptyHalfTabIDs == halves, "the user's empty tab is no empty half; Plain's stays one")
+    }
+
     @Test func theSavedWindowTakesTheScenesWindowIDOnALateRead() async throws {
         let database = try AppDatabase.inMemory()
         let kept = try await savedTab(in: database)
@@ -571,6 +659,28 @@ import WebKit
             try await Task.sleep(for: .milliseconds(50))
         }
         return false
+    }
+
+    /// A private tab as the private file keeps it.
+    private func privateTab(_ name: String) -> SavedPrivateTab {
+        SavedPrivateTab(
+            id: UUID(), url: URL(string: "https://example.com/private-\(name)")!, title: name,
+            createdAt: Date(timeIntervalSince1970: 1), lastActiveAt: Date(timeIntervalSince1970: 2), interactionState: nil
+        )
+    }
+
+    /// A session saved by an earlier launch, with two windows of one tab each, in order.
+    private func twoSavedWindows(in database: AppDatabase) async throws -> (WindowID, WindowID) {
+        let earlier = AppTabs(database: { database })
+        let first = earlier.claim(saved: nil)
+        await earlier.load()
+        let second = earlier.claim(saved: nil, isNew: true)
+        earlier.store.open(URL(string: "https://example.com/first"), in: first)
+        earlier.store.open(URL(string: "https://example.com/second"), in: second)
+        await earlier.flush()
+        let saved = try await database.loadTabSession()
+        try #require(saved.windows.map(\.id) == [first, second] && saved.windows.allSatisfy { $0.tabIDs.count == 1 })
+        return (first, second)
     }
 
     /// The read works again (the row it could not decode is gone).

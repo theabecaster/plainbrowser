@@ -2298,8 +2298,9 @@ its outer screen takes none, and iPhone has no system New Window button
   A read that fails writes nothing (a write would replace the saved session with one that never
   held its tabs); the session is read again when the app comes back to the foreground or leaves,
   and this launch's tabs, open and recently closed, join it then and are written. Tabs a person
-  opened never live in memory only past a trip to the background (lead ruling, 2026-12-10). A
-  save on leaving whose background time runs out stops waiting for a slow write; the write goes
+  opened never live in memory only past a trip to the background (lead ruling, 2026-12-10).
+  Private tabs come back whole (opener, dates) and go to the window that took their saved one;
+  empty halves stay as they were. A save on leaving whose background time runs out stops waiting for a slow write; the write goes
   on. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.

@@ -47,6 +47,10 @@ public final class AppTabs {
     /// Saved windows that took a scene's window id at a late load (`performLoad(isRetry:)`): the
     /// private tabs file still names them by their saved id.
     private var savedWindowIDs: [WindowID: WindowID] = [:]
+    /// Private tabs that came back while the session was unread, into a window other than their
+    /// saved one (it was not open then), by that saved window's id: at the late load each goes to
+    /// the window that took its saved one, unless the user had it on screen or in a split.
+    private var privateHomes: [TabID: WindowID] = [:]
     /// Windows that had tabs opened in them before the load: their own tabs stay on screen.
     private var openedBeforeLoad: Set<WindowID> = []
     /// Windows whose scene the system discarded before the load: closed once it is in.
@@ -290,6 +294,8 @@ public final class AppTabs {
                     id: window.id, tabIDs: window.tabIDs, panes: window.panes, focusedPane: window.focusedPane,
                     profileID: window.profileID, splits: window.splits
                 ))
+                // An in-memory window's own: no other window takes it.
+                taken.insert(window.id)
                 if hasTabs { openedBeforeLoad.insert(window.id) }
             }
         }
@@ -335,11 +341,17 @@ public final class AppTabs {
         // Empty tabs come back like any tab (state rules, principle 7).
         // Private tabs opened before the session loaded stay (the store never saves them), with
         // their splits.
+        // Those the private file brought back while the session was unread go to the window that
+        // took their saved one.
+        let homes = privateHomes.mapValues { renamed[$0] ?? $0 }
+        privateHomes = [:]
         for window in current.windows {
-            loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id)
+            loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id, homes: homes)
         }
-        // A list's fallback tab (the empty tab Plain made, docs/state-rules.md) stays one.
+        // A list's fallback tab (the empty tab Plain made, docs/state-rules.md) stays one, and an
+        // empty half stays one (and only those: an empty tab the user paired is not).
         for id in current.fallbackTabIDs { loaded.markFallback(id) }
+        loaded.keepEmptyHalves(of: current)
         isLoaded = true
         unbound = []
         if !discardedBeforeLoad.isEmpty {
@@ -397,6 +409,10 @@ public final class AppTabs {
                 }
                 let target = store.window(window.id) != nil ? window.id : fallback
                 store.restorePrivateTabs(entries, in: target)
+                // The session is unread (the read failed): its window may still come.
+                if !isLoaded, target != window.id {
+                    for entry in entries where store.windowID(of: entry.id) == target { privateHomes[entry.id] = window.id }
+                }
                 for split in window.splits ?? [] where split.tabs.count == 2 {
                     store.pair(split.tabs[0], split.tabs[1], focused: split.focused, in: target, show: false)
                 }

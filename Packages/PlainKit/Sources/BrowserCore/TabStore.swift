@@ -830,18 +830,37 @@ public final class TabStore {
 
     /// Private tabs a window had before the saved session was read, put back in `window`: the
     /// store read from disk never holds them (`early` is the store of that first moment, `source`
-    /// its window). They come back in their order with their splits whole, and the private tab
-    /// that was on screen shows again (its split with it, that half focused). Pairing waits until
-    /// every tab is in, as a split needs both of its halves.
-    public func adoptPrivateTabs(of source: WindowID, from early: TabStore, into window: WindowID) {
+    /// its window). They come back whole (opener, dates) in their order with their splits whole,
+    /// and the private tab that was on screen shows again (its split with it, that half focused).
+    /// Pairing waits until every tab is in, as a split needs both of its halves. `homes`: a tab
+    /// named there goes to that window instead, when it is in this store and the tab was neither
+    /// on screen nor in a split.
+    public func adoptPrivateTabs(
+        of source: WindowID, from early: TabStore, into window: WindowID, homes: [TabID: WindowID] = [:]
+    ) {
         guard let earlyWindow = early.window(source), windowIndex(window) != nil else { return }
-        for entry in early.tabs(in: source, private: true) where tabs[entry.id] == nil {
-            open(entry.url, title: entry.title, in: window, inBackground: true, isPrivate: true, id: entry.id)
+        let held = Set(earlyWindow.panes.compactMap { $0 } + earlyWindow.splits.flatMap(\.tabs))
+        for entry in early.tabs(in: source, private: true) {
+            let home = homes[entry.id].flatMap { held.contains(entry.id) || windowIndex($0) == nil ? nil : $0 }
+            restorePrivateTabs([entry], in: home ?? window)
         }
         for split in earlyWindow.splits where split.tabs.count == 2 && split.tabs.allSatisfy({ early.tabs[$0]?.isPrivate == true }) {
             pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false)
         }
         if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
+    }
+
+    /// Takes `early`'s empty halves for its tabs this store holds (a store that took over from it):
+    /// `init` counts every empty tab of a split on screen as one, which an empty tab the user
+    /// paired is not, and none off screen, which a split's empty half off screen still is.
+    public func keepEmptyHalves(of early: TabStore) {
+        for id in early.tabs.keys where tabs[id] != nil {
+            if early.emptyHalfTabIDs.contains(id), tabs[id]?.url == nil {
+                emptyHalfTabIDs.insert(id)
+            } else {
+                emptyHalfTabIDs.remove(id)
+            }
+        }
     }
 
     /// Private tabs a relaunch brings back (docs/decisions.md, "Private tabs come back, locked"),

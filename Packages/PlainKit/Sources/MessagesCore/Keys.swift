@@ -265,6 +265,8 @@ public enum SecretStoreError: Error, Equatable, Sendable {
     /// An extension asked for the account key (rule 2).
     case appOnly
     case keychain(Int32)
+    /// A token a step would destroy is not in the reset proof vault (`ResetProofVault.sweep`).
+    case notKept
 }
 
 /// Which process a store serves. An extension never reads, writes or deletes the account key.

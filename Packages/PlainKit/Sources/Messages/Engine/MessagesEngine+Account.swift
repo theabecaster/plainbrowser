@@ -219,14 +219,17 @@ extension MessagesEngine {
         if let account = ID16(uuidString: accountID), forgetNotedJoinedKeys()?.contains(account) != false {
             throw MessagesError.server(code: "keychain")
         }
-        // The session's token goes to the vault before signing in again writes over it (auth
-        // §7.8): an ended one, and a live one too, which the server may have ended unheard (the
-        // next start asks). A Keychain that fails here fails the sign-in, which changes nothing
-        // and can be tried again. Another account's goes with its data (above).
-        do { try recordEndedSession(evenIfLive: true) } catch { throw MessagesError.server(code: "keychain") }
-        // The old session's check credential (review N15) has done its work: its token into the
-        // vault first (an older build kept a proof there, review rx-adv8), then it goes.
-        do { try vault.handOverCheck(account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs) } catch {
+        // The sweep before signing in again writes over the session's item and lets the check go
+        // (auth §7.8): the session's token, a live one too, which the server may have ended
+        // unheard (the next start asks), and every other place a build kept one. A Keychain that
+        // fails here fails the sign-in, which changes nothing and can be tried again. Another
+        // account's goes with its data (above).
+        do {
+            try sweepTokens(ending: true)
+            // The old session's check credential (review N15) has done its work.
+            try vault.releaseCheck()
+            if let old = try config.secrets.read(.session), old != raw { try vault.ensureHeld(old) }
+        } catch {
             throw MessagesError.server(code: "keychain")
         }
         // Reset proofs are this account's only (auth §7.8), cleared before the new session is
@@ -1296,12 +1299,14 @@ extension MessagesEngine {
     /// while it waits, the device stays in the list (its removal would end that session).
     func signOut() async throws {
         await boot()
-        // The ended session's token, if it still waits in the session's item, goes to the vault
-        // before anything is erased (auth §7.8). A Keychain that fails here fails the Sign Out:
-        // nothing has changed, and it can be tried again.
-        do { try recordEndedSession() } catch { throw MessagesError.server(code: "keychain") }
-        // The check credential too, whose token an older build kept a proof in (review rx-code9).
-        do { try vault.handOverCheck(account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs) } catch {
+        // The sweep before anything is erased (auth §7.8): an ended session's token still in the
+        // session's item, the check credential (an older build kept a proof there, review
+        // rx-code9) and every other place a build kept one; the check then goes. A Keychain that
+        // fails here fails the Sign Out: nothing has changed, and it can be tried again.
+        do {
+            try sweepTokens()
+            try vault.releaseCheck()
+        } catch {
             throw MessagesError.server(code: "keychain")
         }
         let held = token
@@ -1326,11 +1331,8 @@ extension MessagesEngine {
         // a pending sign-out is only the way to finish it, kept in a list the app's folder holds,
         // which a reinstall empties (review rx-code5/rx-adv5). The vault's items are the one index
         // that outlives the app. If it cannot keep the token, Sign Out fails before the erase.
-        if let held, let raw = Base64URL.decode(held) {
-            let account = session.flatMap { ID16(uuidString: $0.accountID) }
-            do { try vault.record(raw, .unknown(account ?? ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
-                throw MessagesError.server(code: "keychain")
-            }
+        do { try sweepTokens(ending: true) } catch {
+            throw MessagesError.server(code: "keychain")
         }
         // A token the Keychain or the disk could not keep as a pending sign-out is tried once
         // from memory (below); the vault has it already.
@@ -1734,21 +1736,18 @@ extension MessagesEngine {
             _ = try? await running.value
             if enrollTask == running { break }
         }
+        // The sweep before any sign-out may end with its token deleted: an older build kept a Sign
+        // Out's token only as a pending sign-out, a reset proof's only copy (review rx-code15/
+        // rx-adv15). One that cannot run leaves every sign-out pending for the next try.
+        do { try sweepTokens() } catch {
+            Self.logFailure("messages.resetProof", error)
+            return
+        }
         for id in pendingSignOutIDs() {
             // A token the Keychain refused to read is not a token that is gone: it and its id stay
             // for the next try (it may be a reset proof's only copy, review rx-adv4).
             let raw: Data?
             do { raw = try config.secrets.read(.signOutToken(id)) } catch { continue }
-            // Into the vault before any network (review rx-code15/rx-adv15): an older build kept
-            // a Sign Out's token only here, a reset proof's only copy, and an offline try followed
-            // by a reinstall (which deletes the list) would strand it. Sign Out puts its own token
-            // there first already. A vault that cannot take it leaves the sign-out pending.
-            if let raw, raw.count == 32 {
-                do { try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
-                    Self.logFailure("messages.resetProof", error)
-                    continue
-                }
-            }
             // A key only this phone may hold is settled while the token still works; without an
             // answer the sign-out waits for the next try (its token is the way to ask).
             if let raw, !(await settleUnresolvedKeys(token: Base64URL.encode(raw))) { continue }
@@ -1804,28 +1803,14 @@ extension MessagesEngine {
 
     // MARK: Ended tokens: "Sign in again" after a deletion (review N15) and reset proofs (auth §7.8)
 
-    /// An ended session's token still in the session's item (the vault could not take it when
-    /// the session ended) goes to the vault now, to ask about at the next start, and only then
-    /// leaves that item. Throws when the Keychain could not read or keep it: the item stays.
-    /// Every path that replaces or clears an ended session calls it first: the start, signing in
-    /// again, Sign Out. `evenIfLive`: signing in again, which writes over a live token as well.
-    func recordEndedSession(evenIfLive: Bool = false) throws {
-        guard let session else {
-            // A token in the session's item with no session of this install to go with it (its
-            // file could not be written, then Plain stopped): whose and whether it ended is the
-            // server's to say. Kept before anything may write over it (review rx-adv7).
-            if let raw = try config.secrets.read(.session) {
-                try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs)
-            }
-            // A check credential left with no session (an older build's Sign Out): its token
-            // into the vault, to ask about (review rx-code9).
-            try vault.handOverCheck(account: nil, nowMs: nowMs)
-            return
-        }
-        guard session.invalid || evenIfLive, let account = ID16(uuidString: session.accountID) else { return }
-        guard let raw = try config.secrets.read(.session) else { return }
-        try vault.record(raw, .unknown(account), nowMs: nowMs)
-        if session.invalid { try? config.secrets.delete(.session) }
+    /// The sweep (`ResetProofVault.sweep`, reset-extra-inventory.md): every place a build kept a
+    /// session's token, into the vault before a step may destroy one. `ending`: the session's own
+    /// token goes too (signing in again, Sign Out); otherwise a live session's stays out (it has
+    /// not ended, and would be asked about at every start). The token this engine holds in memory
+    /// is the session item's: one it could not write there was never adopted.
+    func sweepTokens(ending: Bool = false) throws {
+        let live = !ending && session.map { !$0.invalid } == true
+        try vault.sweep(account: session.flatMap { ID16(uuidString: $0.accountID) }, liveSession: live, nowMs: nowMs)
     }
 
     /// At each start: the ended tokens the vault still has to ask about, and the "Sign in again"
@@ -1834,7 +1819,17 @@ extension MessagesEngine {
     /// is dropped. `account_deleted` for the check erases everything the account holds here, as
     /// on a phone still signed in. No answer: the next start asks again.
     func checkEndedAccount() async {
-        do { try recordEndedSession() } catch { Self.logFailure("messages.resetProof", error) }
+        // The sweep, then an ended session's token leaves the session's item once the vault
+        // has it: a Keychain that fails keeps it there for the next start.
+        do {
+            try sweepTokens()
+            if session?.invalid == true, let raw = try config.secrets.read(.session) {
+                try vault.ensureHeld(raw)
+                try config.secrets.delete(.session)
+            }
+        } catch {
+            Self.logFailure("messages.resetProof", error)
+        }
         let now = nowMs
         var tokens = (try? vault.toCheck(nowMs: now)) ?? []
         let check = session?.invalid == true ? (try? vault.check()).flatMap { $0 } : nil
@@ -2031,12 +2026,14 @@ extension MessagesEngine {
         emit(.joinCode(.idle))
         emit(.pendingJoins([]))
         emit(.setupProblem(nil))
-        // Its token into the vault first (an older build kept a proof there, review rx-adv8): a
-        // vault that cannot take it leaves the check where it is. Delete Account keeps nothing.
+        // The check goes once the vault holds its token (the sweep; an older build kept a proof
+        // there, review rx-adv8): a vault that cannot take it leaves the check where it is.
+        // Delete Account keeps nothing.
         if deleteAccountKey {
             try? vault.dropCheck()
         } else {
-            try? vault.handOverCheck(account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs)
+            try? sweepTokens()
+            try? vault.releaseCheck()
         }
         session = nil
         storePhoto(nil)

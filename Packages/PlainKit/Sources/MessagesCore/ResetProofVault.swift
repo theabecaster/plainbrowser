@@ -109,29 +109,59 @@ public struct ResetProofVault: Sendable {
         return gone
     }
 
+    // MARK: The sweep (build/new-device-journey-proof/reset-extra-inventory.md)
+
+    /// Every place a build of Plain has kept a session's token, each into the vault to ask about
+    /// (inventory rows T1 to T6): the session's item, unless it is the live session's
+    /// (`liveSession`); the check credential; and every pending sign-out's token, found by its
+    /// item, since the list that names them is a file a reinstall deletes. Every step that can destroy one of those places sweeps first and destroys
+    /// nothing when the sweep throws: an older build's token, wherever it waits, is in the vault
+    /// before its place goes (reviews rx-adv8, rx-code9, rx-adv14, rx-code15, rx-adv15).
+    /// `account`: whose the session and the check are, when this phone knows. A pending
+    /// sign-out's is the server's to say. Throws when a place could not be read or a token kept.
+    public func sweep(account: ID16?, liveSession: Bool, nowMs: UInt64) throws {
+        let named = account ?? Self.unknownAccount
+        var found: [(Data, ID16)] = []
+        for id in try secrets.signOutTokenIDs() {
+            if let raw = try secrets.read(.signOutToken(id)) { found.append((raw, Self.unknownAccount)) }
+        }
+        // The places a step is about to destroy go last, so the newest in the room: a sweep that
+        // finds more than the room holds never pushes out the very token its step checks for.
+        if !liveSession, let raw = try secrets.read(.session) { found.append((raw, named)) }
+        if let raw = try check() { found.append((raw, named)) }
+        // Only a session's token (32 bytes) can be one: anything else is nothing to keep.
+        for (raw, owner) in found where raw.count == 32 {
+            try record(raw, .unknown(owner), nowMs: nowMs)
+        }
+    }
+
     // MARK: The check credential (review N15)
 
     /// The ended session's token that asks, at each start, whether the account was deleted since.
-    /// Another token already kept there (an older build's, maybe a proof's only copy: review
-    /// rx-adv14) goes into the vault to ask about first; a vault that cannot take it throws, and
-    /// the older check stays.
-    public func keepCheck(_ token: Data, account: ID16?, nowMs: UInt64) throws {
-        if let older = try check(), older != token {
-            try record(older, .unknown(account ?? Self.unknownAccount), nowMs: nowMs)
-        }
+    /// Its caller sweeps first: another token kept there goes only once the vault holds it, and
+    /// throws otherwise, leaving it.
+    public func keepCheck(_ token: Data) throws {
+        if let older = try check(), older != token { try ensureHeld(older) }
         try secrets.write(.endedSession, token)
     }
     public func check() throws -> Data? { try secrets.read(.endedSession) }
-    /// The server answered about it (a session that just expired): nothing left to ask.
+    /// The server answered about it (a session that just expired), or Delete Account: nothing
+    /// left to ask.
     public func dropCheck() throws { try secrets.delete(.endedSession) }
 
-    /// Signed in again, signed out, erased or reinstalled: the check goes, but its token first
-    /// into the vault to ask about, since an older build kept a proof's only copy there (review
-    /// rx-adv8). A vault that cannot take it throws, and the check stays.
-    public func handOverCheck(account: ID16?, nowMs: UInt64) throws {
+    /// Signed in again, signed out, erased or reinstalled: the check goes, once the vault holds
+    /// its token (the caller swept). One it does not hold stays, and this throws.
+    public func releaseCheck() throws {
         guard let token = try check() else { return }
-        try record(token, .unknown(account ?? Self.unknownAccount), nowMs: nowMs)
+        try ensureHeld(token)
         try secrets.delete(.endedSession)
+    }
+
+    /// Throws unless the vault holds `token` (a session's token, 32 bytes): what a step may
+    /// destroy is only what the vault took.
+    public func ensureHeld(_ token: Data) throws {
+        guard token.count == 32 else { return }
+        guard try holds(token) else { throw SecretStoreError.notKept }
     }
 
     // MARK: Private

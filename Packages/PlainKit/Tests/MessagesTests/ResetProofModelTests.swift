@@ -19,8 +19,28 @@ import Testing
 struct ResetProofModelTests {
     static let steps = 10
 
+    /// Where an older build left the token when this build first starts (inventory rows,
+    /// build/new-device-journey-proof/reset-extra-inventory.md). A new row is a new case here,
+    /// and `ResetProofClassTests` runs it against every pair of steps.
+    enum Row: String, CaseIterable, Sendable, CustomStringConvertible {
+        /// T1: the session's item, its file saying the session is live (the phone heard nothing).
+        case liveSession = "T1"
+        /// T2: the session's item with no session file (it could not be written, or a reinstall).
+        case sessionNoFile = "T2"
+        /// T3: the check credential, the session file saying the session ended, no session item.
+        case check = "T3"
+        /// T4: a pending sign-out its list names (an older build's offline Sign Out).
+        case pendingListed = "T4"
+        /// T5: a pending sign-out's item its list does not name (that, then a reinstall).
+        case pendingUnlisted = "T5"
+
+        var description: String { rawValue }
+    }
+
     enum Step: CustomStringConvertible {
         case hear, hearBare, start, signIn, signOut, reinstall
+        /// The pending sign-outs tried again, alone (inventory step S5).
+        case retry
         /// Plain quits and starts again: the same folder and Keychain, a new engine (review rx-code6).
         case restart
         case raceHearSignOut, raceHearSignIn
@@ -37,6 +57,7 @@ struct ResetProofModelTests {
             case .signIn: "signIn"
             case .signOut: "signOut"
             case .reinstall: "reinstall"
+            case .retry: "retry"
             case .restart: "restart"
             case .raceHearSignOut: "race(hear, signOut)"
             case .raceHearSignIn: "race(hear, signIn)"
@@ -110,7 +131,7 @@ struct ResetProofModelTests {
         try await Self.run(plan, note: "fixed run \(index): \(plan)")
     }
 
-    static func run(_ plan: [Step], note: String) async throws {
+    static func run(_ plan: [Step], row: Row = .liveSession, note: String) async throws {
 
         let server = FakeServer()
         let clock = Clock()
@@ -140,6 +161,42 @@ struct ResetProofModelTests {
         // The secrets the current install reads through: a reinstall's check wraps the Keychain,
         // and a restart keeps the install's wrapper (review rx-code7).
         var secrets: any SecretStore = store
+        func relaunched() -> MessagesEngine {
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: server, devAuthSecret: "s"
+            )
+            config.baseURL = ResetProofTests.base
+            config.accountKeyWait = 0.1
+            config.accountKeyPoll = 0.05
+            config.enrollRetryDelay = nil
+            config.now = { clock.now }
+            return MessagesEngine(config)
+        }
+        // The row: what an older build left, and where, when this build starts (it knows nothing
+        // of the vault, which is empty). The old phone's engine stops; this build's starts on it.
+        if row != .liveSession {
+            try await old.engine.closeForTest()
+            let sessionFile = directory.appending(path: "session.json")
+            let id = try #require(PendingSignOuts.id(of: proof))
+            switch row {
+            case .liveSession: break
+            case .sessionNoFile:
+                try FileManager.default.removeItem(at: sessionFile)
+            case .check:
+                var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: sessionFile)) as? [String: Any])
+                json["invalid"] = true
+                try JSONSerialization.data(withJSONObject: json).write(to: sessionFile)
+                try store.write(.endedSession, proof)
+                try store.delete(.session)
+            case .pendingListed, .pendingUnlisted:
+                try store.write(.signOutToken(id), proof)
+                try store.delete(.session)
+                try FileManager.default.removeItem(at: sessionFile)
+                if row == .pendingListed { try PendingSignOuts.write([id], in: directory) }
+            }
+            #expect(try store.resetProofNames().isEmpty, "an older build has no vault")
+            engine = relaunched()
+        }
         var defaults: [String] = []
         defer { for suite in defaults { UserDefaults().removePersistentDomain(forName: suite) } }
         let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
@@ -171,16 +228,14 @@ struct ResetProofModelTests {
                 store.refusesWrite = w
                 store.refusesDelete = d
             }
-            if try store.read(.session) == proof { return true }
+            // Every place the sweep reads (inventory rows T1 to T5), and the vault.
+            if try store.read(.session) == proof || store.read(.endedSession) == proof { return true }
             for name in try store.resetProofNames() {
                 if try store.read(.resetProof(name)) == proof { return true }
             }
-            // A pending sign-out counts only when its list names it: the list is what is retried.
-            if let id = PendingSignOuts.id(of: proof), try store.read(.signOutToken(id)) == proof,
-               PendingSignOuts.read(in: directory).contains(id)
-            {
-                return true
-            }
+            // A pending sign-out's item counts whether or not its list names it: the sweep finds
+            // it by its item, and a reinstall lists it again.
+            for id in try store.signOutTokenIDs() where try store.read(.signOutToken(id)) == proof { return true }
             return false
         }
 
@@ -193,6 +248,9 @@ struct ResetProofModelTests {
             case .start: await start(engine)
             case .signIn: await signIn(engine)
             case .signOut: await signOut(engine)
+            case .retry:
+                await engine.boot()
+                await engine.retryPendingSignOut()
             case .reinstall:
                 // Deleted and installed again: the files go, the Keychain stays.
                 let suite = "ResetProofModelTests.\(UUID().uuidString)"
@@ -211,15 +269,7 @@ struct ResetProofModelTests {
                 config.now = { clock.now }
                 engine = MessagesEngine(config)
             case .restart:
-                var config = MessagesEngineConfiguration(
-                    server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: server, devAuthSecret: "s"
-                )
-                config.baseURL = ResetProofTests.base
-                config.accountKeyWait = 0.1
-                config.accountKeyPoll = 0.05
-                config.enrollRetryDelay = nil
-                config.now = { clock.now }
-                engine = MessagesEngine(config)
+                engine = relaunched()
                 await start(engine)
             case .raceHearSignOut:
                 let e = engine

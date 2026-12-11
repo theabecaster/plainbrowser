@@ -549,6 +549,10 @@ actor MessagesEngine: MessagesBackend {
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
+        // The launch's sweep (reset-extra-inventory.md): whatever an older build left where the
+        // steps below and later may destroy it is in the vault first. A failure is tried again
+        // by each of those steps, which destroy nothing without it.
+        do { try sweepTokens() } catch { Self.logFailure("messages.resetProof", error) }
         guard session != nil else { return }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
@@ -764,16 +768,19 @@ actor MessagesEngine: MessagesBackend {
             // check credential too (review N15): with a reason, it tells this phone of a later
             // deletion. The session's item goes only once the vault has it: until then the token
             // waits there, and the next start, sign-in or Sign Out records it
-            // (`recordEndedSession`).
+            // (`sweepTokens`).
+            // The sweep comes first: the check this writes over may be an older build's proof
+            // (review rx-adv14), and is written over only once the vault holds it.
             var recorded = false
             if let token, let raw = Base64URL.decode(token), raw.count == 32 {
                 do {
+                    try sweepTokens()
                     try vault.record(raw, verdictHere(error, account: session.flatMap { ID16(uuidString: $0.accountID) }, token: raw), nowMs: nowMs)
                     recorded = true
                 } catch {
                     Self.logFailure("messages.resetProof", error)
                 }
-                do { try vault.keepCheck(raw, account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs) } catch { Self.logFailure("messages.endedSession", error) }
+                do { try vault.keepCheck(raw) } catch { Self.logFailure("messages.endedSession", error) }
             }
             // The end is on disk before the token goes: a session file that could not be written
             // still holds the session as it was, and the token kept beside it makes the next

@@ -174,13 +174,8 @@ public final class BrowserSession {
             let areProfilesKnown = tabs.areProfilesKnown
             Task(priority: .background) { [tabs, profileData] in
                 await tabs.pruneFiles()
-                // A profile keeps its data while the database still lists it (a deletion not yet
-                // written: a relaunch brings it back whole). The live list is read when each
-                // cleanup decides, never a snapshot from before.
-                guard areProfilesKnown, let saved = await tabs.savedProfileIDs() else { return }
-                let keeping = { Array(saved.union(tabs.profiles.map(\.id))) }
-                await profileData.removeLeftovers(keeping: keeping)
-                await AppWebsiteData.removeLeftoverProfileData(keeping: keeping())
+                guard areProfilesKnown else { return }
+                await Self.removeDeletedProfilesData(tabs: tabs, profileData: profileData)
             }
         }
         // A restored page loads only with its rules attached: lookups of compiled lists take
@@ -223,6 +218,20 @@ public final class BrowserSession {
         Task {
             if await tabs.app.retryLoad() { loaded() }
         }
+    }
+
+    /// Deletes the data of profiles gone from the list (a deletion the app could not finish). A
+    /// profile keeps its data while the database still lists it (a deletion not yet written: a
+    /// relaunch brings it back whole). The live list is read when each cleanup decides, never a
+    /// snapshot from before.
+    static func removeDeletedProfilesData(
+        tabs: EngineTabs, profileData: ProfileDatabases,
+        websiteData: ([ProfileID]) async -> Void = { await AppWebsiteData.removeLeftoverProfileData(keeping: $0) }
+    ) async {
+        guard let saved = await tabs.savedProfileIDs() else { return }
+        let keeping = { Array(saved.union(tabs.profiles.map(\.id))) }
+        await profileData.removeLeftovers(keeping: keeping)
+        await websiteData(keeping())
     }
 
     /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).

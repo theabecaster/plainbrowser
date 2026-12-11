@@ -660,6 +660,23 @@ import WebKit
         let saved = try #require(await engine.savedProfileIDs())
         #expect(saved.contains(work), "a relaunch brings it back, so its data stays")
         #expect(await engine.isProfileDeletionSaved(work) == false)
+        // The sweep of deleted profiles' data (as at launch) keeps it, and still removes a
+        // profile's data that no list names.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-sweep-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let location = ProfileDataLocation(directory: folder)
+        let gone = ProfileID()
+        _ = try await location.open(work)
+        _ = try await location.open(gone)
+        var keptWebsiteData: [ProfileID] = []
+        await BrowserSession.removeDeletedProfilesData(
+            tabs: engine, profileData: ProfileDatabases(main: { database }, location: location),
+            websiteData: { keptWebsiteData = $0 }
+        )
+        let stored = Set(await location.storedProfiles())
+        #expect(stored.contains(work), "its history stays")
+        #expect(!stored.contains(gone), "the sweep ran")
+        #expect(keptWebsiteData.contains(work), "its website data stays")
     }
 
     @Test func aProfileDeletedWhileUnreadThenSyncedBackStays() async throws {

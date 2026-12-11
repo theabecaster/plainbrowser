@@ -117,7 +117,11 @@ func TestATokenMovesWithEveryWrite(t *testing.T) {
 				}},
 				{"a ban decision's state is written alone", func() bool { return ended(ofBan, ana.id) }, func() bool { return flip(ofBan, ana.id) }},
 				{"retention deletes an ended ban decision", func() bool { return ended(ofBan, ana.id) }, func() bool { return drop(ofBan, ana.id) }},
-				{"retention forgets the ban", func() bool { return !isBanned() && !active(ofBan, ana.id) }, func() bool {
+				// Only once there is something to forget: a count or a decision.
+				{"retention forgets the ban", func() bool {
+					return !isBanned() && !active(ofBan, ana.id) &&
+						(ended(ofBan, ana.id) || e.is(`SELECT count(*) FROM target_changes WHERE target = 'b:' || $1::text`, ana.id))
+				}, func() bool {
 					e.exec(`DELETE FROM mod_events WHERE `+ofBan, ana.id)
 					if err := modevents.ForgetBanCounts(ctx, e.app.Pool); err != nil {
 						t.Fatal(err)

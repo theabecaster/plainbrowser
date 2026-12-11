@@ -158,6 +158,12 @@ final class BarScrollMotionTests: XCTestCase {
             // the morph runs may show a morph model set in the stall: the reveal is tried again. A
             // glass still drawn hidden fails, late or not; so does any other glass drawn off its set
             // while no morph runs.
+            // What the screen shows inside that hold is not seen: the probe runs on the main thread.
+            // So a glass kept hidden through the hold and shown just before the next sample passes,
+            // and that is intended (the lead's ruling of 2026-12-11). The test proves three things:
+            // the reveal's frame sets the glass at rest, it draws as set, and the first frame after
+            // the hold no longer draws the glass hidden. A time bound would flake (the hold reached
+            // 293 ms); the hold itself is a perf item, not this test's.
             guard first + 1 < reveal.count else {
                 summaries.append(String(format: "one-step reveal, try %d: no frame after the reveal's, tried again", attempt))
                 if attempt == 4 { XCTFail("one-step reveal: no frame after the reveal's in 4 tries") }

@@ -875,8 +875,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     // MARK: Internals
 
-    /// Tests: the conversation's history as the store answers it now, in one change (a window
-    /// that slid as a message came in, an order the server set).
     /// Tests: the whole history, whatever window is read.
     func allMessagesForTests(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
 
@@ -885,6 +883,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(conversation) { $0.typing = people }
     }
 
+    /// Tests: a conversation's whole history, as the store would hand it.
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
         history[conversation] = messages
         refreshSummary(conversation)

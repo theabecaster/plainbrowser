@@ -483,27 +483,52 @@ final class MessagesButtonTapsTests: XCTestCase {
         let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         // The simulator's Device > Shake: the system asks the window's undo.
         XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake")
-        // The undo's alert has Cancel and Undo. A simulator's first shake shows the system's
-        // one-time tip instead ("Undo", "Double-tap with three fingers.", OK only), and undoes
-        // nothing: past it, the next shake offers the undo.
+        // The undo's alert has Cancel and Undo. On a simulator's first undo the system then shows
+        // its one-time tip ("Undo", "Double-tap with three fingers.", OK only) over the app, and
+        // the tab is not back while it shows (tier 1 and the matrix, 2026-12-11: the tip after
+        // Undo, on every fresh simulator). Past a tip, if the undo did not go through, one more
+        // shake: Undo again, or Redo (nothing left to undo), cancelled. A tip before the alert is
+        // passed the same way.
         let cancel = app.alerts.buttons["Cancel"].firstMatch
         let tip = app.alerts.buttons["OK"].firstMatch
-        for _ in 0..<2 where !cancel.waitFor(timeout: 5) && tip.exists {
-            tip.tap()
-            pause(1)
-            XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake after the tip")
-        }
         let undo = app.alerts.buttons["Undo"].firstMatch
-        XCTAssertTrue(cancel.waitFor(timeout: 5) && undo.exists, "a shake offers Undo Close Tab")
-        undo.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the closed tab is back")
+        let page = app.webViews.staticTexts["Page A"]
+        var offered = false
+        for attempt in 0..<3 {
+            if attempt > 0 { XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake again") }
+            guard waitUntil(timeout: 5, { cancel.exists || tip.exists }) else { continue }
+            if cancel.exists {
+                // Nothing left to undo (the undo went through past the tip): Redo, not Undo.
+                guard undo.exists else {
+                    cancel.tap()
+                    break
+                }
+                offered = true
+                undo.tap()
+                guard tip.waitFor(timeout: 3) else { break }
+            }
+            tip.tap()
+            pause(1.5)
+            // Past the tip the undo may go through: seen when the page shows or Messages left.
+            if offered, page.exists || !messagesOnScreen(app) { break }
+        }
+        XCTAssertTrue(offered, "a shake offers Undo Close Tab")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no alert is left")
         pause(1.5)
         attachScreenInUse(app, "undo-close")
         if wide {
+            XCTAssertTrue(page.waitFor(timeout: 10), "the closed tab is back")
             XCTAssertTrue(messagesOnScreen(app), "beside the page, Messages stays")
             XCTAssertTrue(button.isSelected, "and the button says so")
         } else {
             XCTAssertFalse(messagesOnScreen(app), "over the page, Messages closed for the tab undone")
+            if messagesOnScreen(app) {
+                // Messages hides the page from VoiceOver and from the test: closed, the page under
+                // it shows whether the undo brought the tab back.
+                if button.exists, button.isHittable { button.tap() } else { app.buttons["messages.done"].firstMatch.tap() }
+                pause(1)
+            }
+            XCTAssertTrue(page.waitFor(timeout: 10), "the closed tab is back")
             XCTAssertTrue(button.waitFor(timeout: 5) && !button.isSelected, "and the button says so")
         }
         app.terminate()

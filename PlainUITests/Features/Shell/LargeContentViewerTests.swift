@@ -95,6 +95,37 @@ final class LargeContentViewerTests: XCTestCase {
         mark("end")
     }
 
+    /// A hold of an ordinary length (a second) on a bar button with a menu opens the menu at the
+    /// largest text size, as at every other size: the viewer never takes it (fix-page-sheet-landscape,
+    /// 2026-12-11; another lane found the tabs menu out of reach by touch there). Back's history
+    /// menu and Tabs' menu, on the bars that show them.
+    func testAOneSecondHoldOpensTheBarButtonsMenus() throws {
+        let app = try launch()
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A")
+        app.webViews.links["Go to B"].tap()
+        app.waitForPage("Page B")
+        pause(1)
+
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 3))
+        mark("back-1s")
+        back.press(forDuration: 1.0)
+        let pageA = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Test A'")).firstMatch
+        XCTAssertTrue(pageA.waitFor(timeout: 3), "a second's hold opens Back's history menu")
+        dismissMenu(app)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
+
+        let tabs = app.buttons["tabs"].firstMatch
+        try XCTSkipUnless(tabs.exists, "no Tabs button on this bar")
+        mark("tabs-1s")
+        tabs.press(forDuration: 1.0)
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3), "a second's hold opens the tabs menu")
+        dismissMenu(app)
+        mark("end-1s")
+    }
+
     /// A card's close button has no viewer of its own: a hold there is the card's, whose menu
     /// names Close Tab at the text size (docs/decisions.md, "Large Content Viewer"). The hold opens
     /// that menu and closes nothing.

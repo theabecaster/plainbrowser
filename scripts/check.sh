@@ -190,8 +190,9 @@ rsync -az --timeout=600 $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 
 # lost track of may still be adding to it) and the copy is whole; any doubt (an ssh error, no
 # marker) leaves it on the host and says so. ssh: 0 = there, 1 = not there, other = unknown.
 kept_dir=plain-lanes/$lane/build/test-kept/$keep_id
-# Every call here is bounded: a stalled connection ends, and the evidence stays there.
-kssh=(ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$ssh_host")
+# Every call here is bounded by the clock (a stalled connection or a stuck remote command ends after
+# 120 s, perl's alarm as in lib/plain-remote.zsh); on a timeout the evidence stays there.
+kssh=(perl -e 'alarm shift; exec @ARGV' 120 ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$ssh_host")
 done_rc=0; $kssh "test -e $kept_dir.complete" 2>/dev/null || done_rc=$?
 dir_rc=0; $kssh "test -d $kept_dir" 2>/dev/null || dir_rc=$?
 if (( dir_rc == 0 )); then

@@ -224,6 +224,69 @@ Server: `DELETE /v1/comments/{id}/mention`, signed in, no body; deletes the row
 `(id, the session's account)`; 204 also when there is none (a repeat, a comment that is gone), so
 the route tells nobody which comments mention whom.
 
+### 1.4a Your Name in Comments (Q1 = yes, owner 2026-12-11; PROPOSED, for the lead's review)
+
+Why: D1 publishes a friend's name, and a modified client can mention without sending the card.
+This list is the one place a person finds every comment that shows their name and removes it.
+
+**Where.** Passport → the privacy rows, a new section right after Blocked: a navigation row
+"Your Name in Comments" with its value on the trailing side, as Blocked has: "None", or the count
+(blank while it loads). The row shows only while the account is signed in and this phone is
+ready, and only while the server serves the list (flag on); with the flag off the route answers
+404 and the row is not there. No footer, no hint (owner rule).
+
+**The list** (pushed, title "Your Name in Comments"), newest comment first:
+- Each row: the site (the host, `nytimes.com`, `.headline`), then "@ana · 2h" (who wrote it, as the
+  thread shows the author, and when, in the sheet's relative time). Nothing else: the three things
+  the owner named.
+- Remove My Name: a swipe action and the row's context menu, as Unblock in Blocked. No
+  confirmation (the card's menu has none, and the removal is what the person came for). The row
+  leaves at once (`Motion.content`); a failure brings it back and says "Couldn't remove your name."
+  with OK (the existing string). It goes through Messages' own `removeMyName(fromComment:account:)`,
+  so the card's menu on this phone stops offering it too.
+- A tap on the row opens the comment where it stands: a tab at `https://<host>/`, the comment sheet
+  at the comment (the card tap route's `CommentMentionTarget` with no page). The list stays under
+  the Passport.
+- Empty: "No comments show your name." centered, as "No one is blocked.".
+- Loading: the system spinner in the list's place after 0.3 s. Failed or offline: "Couldn't load."
+  with Try Again (the comment sheet's read failure). Paging: the next page loads as the last rows
+  come on screen, a spinner row while it does.
+- VoiceOver: one element per row, "nytimes.com, by @ana, 2 hours ago", actions "Remove My Name" and
+  the default (open).
+
+**What is listed.** Exactly the mentions a reader of the thread sees now (`attachMentions`' rule):
+the comment visible with its words, its author and the thread's root author not banned, the root
+not expired, no block either way, this account active. A held or removed comment, or one whose
+author is banned, is not listed (listing it would tell this person about moderation of someone
+else's comment); its name shows nowhere while hidden, and it comes back into the list if it shows
+again. Its row stays stored, as today (§7).
+
+**The endpoint.** `GET /v1/comments/mentions?cursor=<opaque>`, behind `PLAIN_COMMENT_MENTIONS=1`
+(not registered when off: 404).
+- Auth: the Messages session (`auth.Need{Banned: true}`: a banned account can still find and remove
+  its name, as `DELETE …/mention` allows). The account is the session's only; there is no account
+  parameter, so it can list nobody else's.
+- Answer: `{"mentions": [{"comment_id", "host", "author_handle", "created_at"}], "cursor": "…"|null,
+  "count": n}`. `count` (every listed mention) only on the first page. Page size 50
+  (`FixedChoices`). Keyset paging on `(c.created_at, c.id)` descending; the cursor is that pair,
+  base64url, checked on read (a bad cursor: 400).
+- Query: `comment_mentions m JOIN comments c … WHERE m.account_id = $session` plus the
+  `attachMentions` filters; the existing index `comment_mentions_account` serves it.
+- Limits: the comments read limiter, per account. The answer carries no names (only the author's
+  public handle), no page address, no body.
+
+**Client.** `MessagesService.namesInComments(cursor:)` → the engine's signed read (bound to the
+account that opened the list, as every comment write now is); `PassportNamesModel` (FeatureUI,
+`@Observable`) owns the rows, the paging and the removals; the view is SwiftUI (a low-frequency
+screen). Signposts: `commentsNamesList` (open to first rows) and the existing
+`commentsMentionRemove`.
+
+**Tests.** Server: own rows only, paging and cursor, every filter (block either way, banned author
+or root author, expired root, held/removed/deleted comment, gone account), banned session reads,
+flag off 404, bad cursor 400. Engine: account binding, a Sign Out mid-read. FeatureUI: model states
+(loading, empty, failed, paging, a removal and its failure). UI: open the list, remove a name, open
+a comment; captures on every matrix row, Duo inner included.
+
 ### 1.5 A tap on a mention, and the person card
 
 The mention is a button, as the author's username is (`SiteCommentsModel.authorTap`), with the same

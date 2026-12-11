@@ -49,7 +49,7 @@ struct HiddenRevealCaptionTests {
                 }
             }
             // The poll's interval: a few drawn frames at a tenth of the speed.
-            try await Task.sleep(for: .milliseconds(5))
+            try await tick()
         }
         // Distinct drawn outlines, not polls: the opening was seen moving.
         #expect(outlines.count > 5, "the opening was sampled: \(outlines.count) drawn outlines")
@@ -112,7 +112,7 @@ struct HiddenRevealCaptionTests {
             }
             if started, !running { break }
             // The poll's interval: a few drawn frames at a tenth of the speed.
-            try await Task.sleep(for: .milliseconds(5))
+            try await tick()
         }
         #expect(started, "the move was seen running")
         // One row seen in many places on its way: the move was sampled, not only its ends.
@@ -135,10 +135,15 @@ struct HiddenRevealCaptionTests {
         try await until("the photo shows, its move over") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning == 0 }
         // A tenth of the speed: the 0.32 s close takes about 3 s.
         window.layer.speed = 0.1
+        let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the photo shows")
         controller.endHiddenVisit("hideAgain")
-        try await Task.sleep(for: .milliseconds(900))
-        let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
         let closed = try #require(cell(photo.id, controller)?.layout?.cover, "the photo is covered")
+        // A third of the way closed: well under way, far from its end.
+        try await until("the cover is closing") {
+            guard let drawn = cell(photo.id, controller)?.debugRevealOutline().cover else { return false }
+            return drawn.height < open.height - (open.height - closed.height) / 3
+        }
+        let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
         try #require(closing.height > closed.height + 20, "sampled mid-close: drawn \(closing), closed \(closed)")
         // The visit ended with Hide Again; a phone with no passcode shows at once.
         controller.hiddenVisit.confirm()
@@ -154,7 +159,7 @@ struct HiddenRevealCaptionTests {
             }
             started = started || controller.coverMovesRunning > 0
             if started, controller.coverMovesRunning == 0 { break }
-            try await Task.sleep(for: .milliseconds(5))
+            try await tick()
         }
         #expect(started, "the reveal was seen running")
         // Two points of room: the frames between the last sample and the show.
@@ -173,8 +178,12 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
-        try await Task.sleep(for: .milliseconds(900))
         let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
+        // A third of the way open: well under way, far from its end.
+        try await until("the outline is opening") {
+            guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
+            return drawn.height > before.height / 3
+        }
         try #require(controller.coverMovesRunning > 0, "sampled mid-reveal")
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
@@ -187,7 +196,7 @@ struct HiddenRevealCaptionTests {
             guard let outline = drawn?.outline else { break }
             if let last, outline.height - last.height > 40 { jumps.append("\(last) to \(outline)") }
             last = outline
-            try await Task.sleep(for: .milliseconds(5))
+            try await tick()
         }
         let reached = try #require(last, "the outline was seen after the edit")
         // The outline's last drawn shape before it went: the new size, not the old one.
@@ -220,6 +229,11 @@ struct HiddenRevealCaptionTests {
 
     private func cell(_ id: UUID, _ controller: ConversationViewController) -> ChatMessageCell? {
         controller.collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }
+    }
+
+    /// A few drawn frames at a tenth of the speed: the interval of the frame-by-frame polls.
+    private func tick() async throws {
+        try await Task.sleep(for: .milliseconds(5))
     }
 
     /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own

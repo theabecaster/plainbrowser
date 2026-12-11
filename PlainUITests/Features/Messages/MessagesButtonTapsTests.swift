@@ -412,6 +412,44 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// The system's Undo Close Tab while Messages is open (second round 21): the tab it brings
+    /// back is a page asked for, whichever way the undo came (a shake here, the way a phone
+    /// undoes; ⌘Z, the Edit menu or three fingers reach the same undo). Over the page, Messages
+    /// closes and the tab shows; beside the page it stays.
+    func testUndoCloseTabGivesThePageBack() throws {
+        let app = launch([])
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(waitUntil(timeout: 6) { field.exists && field.hasKeyboardFocus }, "⌘T opens the field")
+        field.typeText(server.address("/a") + "\n")
+        app.waitForPage("Page A")
+        try app.typeKeyReachingPlain("w", modifierFlags: .command)
+        app.waitForPage("Long Read")
+        let button = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(button.waitFor(timeout: 10), "the bar has Messages")
+        button.tap()
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 10), "Messages' list")
+        pause(1.5)
+        let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
+        // The simulator's Device > Shake: the system asks the window's undo.
+        notify_post("com.apple.UIKit.SimulatorShake")
+        let undo = app.alerts.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.waitFor(timeout: 5), "a shake offers Undo Close Tab")
+        undo.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the closed tab is back")
+        pause(1.5)
+        attachScreenInUse(app, "undo-close")
+        if wide {
+            XCTAssertTrue(messagesOnScreen(app), "beside the page, Messages stays")
+            XCTAssertTrue(button.isSelected, "and the button says so")
+        } else {
+            XCTAssertFalse(messagesOnScreen(app), "over the page, Messages closed for the tab undone")
+            XCTAssertTrue(button.waitFor(timeout: 5) && !button.isSelected, "and the button says so")
+        }
+        app.terminate()
+    }
+
     private static let scheme: String = {
         guard let scheme = Bundle(for: MessagesButtonTapsTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
               scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }

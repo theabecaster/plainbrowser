@@ -1911,13 +1911,14 @@ struct NewDeviceJoinTests {
         await new.engine.setActive(false)
         await new.probe.stop()
 
+        // The folder cannot be written: the note cannot be cleared. Before the app starts, whose
+        // first event already boots it.
+        if noteStuck { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
         // The app starts again, unlocked.
         let again = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
         )
-        // The folder cannot be written: the note cannot be cleared.
-        if noteStuck { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path) }
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
         await again.engine.boot()
         #expect(try new.secrets.read(item) == nil, "the joined key outlived its sign-out")
         if noteStuck {

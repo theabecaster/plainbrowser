@@ -81,16 +81,18 @@ final class PlainTeamTests: XCTestCase {
         shot("team-sent")
     }
 
-    /// Cloud answers offered: the first question shows the consent card naming the provider;
-    /// Continue sends it and the answer comes back with its card.
+    /// Cloud answers offered: the first question shows the consent card, which names no provider
+    /// and links the Privacy Policy (owner, 2026-12-10); Continue sends it and the answer comes
+    /// back with its card.
     func testTheConsentCardThenACloudAnswer() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
         ask("where do I keep my cards", in: app)
         let yes = app.buttons["team.consent.yes"].firstMatch
         XCTAssertTrue(yes.waitFor(timeout: 3), "the consent card")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "OpenAI's AI can answer here")).firstMatch.exists,
-                      "it names the provider")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "An AI provider can answer here")).firstMatch.exists,
+                      "the card's words")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.exists, "the Privacy Policy link")
         shot("team-consent")
         tapOnceStill(yes, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch

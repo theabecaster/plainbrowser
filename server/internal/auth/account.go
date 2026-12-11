@@ -64,8 +64,10 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 		}
 	}
 	// team_assist is Plain Team's kill switch (team.go); the app reads it
-	// when the help chat opens. team_ai_provider names the provider its
-	// consent card shows, only while team_assist is on.
+	// when the help chat opens. team_ai_provider is the provider's id, only
+	// while team_assist is on: the app ties the person's yes to it, so a new
+	// provider asks again. The app never shows it; the privacy policy names
+	// the provider (owner, 2026-12-10).
 	out := map[string]any{"state": "active"}
 	assist, provider := TeamAssist(r.Context(), s.Pool)
 	out["team_assist"] = assist

@@ -1,0 +1,37 @@
+# AI providers and their products (owner, 2026-12-10: "dont mention anythgin about or llm
+# provider in the UI as that cold change int he future"). No name below may appear in what the app
+# shows or ships, in its help, or in Plain Team's answers. Only the privacy policy names the
+# provider (docs/privacy.md, filled on the server).
+#
+# Read by scripts/provider-name-lint.py (check.sh --lint) and by Plain Team's answer check
+# (assist/check.go, embedded). One list, one file.
+#
+# [names]: one pattern per line, matched case-insensitively as a whole word (RE2 and Python
+# syntax). A comment after the pattern says what it is.
+# [allow]: lint exceptions only, never the answer check (which allows a name only when the
+# articles it answers from hold it). `<path> <Name>[,<Name>] | <reason>`, path from the repo root.
+
+[names]
+openai                        # OpenAI ("open AI Answers" is not it)
+chat ?gpt                     # ChatGPT
+gpt-[\w.]*                    # GPT followed by a dash (GPT-4o, GPT-)
+gpt ?\d[\w.]*                 # GPT followed by a digit (GPT4, GPT 5)
+anthropic                     # Anthropic
+claude                        # Claude
+gemini                        # Gemini
+mistral                       # Mistral
+llama[- ]?\d[\w.]*            # Llama with its version (Llama 3)
+meta llama                    # Meta Llama
+(?-i:LLaMA)                   # LLaMA. Plain "llama" is everyday Spanish ("se llama", "llama ahora").
+grok                          # Grok
+x\.?ai                        # xAI
+deep ?seek                    # DeepSeek
+cohere                        # Cohere
+perplexity                    # Perplexity
+
+[allow]
+Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift ChatGPT,Perplexity | search engines the person picks in Settings › Search Engine, not Plain Team's AI
+docs/help/search-engine.md ChatGPT,Perplexity | the search engine list, as Settings › Search Engine shows it
+docs/help/system-strings.txt ChatGPT | the search engine list's names, for the help lint's rule 3
+Packages/PlainKit/Sources/FeatureUI/Resources/help.json ChatGPT,Perplexity | compiled from docs/help/search-engine.md
+tools/plain-friends/help/help-dev.json ChatGPT,Perplexity | compiled from docs/help/search-engine.md

@@ -4,6 +4,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **No AI provider's name in the UI (owner, 2026-12-10):** "dont mention anythgin about or llm provider in the UI as that cold change int he future". For the consent card: "No name, link to privacy". The device sentence is approved with "language" added: "If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language."
+  - It replaces the approved card text below that named OpenAI and its 30 days: those are the provider's terms, and the privacy policy holds them.
+  - The new card says "an AI provider" and links the Privacy Policy; its words are a draft pending his approval (`TeamWording.consentBody`).
+  - No name in settings, VoiceOver, the help, the release notes or Plain Team's answers; a lint enforces it. Built on tfd-noname for team-friend-design-b. docs/decisions.md, "No AI provider's name in the app".
 - **Plain Team assistant eval suite (owner, 2026-12-10):** "we need to build a proper efficient eval suite to ensure the model responses are adequate and can withstand attacks". It gates the assistant's release. The OpenAI key exists only in the DEV Railway service as `PLAIN_TEAM_AI_KEY`; production will get its own key later. Owner answers, given through the lead: (1) Create ONE eval account, on the DEV server only, used only by the eval runner. Never create one on production. (2) The refuse list stays as strict as it is today: Plain only, answered from the help articles. A privacy or data question the help does not answer gets "unknown" and Send to Abe. Being built on branch `team-friend-design`.
 - **Assistant guardrails: AI label, consent card, crisis text (owner, 2026-12-10):**
   - Approved: the byline "AI" under AI-written answers; on-phone answers keep "Automatic".

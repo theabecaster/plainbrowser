@@ -15560,3 +15560,23 @@ the screen.
 **As built (tfd-embed, 2026-12-10).**
 - `dimensions` 512 of the model's 1,536. That makes the cache and each question's scoring a third of the size; the eval measures the effect. Changing it re-keys the cache.
 - Article vectors are cached on the bot's data volume, beside the database (`/data`). `PLAIN_TEAM_EMBED_DIR` moves the cache. Each file is `plain-team-embed-<key>.json`, where key = sha256(the help file's sha256, the model, the dimensions, the text version).
+
+## No AI provider's name in the app; the consent card links the Privacy Policy (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, 2026-12-10: "dont mention anythgin about or llm provider in the UI as that cold change int he future". For the consent card: "No name, link to privacy". Nothing the app shows or ships names an AI provider: the consent card, settings, VoiceOver, the help, the release notes and Plain Team's answers say "an AI provider". The privacy policy names it, filled on the server (`{PROVIDER}`), and the consent card links the policy.
+
+**Why.** The provider may change. A name in the app would need a release to change; the policy changes with the server.
+
+**What changed.**
+- The consent card (`TeamWording.consentBody`, a draft pending owner approval): "An AI provider can answer here from Plain's help. Your question goes to it through Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy names the provider and what it keeps." The device sentence is the owner's (2026-12-10, "language" added). The days the provider keeps questions and "doesn't train on them" leave the card: they are the provider's terms, and the policy holds them.
+- "Privacy Policy" is a link: a control over its words (`TeamTextLink`) opens the build's policy (`PassportEnvironment.privacyPolicyURL`, the one About and the sign-in footer use) in a tab, like a link in any chat. VoiceOver reads it after the card's words; the chat still focuses the card's first button. Signpost `team.privacy.open`.
+- The app's id-to-name table (`TeamProviders`) is gone. The provider's id only ties the person's yes to it; the server alone decides which provider runs. The fixtures use a made-up id.
+- Help: `ai-provider` answers "which AI answers here" with About's card; `ai-answers` and `plain-team` no longer say the card names the provider.
+- Plain Team: a prompt rule never to name or confirm a provider; the answer check refuses a reply that names one its articles don't hold; asked which AI it is, the fixed `provider` line answers, with About's card. A reply cannot carry a link (automatic answers are plain text), so the way to the policy is Settings › About › Privacy Policy and the card.
+- A lint (`scripts/provider-name-lint.py`, one list in `tools/plain-friends/assist/provider_names.txt` that the answer check reads too) fails the change. The search engines ChatGPT and Perplexity keep their names where the search engine list is.
+
+**The consent stays tied to the provider (already so, kept).** The app asks again when the server's provider id differs from the one the person said yes to (`TeamChat.ask`, `consent.provider == provider`); the bot answers only under a yes for its current provider (`ConsentCurrent`, `p == provider`; `Handle` drops a question for another provider), and a yes for another provider deletes the old thread. So a new provider asks again with the same card; only the policy changes. `TestAYesForTheOldProviderIsNoChoice` pins it.
+
+**The card version.** `FixedChoices.teamConsentCardVersion` stays 1 for now: no TestFlight build has shown the card (tf/2612101308 and tf/2612101507 have no consent card), so nobody outside development agreed to the old words. Once a build with the card ships, any change to its words bumps the version.
+
+**Open risk.** The design's App Review notes (team-friend-design.md §10.5) cite forum reports of rejections until a consent screen named the provider. The card now links the policy that names it instead. If review asks, the answer is the link, or a name on the card for review's sake is the owner's call.

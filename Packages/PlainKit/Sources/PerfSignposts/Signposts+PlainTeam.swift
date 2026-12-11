@@ -7,6 +7,8 @@ extension Signposts {
     public static let teamPlaceOpen: StaticString = "team.place.open"
     /// Send to Abe: the tap to the report taken by the server.
     public static let teamReportSend: StaticString = "team.report.send"
+    /// A tap on the consent card's Privacy Policy link (an event: the tab it opens has its own).
+    public static let teamPrivacyOpen: StaticString = "team.privacy.open"
     /// Share or Not Now on a device card to the answer that follows it on screen; the metadata
     /// says which layer answered (`1` the phone, `2` the cloud).
     public static let teamDevice: StaticString = "team.device"

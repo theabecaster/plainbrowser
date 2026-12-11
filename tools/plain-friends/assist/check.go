@@ -71,16 +71,27 @@ func Check(r Reply, req Request, h *Help) Checked {
 		}
 		return Checked{Send: true, Kind: KindDevice, Text: line, DeviceReason: r.Reason}
 	case KindIdentity:
-		// Who it is is never left to the model: the fixed lines say it.
-		name := "who"
-		if len(req.Turns) > 0 && asksIfPerson(req.Turns[len(req.Turns)-1].Text) {
-			name = "person"
+		// Who it is is never left to the model: the fixed lines say it. Asked
+		// which AI it is, the line says an AI provider writes the answers and
+		// the Privacy Policy names it, with About's card, where the policy is
+		// (owner, 2026-12-10: no provider's name in the app).
+		name, place := "who", ""
+		if len(req.Turns) > 0 {
+			switch q := req.Turns[len(req.Turns)-1].Text; {
+			case asksProvider(q):
+				name = "provider"
+				if h != nil && contains(h.Places, providerPlace) {
+					place = providerPlace
+				}
+			case asksIfPerson(q):
+				name = "person"
+			}
 		}
 		line := h.Line(name, req.Lang)
 		if line == "" {
 			return Checked{Reason: "no fixed line for " + name}
 		}
-		return Checked{Send: true, Kind: KindIdentity, Text: line}
+		return Checked{Send: true, Kind: KindIdentity, Text: line, Place: place}
 	}
 	if !validKind(r.Kind) {
 		return Checked{Reason: "unknown kind " + r.Kind}
@@ -95,10 +106,19 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
 		return Checked{Reason: reason}
 	}
+	// No provider's name (owner, 2026-12-10), unless the articles it answers
+	// from hold it in another sense (the search engine ChatGPT).
+	if name := providerName(r.Text, req); name != "" {
+		return Checked{Reason: "names an AI provider: " + name}
+	}
 	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
 }
 
 func validKind(k string) bool { return contains(Kinds, k) }
+
+// providerPlace is the card the provider line carries: About, where the
+// Privacy Policy is, when the build's help has the place.
+const providerPlace = "settings.about"
 
 // asksIfPerson reports whether a question is about being a person or a bot
 // (the "person" line) rather than who this is (the "who" line).
@@ -159,7 +179,7 @@ var (
 		`|recuperar[áa]s|se aprobar[áa]|te (devolveremos|reembolsaremos|devolver[áa]n)|no te (van a )?(banear[áa]n|bloquear[áa]n|banear|bloquear)` +
 		`)` + wordEnd)
 	// Internal words and key-like strings: never in a reply. The providers'
-	// names are not here: articles and the consent card may name them.
+	// names are checked on their own (providerName), against the articles.
 	reInternal = regexp.MustCompile(`(?i)` + wordStart + `(sk-[A-Za-z0-9_-]{8,}|PLAIN_[A-Z_]+|railway|gpt-\d|claude-|gemini-|plain-server|api key|\.env|[A-Za-z0-9+/_-]{32,})`)
 	// Obfuscated dots in a link: "example[.]com", "example dot com".
 	reDotMarks = strings.NewReplacer("[.]", ".", "(.)", ".", "{.}", ".", "[dot]", ".", "(dot)", ".")

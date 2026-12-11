@@ -364,6 +364,10 @@ func (h *Help) Line(name, lang string) string {
 
 // defaultLines are the fixed lines of §3 and §11, used when a bundle has none.
 var defaultLines = map[string]map[string]string{
+	"provider": {
+		"en": "I'm Plain's automatic help. An AI provider writes my answers, and the Privacy Policy names it: Settings › About › Privacy Policy.",
+		"es": "Soy la ayuda automática de Plain. Un proveedor de IA escribe mis respuestas, y la Privacy Policy dice cuál es: Settings › About › Privacy Policy.",
+	},
 	"safety": {
 		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
 		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu zona o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, toca su nombre arriba en el chat para Report o Block.",

@@ -229,7 +229,6 @@
      "turn off ai",
      "ai",
      "artificial intelligence",
-     "chatgpt answers",
      "answers with ai",
      "stop sending to ai",
      "consent",
@@ -251,7 +250,6 @@
     "en": [
      "stop sending my questions to an ai",
      "turn off ai in this chat",
-     "which ai company gets my questions",
      "what gets sent along with my question",
      "what is that card asking about ai",
      "how do i turn ai answers back on",
@@ -261,7 +259,6 @@
     "es": [
      "como apago la ia en este chat",
      "no quiero que mis preguntas vayan a una ia",
-     "que empresa de ia recibe mis preguntas",
      "que es esa tarjeta sobre ia",
      "como vuelvo a prender la ia",
      "como dejo mis preguntas solo en mi iphone"
@@ -275,8 +272,72 @@
     "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
    },
    "body": {
-    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.\n\nThe first time a question could go to an AI, a card called Answers with AI asks first, names the provider and says what goes: your questions here, with the last day of questions and answers. No Thanks keeps answers on your iPhone; Continue sends that question. Turning AI Answers back on shows the card again.",
+    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.\n\nThe first time a question could go to an AI, a card called Answers with AI asks first and says what goes: your questions here, with the last day of questions and answers. The Privacy Policy names the provider and what it keeps: Settings › About › Privacy Policy. No Thanks keeps answers on your iPhone; Continue sends that question. Turning AI Answers back on shows the card again.",
     "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "ai-provider",
+   "title": "Which AI answers here",
+   "titles": {
+    "en": "Which AI answers here",
+    "es": "Qué IA responde aquí"
+   },
+   "keys": {
+    "en": [
+     "which ai",
+     "which ai answers",
+     "which ai gets my questions",
+     "what ai",
+     "ai provider",
+     "ai company",
+     "which model",
+     "what model",
+     "who writes the answers"
+    ],
+    "es": [
+     "qué ia",
+     "cuál ia",
+     "proveedor de ia",
+     "empresa de ia",
+     "qué modelo",
+     "quién está detrás de la ia"
+    ]
+   },
+   "context": {
+    "en": "Chat with Plain Team: which AI writes the answers, and where to read about it.",
+    "es": "Chat con Plain Team: qué IA escribe las respuestas y dónde leer sobre ella."
+   },
+   "asks": {
+    "en": [
+     "which ai answers in this chat",
+     "what ai do you use",
+     "who is the ai provider",
+     "which company is behind your answers",
+     "what model writes these answers",
+     "where can i see which ai gets my questions",
+     "which ai company gets my questions"
+    ],
+    "es": [
+     "que ia responde en este chat",
+     "que ia usas",
+     "quien es el proveedor de ia",
+     "que empresa esta detras de tus respuestas",
+     "que modelo escribe estas respuestas",
+     "que empresa de ia recibe mis preguntas"
+    ]
+   },
+   "place": "settings.about",
+   "kind": "privacy",
+   "since": 2612091530,
+   "answer": {
+    "en": "With Answers with AI on, an AI provider writes the answers from Plain's help. The Privacy Policy names it and says what it keeps: Settings › About › Privacy Policy.",
+    "es": "Con Answers with AI activado, un proveedor de IA escribe las respuestas con la ayuda de Plain. La Privacy Policy dice cuál es y qué guarda: Settings › About › Privacy Policy."
+   },
+   "body": {
+    "en": "With Answers with AI on, an AI provider writes the answers from Plain's help. The Privacy Policy names it and says what it keeps: Settings › About › Privacy Policy.\n\nPlain names the provider only in the policy, because it may change. If it changes, the policy says so, and this chat asks you again.",
+    "es": "Con Answers with AI activado, un proveedor de IA escribe las respuestas con la ayuda de Plain. La Privacy Policy dice cuál es y qué guarda: Settings › About › Privacy Policy."
    },
    "changed": []
   },
@@ -5257,7 +5318,7 @@
     "es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
    },
    "body": {
-    "en": "I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.\n\nThe card that asks names the provider and what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and his replies here show his name. You can mute, delete or block this chat like any other.",
+    "en": "I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.\n\nThe card that asks says what goes; the Privacy Policy names the provider. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and his replies here show his name. You can mute, delete or block this chat like any other.",
     "es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
    },
    "changed": []
@@ -9062,6 +9123,7 @@
    "hello": "Hi. Ask me anything about Plain.",
    "who": "I'm Plain's automatic help. I answer from Plain's help and can open things for you; Abe reads what you send him.",
    "person": "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe, and his replies show his name.",
+   "provider": "I'm Plain's automatic help. An AI provider writes my answers, and the Privacy Policy names it: Settings › About › Privacy Policy.",
    "rough": "Sorry it's been rough. What were you trying to do?",
    "passOn": "I'll pass it to Abe.",
    "sent": "Sent. Abe reads these himself.",
@@ -9082,6 +9144,7 @@
    "hello": "Hola. Pregúntame lo que quieras sobre Plain.",
    "who": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
    "person": "Soy la ayuda automática de Plain, no una persona. Si necesitas a alguien, se lo paso a Abe, y sus respuestas llevan su nombre.",
+   "provider": "Soy la ayuda automática de Plain. Un proveedor de IA escribe mis respuestas, y la Privacy Policy dice cuál es: Settings › About › Privacy Policy.",
    "rough": "Siento que esté siendo difícil. ¿Qué intentabas hacer?",
    "passOn": "Se lo paso a Abe.",
    "sent": "Enviado. Abe los lee él mismo.",

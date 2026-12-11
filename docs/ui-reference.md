@@ -494,6 +494,12 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - The intro promises only what this screen can do: "Made for iPhone Duo" shows only on a phone
   that folds: UIKit's `UIHingeInteraction` reports a hinge, or the window is a foldable's (a
   vertical bar edge, or both size classes regular). Never the device model.
+- No AI provider's name anywhere the app shows or ships (owner, 2026-12-10: "dont mention
+  anythgin about or llm provider in the UI as that cold change int he future"): not on a card,
+  in a setting, in VoiceOver, in the help or the release notes, and not in Plain Team's answers.
+  The words are "an AI provider"; the privacy policy names it, and the consent card links the
+  policy. The search engines ChatGPT and Perplexity are search engines, not the provider, and
+  keep their names. `scripts/provider-name-lint.py` enforces it (docs/testing.md).
 - A feature that is off reads "<Feature> is off for Plain"; one Screen Time blocks reads
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,
   which has room, is "Open Settings".

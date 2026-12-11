@@ -339,18 +339,38 @@ final class PhoneBarGrabberTests: XCTestCase {
                       "shown on the new tab: \(events(log, since: before))")
     }
 
-    /// New Tab is an act, but its field opens with the keyboard: the moment is not quiet, so it
-    /// skips (and never starts once the field closes).
-    func testANewTabWithItsKeyboardUpSkipsIt() throws {
+    /// New Tab is an act that ends when the new tab shows its first page: the field, the typing
+    /// and the go are part of it. Once the page has loaded and the screen is quiet, it shows.
+    func testANewTabShowsItOnceItsFirstPageLoads() throws {
         let app = try launch(["-PlainSwitcherHint"])
         try open(app, "/a", "Page A")
         let log = log(app)
         let before = count(log)
         app.typeKey("t", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5), "New Tab opened its field")
-        XCTAssertTrue(waitUntil(timeout: 4) { self.events(log, since: before).contains("hint-skip-covered") },
-                      "skipped under the keyboard: \(events(log, since: before))")
-        XCTAssertFalse(events(log, since: before).contains("hint"), "never under the keyboard")
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B")
+        XCTAssertTrue(waitUntil(timeout: 7) { self.events(log, since: before).contains("rest-shown") },
+                      "shown once the new tab's page loaded: \(events(log, since: before))")
+        XCTAssertFalse(events(log, since: before).contains { $0.hasPrefix("hint-skip-") }, "the typing never skipped it")
+    }
+
+    /// A touch after the new tab's page has loaded and before the moment skips it, and it never
+    /// starts later on its own. The settle is stretched to 3 s so the tap lands in it.
+    func testATapRightAfterANewTabsPageLoadsSkipsIt() throws {
+        let app = try launch(["-PlainSwitcherHint", "-PlainSwitcherHintSettle", "3"])
+        try open(app, "/a", "Page A")
+        let log = log(app)
+        let before = count(log)
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5), "New Tab opened its field")
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B")
+        app.webViews.staticTexts["Page B"].tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.events(log, since: before).contains("hint-skip-touch") },
+                      "the tap skipped it: \(events(log, since: before))")
+        XCTAssertFalse(waitUntil(timeout: 5) { self.events(log, since: before).contains("hint") },
+                       "never later on its own: \(events(log, since: before))")
     }
 
     /// A touch between the act and its moment (here a drag on the page) skips it, and it never

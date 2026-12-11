@@ -15393,7 +15393,8 @@ the iPad.
      **Its moment, revised (lead, 2026-12-11):** it may start only right after the person's own
      act (every way they make another tab: Open in Background, Open in New Tab, New Tab, a link
      their tap opens in a new tab; Open in Background alone would miss the many who never hold a
-     link), at one moment, on a quiet screen; otherwise it skips and
+     link; a New Tab's act is over when its tab shows its first page, so the field and typing
+     never skip it), at one moment, on a quiet screen; otherwise it skips and
      tries at the next tab they open, never on a later timer. A touch while it plays lands the
      page at rest before the touch is hit-tested, so the touch is the page's. Why: it armed on
      any rise in the tab count and waited up to 10 s for calm, so after a relaunch the restored

@@ -890,6 +890,8 @@ extension BrowserViewController {
         }
         // A new tab on screen, a new address or a finished load: the side pane follows the page.
         if old == nil || old?.url != new.url || old?.isLoading != new.isLoading { sidePanePageDidChange() }
+        // A tab the person just made, in front: its first load ends the act (`SwitcherHint`).
+        switcherHint.pageStateChanged(isLoading: new.isLoading, isFailed: new.isFailed)
     }
 
     // MARK: Page state (crash, error, form waiting)

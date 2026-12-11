@@ -16,14 +16,16 @@ import WebEngine
 ///   2026-12-11): Open in Background, Open in New Tab, New Tab (the sheet, the hold menu, the
 ///   keyboard, the swipe past the last tab) and a link their tap opens in a new tab
 ///   (`target=_blank`). Tabs restored at launch, synced or opened by a page by itself never do.
-/// - Its one moment is right after that act. A tab put behind the page: the act's menu gone
-///   (`FixedChoices.switcherHintWindow` for it to go). A tab brought to the front: that tab
-///   settled, Start on screen or its page loaded (`FixedChoices.switcherHintLoadWindow`). Then
-///   `FixedChoices.switcherHintSettle`, and it starts only on a quiet screen
-///   (`SwitcherHintMoment`): no finger, no scroll or glide, no sheet, menu or keyboard (a New Tab
-///   with its field open skips), the bar expanded and still. Otherwise it skips, never waits to
-///   start later; the next tab the person opens is the next try. A touch between the act and the
-///   moment skips it.
+/// - Its one moment is right after that act is over. A tab put behind the page: once the act's
+///   menu has gone (`FixedChoices.switcherHintWindow` for it to go). A tab brought to the front:
+///   once that tab's first page has loaded. The arming lasts through the field, the typing and the
+///   go of a New Tab, and the touches of the act (typing, a suggestion, a favourite) never skip
+///   it; the load must finish within `FixedChoices.switcherHintLoadWindow` of its start. Leaving
+///   that tab, closing it or opening the switcher first skips it.
+/// - Then `FixedChoices.switcherHintSettle`, and it starts only on a quiet screen
+///   (`SwitcherHintMoment`): no finger, no scroll or glide, no sheet, menu or keyboard, the bar
+///   expanded and still. Otherwise it skips, never waits to start later; the next tab the person
+///   opens is the next try. A touch in the settle skips it.
 /// - A touch while it plays lands the page at rest and takes the switcher away in that frame,
 ///   before UIKit picks the touch's view (`BrowserRootView`), so the touch is the page's as if
 ///   nothing had played (`TabSwipe.yieldHint`).
@@ -34,23 +36,30 @@ import WebEngine
 @MainActor
 final class SwitcherHint {
     weak var browser: BrowserViewController?
-    /// The act waiting for its moment.
-    private var pending: Task<Void, Never>? {
+    /// The act armed and not yet at its moment.
+    private var armed: Act? {
         didSet { updateTouchWatch() }
     }
+    /// The settle before the moment (and, for a tab put behind, the wait for the act's menu).
+    private var countdown: Task<Void, Never>?
     /// The motion is on screen.
     private var playing = false {
         didSet { updateTouchWatch() }
     }
     private static var shownThisLaunch = false
 
-    /// The tab on screen once the person acted: another one at the moment means it passed.
+    /// The tab the act was about, and how far the act has got.
     private struct Act {
         let tab: TabID?
+        /// The page on screen for a tab put behind: another page at the moment means it passed.
         let url: URL?
         let at: ContinuousClock.Instant
-        /// The act brought a new tab to the front (its page may still load, or Start shows).
+        /// A tab brought to the front: the act is over once its first page has loaded.
         let inFront: Bool
+        /// That page's load began (the go of a New Tab, a link's new tab).
+        var loadStart: ContinuousClock.Instant?
+        /// The act is over: the settle runs, and a touch now skips it.
+        var isOver: Bool
     }
 
     /// How the person made the tab.
@@ -85,37 +94,56 @@ final class SwitcherHint {
         guard let browser, Self.isEnabled,
               SwitcherHintRecord.load(from: defaults).mayShow(shownThisLaunch: Self.shownThisLaunch)
         else { return }
-        let act = Act(
-            tab: browser.currentTab?.id, url: browser.currentTab?.url, at: .now, inFront: placement == .inFront
+        countdown?.cancel()
+        countdown = nil
+        let inFront = placement == .inFront
+        // A link's new tab may be loading already: its load began with the act.
+        armed = Act(
+            tab: browser.currentTab?.id, url: browser.currentTab?.url, at: .now, inFront: inFront,
+            loadStart: inFront && browser.currentTab?.isLoading == true ? .now : nil, isOver: !inFront
         )
-        pending?.cancel()
-        pending = Task { [weak self] in
-            await self?.awaitMoment(act)
+        if !inFront { startCountdown() }
+    }
+
+    /// The tab on screen changed its state (`tabChanged`): a tab brought to the front by the act
+    /// began or finished its first load, or another tab took the screen.
+    func pageStateChanged(isLoading: Bool, isFailed: Bool) {
+        guard var act = armed, act.inFront, !act.isOver, let browser else { return }
+        guard browser.currentTab?.id == act.tab else { return skip("navigated") }
+        if isLoading {
+            if act.loadStart == nil {
+                act.loadStart = .now
+                armed = act
+            }
+            return
         }
+        guard let start = act.loadStart else { return }
+        if isFailed || start.duration(to: .now) > .seconds(FixedChoices.switcherHintLoadWindow) {
+            return skip(SwitcherHintMoment.Skip.loading.rawValue)
+        }
+        act.isOver = true
+        armed = act
+        startCountdown()
     }
 
-    /// The root view hears of touches only while an act waits or the motion plays: otherwise its
-    /// hit test costs one bool check (`BrowserRootView.watchesTouches`).
-    private func updateTouchWatch() {
-        (browser?.viewIfLoaded as? BrowserRootView)?.watchesTouches = pending != nil || playing
-    }
-
-    /// A touch is landing (`BrowserRootView`, before it is hit-tested). Between the act and the
-    /// moment, the person is doing something else: skipped. While it plays: the page is theirs.
+    /// A touch is landing (`BrowserRootView`, before it is hit-tested; it hears of touches only
+    /// once the act is over or while the motion plays). In the settle: skipped. While it plays:
+    /// the page is theirs.
     func touchLanding() {
-        if pending != nil { skip("touch") }
+        if armed?.isOver == true { skip("touch") }
         browser?.tabsUI.swipe.yieldHint()
     }
 
-    /// The user scrolled or the page changed before the moment: skipped.
+    /// The user scrolled, or the switcher opened, before the moment. A scroll while a tab in front
+    /// still loads is part of the act; the switcher always skips it.
     func momentPassed(_ reason: StaticString) {
-        guard pending != nil else { return }
+        guard let act = armed, act.isOver || "\(reason)" == "switcher" else { return }
         skip("\(reason)")
     }
 
     /// A swipe up opened the switcher: retired for good.
     func swipeOpenedSwitcher() {
-        cancelPending()
+        disarm()
         var record = SwitcherHintRecord.load(from: defaults)
         guard !record.isRetired else { return }
         record.swipeOpenedSwitcher()
@@ -123,41 +151,47 @@ final class SwitcherHint {
         Signposts.signposter.emitEvent(Signposts.switcherHintSkip, "swiped")
     }
 
-    private func cancelPending() {
-        pending?.cancel()
-        pending = nil
+    /// The root view hears of touches only once an act is over and waits for its moment, or while
+    /// the motion plays: otherwise its hit test costs one bool check
+    /// (`BrowserRootView.watchesTouches`).
+    private func updateTouchWatch() {
+        (browser?.viewIfLoaded as? BrowserRootView)?.watchesTouches = armed?.isOver == true || playing
+    }
+
+    private func disarm() {
+        countdown?.cancel()
+        countdown = nil
+        armed = nil
     }
 
     private func skip(_ reason: String) {
-        cancelPending()
+        disarm()
         Signposts.signposter.emitEvent(Signposts.switcherHintSkip, "\(reason, privacy: .public)")
         BarLog.record("hint-skip-\(reason)")
     }
 
-    /// Waits for the act's menu to go and a tab in front to settle, then the settle, then
-    /// decides once.
-    private func awaitMoment(_ act: Act) async {
-        let window = act.inFront ? FixedChoices.switcherHintLoadWindow : FixedChoices.switcherHintWindow
-        let deadline = act.at + .seconds(window)
-        while MenuPresence.isOpen || (act.inFront && !settled(act)) {
-            guard ContinuousClock.now < deadline else {
-                return skip((MenuPresence.isOpen ? SwitcherHintMoment.Skip.covered : .loading).rawValue)
-            }
+    private func startCountdown() {
+        countdown?.cancel()
+        countdown = Task { [weak self] in
+            await self?.awaitMoment()
+        }
+    }
+
+    /// Waits for the act's menu to go, then the settle, then decides once.
+    private func awaitMoment() async {
+        guard let act = armed else { return }
+        let deadline = ContinuousClock.now + .seconds(FixedChoices.switcherHintWindow)
+        while MenuPresence.isOpen {
+            guard ContinuousClock.now < deadline else { return skip(SwitcherHintMoment.Skip.covered.rawValue) }
             try? await Task.sleep(for: .milliseconds(50))
             if Task.isCancelled { return }
         }
         try? await Task.sleep(for: .seconds(Self.settle))
         guard !Task.isCancelled else { return }
-        guard let browser else { return cancelPending() }
+        guard let browser else { return disarm() }
         if let reason = moment(browser, act: act).skip { return skip(reason.rawValue) }
-        pending = nil
+        disarm()
         play(browser)
-    }
-
-    /// The tab brought to the front is on screen and settled: Start, or its page loaded.
-    private func settled(_ act: Act) -> Bool {
-        guard let browser, browser.currentTab?.id == act.tab else { return false }
-        return browser.rules.isStart || browser.rules.state.condition == .loaded
     }
 
     /// The screen now, for `SwitcherHintMoment`.
@@ -166,7 +200,7 @@ final class SwitcherHint {
         let scroll = browser.pageScrollView
         return SwitcherHintMoment(
             quietSettings: Motion.prefersCrossfade || UIAccessibility.isVoiceOverRunning,
-            // A tab in front may have moved on while it loaded (a redirect): the tab is what counts.
+            // A tab in front may have moved on since its load (a redirect): the tab is what counts.
             samePage: browser.currentTab?.id == act.tab && (act.inFront || browser.currentTab?.url == act.url),
             fingerDown: browser.screenTouches.isDown,
             scrolling: scroll.map { $0.isTracking || $0.isDragging || $0.isDecelerating } ?? false,
@@ -175,7 +209,7 @@ final class SwitcherHint {
             barAtRest: browser.view.window != nil && browser.usesSingleRow && rules.barGrabber == .shown
                 && rules.swipeUpOpensGallery && rules.state.others > 0 && browser.collapseProgress == 0
                 && !browser.isChromeSnapping,
-            pageLoaded: rules.isStart || rules.state.condition == .loaded
+            pageLoaded: rules.state.hasPage && rules.state.condition == .loaded
         )
     }
 

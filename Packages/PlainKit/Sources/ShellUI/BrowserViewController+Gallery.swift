@@ -145,6 +145,8 @@ extension BrowserViewController: GalleryHost {
         // motion of their own, and the page (or its resting start screen) zooms as from rest.
         if wasEditing { closeFieldForSwitcher() }
         if !keepsToast { tabsUI.toast.hide(animated: false) }
+        // The switcher opened before the taught swipe up's moment: it skips (its own run excepted).
+        if "\(source)" != "hint" { switcherHint.momentPassed("switcher") }
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
         tabsUI.spareGallery = nil
         dropModeCrossfades()

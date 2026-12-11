@@ -127,7 +127,7 @@ struct NewDeviceJoinTests {
         // (The key is matched against the path alone: one naming the method never fails it.)
         await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         #expect(try await old.engine.allowJoin(request) == .unconfirmed)
-        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        try await eventually("the new phone was refused") { await server.failures["/v1/account/joins/mine/blob"].map { $0 < 100_000 } == true }
         #expect(!(await new.probe.account.isReady))
     }
 
@@ -1373,7 +1373,7 @@ struct NewDeviceJoinTests {
     }
 
     /// A joined phone signs out offline with history it has not sent up; when it is back, the
-    /// server shows no list. That proves nothing: the records wait, and go once the list shows.
+    /// server shows no list. No list decides the sealed records: they go all the same.
     @Test func aHiddenListKeepsAJoinedPhonesLeftovers() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-hidden-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1399,9 +1399,6 @@ struct NewDeviceJoinTests {
         await new.engine.leavingTask?.value
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         await server.hideList(of: "ana")
-        await new.engine.retryPendingSignOut()
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a hidden list finished the sign-out")
-        await server.showRealList(of: "ana")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "a hidden list cost the history")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
@@ -1436,7 +1433,7 @@ struct NewDeviceJoinTests {
         await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         await server.loseAnswer("/v1/account/joins/\(request.joinID)", times: 1)
         await #expect(throws: JoinRefusal.offline) { try await old.engine.allowJoin(request) }
-        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        try await eventually("the new phone was refused") { await server.failures["/v1/account/joins/mine/blob"].map { $0 < 100_000 } == true }
         let heard = await old.engine.joins.pendingChanges
         await new.engine.stopJoinCode()
         // The old phone heard the code close before Try Again.
@@ -1458,7 +1455,7 @@ struct NewDeviceJoinTests {
         await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         let allowing = Task { try await old.engine.allowJoin(request) }
         try await eventually("the answer sent") { await server.count("PUT /v1/account/joins/") > 0 }
-        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        try await eventually("the new phone was refused") { await server.failures["/v1/account/joins/mine/blob"].map { $0 < 100_000 } == true }
         await new.engine.stopJoinCode()
         #expect(try await allowing.value == .stopped)
     }
@@ -1701,6 +1698,38 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
     }
 
+    /// A phone that made the account's second key signs out offline with a setting still to go
+    /// up; the server then shows the account's older list, signed by the first key (review
+    /// adv14). That replay proves nothing: the setting waits, and goes once the real list shows.
+    @Test func anOlderListKeepsASignedOutPhonesSettingsWaiting() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (first, starter) = try await phoneWithoutTheKey(
+            server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore(), directory: directory
+        )
+        await server.rememberList(of: "ana")
+        try await starter.engine.replaceAccountKey()
+        try await eventually("the second key") { await starter.probe.account.isReady }
+        await first.engine.setActive(false)
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        let benAccount = try await starter.engine.lookUp(handle: "ben")
+        let chat = try await starter.engine.openConversation(withAccount: benAccount.id)
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
+        await starter.engine.setPinned(true, conversationID: chat)
+        await starter.engine.signOut()
+        await starter.engine.leavingTask?.value
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        // The first key's list, shown again.
+        await server.restoreList(of: "ana", shown: true)
+        await starter.engine.retryPendingSignOut()
+        #expect(await starter.engine.pendingSignOutIDs().isEmpty == false, "a replayed list ended the sign-out, its setting dropped")
+        await server.showRealList(of: "ana")
+        await starter.engine.retryPendingSignOut()
+        #expect(await starter.engine.pendingSignOutIDs().isEmpty)
+    }
+
     /// Records a phone accepted and has not sent up yet.
     static func unsent(_ d: TestDevice) async -> Int {
         let store = await d.engine.store
@@ -1911,19 +1940,20 @@ struct NewDeviceJoinTests {
         await new.engine.setActive(false)
         await new.probe.stop()
 
+        // The folder cannot be written: the note cannot be cleared. Before the app starts, whose
+        // first event already boots it.
+        if noteStuck { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
         // The app starts again, unlocked.
         let again = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
         )
-        // The folder cannot be written: the note cannot be cleared.
-        if noteStuck { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path) }
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
         await again.engine.boot()
         #expect(try new.secrets.read(item) == nil, "the joined key outlived its sign-out")
         if noteStuck {
             #expect(await again.engine.forgetNotedJoinedKeys() == [account], "a note that stayed on disk let its account go")
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            #expect(await again.engine.forgetNotedJoinedKeys().isEmpty, "the note stayed once it could go")
+            #expect(await again.engine.forgetNotedJoinedKeys()?.isEmpty == true, "the note stayed once it could go")
         }
         await again.probe.stop()
     }
@@ -1965,6 +1995,16 @@ struct NewDeviceJoinTests {
     /// (review final26): no session starts that could use the key again. Unlocked, the sign-in
     /// works and the key is gone first.
     @Test func aSignInWaitsUntilANotedJoinedKeyIsGone() async throws {
+        try await signInWaits(unreadableNotes: false)
+    }
+
+    /// The same, but the notes cannot be read when the sign-in comes (review final29): nothing is
+    /// taken as clear, and the sign-in waits until they can be.
+    @Test func aSignInWaitsWhileTheNotesCannotBeRead() async throws {
+        try await signInWaits(unreadableNotes: true)
+    }
+
+    private func signInWaits(unreadableNotes: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-removed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
@@ -1979,7 +2019,16 @@ struct NewDeviceJoinTests {
         new.secrets.refusesDelete = { $0 == item }
         let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
         await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        let notes = directory.appending(path: "forget-joined-key")
+        if unreadableNotes {
+            // Unlocked, but the notes cannot be read.
+            new.secrets.refusesRead = nil
+            new.secrets.refusesDelete = nil
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: notes.path)
+        }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: notes.path) }
         await #expect(throws: (any Error).self) { try await new.engine.signInForDevelopment(name: "ana") }
+        if unreadableNotes { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: notes.path) }
         new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil
         #expect(try new.secrets.read(item) != nil)
@@ -2039,5 +2088,49 @@ struct NewDeviceJoinTests {
         try cloud.write(.accountKey(account), oldKey.signing.seed)
         await fresh.engine.repairSyncedAccountKey()
         #expect(try cloud.read(.accountKey(account)) == made.key.signing.seed, "older builds left on the replaced key")
+    }
+
+    /// A server that lies yes to Start Fresh (review adv23; accepted in docs/decisions.md): the
+    /// phone takes its new key B and retires A, which the account still has. When the server
+    /// tells the truth again (A is current, this phone in no list), the phone is signed out with
+    /// that reason; signed in again it asks for the key (Use Another Device or Start Fresh), and
+    /// Start Fresh works, once. Never a loop, never a phone that looks set up and hears nothing.
+    @Test func aStartFreshTheServerLiedAboutEndsInAWayBack() async throws {
+        let server = FakeServer()
+        let oldCloud = InMemorySecretStore()
+        let newCloud = InMemorySecretStore()
+        let (old, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let a = try #require(try oldCloud.accountKey(account))
+        // A reaches this phone's iCloud Keychain while Start Fresh is on its way; the server lies.
+        await server.lieOnReplace(of: "ana") {
+            try? newCloud.write(.accountKey(account), a.signing.seed)
+            try? newCloud.write(.syncedAccountKey(account, a.publicKey), a.signing.seed)
+        }
+        try await new.engine.replaceAccountKey()
+        try await eventually("set up on the lie") { await new.probe.account.isReady }
+        let b = try #require(try new.secrets.localAccountKey(account)).key
+        #expect(b != a)
+        #expect(await server.headAccountKey(account) == a.publicKey, "the lie changed the account")
+        // The accepted cost: A left this phone's iCloud Keychain. The other phone is untouched.
+        #expect(try newCloud.accountKey(account, signing: a.publicKey) == nil)
+        #expect(await old.probe.account.isReady)
+
+        // The truth: A is the account's key, and this phone is in no list.
+        await server.tellTheTruth(of: "ana")
+        let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        try await eventually("sign in again") { await new.probe.account == .signInAgain }
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask again") { await new.probe.setupStep == .keyMissing }
+        let replace = "POST /v1/account/identity/replace"
+        let sent = await server.exact(replace)
+        try await new.engine.replaceAccountKey()
+        try await eventually("set up by Start Fresh") { await new.probe.account.isReady }
+        #expect(await server.exact(replace) == sent + 1, "Start Fresh was sent more than once")
+        let c = try #require(await server.headAccountKey(account))
+        #expect(c != a.publicKey && c != b.publicKey)
+        #expect(try new.secrets.localAccountKey(account)?.key.publicKey == c)
     }
 }

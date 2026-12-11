@@ -635,9 +635,12 @@ extension MessagesEngine {
     /// the session's token goes, and kept until the key is gone. A locked phone cannot read the
     /// key's item, so a sign-out may not get to delete it then; the token, which a restart would
     /// recognize the sign-out by, is already gone by then (review adv16).
-    private func joinedKeysToForget() -> Set<String> {
+    /// Throws when the notes are there but cannot be read: nothing may then be taken as clear
+    /// (review final29).
+    private func joinedKeysToForget() throws -> Set<String> {
         guard let url = forgetJoinedKeyURL else { return joinedToForgetInMemory }
-        return Set((try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return Set(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init))
     }
 
     private func writeJoinedKeysToForget(_ accounts: Set<String>) throws {
@@ -659,7 +662,7 @@ extension MessagesEngine {
     /// The session of `account` is ending here: its joined key, if it has one, goes. Noted first,
     /// then tried at once. Throws when the note could not be written: the caller keeps the token.
     func forgetJoinedKey(of account: ID16) throws {
-        var accounts = joinedKeysToForget()
+        var accounts = try joinedKeysToForget()
         if !accounts.contains(account.hex) {
             accounts.insert(account.hex)
             try writeJoinedKeysToForget(accounts)
@@ -669,10 +672,11 @@ extension MessagesEngine {
 
     /// Deletes the noted joined keys it can, and drops a note only once its key is gone (or was no
     /// joined key). A session of the same account never drops one: none can start while its
-    /// account's note stands (`adopt`, review final26). Returns the accounts still noted.
+    /// account's note stands (`adopt`, review final26). Returns the accounts still noted; nil when
+    /// the notes cannot be read, which holds every account.
     @discardableResult
-    func forgetNotedJoinedKeys() -> Set<ID16> {
-        let noted = joinedKeysToForget()
+    func forgetNotedJoinedKeys() -> Set<ID16>? {
+        guard let noted = try? joinedKeysToForget() else { return nil }
         guard !noted.isEmpty else { return [] }
         var left = noted
         for hex in noted {

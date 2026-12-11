@@ -214,8 +214,9 @@ extension MessagesEngine {
         pendingSwitch = nil
         // A joined key an earlier sign-out or removal here could not delete goes before a new
         // session starts; while it cannot (a locked phone), no session of its account starts,
-        // which could use it again (review final26). The sign-in can be tried again.
-        if let account = ID16(uuidString: accountID), forgetNotedJoinedKeys().contains(account) {
+        // which could use it again (review final26), nor while the notes cannot be read (final29).
+        // The sign-in can be tried again.
+        if let account = ID16(uuidString: accountID), forgetNotedJoinedKeys()?.contains(account) != false {
             throw MessagesError.server(code: "keychain")
         }
         // The session's token goes to the vault before signing in again writes over it (auth

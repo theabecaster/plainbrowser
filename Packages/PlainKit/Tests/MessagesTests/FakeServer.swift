@@ -424,6 +424,28 @@ actor FakeServer: MessagesTransport {
         shownBehind.remove(id)
         hiddenLists.remove(id)
     }
+    /// The account's next `POST /v1/account/identity/replace` is a lie (review adv23): the server
+    /// answers yes and binds the device, and `GET .../devices` shows the list the phone sent, but
+    /// the account keeps its key and list. `before` runs first (the test's moment inside the send).
+    func lieOnReplace(of name: String, before: @escaping @Sendable () -> Void = {}) { liesOnReplace[name] = before }
+    private var liesOnReplace: [String: @Sendable () -> Void] = [:]
+    /// The list the account had when the server lied (`tellTheTruth` goes back to it).
+    private var truth: [ID16: [String: Any]] = [:]
+
+    /// The lie ends: the account's list is the one from before it, `GET .../devices` shows that,
+    /// and a device that list does not name is removed and its sessions end, as any device a
+    /// list leaves out.
+    func tellTheTruth(of name: String) {
+        guard var me = accounts[name] else { return }
+        if let list = truth.removeValue(forKey: me.id) { me.list = list }
+        shownBehind.remove(me.id)
+        behind[me.id] = nil
+        let gone = Set(me.devices.keys).subtracting(Self.listDevices(me.list))
+        for d in gone { me.devices[d] = nil }
+        accounts[name] = me
+        endSessions(of: gone, except: nil, reason: "device_removed")
+    }
+
     /// `GET .../devices` answers with no list at all: a server hiding an account's list.
     func hideList(of name: String) { if let id = accounts[name]?.id { hiddenLists.insert(id) } }
     private var hiddenLists: Set<ID16> = []
@@ -862,6 +884,16 @@ actor FakeServer: MessagesTransport {
             // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
+            if path.hasSuffix("replace"), let lie = liesOnReplace.removeValue(forKey: session.name) {
+                lie()
+                truth[me.id] = me.list
+                behind[me.id] = body["list"] as? [String: Any]
+                shownBehind.insert(me.id)
+                me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
+                accounts[session.name] = me
+                sessions[auth] = (session.name, device)
+                return (200, ["version": Self.listVersion(body["list"] as? [String: Any])])
+            }
             if path.hasSuffix("replace"), let old = Self.parsedList(me.list)?.list.accountKey { retiredKeys.insert(old) }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]

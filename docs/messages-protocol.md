@@ -435,7 +435,7 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    only: offline, or quit first, they are dropped, and the device's entry goes at the account's
    next enrollment. Its leftovers that are sealed already (history records, forgets, the saved
    name) need no key: they wait on disk with the pending sign-out, as any device's, and go with
-   its session while the list is still signed by the key they were made under. Every other erase of
+   its session whatever list the server shows ("A joined phone's leftovers", below). Every other erase of
    the session (a sign-out finished at launch, a switch to another account) deletes it too.
    A Start Fresh on this device keeps its new key device-only too (marked made, with the key it
    replaced); a late copy of the replaced key in iCloud Keychain sits beside the new key's own
@@ -477,9 +477,18 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    kept item, so it never passes for the account's key there. A pending key sent again on a list another key signs names no replaced
    key (which send lands is unknown): a replay of its first list never retires a newer key in
    iCloud Keychain. On the old device, a second Allow after a lost answer that hears "used" or
-   "gone" waits for the new device in the list like the first, since the key may have gone. A joined phone's leftovers, sealed before Sign Out deleted its key, go only
-   on the account's own list: no list, a broken one or another account's keeps them for the
-   next try; a list signed by another key drops them (no one could read them). Promoting the
+   "gone" waits for the new device in the list like the first, since the key may have gone. A joined phone's leftovers, sealed before Sign Out deleted its key, go
+   whatever list the server shows (none is read for them): sealed under that key, a device under
+   another key skips them, and a list could be replayed or made up. They go only on a final
+   refusal (a 4xx other than 408, 426 and 429) or an answer that ends the token or the account;
+   no answer, a 5xx or one that cannot be read keeps them for the next try. Settings and the
+   profile, which the phone writes with the key it still holds, go only while the list shows
+   that key; an older list signed by another key is a replay and they wait. A joined key leaving
+   a phone (Sign Out, a removal or a replacement elsewhere) is noted on disk before the
+   session's token goes, and the note stays until the key is gone: a locked phone finishes it
+   at the next start, and no session of that account starts meanwhile. Not covered: a note
+   that cannot be written while the key cannot be deleted either (a full disk on a locked
+   phone); the key then stays on the phone. Promoting the
    key that signs the list never drops a different pending key. No list, or an account the
    server says is gone, proves nothing either: the keys stay on the phone. A transient failure
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A

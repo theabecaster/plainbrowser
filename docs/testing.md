@@ -42,7 +42,38 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Fallbacks.** An app or UI-module file (`Plain/`, `ShellUI`, `FeatureUI`, `TabGalleryUI`,
   `DesignSystem`, `WidgetUI`) that no feature claims selects the Check plan. Engine and data
   modules that no feature claims run only their package tests; tier 2 runs the Check plan.
-- **Nothing.** Docs, scripts, tools and CI files select nothing.
+- **Nothing.** Docs, scripts, tools and CI files select nothing. A change to the job queue
+  (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
+  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
+
+## Waiting in the queue
+
+Jobs wait for a slot in arrival order on each host: a lane that queues its next job right after
+one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `PLAIN_PRIORITY=1`)
+go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
+Each test Mac has two slots and this Mac one more, or two with `PLAIN_LOCAL_SLOTS=2` (`local`,
+`auto:<test Mac>`).
+
+A job says what it needs. By default it is a simulator job: it may boot a simulator, so it takes
+one of the host's simulator slots. A job that runs no simulator (a build, macOS package tests,
+`scripts/check.sh --lint`, a script) says `PLAIN_REMOTE_KIND=build` in its environment:
+
+```sh
+PLAIN_REMOTE_KIND=build ~/.claude/scripts/plain-remote.zsh mac2 <lane> 'scripts/check.sh --lint'
+```
+
+`scripts/check.sh` sets it itself when every run of its job is macOS package tests (tier 1 with no
+UI or iOS package tests). A host may cap its simulator jobs: `PLAIN_SIM_SLOTS="mac2=1"` in the main
+checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with two simulators) one simulator
+slot and one slot for build jobs only. A build job takes the build-only slot first and goes past an
+older simulator job that waits for the simulator slot. When unsure, leave the default: a simulator
+job marked build would put a second simulator on test Mac 2.
+
+The time limit a
+caller puts on a queued job counts its wait: give it at least 6 hours. Exit 142 is the caller's
+alarm, not a test result. A job stopped while it waited never ran; one that had started may still
+be running on the host (the host's queue log gets its line when it ends). How it works: `docs/development.md`, "Test
+Macs".
 
 ## The plans
 
@@ -106,8 +137,14 @@ and what replaced them (lane flaky-load):
 - **A deadline is a guard against a hang, never a measurement.** Every wait returns as soon as its
   condition holds, so its deadline costs nothing on a pass: 30 s for our own pipelines (Messages'
   `eventually`, SystemSyncTests), 60 s for a wait on WebKit's processes (WebEngineTests'
-  `webKitWait`: a page's request took over 15 s to reach the test server). A two-second poll
-  was what failed. Raise a deadline only for a wait on something outside Plain, and say why.
+  `webKitWait`: a page's request took over 15 s to reach the test server) or on TipKit's answer
+  (FeatureTipsTests: it came 17.5 s into a 5 s wait while other suites held the main actor). A
+  two-second poll was what failed. Raise a deadline only for a wait on something outside Plain, and say why.
+- **A product's own time limit is a deadline too.** Where the code under test gives up after a
+  short window (the address bar holds the old engine rows 120 ms for an answer), a test whose
+  answer is meant to come in time passes a long window (`LiveAddressBarData(holdWindow:)`): a
+  loaded Mac delivered even a fake's instant answer past 120 ms (AddressBarDataTests, twice,
+  2026-12-10). A test of the late case keeps the real window and a delay well past it.
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.

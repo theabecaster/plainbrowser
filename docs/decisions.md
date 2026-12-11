@@ -2292,7 +2292,12 @@ its outer screen takes none, and iPhone has no system New Window button
   else a new empty window. A window asked for with Open in New Window or New Window always gets
   a new empty one, and a saved window another open scene session names waits for that session.
   A window that connected before the saved session loaded joins its
-  saved window at load, tabs opened meanwhile included. Windows no open scene names (their scene
+  saved window at load, tabs opened meanwhile included. The store has no writer until then, so
+  the load writes those tabs at once, and the save on leaving waits for a load under way: a load
+  that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10).
+  A read that fails ends the load as a database that can't open does: the store gets no writer,
+  this launch's tabs stay in memory, and the next launch reads again. A write then would replace
+  the saved session with one that never held its tabs. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.
 - **Web views per window:** each scene keeps its own pool. A tab never moves between windows
@@ -4921,8 +4926,8 @@ has." Three options were prototyped, captured on four phones and reviewed three 
   Appearance glyph gives the host its room (Site Settings and the page sheet keep the control);
   a private page cuts the host at its head and keeps "Private" until fewer than ten host
   characters would be left (`FixedChoices.privatePillKeepsHostCharacters`), then keeps the mark
-  alone. The collapsed pill takes the whole row once the collapse rests (and narrows before the
-  capsules show again), so the reading pill is as wide as before and never lies over a capsule. These
+  alone. The collapsed pill takes the whole row once the capsules are gone, widening with the scroll
+  (2026-12-09, "The bar's collapse follows the finger"), so the reading pill is as wide as before and never lies over a capsule. These
   rules apply only between the phone bar's capsules (`AddressPill.fitsNarrowRow`); the Duo's
   pills are as they were.
 - **A dimmed Back on the phone bar's private glass is half white** (`Palette.privateGlyphDimmed`), set through
@@ -14642,8 +14647,9 @@ rounds: docs/research/group-mentions-design.md.
   always required: hidden or unrelated words under a range never alert. Only such a named range is
   drawn as the person's current name later (a rename shows); other words stay as sent, styled.
 - **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
-  text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
-  of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  text color: Lagoon on ink fails contrast). A mention of the user looks the same: the soft accent
+  wash behind it was dropped on 2026-12-10 (owner: "keep the styling except the highlighted
+  part"), and with it the two `FixedChoices` opacities. No motion of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
   shown.
 - **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
   its count. No "Ana mentioned you" line: the mark says it.
@@ -15172,6 +15178,22 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   devices, which are signed out. Friends see a new key."
 - **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
   `MessagesWording`.
+- **Start Fresh retires the old key on the server's yes** (lead, 2026-12-10, Codex adv23): once
+  the server answers yes and a list read right after is signed by the new key, the replaced key
+  leaves iCloud Keychain (its own item goes; the older builds' item moves to the new key), even
+  though only the server says the old key was retired: the new key's signature proves the phone
+  proposed it, not that the server took it. Accepted, not fixed. A server that lies gains nothing
+  it lacks: it never holds the old key's private half, so the worst it can do is leave the account
+  stuck or denied, which a dishonest server can always do (threat model,
+  `docs/research/new-device-keys.md` §4.1: the server can already publish a list under its own
+  key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
+  real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
+  break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
+  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
+  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  no list), the phone is signed out with that reason, then signing in asks for the key again (Use
+  Another Device or Start Fresh), and Start Fresh works once:
+  `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
 - Server: migration `0031_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
   `devices.supports_joins`), additive and safe for the build serving during the deploy;
   `0032_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
@@ -15190,6 +15212,81 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
   ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
   sign out.") when the Keychain cannot keep an ended token, rather than erase it.
+
+## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
+
+A TestFlight tester on a regular iPhone sent a video of Plain beside Basement Browser: the bottom
+bar "stutters" as it turns into the small pill and back. The frames (60 fps capture, 664x1440;
+`build/bar-scroll-stutter-proof/tester/`) show what it was. The pill tracked the finger into the
+small pill in 4 frames, 9 px a frame, then held still for 10 frames (167 ms) while the hide had
+already started, and dropped 45 px (27 pt) in one frame. Coming back, the buttons were out by the
+6th frame, but the pill stayed small and low for 10 frames, then jumped 34 px up, 70 px sideways
+and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a frame, eased over
+11 frames.
+
+- **The cause:** `applyCollapse` changed the phone bar's pill from between the capsules to the
+  whole row once the collapse reached the pill (`pillWideWhileCollapsed`), on the next run loop
+  turn, inside `Motion.animate(Motion.quick)` with the pill's transform set in the same block. That
+  0.15 s UIKit animation owned the pill's drawn transform until it ended: every frame the scroll or
+  the snap set meanwhile was not drawn, and the last one appeared at once. It also made the motion
+  two motions: the pill shrank to 139 pt and then grew to 275 pt after the finger had stopped.
+- **The fix:** the pill's frame never changes while the bar moves. Its glass widens past the frame
+  (`AddressPill.setCollapseOutset`; the glass, rim and soft ground placed by frame, the pill's own
+  views only: the pill's own pass, the glyphs' room and the host's fit and text measuring, does not
+  run for it; Auto Layout keeps the host centred in the resized glass, and the soft ground's
+  shadow follows it, one rounded rectangle a frame), per frame, from the
+  collapse progress (`ChromeGeometry.phoneBarPill`): the capsules drop and fade over the first
+  third (`phoneBarCapsulesGone`) while the pill keeps its place and width between them; then the
+  pill widens to the row and comes to its centre over the other two thirds, at a steady pace with
+  soft ends (`phoneBarWidening`), so its width only ever grows on the way down and shrinks on the
+  way back. No animation of its own, nothing after the finger, the same at 120 Hz. Page Appearance
+  fades with Reload instead of leaving, takes taps only while whole and comes back with the bar
+  however the bar comes back. The host keeps its resting room through the motion (no text fit per
+  frame); where the small pill shows it differently ("Not Secure —" in words, a long host no longer
+  drawn smaller or faded) a second drawing, fitted once to the wide glass, crosses over the
+  widening, their ends together and the letters the same size, and ends centred and whole: the
+  host stays whole in the small pill (the owner's behaviour; 028883046 cut it and was reverted).
+  The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
+  under a collapsed bar (Forward's slot, a new width), the same layout pass places it again.
+- **The widening, two designs compared (2026-12-10).** The first fix widened over the last 40% of
+  the collapse on a smoothstep: 6.4 times the finger, about 30 pt a frame on a slow drag, and the
+  host's refit popped at the small pill. Both candidates were built behind a debug switch and
+  recorded on the iPhone 17 and the Duo's outer screen (`BarScrollMotionTests`, the app's probe
+  per frame, and video frame strips; `build/bar-scroll-stutter-proof/strips/`). Largest edge step
+  per frame on the iPhone 17, with the finger's pace:
+
+  | Gesture | With the finger (chosen) | A spring after the collapse |
+  |---|---|---|
+  | Slow drag down | 14.6 pt (finger 5) | 13.9 pt (finger 5) |
+  | Slow drag up | 16.2 pt (finger 12) | 27.9 pt (finger 5), the spring narrowing alone |
+  | Turn mid-collapse | 8.9 pt (finger 5), the pill follows | 2.5 pt: no widening until the small pill |
+  | Fast flick down | 69.7 pt (finger 24): the whole collapse in 3 frames | 16.2 pt |
+  | Drag up / flick up | 31.9 / 32.3 pt | 52.5 / 53.9 pt |
+  | Host pops | 0 | 0 |
+
+  Chosen: with the finger. Motion the finger starts stays tied to the finger; a spring is for
+  release, not for tracking (the design lead's rule, `docs/ui-motion.md`). The spring moved the
+  pill 28 to 54 pt a frame on its own while the finger moved 5 to 14, and it never followed a turn.
+  Its one lead, a fast flick, is a collapse that takes three frames anyway: the whole bar moves as
+  fast. The Duo's outer screen has no capsules beside the pill (it spans the row at rest), so it
+  has no widening; both runs there stayed under 21 pt a frame with no host pop.
+- **Kept:** the page's inset still changes once per motion, at rest or as a reveal starts (engine
+  rule 4). The page's layout viewport follows that inset, not the bar's motion: on the iPhone 17
+  simulator it is 730 pt with the bar out and 778 pt with it hidden, and WebKit sends `resize`
+  at those two moments (`BarScrollMotionTests` notes the heights; 2026-12-10). Reduce Motion as
+  before: the finger still moves the bar; snaps, hides and reveals crossfade.
+- **Rejected:** a spring of the small pill's own for the widening (above); the width in one Auto Layout constant per frame (it lays out the whole chrome and
+  the view controller every frame); a horizontal scale of the pill (it stretches the capsule's ends
+  and the text); dropping the wide collapsed pill (round 2 of the phone bar's design review asked
+  for the host whole while reading).
+- **Proof:** `BarScrollMotionTests` (the app's own per-frame probe, `-PlainChromeProbe`): no
+  animation on the bar's views, drawn as set every frame, no step past the finger's, the width one
+  way, a held finger holds the bar still, a turn inside the widening, the one-step reveal back at
+  the resting width. `AddressPillCollapseTests` for the crossfade and a rest that narrows under the
+  small pill. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches` and the
+  device budget `collapseHitchMsPerS`. Strips of the final code on the iPhone 17, the Duo's outer
+  screen and the iPhone 17 with Reduce Motion (the same finger-driven widening; only snaps,
+  hides and reveals crossfade): `build/bar-scroll-stutter-proof/strips/final-*`.
 
 ## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
 

@@ -604,16 +604,6 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		if ev == nil || ev.Kind == modevents.KindReport {
 			return httpx.ErrNotFound
 		}
-		// The one rule of every action on a decision (modevents.Lock): a
-		// decision whose target the previous build changed since (a ban it
-		// lifted and replaced during the deploy overlap) takes no appeal
-		// until the backfill decides again. The app keeps the words and
-		// offers Try Again.
-		if _, err := modevents.Lock(ctx, tx, ev.ID); errors.Is(err, modevents.ErrMoved) {
-			return errMoved
-		} else if err != nil {
-			return err
-		}
 		n, err := NoticeOf(ctx, tx, ev, sess.ID, now)
 		if err != nil {
 			return err
@@ -628,6 +618,18 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		}
 		if ev.State != modevents.StateActive || ev.AppealUntil == nil || !now.Before(*ev.AppealUntil) {
 			return conflict("appeal_closed", n)
+		}
+		// The one rule of every action on a decision (modevents.Lock): an
+		// active decision whose target the previous build changed since (a
+		// ban it lifted and replaced during the deploy overlap) takes no
+		// appeal until the backfill decides again. The app keeps the words
+		// and offers Try Again. Checked last, so the answers above (a newer
+		// revision, an appeal already sent, a closed window) stay as they
+		// are: a decision no longer active is never decided again.
+		if _, err := modevents.Lock(ctx, tx, ev.ID); errors.Is(err, modevents.ErrMoved) {
+			return errMoved
+		} else if err != nil {
+			return err
 		}
 		// The limits count only an appeal that is stored: a refusal above or
 		// a rollback counts nothing.

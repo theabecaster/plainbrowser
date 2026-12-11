@@ -596,3 +596,43 @@ private struct ModelRandom {
 
     mutating func below(_ bound: Int) -> Int { Int(next() % UInt64(max(1, bound))) }
 }
+
+/// The ledger's ordering rule on its own, for schedules the model reaches only by chance.
+@Suite struct NoticeLedgerTests {
+    private static func entry(_ id: String, rev: Int = 1) -> ModerationNotice {
+        ModerationNotice(id: id, rev: rev, kind: .comment, phase: .removed, rule: 6, at: Date(timeIntervalSince1970: 0), host: "example.com")
+    }
+
+    /// A later page asked before a complete first page that left its entry out, answered after
+    /// it: the entry, first heard of then, stays gone (review 104-1).
+    @Test func aLatePageNeverBringsBackAnEntryACompletePageLeftOut() {
+        var ledger = NoticeLedger()
+        let first = ledger.start()
+        ledger.apply(.firstPage(NoticesPage(notices: [Self.entry("a")], unseen: 0, next: "c1"), ordered: true), startedAt: first)
+        let later = ledger.start()
+        let complete = ledger.start()
+        ledger.apply(.firstPage(NoticesPage(notices: [], unseen: 0, next: nil), ordered: false), startedAt: complete)
+        ledger.apply(.page(NoticesPage(notices: [Self.entry("b")], unseen: 0, next: nil), cursor: "c1", list: first), startedAt: later)
+        #expect(ledger.entry("b") == nil && ledger.isGone("b"))
+        #expect(ledger.placed.isEmpty)
+        // An entry's own word after that page still stands.
+        let own = ledger.start()
+        ledger.apply(.entry(Self.entry("b", rev: 2)), startedAt: own)
+        #expect(ledger.entry("b")?.rev == 2)
+    }
+
+    /// The same when the entry's first fact is its own older 404: the complete page's absence is
+    /// the newer word, so the late page's presence, older than it, never stands.
+    @Test func anOlderGoneDoesNotHideACompletePagesAbsence() {
+        var ledger = NoticeLedger()
+        let list = ledger.start()
+        ledger.apply(.firstPage(NoticesPage(notices: [Self.entry("a")], unseen: 0, next: "c1"), ordered: true), startedAt: list)
+        let gone = ledger.start()
+        let page = ledger.start()
+        let complete = ledger.start()
+        ledger.apply(.firstPage(NoticesPage(notices: [], unseen: 0, next: nil), ordered: false), startedAt: complete)
+        ledger.apply(.gone("b"), startedAt: gone)
+        ledger.apply(.page(NoticesPage(notices: [Self.entry("b")], unseen: 0, next: nil), cursor: "c1", list: list), startedAt: page)
+        #expect(ledger.entry("b") == nil)
+    }
+}

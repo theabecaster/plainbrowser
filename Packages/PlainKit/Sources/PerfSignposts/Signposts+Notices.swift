@@ -15,4 +15,6 @@ extension Signposts {
     public static let noticesAppealOpen: StaticString = "notices.appeal.open"
     /// Cancel closed an appeal's field.
     public static let noticesAppealCancel: StaticString = "notices.appeal.cancel"
+    /// A removed comment's quote opened in full or closed again (a tap, or VoiceOver's action).
+    public static let noticesQuote: StaticString = "notices.quote"
 }

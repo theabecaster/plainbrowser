@@ -118,6 +118,8 @@ public final class NoticesCenter {
 
     @ObservationIgnored private let client: NoticesClient
     @ObservationIgnored private let isOnline: @MainActor () -> Bool
+    /// Plain is in front: something it shows can be seen. Out of it, nothing is acknowledged.
+    @ObservationIgnored private let inFront: @MainActor () -> Bool
     @ObservationIgnored private let now: () -> Date
     /// Where a toast not yet shown is kept across a quit (nil: in memory only).
     @ObservationIgnored private let defaults: UserDefaults?
@@ -169,14 +171,18 @@ public final class NoticesCenter {
     @ObservationIgnored private var askingID = 0
     /// Placeholders on screen now, by entry id.
     @ObservationIgnored private var onScreen: Set<String> = []
+    /// An acknowledgment stopped because Plain left the front: the next read asks again for the
+    /// placeholders still on screen.
+    @ObservationIgnored private var heldBack = false
     @ObservationIgnored private var limitTasks: [String: Task<Void, Never>] = [:]
 
     public init(
-        client: NoticesClient, isOnline: @escaping @MainActor () -> Bool = { true }, now: @escaping () -> Date = { Date() },
-        defaults: UserDefaults? = nil
+        client: NoticesClient, isOnline: @escaping @MainActor () -> Bool = { true },
+        inFront: @escaping @MainActor () -> Bool = { true }, now: @escaping () -> Date = { Date() }, defaults: UserDefaults? = nil
     ) {
         self.client = client
         self.isOnline = isOnline
+        self.inFront = inFront
         self.now = now
         self.defaults = defaults
         // Toasts claimed before a quit and never shown: a later open's, once the server says the
@@ -313,7 +319,8 @@ public final class NoticesCenter {
             pageFailed = false
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
             // line (with Try Again) stays until they are.
-            let stuck = line == nil ? [] : unacknowledged.filter { onScreen.contains($0.id) }
+            let stuck = line == nil && !heldBack ? [] : unacknowledged.filter { onScreen.contains($0.id) }
+            heldBack = false
             if stuck.isEmpty {
                 line = nil
             } else {
@@ -502,6 +509,7 @@ public final class NoticesCenter {
         listEpoch += 1
         asked = []
         onScreen = []
+        heldBack = false
         // Rows of the account that left: a late callback from one finds nothing to undo.
         rowsShown = [:]
         asking?.cancel()
@@ -650,6 +658,12 @@ public final class NoticesCenter {
                 // A screen that went away (its task cancelled) acknowledges nothing more: what
                 // nobody can read is never counted seen, nor its appeal window started.
                 guard !Task.isCancelled else { return (false, said) }
+                // Nor while Plain is out of the front, every caller alike (the list, the ban, a
+                // toast's claim): the next read asks again for what is still on screen.
+                guard inFront() else {
+                    heldBack = true
+                    return (false, said)
+                }
                 var batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
                 if let stillShown { batch.removeAll { !stillShown($0.id) } }
                 if batch.isEmpty { continue }

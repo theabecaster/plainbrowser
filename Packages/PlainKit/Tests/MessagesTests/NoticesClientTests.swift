@@ -250,6 +250,48 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await NoticesClient(transport: Twice()).list() }
     }
 
+    /// An acknowledgment's answer that names an entry not asked for, or one twice (never the
+    /// server's contract), is not used: no asked entry is taken for gone on it (review 104-2).
+    @Test(arguments: [
+        "{\"notices\":[" + otherEntry + "]}",
+        "{\"notices\":[" + sameEntry + "," + sameEntry + "]}",
+    ])
+    func anAcknowledgmentAnsweringOtherEntriesIsNotUsed(body: String) async throws {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let client = NoticesClient(transport: Answer(body: body), now: { Self.now })
+        await #expect(throws: NoticesError.server) { try await client.seen([.init(id: "r1", rev: 1)]) }
+        // The contract's own answer is used.
+        let fine = NoticesClient(transport: Answer(body: "{\"notices\":[" + sameEntry + "]}"), now: { Self.now })
+        #expect(try await fine.seen([.init(id: "r1", rev: 1)]).map(\.id) == ["r1"])
+    }
+
+    /// A page without its `next` member is not complete (§12b sends `null` on the last page):
+    /// not used, so it never takes the entries it leaves out for gone (review 104-3).
+    @Test func aPageWithoutItsNextIsNotUsed() async throws {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        await #expect(throws: NoticesError.server) {
+            try await NoticesClient(transport: Answer(body: #"{"notices":[],"unseen":0}"#)).list()
+        }
+        let last = try await NoticesClient(transport: Answer(body: #"{"notices":[],"unseen":0,"next":null}"#)).list()
+        #expect(last.next == nil && last.notices.isEmpty)
+        let more = try await NoticesClient(transport: Answer(body: #"{"notices":[],"unseen":0,"next":"c1"}"#)).list()
+        #expect(more.next == "c1")
+    }
+
     /// An answer about one entry that names another, a conflict that names another, and an
     /// `appeal_exists` without its appeal (never the server's contract) are not used: `.server`,
     /// which keeps the words and says "Couldn't send. Try again." (review 103).

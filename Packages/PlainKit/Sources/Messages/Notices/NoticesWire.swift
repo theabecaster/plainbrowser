@@ -37,7 +37,30 @@ enum NoticesWire {
     struct List: Codable, Sendable {
         var notices: [Notice]
         var unseen: Int?
+        /// `null` on the last page; never left out (§12b): a page without it is not complete, it
+        /// is not used.
         var next: String?
+
+        init(notices: [Notice], unseen: Int?, next: String?) {
+            self.notices = notices
+            self.unseen = unseen
+            self.next = next
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            notices = try c.decode([Notice].self, forKey: .notices)
+            unseen = try c.decodeIfPresent(Int.self, forKey: .unseen)
+            // Throws when the member is missing.
+            next = try c.decodeNil(forKey: .next) ? nil : c.decode(String.self, forKey: .next)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(notices, forKey: .notices)
+            try c.encodeIfPresent(unseen, forKey: .unseen)
+            try c.encode(next, forKey: .next)
+        }
     }
 
     struct One: Codable, Sendable {

@@ -11,8 +11,9 @@ import Messages
 /// (`reconciled`). Between a presence and an absence, the later start stands.
 ///
 /// An entry is absent on two kinds of fact only: its own (a 404, or an acknowledgment that leaves
-/// it out), or a complete first page (no `next`) that leaves it out. A page that leaves it out
-/// otherwise says nothing of it: it is unplaced, never gone.
+/// it out), or a complete first page (no `next`) that leaves it out, an entry first heard of
+/// after that page included. A page that leaves it out otherwise says nothing of it: it is
+/// unplaced, never gone.
 struct NoticeLedger: Sendable {
     enum Answer: Sendable {
         /// A first page. `ordered`: a read of the list, whose order replaces the list's when it
@@ -40,6 +41,9 @@ struct NoticeLedger: Sendable {
 
     private var records: [String: Record] = [:]
     private var tick = 0
+    /// The newest complete first page: its start and the entries it held. Every entry it left out
+    /// is gone as of that start, one first heard of afterwards too (`present`).
+    private var complete: (at: Int, held: Set<String>)?
     /// When the first page the list's order began with was asked (0: none yet).
     private(set) var list = 0
     /// The list's entries in the server's order: its first page, then each later page read since.
@@ -69,6 +73,7 @@ struct NoticeLedger: Sendable {
                 for id in Array(records.keys) where !held.contains(id) {
                     if absent(id, at: started) { gone.insert(id) }
                 }
+                if started > (complete?.at ?? 0) { complete = (started, held) }
             }
             if ordered, started > list {
                 list = started
@@ -135,7 +140,7 @@ struct NoticeLedger: Sendable {
     // MARK: Pieces
 
     private mutating func present(_ incoming: ModerationNotice, at started: Int) {
-        var record = records[incoming.id] ?? Record()
+        var record = known(incoming.id)
         if let held = record.notice {
             if incoming.rev > held.rev {
                 record.notice = incoming
@@ -150,9 +155,18 @@ struct NoticeLedger: Sendable {
         records[incoming.id] = record
     }
 
+    /// The entry's record; one first heard of after the newest complete first page that left it
+    /// out (an older request's answer arriving late) starts with that page's absence.
+    private func known(_ id: String) -> Record {
+        if let record = records[id] { return record }
+        var record = Record()
+        if let complete, !complete.held.contains(id) { record.absentAt = complete.at }
+        return record
+    }
+
     /// True when this fact made a standing entry gone.
     private mutating func absent(_ id: String, at started: Int) -> Bool {
-        var record = records[id] ?? Record()
+        var record = known(id)
         let was = record.isPresent
         record.absentAt = max(record.absentAt, started)
         records[id] = record

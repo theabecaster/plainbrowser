@@ -574,6 +574,46 @@ import Testing
         #expect(sent.map(\.rev) == [1], "only the revision on screen: \(sent)")
     }
 
+    /// Plain leaves the front while a placeholder's acknowledgment is on its way and the server
+    /// moved the entry on: the newer revision is not acknowledged while nobody can see it (its
+    /// window would start unseen). Back in front, the activation's read asks for it again
+    /// (review 104-4).
+    @Test func nothingIsAcknowledgedWhilePlainIsOutOfTheFront() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        let box = CenterBox()
+        box.armed = true
+        let center = NoticesCenter(
+            client: NoticesClient(transport: server, now: { Self.now }), inFront: { box.armed }, now: { Self.now }
+        )
+        await server.add(Self.removed(id: "a"))
+        await center.becameActive()
+        await server.holdSeen(true)
+        do {
+            center.entryAppeared(try #require(center.notice("a")))
+            #expect(try await Self.held(server, 1), "the first acknowledgment went")
+            await server.operatorChanges("a") { $0.phase = .removed; $0.rule = 6 }
+            box.armed = false // Plain left the front
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        await center.settled()
+        #expect(await server.acknowledged.map(\.rev) == [1], "nothing sent out of the front")
+        let moved = try #require(center.notice("a"))
+        #expect(moved.rev == 2 && !center.isDrawable(moved))
+        // A ban's acknowledgment, or any caller's, is held back the same way.
+        #expect(await center.acknowledge([moved]) == false)
+        #expect(await server.acknowledged.map(\.rev) == [1])
+        box.armed = true
+        await center.becameActive()
+        await center.settled()
+        #expect(await server.acknowledged.map(\.rev) == [1, 2])
+        #expect(center.notice("a").map { center.isDrawable($0) } == true)
+    }
+
     /// The server moves the entry on in every round, and the row leaves during the last one: it
     /// is not owed, so no Try Again line comes up.
     @Test func aRowThatLeftInTheLastRoundIsNotOwed() async throws {

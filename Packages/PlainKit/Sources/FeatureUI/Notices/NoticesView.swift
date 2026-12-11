@@ -222,6 +222,7 @@ struct NoticeEntryView: View {
 
     /// The text opens or closes in place, the rows under it moving with it.
     private func toggleText() {
+        Signposts.signposter.emitEvent(Signposts.noticesQuote)
         withAnimation(reduceMotion ? nil : Motion.reveal) { expanded.toggle() }
     }
 

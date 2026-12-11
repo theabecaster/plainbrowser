@@ -85,7 +85,12 @@ public actor NoticesClient {
         let body = ["seen": keys.map { ["id": $0.id, "rev": $0.rev] as [String: Any] }]
         let data = try await send(request("POST", url("/v1/account/notices/seen"), body: body), notFound: .unavailable)
         guard let answer = try? JSONDecoder().decode(NoticesWire.Many.self, from: data) else { throw .server }
-        return answer.notices.map(NoticesWire.value)
+        let notices = answer.notices.map(NoticesWire.value)
+        // Only entries asked for, each once (the contract): an answer naming another, or one
+        // twice, is not used, so it never takes an asked entry for gone.
+        let ids = notices.map(\.id)
+        guard Set(ids).count == ids.count, Set(ids).isSubset(of: keys.map(\.id)) else { throw .server }
+        return notices
     }
 
     /// `POST /v1/account/notices/{id}/appeal`: one appeal per decision, named by its phase and

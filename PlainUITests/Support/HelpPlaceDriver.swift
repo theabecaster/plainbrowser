@@ -260,7 +260,12 @@ struct HelpPlaceDriver {
         // samples and its tint went unseen (build/flaky.log, 2026-12-10).
         let (app, probe) = open(id, timeout: 60, speed: 0.1, hold: 4)
         defer { app.terminate() }
-        guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
+        guard let probe else {
+            // The app's steps, as `expectMarked` reports them.
+            let detail = Self.element("helpPlace.outcomeDetail", in: app)
+            let why = detail.exists ? (detail.value as? String ?? "-") : "none"
+            return XCTFail("\(id): no mark (\(why))", file: file, line: line)
+        }
         let element = Self.element(identifier, in: app)
         XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(identifier) shows", file: file, line: line)
         XCTAssertEqual(Self.probedState(probe), "ready", "\(id): held unmarked for the baseline", file: file, line: line)

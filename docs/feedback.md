@@ -4,11 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
+  signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
+  view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
+  like a huge bug, needs to be addressed." Fixed on branch `signin-sheet-stutter`, for the next
+  TestFlight once merged: the sheet took the keyboard's room from `keyboardLayoutGuide`, which
+  moves every frame of a drag, and SwiftUI's own keyboard room followed the drag too, so the
+  whole sign-in page laid out again each frame. The room is now set when the keyboard moves
+  only and SwiftUI's is off; the dragged sheet moves as one picture. The same fix covers the
+  signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
+  docs/decisions.md, "The keyboard sheet holds still while it is dragged".
+
 - **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
   night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
   that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
   feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
-  better UX in general and transition animations." Branch `hidden-rework`, not merged. Findings,
+  better UX in general and transition animations." Branch `hidden-rework`, merged 2026-12-11. Findings,
   the new rule and the motion: docs/research/hidden-rework.md.
   Owner answers (2026-12-10, through the lead): (1) a tap on a covered message shows only the one
   tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives

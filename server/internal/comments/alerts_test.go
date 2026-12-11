@@ -78,8 +78,8 @@ func TestReportAlertsCoalesce(t *testing.T) {
 		t.Fatalf("mail: %+v", m)
 	}
 	for _, want := range []string{first.String(), "Child safety", "0m ago", root.String(), host, "@ana", "Text: something rude",
-		"plain-server comments show " + root.String(), "plain-server comments remove " + root.String() + " --rule <1-11>",
-		"plain-server ban @ana --rule <1-11> --comment-report " + first.String(), "plain-server reports close " + first.String(), "(visible)"} {
+		"plain-server comments show " + root.String(), "plain-server comments remove " + root.String() + " --account @ana --rule <1-11>",
+		"plain-server ban @ana --rule <1-11> --comment-report " + first.String(), "plain-server reports close " + first.String(), "--note \"<why>\" --rev <n>", "(visible)"} {
 		if !strings.Contains(m.Text, want) {
 			t.Fatalf("the alert lacks %q:\n%s", want, m.Text)
 		}
@@ -370,10 +370,10 @@ func TestRuleRange(t *testing.T) {
 	if _, err := e.ops("ban", "@ana", "--rule", "10", "--report", msg.String()); err == nil || !strings.Contains(err.Error(), "Site Comments rules") {
 		t.Fatalf("rule 10 under a Messages report: %v", err)
 	}
-	if _, err := e.ops("ban", "@ana", "--rule", "12", "--reason", "x"); err == nil {
+	if _, err := e.ops("ban", "@ana", "--rule", "12", "--reason", "account"); err == nil {
 		t.Fatal("rule 12 passed")
 	}
-	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "explicit comments")
+	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "account")
 	if e.count(`SELECT ban_rule FROM accounts WHERE id = $1`, ana.id) != 11 {
 		t.Fatal("ban rule 11")
 	}

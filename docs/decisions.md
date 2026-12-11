@@ -369,10 +369,33 @@ Each entry: what was chosen, and why. Newest last.
   fetch so it wakes no suspended process.
 - **Restore checks itself:** if `interactionState` does not decode (WebKit drops it silently), the
   saved URL loads instead. A page that was a form result (POST) asks the shell before sending the
-  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload.
+  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload. While it
+  waits, a load that would send a form (POST or a form resubmit) is cancelled in the navigation
+  policy: WebKit loads the restored history item on its own when the page's process comes up
+  (measured 2026-12-10: after a "no", 40 times in 40). So after a "no" Plain starts the page's
+  process before history comes back, and keeps the user's commands waiting until the page's load
+  has been decided (held, committed, or its process ended). Then the next load that sends
+  a form can only be one the user asked for (Reload, Back, Forward, a history pick), and it goes,
+  with its redirects. A Reload given while the tab comes back is the answer: nothing is asked and
+  the form goes once. Past `EngineChoices.heldPageSettleTimeout` without that decision (a process
+  that never answers) the commands run, but none sends a form until a page commits or the
+  process ends: from then on no held load can be told from the user's. Why not a fresh web view instead: WebKit's only
+  public way to bring history back, `interactionState`, always loads its current entry (at once,
+  or when the process starts), and that archive is WebKit's private format, so a web view can't
+  hold the history without that load. Holding the history off the web view until the user acts
+  would lose Back on the page (`canGoBack` comes from the web view's list).
+  Not covered: private tabs restored after a relaunch don't keep whether their page was a form
+  result (`PrivateTabsKeeper`), so they don't ask.
 - **A killed process is not always a crash.** A hidden tab's process kill (iOS reclaims suspended
   processes) discards the tab, so it restores in place. A visible tab reloads at once, or when the
-  app is active again; only those reloads count toward the crash-loop limit.
+  app is active again; only those reloads count toward the crash-loop limit. A visible form result
+  does not reload (it would send the form again): it waits for the user's reload, as a restored
+  one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
+  download.
+- **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
+  result's own load): the commands would be lost. Tier limits apply to it again at the next
+  enforcement, not when its commands have run: enforcing right then could discard the tab whose
+  command just started (2026-12-10, accepted).
 - **`window.close()`** closes only tabs a page opened.
 - **Scroll restore lag (measured):** WebKit copies the scroll position into the history item a few
   hundred ms after scrolling stops (not at 200 ms, always by 350 ms on the simulator). A tab
@@ -14879,6 +14902,75 @@ went to the owner's phone (at most one per 10 minutes), and nothing else acted. 
 - **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
   the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
 
+## Moderation notices and appeals: the server (2026-12-09, mod-notices)
+
+Owner, 2026-12-09: "the whole appeals thing and moderation TUI has to be properly set up with
+limitations and properly designed and planned"; "only ban on my command from the TUI, never
+automated"; "do allow me to unban from the TUI"; "I do want to be able to see when a user keeps
+getting these so I can ban them". Design: `docs/research/mod-notices-design.md` (three review
+rounds; §15 lists where the build differs).
+
+- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` (whose insert triggers refuse a new comment or report an id a decision still names, from either build, once 0032's tables exist; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
+  adds `mod_events`, `mod_appeals`, `report_holds`, `mod_outbox` and backfills what stands
+  (bans, held comments, removals of the last 90 days). Every hold, automatic hold, removal,
+  restore, ban and unban changes its decision in the same transaction. `PLAIN_MOD_NOTICES`
+  (`off` default, `routes`, `all`) only opens the app's four routes (wire §12b) and the push
+  and email. Why one variable with three values: the email must not start before its privacy
+  sentence is published (R4), while the routes can be on earlier (R1).
+- **Only a person bans**, as a test: `ops/invariant_test.go` fails on any non-ops path to a ban.
+  The terms' "Only a person ends an account, never a machine." holds for sanctions. Two
+  machine deletions exist and are not sanctions: an account that never picks a handle is
+  deleted after 30 days, and Apple's account-delete notice deletes an Apple-only account.
+- **The operator names the target** (`--account`, `--rev`) on every change, and repeats are safe
+  (`ban` of a banned account, `unban` of an unbanned one change nothing; `comments remove`
+  refuses a removed comment). Why: a wrong id or a stale screen must not act, and a command
+  retried after a lost answer must not tell the person twice.
+- **Appeals reach the operator by email only** (owner, 2026-12-09: "don't push anything to my
+  phone, just email"): the report alert mail and the digest name each waiting appeal by
+  decision id, kind, age and handle; never its text or who reported. `reports summary --json`
+  counts them for the terminal client.
+- **Reporters** get a quiet "Report reviewed" entry ("Plain acted on it." or "No rule was
+  broken."), never which action.
+- **Comment commands log the author's account id** in `ops_log` (ids only), so the 12-month
+  counts behind the `Repeat` marker cover holds and removals and survive Delete Account.
+- **The person's push and email**: generic push text, 2 a day; email only to an email sign-in
+  address, for a ban, unban and ban appeal answer, text only, no sign-in link, with an
+  idempotency key; 10 minutes held so `--mistake` retracts.
+- **One rule for the deploy overlap** (2026-12-10). The previous build changes comments and bans
+  without decisions while the new one starts. Triggers count every change of a target
+  (`target_changes`: a comment's insert, delete, state and text; an account's ban), and a
+  decision notes the count at each revision (`changes_seen`). A decision is its target's while
+  the two agree, or while the only change since is its comment's deletion. Every command,
+  answer and send checks that in one place (`modevents.Lock`); anything else is refused or
+  cancelled until the backfill decides it again. Why: twenty review rounds added a check per
+  transition (lifted holds, the author, `banned_at` in the outbox) and each round found one
+  more; a count does not care which transition happened. Cost: `0031` takes a short share lock
+  on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
+  whose standing decision the previous build moved past waits for the backfill.
+- **A command acts only on what was just read** (lead, 2026-12-11, reviews 88 to 96). A verb
+  that changes a person's content or standing passes the token of the read the operator just
+  made, and every token changes on every change of its target: a comment's (`--incarnation`:
+  the comment in its state, with its decisions), an account's (`--generation`), a decision's or
+  a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
+  retention, after the previous build's change, after a repost) that the next review found; one
+  property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
+- **A token is a stamp from one sequence** (lead, 2026-12-11, after reviews 97 and 99). A
+  comment's and an account's token name the target's stamp (`target_stamps`), which triggers
+  set to the next value of one database sequence on every change of the target and on every
+  decision made, changed or deleted, by either build. An account with no stamp reads the stamp
+  floor, which takes a fresh value whenever retention forgets a stamp; a comment's stamp stays
+  while the comment does. Why: the token had been a tuple of counts, revisions and a floor;
+  each could be reset or left unmoved by some path, and rounds 91 to 99 each found one more. A
+  sequence gives no value twice, so no path needs its own argument
+  (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it,
+  and a stamp is a row every writer of its target locks: retention, which deleted decisions in
+  one statement with no target lock, now deletes them one target per transaction under the
+  locks that target's writers take, in Delete Account's order (reviews 108-3 and 110), and
+  forgets a count before its stamp. A deleted account's sanction takes the floors' lock too.
+- **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
+  2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
+  the value they name. They refuse the flag rather than ignore it.
+
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 
 A TestFlight friend could not paste a picture into a message. The composer's field was a plain
@@ -15146,6 +15238,57 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
+
+The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
+just logged out, I see a log in view that stutters a bunch as I drag the dialog up and down with
+the keyboard out; this seems like a huge bug". Two per-frame loops, both in
+`KeyboardFittingSheet` (the Passport's sheet and the report sheet):
+
+1. The content's foot was pinned to `keyboardLayoutGuide`, the keyboard's top in the sheet's
+   coordinates, which moves every frame the sheet moves under a still keyboard: the page got a
+   new height each frame.
+2. SwiftUI's own keyboard room answers the keyboard's overlap with the view, none at rest but
+   more each frame the sheet is dragged down behind the keyboard. `safeAreaRegions = .container`
+   did not turn it off, and each screen of a NavigationStack takes it on its own. The sign-in's
+   scroll view shrank and took a new inset each frame (container 239 to 449 pt, inset 210 to 0),
+   its `room` changed, the page and form ran their bodies, the heading stepped aside and the form
+   scrolled Continue with Apple away mid-drag, then back.
+
+- **The room is set when the keyboard moves, never while the sheet does.** The content's foot is a
+  constant set from the keyboard's notifications, in the keyboard's own animation and curve, from
+  where the sheet stands then; a form sheet that rose over the keyboard (iPad, the Duo's inner
+  screen) gets it again once the keyboard is at rest, and a turn or fold once the transition ends.
+  Rejected: freezing the guide only while a drag runs (UIKit says nothing about a sheet's drag;
+  guessing it from frames is the per-frame work this removes). A window moved over a still
+  keyboard (Stage Manager) refits from the scene's geometry, and only the keyboard of the
+  sheet's own screen counts (a keyboard notification names its screen; a second display has its
+  own).
+- **No keyboard room of SwiftUI's own in the sheet.** Its root ignores the keyboard region
+  (`KeyboardFree`), and so does each screen of a navigation stack in it (`keyboardFittedPage()`,
+  a no-op outside the sheet, keyed on an environment value the sheet sets). Dragged, the content
+  moves with the sheet as one picture, its foot behind the keyboard, as a system sheet's does.
+  The report sheet keeps the room that follows the keyboard live, as before
+  (`followsKeyboardLive`): with the room set at rest its note's last line sat under the
+  keyboard's edge on the iPhone 17 (6 matrix runs of 6, with or without SwiftUI's room; whole on
+  dev). Its page is a list of rows, not the sign-in's form; its drag is as it was.
+- **A drag that springs back can end the editing.** It did before this change too; the keyboard
+  comes back with a tap on the field. Not changed here.
+- **Proof:** `SheetDragTests` drags the sheet with the keyboard up (220 pt slow, 160 pt quick) on
+  the sign-in's email, code and username and Add Friends' search, and fails when the content's
+  height changes or the page's bodies run while it moves or just after. Where the page stands
+  scrolled to keep the field above the keyboard (the Duo's outer screen, the code), the first
+  drag takes the page to its top and the sheet stays, as UIKit's sheets do; the trace records
+  the page's scroll too, so that drag is checked as well, and the same drag again moves the
+  sheet (`-PlainSheetTrace`, Debug builds:
+  counts, not times, so it holds on a loaded Mac). iPhone 17 simulator, the email's slow drag:
+  before, 9 height changes, 304 bodies and 9 late frames in 34, the main thread busy up to
+  333 ms in a frame; after the first fix alone, 0 height changes but 428 bodies, up to 250 ms;
+  after both, 0, 0 and 0 late in 69, busy at most 6 ms. Strips and numbers:
+  `build/signin-sheet-stutter-proof/` (gitignored).
+- **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
+  so it has no drag to trace; it gets the same keyboard rule. The cause is open
+  (docs/polish-backlog.md, "Keyboard sheets").
 ## Hidden messages, reworked: one rule, a reveal that opens in place (2026-12-09, hidden-rework)
 
 Owner, 2026-12-09 night: "the hidden to show animation needs to be reviewed, seems weird … I got

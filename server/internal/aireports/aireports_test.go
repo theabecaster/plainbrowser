@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -315,10 +316,14 @@ func TestOwnerListShowClose(t *testing.T) {
 		t.Fatalf("show:\n%s", out)
 	}
 	var env ops.Env = ops.Env{Pool: e.app.Pool, Clock: e.clock, Auth: e.app.Auth, Out: io.Discard}
-	if err := env.Run(context.Background(), []string{"reports", "close", id, "--outcome", "banned"}); err == nil {
+	if err := env.Run(context.Background(), []string{"reports", "close", id, "--outcome", "banned", "--rev", "1"}); err == nil {
 		t.Fatal("banned accepted for an AI report")
 	}
-	run("reports", "close", id, "--outcome", "no_action", "--note", "prompt change")
+	var rev int
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT rev FROM ai_reports WHERE report_id = $1`, id).Scan(&rev); err != nil {
+		t.Fatal(err)
+	}
+	run("reports", "close", id, "--outcome", "no_action", "--rev", strconv.Itoa(rev), "--note", "prompt change")
 	if e.count(`state = 'closed' AND report_id = $1`, id) != 1 {
 		t.Fatal("not closed")
 	}

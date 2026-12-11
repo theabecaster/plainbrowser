@@ -354,7 +354,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// Everything the message itself draws (earlier versions, photos, card, bubble), as measured:
     /// what a cover closes over and opens from.
     var contentFrame: CGRect? {
-        let parts = [media, card, bubble, cover].compactMap { $0 } + edits.map(\.bubble)
+        // An emoji-only message has no bubble: its text is what shows (and what a cover closes
+        // over; without it Hide left such a message readable until the next measure).
+        let parts = [media, card, bubble, cover, isEmojiOnly ? text : nil].compactMap { $0 } + edits.map(\.bubble)
         guard let first = parts.first else { return nil }
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }

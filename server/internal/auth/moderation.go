@@ -12,6 +12,7 @@ import (
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // The ban and its lifting (moderation 7.1, 7.6). They are owner commands:
@@ -35,9 +36,14 @@ type BannedObject struct {
 	Tags      []B64 `json:"tags"`
 }
 
+// sanctionLock is the advisory lock class of a deleted account's
+// sanctions (lockForSanction); the floors' lock is 31032.
+const sanctionLock = 31033
+
 // lockForSanction takes 7.1's locks: the accounts rows of the account and
-// of its inviter in ascending id order, then the account's pending case,
-// then its account_guard, all FOR UPDATE.
+// of its inviter in ascending id order (for a deleted account, its
+// advisory lock), then the account's pending case, then its
+// account_guard, all FOR UPDATE.
 func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inviter *ids.ID, caseTags [][]byte, caseHandle *string, caseHandleTag []byte, hasCase bool, err error) {
 	// The inviter is read first without a lock, then both rows are locked
 	// in id order and the inviter is checked again.
@@ -68,6 +74,22 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 	if a, err = lockAccount(ctx, tx, id); err != nil {
 		return nil, nil, nil, nil, nil, false, err
 	}
+	if a == nil {
+		// A deleted account has no row to lock: its sanctions take the
+		// account's own advisory lock instead, so two of them run one at a
+		// time and the second reads what the first did (review 109). An id
+		// is never used again, so the row cannot come back meanwhile.
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, sanctionLock, id.String()); err != nil {
+			return nil, nil, nil, nil, nil, false, err
+		}
+		// Its generation moves under the floors' lock as well: retention
+		// forgets a gone account's stamps and deletes its decisions under
+		// it. Taken here, in the accounts rows' place, as Delete Account
+		// takes it (review 110-2).
+		if err = modevents.LockFloor(ctx, tx); err != nil {
+			return nil, nil, nil, nil, nil, false, err
+		}
+	}
 	err = tx.QueryRow(ctx, `SELECT tags, handle, handle_tag FROM pending_cases WHERE account_id = $1 FOR UPDATE`, id).Scan(&caseTags, &caseHandle, &caseHandleTag)
 	switch {
 	case err == nil:
@@ -78,23 +100,65 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 	if _, err = tx.Exec(ctx, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE`, id); err != nil {
 		return nil, nil, nil, nil, nil, false, err
 	}
+	if a == nil {
+		// The ban's record of a deleted account is its tombstones: locked
+		// last, after the guard, where the previous build's unban deletes
+		// them. A previous build's unban of the same account under way
+		// then finishes first, and this one reads what it did; one that
+		// comes after waits for this one's rows (review 110-2).
+		if _, err = tx.Exec(ctx, `SELECT 1 FROM tombstones WHERE account_id = $1 FOR UPDATE`, id); err != nil {
+			return nil, nil, nil, nil, nil, false, err
+		}
+	}
 	return a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, nil
 }
 
-// Ban bans an account (moderation 7.1) in one transaction. It is
-// idempotent: the object is the decision, and a rerun after a lost result
-// answers "already banned". report is the report the ban rests on, or nil.
-func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) (string, error) {
+// Evidence is the report a ban rests on, as the ban command read it.
+type Evidence struct {
+	ID, Reporter ids.ID
+	Received     time.Time
+}
+
+// BanResult is what Ban did.
+type BanResult struct {
+	// Result is "banned", or "already banned" (nothing changed).
+	Result string
+	Rule   int
+	Handle string
+	// Event is the ban's decision (design §6), nil for a deleted account
+	// or a ban that existed before.
+	Event *modevents.Event
+}
+
+// Ban bans an account (moderation 7.1) in one transaction, with its
+// decision (E6) and its notices. It is safe to repeat: an account already
+// banned under the same rule changes nothing (the banned/ object is only
+// written again if it is missing); under another rule it is refused (an
+// unban comes first). report is the report the ban rests on, as the
+// command read and checked it, or nil; basis is what the ban was for
+// ("messages", "comments", "account"); rev is the account's last ban
+// decision's revision as read (nil when it never had one); gen is the
+// account's generation as read (account history; nil when not given),
+// refused when stale under the account's lock; by is who decided. Only the ban command calls it (the source test in
+// ops/invariant_test.go).
+// log, when set, writes the command's audit row in the ban's own
+// transaction, only when it bans (never for "already banned").
+func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, gen *string, basis, by string, log func(context.Context, pgx.Tx) error) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
-		return "", errors.New("the rule is 1 to 11")
+		return BanResult{}, errors.New("the rule is 1 to 11")
 	}
-	result := "banned"
+	var res BanResult
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
-		result = "banned"
+		res = BanResult{Result: "banned", Rule: rule}
 		a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, err := lockForSanction(ctx, tx, id)
 		if err != nil {
+			return err
+		}
+		// The account as the operator read it (review 88-2), checked under
+		// its lock before any path, a repeat included (review 91-4).
+		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
 			return err
 		}
 		// 2. The tombstone tags, under those locks.
@@ -103,14 +167,31 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 		handle := ""
 		switch {
 		case a != nil:
-			if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
-				return err
-			}
 			if a.Handle != nil {
 				handle = *a.Handle
 			}
+			res.Handle = handle
 			if a.Banned {
-				result = "already banned"
+				// A repeat: nothing changes, no second record, nobody is told
+				// twice. Only a missing object is written again.
+				res.Result, res.Rule = "already banned", a.BanRule
+				if a.BanRule != rule {
+					return fmt.Errorf("refused: already banned under rule %d; unban first to change the rule. Nothing changed", a.BanRule)
+				}
+				return s.rewriteBanObject(ctx, tx, a, handle)
+			}
+			// An account banned before names its last ban decision's
+			// revision (account history's ban_rev): a delayed ban never
+			// closes it again after an unban it did not see.
+			last, err := modevents.BanRev(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if err := modevents.CheckNew(last, rev); err != nil {
+				return err
+			}
+			if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
+				return err
 			}
 		case hasCase:
 			tags = caseTags
@@ -136,18 +217,14 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 				}
 				return fmt.Errorf("the bucket did not answer; run status: %w", err)
 			}
-			result = "already banned"
+			res.Result = "already banned"
 			return nil
 		}
-		// 3. The deletion-list object, before the database changes.
-		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
-		for _, t := range tags {
-			obj.Tags = append(obj.Tags, t)
+		var reportID *ids.ID
+		if report != nil {
+			reportID = &report.ID
 		}
-		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
-			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
-		}
-		// 4. The ban.
+		// 3. The ban.
 		for _, t := range tags {
 			if _, err := tx.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (tag) DO NOTHING`, t, id, now); err != nil {
 				return err
@@ -172,31 +249,234 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 			}
 		}
 		if s.BanStep != nil {
-			if err := s.BanStep(ctx, tx, id, a != nil && a.Banned); err != nil {
+			if err := s.BanStep(ctx, tx, id, false); err != nil {
 				return err
 			}
+		}
+		if a != nil {
+			// modevents' lock order: the comments (the ban's step), then the
+			// report the ban rests on, then the decisions. An active ban
+			// decision on an account that is not banned is not its ban (a
+			// previous build lifted it): the ban waits for the backfill.
+			if report != nil {
+				if err := modevents.KeepReports(ctx, tx, modevents.ReportKindOf(basis), []ids.ID{report.ID}, now); err != nil {
+					return err
+				}
+			}
+			if stale, err := modevents.ActiveBan(ctx, tx, id); err != nil {
+				return err
+			} else if stale != nil {
+				return modevents.ErrMoved
+			}
+		}
+		// The report, locked now (after the comments, in modevents' lock
+		// order), is the one the command checked: not purged since, nor
+		// purged and sent again under its id. Otherwise nothing is written,
+		// the object included.
+		if report != nil {
+			same, err := modevents.ReportIs(ctx, tx, modevents.ReportKindOf(basis), report.ID, report.Reporter, report.Received)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return errors.New("refused: the report is gone or changed since it was read (read it again). Nothing changed")
+			}
+		}
+		// 4. The deletion-list object, written before the commit: a failure
+		// rolls the ban back; a crash after it leaves an object that ban
+		// (a repeat) or unban settles.
+		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
+		for _, t := range tags {
+			obj.Tags = append(obj.Tags, t)
+		}
+		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
+			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', $2, $3, $4)`, id, rule, report, now)
-		return err
+		var reportKind *string
+		if report != nil {
+			k := modevents.ReportKindOf(basis)
+			reportKind = &k
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, report_id, report_kind, at) VALUES ($1, 'ban', $2, $3, $4, $5)`,
+			id, rule, reportID, reportKind, now); err != nil {
+			return err
+		}
+		if a != nil { // a deleted account: the record, nobody to tell
+			if res.Event, err = modevents.RecordBan(ctx, tx, modevents.NewBan{Account: id, Rule: rule, Basis: basis, By: by, Report: reportID, Now: now}); err != nil {
+				return err
+			}
+		}
+		if log != nil {
+			return log(ctx, tx)
+		}
+		return nil
 	})
-	return result, err
+	return res, err
+}
+
+// rewriteBanObject writes a standing ban's banned/ object again when it is
+// missing (a crash between the object and the commit, or a bucket that
+// lost it), from the database's record. An object that exists is left as
+// it is.
+func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string) error {
+	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+	defer cancel()
+	_, err := s.Bucket.Get(gctx, bannedKey(a.ID))
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, bucket.ErrNotFound) {
+		return fmt.Errorf("the bucket did not answer; run status: %w", err)
+	}
+	var at time.Time
+	if err := tx.QueryRow(ctx, `SELECT banned_at FROM accounts WHERE id = $1`, a.ID).Scan(&at); err != nil {
+		return err
+	}
+	tags, _, err := s.methodTags(ctx, tx, a.ID)
+	if err != nil {
+		return err
+	}
+	obj := BannedObject{V: 1, AccountID: a.ID, At: at.UnixMilli(), Rule: a.BanRule, Handle: handle, Tags: []B64{}}
+	for _, t := range tags {
+		obj.Tags = append(obj.Tags, t)
+	}
+	if err := s.putObject(ctx, bannedKey(a.ID), obj); err != nil {
+		return errors.New("the bucket did not confirm the write; run status")
+	}
+	return nil
+}
+
+// Unbanning is what the operator believes and asks (design §5).
+type Unbanning struct {
+	// Rev is the revision of the ban's decision the operator read; nil
+	// when they saw none.
+	Rev *int
+	// Event, when set, must be the account's active ban decision (appeals
+	// reverse names the decision it answers).
+	Event *ids.ID
+	// Mistake retracts the decision when nothing told the person yet.
+	Mistake bool
+	// RequireAppeal refuses unless an appeal of the decision waits
+	// (appeals reverse answers one).
+	RequireAppeal bool
+	// Note is the operator's note with the answer of a waiting appeal.
+	Note *string
+	// Generation is the account's generation as read (account history),
+	// nil when not given: a stale one is refused under the account's lock.
+	Generation *string
+	By         string
+	// Log, when set, writes the command's audit rows in the unban's own
+	// transaction, whenever it unbans; note is the result's Note.
+	Log func(ctx context.Context, tx pgx.Tx, note string) error
+}
+
+// UnbanResult is what Unban did.
+type UnbanResult struct {
+	// Result is "unbanned", "not banned" or "not banned; a leftover
+	// banned/ object was removed".
+	Result string
+	Handle string
+	Event  *modevents.Event
+	// Note: "retracted: the person was never told" and the like.
+	Note string
 }
 
 // Unban lifts a ban (moderation 7.6): the object goes first, then the
-// database. It works for a deleted account too (only tombstones exist).
-// The inviter's hold is not cleared.
-func (s *Service) Unban(ctx context.Context, id ids.ID) error {
-	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+// database, and the ban's decision is reversed (E7, A3 for a waiting
+// appeal; with Mistake and nothing told yet, retracted: E8). It works for
+// a deleted account too (only tombstones exist). An account that is not
+// banned changes nothing: no record, nobody told, so a repeat is safe. The
+// inviter's hold is not cleared.
+func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResult, error) {
+	var res UnbanResult
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
+		res = UnbanResult{Result: "unbanned"}
 		a, _, _, _, _, _, err := lockForSanction(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if s.UnbanStep != nil && a != nil && a.Banned {
+		// The account as the operator read it, before any path (reviews
+		// 88-2, 91-4).
+		if err := modevents.CheckGeneration(ctx, tx, id, u.Generation); err != nil {
+			return err
+		}
+		if a != nil && a.Handle != nil {
+			res.Handle = *a.Handle
+		}
+		banned := a != nil && a.Banned
+		var stones int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM tombstones WHERE account_id = $1`, id).Scan(&stones); err != nil {
+			return err
+		}
+		recorded := stones > 0
+		if a == nil && !recorded {
+			// A deleted account whose ban record is its object alone (it had
+			// no sign-in method to tag): lifting it is removing the object.
+			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+			_, err := s.Bucket.Get(gctx, bannedKey(id))
+			cancel()
+			if err != nil && !errors.Is(err, bucket.ErrNotFound) {
+				return fmt.Errorf("the bucket did not answer; run status: %w", err)
+			}
+			recorded = err == nil
+		}
+		if !banned && !recorded {
+			if u.Event != nil || u.Rev != nil {
+				return errors.New("refused: the account is not banned (read it again). Nothing changed")
+			}
+			res.Result = "not banned"
+			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+			defer cancel()
+			if _, err := s.Bucket.Get(gctx, bannedKey(id)); err == nil {
+				if err := s.Bucket.Delete(gctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+					return errors.New("the bucket did not confirm; nothing changed")
+				}
+				res.Result = "not banned; a leftover banned/ object was removed"
+			} else if !errors.Is(err, bucket.ErrNotFound) {
+				return fmt.Errorf("the bucket did not answer; run status: %w", err)
+			}
+			return nil
+		}
+		// modevents' lock order: the comments (the unban's step) before the
+		// decision.
+		if s.UnbanStep != nil && banned {
 			if err := s.UnbanStep(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		var ev *modevents.Event
+		if a != nil {
+			// A decision that is not the account's ban now (a previous build
+			// lifted and replaced it) never authorizes lifting the ban that
+			// replaced it: ErrMoved, until the backfill decides again.
+			if ev, err = modevents.ActiveBan(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		res.Event = ev
+		if u.Event != nil && (ev == nil || ev.ID != *u.Event) {
+			return errors.New("refused: that decision is not the account's standing ban (read it again). Nothing changed")
+		}
+		if err := modevents.CheckRev(ev, u.Rev); err != nil {
+			return err
+		}
+		// Everything is checked before the object goes (design §6).
+		if u.RequireAppeal {
+			ap, err := modevents.AppealOf(ctx, tx, ev.ID, modevents.PhaseBan, true)
+			if err != nil {
+				return err
+			}
+			if ap == nil || ap.State != modevents.AppealWaiting {
+				return modevents.ErrNoAppeal
+			}
+		}
+		retract := false
+		if u.Mistake && ev != nil {
+			if retract, err = modevents.Retractable(ctx, tx, ev); err != nil {
 				return err
 			}
 		}
@@ -211,9 +491,72 @@ func (s *Service) Unban(ctx context.Context, id ids.ID) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM tombstones WHERE account_id = $1`, id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, id, now)
-		return err
+		if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, id, now); err != nil {
+			return err
+		}
+		switch {
+		case ev == nil:
+		case u.Mistake && retract:
+			res.Note = "retracted: the person was never told"
+			if err := modevents.Retract(ctx, tx, ev, now); err != nil {
+				return err
+			}
+		default:
+			if u.Mistake {
+				res.Note = "already told: reversed, and the person is told"
+			}
+			if _, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{By: u.By, Note: u.Note, Now: now}); err != nil {
+				return err
+			}
+		}
+		if u.Log != nil {
+			return u.Log(ctx, tx, res.Note)
+		}
+		return nil
 	})
+	return res, err
+}
+
+// UpholdBan is A2 for a ban's appeal: the ban stands; the appeal is
+// answered with code and note (checked by the caller). The account's row
+// is locked first, then the decision.
+// log, when set, writes the command's audit rows in the same transaction.
+func (s *Service) UpholdBan(ctx context.Context, account, event ids.ID, rev int, code string, note *string, by string,
+	log func(ctx context.Context, tx pgx.Tx) error) (*modevents.Event, string, error) {
+	var ev *modevents.Event
+	handle := ""
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		a, err := lockAccount(ctx, tx, account)
+		if err != nil {
+			return err
+		}
+		if a == nil {
+			return errors.New("refused: the account is gone. Nothing changed")
+		}
+		if a.Handle != nil {
+			handle = *a.Handle
+		}
+		if ev, err = modevents.Lock(ctx, tx, event); err != nil {
+			return err
+		}
+		if ev == nil || ev.Kind != modevents.KindBan || ev.Account != account {
+			return errors.New("refused: that decision is not a ban of the account given with --account. Nothing changed")
+		}
+		if ev.State != modevents.StateActive {
+			return modevents.ErrNotActive
+		}
+		if err := modevents.CheckRev(ev, &rev); err != nil {
+			return err
+		}
+		if err := modevents.Uphold(ctx, tx, ev, code, note, by, s.now()); err != nil {
+			return err
+		}
+		if log != nil {
+			return log(ctx, tx)
+		}
+		return nil
+	})
+	return ev, handle, err
 }
 
 // ApplyBanObject makes the database equal to one banned/ object (the
@@ -230,6 +573,20 @@ func (s *Service) ApplyBanObject(ctx context.Context, tx pgx.Tx, obj BannedObjec
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = coalesce(banned_at, $2), ban_rule = $3 WHERE id = $1`,
 			obj.AccountID, time.UnixMilli(obj.At), obj.Rule); err != nil {
 			return err
+		}
+		if was != nil && was.UnixMilli() != obj.At {
+			// Banned at the restore point, but by another ban than the
+			// object's (lifted and banned again after the snapshot): the
+			// object's ban is the one that stands, with its own time, so the
+			// backfill after the restore ends the old ban's decision and gives
+			// this one its own. The same ban has the same millisecond.
+			if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = $2, ban_rule = $3 WHERE id = $1`,
+				obj.AccountID, time.UnixMilli(obj.At), obj.Rule); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', $2, $3)`, obj.AccountID, obj.Rule, now); err != nil {
+				return err
+			}
 		}
 		if was == nil {
 			// It was not banned at the restore point: the rest of 7.1's step 4.

@@ -556,6 +556,9 @@ public final class AppTabs {
         store.isTabInUse = { [weak self] id in
             self?.engines.contains { $0.engine?.isBusy(id) == true } ?? false
         }
+        store.isLoadWaiting = { [weak self] id in
+            self?.engines.contains { $0.engine?.isLoadWaiting(id) == true } ?? false
+        }
     }
 
     private struct WeakEngine {

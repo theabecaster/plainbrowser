@@ -227,7 +227,7 @@ extension WebViewPool {
     /// commits (4.2). `url` itself was offered before the tab was made.
     func loadOfferingRedirects(_ url: URL, in tab: Tab, closesTab: Bool) {
         userNavigated(in: tab)
-        perform(in: tab) { [weak self] webView in
+        performAskedLoad(url, in: tab) { [weak self] webView in
             let navigation = webView.load(URLRequest(url: url))
             guard let self, let slot = self.slot(for: tab) else { return }
             self.endAppLinkWindow(slot)

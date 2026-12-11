@@ -81,6 +81,8 @@ final class FakeHost: EngineHost {
     var externalURLs: [URL] = []
     var resubmitAnswer = false
     var resubmitAsks = 0
+    /// Runs while the resend question is up, before the answer comes back.
+    var whileResubmitAsks: ((Tab) -> Void)?
     var permissionAnswer = true
     var permissionAsks: [(permissions: [SitePermission], site: String)] = []
     /// Runs while the prompt is up, before the answer comes back (a clear racing the prompt).
@@ -179,6 +181,7 @@ final class FakeHost: EngineHost {
 
     func pool(_ pool: WebViewPool, shouldResubmitFormIn tab: Tab) async -> Bool {
         resubmitAsks += 1
+        whileResubmitAsks?(tab)
         return resubmitAnswer
     }
 

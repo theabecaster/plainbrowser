@@ -220,12 +220,14 @@ test_debris() {
   print 1.1.1.1.dead >$tq/plain-priority.dead; touch -t $old $tq/plain-priority.dead
   : >$tq/plain-priority.oldcopy; touch -t $(date -v-10M +%Y%m%d%H%M.%S) $tq/plain-priority.oldcopy
   : >$tq/plain-queue-rec.x.1.1.1.busy; : >$tq/plain-queue-rec.x.1.1.2; : >$tq/plain-remote-ran.y.1.1
+  : >$tq/.plain-priority.dead.123; touch -t $old $tq/.plain-priority.dead.123
   touch -t $older $tq/plain-queue-rec.x.1.1.1.busy $tq/plain-queue-rec.x.1.1.2 $tq/plain-remote-ran.y.1.1
   go db
   job db mac1 PLAIN_PRIORITY=1
   check "the job runs" wait_for "finished db" 20
   check "the dead mark is gone" eval "[[ ! -e $tq/plain-priority.dead ]]"
   check "old records are gone" eval "[[ ! -e $tq/plain-queue-rec.x.1.1.1.busy && ! -e $tq/plain-queue-rec.x.1.1.2 ]]"
+  check "a mark's staging file left behind is gone" eval "[[ ! -e $tq/.plain-priority.dead.123 ]]"
   check "the older copy's mark and job record stay" eval "[[ -e $tq/plain-priority.oldcopy && -e $tq/plain-remote-ran.y.1.1 ]]"
 }
 

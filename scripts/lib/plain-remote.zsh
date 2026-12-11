@@ -274,6 +274,11 @@ now=$(date +%s)
 # that queue copies from before 2026-12-10 make as a job starts).
 find "$t" -maxdepth 1 -name "plain-priority.*" -size +0 -mmin +183 -exec rm -f {} + 2>/dev/null
 find "$t" -maxdepth 1 -name "plain-queue-rec.*" -mmin +1440 -exec rm -f {} + 2>/dev/null
+# Also the staging file of a mark, left by a shell killed before its rename (written 178 minutes old, so
+# over 183 only once 5 minutes stale), and checkout-line tickets a day old (a checkout never used
+# again; this Mac only).
+find "$t" -maxdepth 1 -name ".plain-priority.*" -mmin +183 -exec rm -f {} + 2>/dev/null
+[ -n "$colock" ] && find "$t" -maxdepth 2 -path "$t/plain-local-co.*.lock.line/*" -mmin +1440 -exec rm -f {} + 2>/dev/null
 # A priority job writes its mark here every round while it waits (mark_sh, the same, inline).
 if [ -z "$hk" ] && [ "$mp" = 0 ]; then
   echo "$me" >"$t/.plain-priority.$lane.$$" && touch -t "$(date -r $((now - 10680)) +%Y%m%d%H%M.%S)" "$t/.plain-priority.$lane.$$" &&

@@ -742,10 +742,12 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 			return errors.New("refused: the report changed since you read it (read it again). Nothing changed")
 		}
 		if same = state == "closed" && was != nil && *was == outcome; same {
-			// A repeat changes nothing, but gives the reporter the entry a
-			// previous build's close (during the deploy) never wrote: a
-			// no-op when it is there.
-			if c.reporter != nil {
+			// A repeat changes nothing. With the report's revision as it is
+			// now (read after the close), it also gives the reporter the
+			// entry a previous build's close (during the deploy) never
+			// wrote: a no-op when it is there. A stale --rev writes nothing
+			// at all (review 101-2); the daily backfill writes that entry.
+			if c.reporter != nil && after == *rev {
 				return modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now)
 			}
 			return nil

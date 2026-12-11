@@ -1372,6 +1372,18 @@ func floorTx(ctx context.Context, q db.Querier, fn func(q db.Querier) error) err
 // rows under it say nothing more. Expire runs it last.
 const compactFloor = `DELETE FROM mod_floor WHERE rev < (SELECT max(rev) FROM mod_floor)`
 
+// goneComments and goneAccounts are the targets whose count and stamp
+// nothing can compare with any more (Expire): a comment gone that no
+// decision names, an account gone.
+const (
+	goneComments = `SELECT t.target FROM (SELECT target FROM target_changes UNION SELECT target FROM target_stamps) t
+		WHERE t.target LIKE 'c:%'
+		AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
+		AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid)`
+	goneAccounts = `SELECT t.target FROM (SELECT target FROM target_changes UNION SELECT target FROM target_stamps) t
+		WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid)`
+)
+
 // compactStampFloor is compactFloor for the stamp floor (0031's
 // stamp_floor). Expire and ForgetBanCounts run it last.
 const compactStampFloor = `DELETE FROM stamp_floor WHERE stamp < (SELECT max(stamp) FROM stamp_floor)`
@@ -1381,6 +1393,11 @@ const compactStampFloor = `DELETE FROM stamp_floor WHERE stamp < (SELECT max(sta
 // sequence: an account with no stamp reads the floor, so its token never
 // comes back. The caller holds the floor's lock, so the value is drawn
 // after every floor write before it committed, and the floor only rises.
+// Its statement runs after the one that deletes the same targets' counts,
+// never in one statement with it (PostgreSQL runs a statement's modifying
+// CTEs in no set order): counts, then stamps, the order every write takes
+// (0031's target_stamped stamps after the count), so the two never wait
+// in a cycle (review 101-1).
 const forgetStamps = ` s AS (DELETE FROM target_stamps WHERE target IN (SELECT target FROM gone) RETURNING 1)
 	INSERT INTO stamp_floor (stamp) SELECT nextval('target_stamp') WHERE EXISTS (SELECT 1 FROM s)`
 
@@ -1419,11 +1436,15 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			if err := LockFloor(ctx, tx); err != nil {
 				return err
 			}
-			// A statement after the locks: it sees a decision committed
-			// before the lock was granted, and every floor row.
-			_, err = tx.Exec(ctx, `WITH gone AS (SELECT $2::text AS target
-					WHERE NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1)),
-				c AS (DELETE FROM target_changes WHERE target IN (SELECT target FROM gone) RETURNING 1),`+forgetStamps, id, "b:"+id.String())
+			// Statements after the locks: they see a decision committed
+			// before the lock was granted, and every floor row. The count,
+			// then the stamp (forgetStamps).
+			const gone = `WITH gone AS (SELECT $2::text AS target
+					WHERE NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1))`
+			if _, err := tx.Exec(ctx, gone+` DELETE FROM target_changes WHERE target IN (SELECT target FROM gone)`, id, "b:"+id.String()); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, gone+`,`+forgetStamps, id, "b:"+id.String())
 			return err
 		}); err != nil {
 			return err
@@ -1893,18 +1914,14 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		// its comment is gone and no decision names it, or its account is
 		// gone (with its decisions). A comment's stay while its row does, so
 		// its token (which also names the comment's incarnation) needs no
-		// floor.
-		`WITH gone AS (SELECT t.target FROM (SELECT target FROM target_changes UNION SELECT target FROM target_stamps) t
-				WHERE t.target LIKE 'c:%'
-				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
-				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid)),
-			c AS (DELETE FROM target_changes WHERE target IN (SELECT target FROM gone) RETURNING 1)
-			DELETE FROM target_stamps WHERE target IN (SELECT target FROM gone)`,
+		// floor. The counts first, then the stamps, each its own statement
+		// (forgetStamps: the order every write takes).
+		`DELETE FROM target_changes WHERE target IN (` + goneComments + `)`,
+		`DELETE FROM target_stamps WHERE target IN (` + goneComments + `)`,
 		// A gone account's stamp raises the stamp floor as it goes, as
 		// ForgetBanCounts does: its generation never repeats (review 93-1).
-		`WITH gone AS (SELECT t.target FROM (SELECT target FROM target_changes UNION SELECT target FROM target_stamps) t
-				WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid)),
-			c AS (DELETE FROM target_changes WHERE target IN (SELECT target FROM gone) RETURNING 1),` + forgetStamps,
+		`DELETE FROM target_changes WHERE target IN (` + goneAccounts + `)`,
+		`WITH gone AS (` + goneAccounts + `),` + forgetStamps,
 		compactFloor,
 		compactStampFloor,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,

@@ -401,7 +401,7 @@ Nothing changed` on stderr with exit 1. Every change below:
 
 | Command | Line | A repeat |
 |---|---|---|
-| `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
+| `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`; only with the report's current `--rev` does it also write the reporter's entry a previous build's close left out, which the daily backfill writes otherwise); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
 | `reports hold <id> on\|off --reason <text> [--rev <n>]` | `hold on\|off` | `hold on\|off (already; nothing changed)` (exit 0, whatever `--rev`); otherwise a stale `--rev` (a report purged and sent again under its id, closed, or held or released since: every change of the hold moves `rev`) is refused. `off` on a report a decision still rests on keeps it until that decision's hold ends |
 | `comments hold <id> --account <a> [--rev <n>] [--incarnation <token>]` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
 | `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |

@@ -4,7 +4,7 @@
 /// read. Try 1's drag down draws, in two late samples, a model set between two samples (frames 15
 /// and 18); its drag up steps over an 89 ms stall (frame 22); try 2's drag up draws, in a late
 /// sample, a model on the collapse's curve off the straight line between the two samples (frame
-/// 16). `BarScrollMotionTests.testTheCheckReadsRecordedStalls` feeds them to the check itself.
+/// 16). `BarMotionCheckTests.theCheckReadsRecordedStalls` feeds them to the check itself (`BarMotionCheck`).
 enum BarScrollMotionStalls {
     static let runs: [(name: String, gestures: [(name: String, frames: String)])] = [
         ("try 1", [

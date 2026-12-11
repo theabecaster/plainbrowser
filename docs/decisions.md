@@ -15392,7 +15392,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   on to where that message is then. A send or the user's own message ends either.
 - **Back at the newest message** with nothing moving the history (a scroll rests there, Jump to
   Latest arrives, a send's row shown there), the earlier pages read on the way up go; not at the
-  send's tap, so a drag that begins before its row shows keeps what is under the finger. After each change the screen
+  send's tap, so a drag that begins before its row shows keeps what is under the finger; and
+  only with the view at the end, never while it keeps a send in sight above what came after it.
+  A finger that catches its own throw ends it: where it was caught decides, and the new drag
+  starts afresh (a send during the first is not the second's). After each change the screen
   checks the rule and emits `messages.followBroken` when it does not hold (never expected; the
   tests assert none). `messages.send` ends when the sent message's row shows, whatever shape the
   change took. No delay, no second scroll.
@@ -15459,9 +15462,13 @@ and performant bad message scrolling shows bad quality right off the bat."
   page. The store hashes the page's ids only while a send waits to be stored.
   `ConversationCostTests` asserts the shape: a message coming in at 3,000 messages costs the main
   thread within twice what it costs at 60 (or 2 ms over it); `ThreadDropEarlierTests` that each
-  read is made off the main actor from the last. What stays proportional, and is not a frame:
-  the hidden check looks at each message's flags, and the uploads' look reads each message's
-  media (about 2 ms at 3,000 in Debug together). The device's Release
+  read is made off the main actor from the last. The read also says whether the window holds a
+  hidden message (`holdsHidden(in:)`), so the screen does not look; the screen tells a changed
+  history by its storage, never by walking it; the uploads' rings watch only the messages that
+  move (worked out with the rows); the last measure's cache is freed off the main thread too, and
+  the cost test counts the measure's whole return. What stays proportional: a conversation with
+  something hidden, shown or covered walks its history for the visit (privacy first), and the
+  made-up data of the tests reads its whole history. The device's Release
   number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
   (budget `chatScrollHitchMsPerS`, device only) in the device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade

@@ -285,7 +285,7 @@ final class AutoFillTests: XCTestCase {
         expiry.tap()
         expiry.typeText("0329")
         XCTAssertEqual(expiry.value as? String, "03/29")
-        // Deleting back over the slash takes the month's last digit with it; typed again, every key stays.
+        // Delete walks back one key at a time (the slash goes with the year's first digit); typed again, every key stays.
         expiry.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         XCTAssertEqual(expiry.value as? String, "0")
         expiry.typeText("329")

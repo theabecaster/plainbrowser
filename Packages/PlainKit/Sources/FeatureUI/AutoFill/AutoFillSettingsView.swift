@@ -436,48 +436,46 @@ struct AutoFillCardEditor: View {
         }
     }
 
-    /// The field's text, shaped as it is set: the text a key leaves is shaped in the same turn, so
-    /// the next key lands on the shaped text. Shaping in `onChange` came a view update later and,
-    /// when the next key came first, wrote the older text back over it (AutoFillTests saw "03/9"
-    /// for "03/29" on a loaded test Mac, 2026-12-10).
-    private func shaped(_ text: Binding<String>, by shape: @escaping (String, String) -> String) -> Binding<String> {
-        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0, text.wrappedValue) })
+    /// The field's text, shaped as it is set: the text a key leaves is shaped in the same turn.
+    /// Shaping in `onChange` came a view update later and, when the next key came first, wrote the
+    /// older text back over it (AutoFillTests saw "03/9" for "03/29" on a loaded test Mac,
+    /// 2026-12-10). The shape is a function of the text alone, so a key that lands before the last
+    /// shaping is drawn ("3" typed, "03" not drawn yet, "2" typed: the field says "32") still goes
+    /// where it was typed.
+    private func shaped(_ text: Binding<String>, by shape: @escaping (String) -> String) -> Binding<String> {
+        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0) })
     }
 
     /// "4242424242424242" becomes "4242 4242 4242 4242" as it is typed, at most 19 digits.
-    nonisolated static func shapedNumber(_ typed: String, was _: String) -> String {
-        CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
+    nonisolated static func shapedNumber(_ text: String) -> String {
+        CardNumber.grouped(String(text.filter(\.isNumber).prefix(19)))
     }
 
-    /// "0329" becomes "03/29" as it is typed, and so does "329": a first digit over 1 can only be
-    /// a one-digit month. Deleting the slash takes the month's last digit with it. The text is
-    /// shaped from what the field holds, never from what it showed before: a key can land before
-    /// the field shows the last shaping ("3" typed, "03/" not yet drawn), and it still goes where
-    /// it was typed. A pasted date keeps its parts: "3/2029" and "2029-03" are "03/29".
-    nonisolated static func shapedExpiry(_ typed: String, was old: String) -> String {
-        if old.hasSuffix("/"), typed == old.dropLast() {
-            return String(typed.filter(\.isNumber).dropLast())
+    /// MM/YY from whatever the field holds. Typed, "0329" and "329" become "03/29" (a first digit
+    /// over 1 can only be a one-digit month) and the slash comes with the year's first digit, so
+    /// Delete never has to step over it. A separator, typed or pasted, splits month from year:
+    /// "3/2029" and "2029-03" are "03/29", and "/29" (the month deleted) keeps its year.
+    nonisolated static func shapedExpiry(_ text: String) -> String {
+        let month = { (digits: Substring) -> Substring in
+            digits.count == 1 && digits > "1" ? Substring("0" + digits) : digits.prefix(2)
         }
-        // MM/YY is full: what comes after it has no place ("03/29" and "56" pasted stays "03/29").
-        if old.count == 5, typed.count > old.count, typed.hasPrefix(old) { return old }
-        let parts = typed.split { !$0.isNumber }.map(String.init)
-        if parts.count == 2 {
-            let month = { (m: String) in m.count == 1 ? "0" + m : m }
-            // Month first, the year in two or four digits: "3/29", "03/2029".
-            if (1...2).contains(parts[0].count) {
-                let year = parts[1].count >= 4 ? parts[1].prefix(4).suffix(2) : parts[1].prefix(2)
-                return month(parts[0]) + "/" + year
-            }
+        if let split = text.firstIndex(where: { !$0.isNumber }) {
+            let before = text[..<split].filter(\.isNumber)
+            let after = text[text.index(after: split)...].filter(\.isNumber)
             // The year first: "2029-03".
-            if parts[0].count == 4, (1...2).contains(parts[1].count) {
-                return month(parts[1]) + "/" + parts[0].suffix(2)
+            if before.count == 4, (1...2).contains(after.count) {
+                return String(month(Substring(after)) + "/" + before.suffix(2))
             }
+            // A four-digit year is a whole one only when it starts with 20; otherwise its first
+            // two digits are the year and the rest a key too many ("03/295" stays "03/29").
+            let year = after.count >= 4 && after.hasPrefix("20") ? after.prefix(4).suffix(2) : after.prefix(2)
+            let shapedMonth = month(Substring(before))
+            return year.isEmpty ? String(shapedMonth) : String(shapedMonth + "/" + year)
         }
-        var digits = typed.filter(\.isNumber)
+        var digits = Substring(text)
         if let first = digits.first, first > "1" { digits = "0" + digits }
-        digits = String(digits.prefix(4))
-        if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
-        return digits
+        digits = digits.prefix(4)
+        return digits.count > 2 ? String(digits.prefix(2) + "/" + digits.dropFirst(2)) : String(digits)
     }
 }
 

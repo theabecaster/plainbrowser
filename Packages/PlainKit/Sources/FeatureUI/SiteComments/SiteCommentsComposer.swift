@@ -36,10 +36,10 @@ struct SiteCommentsComposer: View {
         .background { PaperBackground().ignoresSafeArea(edges: [.bottom, .horizontal]) }
         .overlay(alignment: .top) { Rectangle().fill(Style.hairline).frame(height: 0.5) }
         .onChange(of: sheetHeight, initial: true) { model.field.room = sheetHeight }
-        .onChange(of: PageMeasure(page: model.page, width: width, typeSize: typeSize), initial: true) { _, measure in
-            guard let page = measure.page, measure.width > 0 else { return }
-            model.pageMeasured(fits: Self.pageFits(page, width: measure.width - Self.pageChrome), page: page)
-        }
+        // A new address or text size is measured in the update that brings it; a new width in
+        // the layout pass that makes it (`measurePage(width:)`).
+        .onChange(of: model.page, initial: true) { measurePage(width: width) }
+        .onChange(of: typeSize) { measurePage(width: width) }
     }
 
     private var content: some View {
@@ -63,7 +63,21 @@ struct SiteCommentsComposer: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { new in
+            width = new
+            measurePage(width: new)
+        }
+    }
+
+    /// Tells the model the layout the page is measured against, then measures the address at
+    /// it, in one step: a measure taken at an earlier width or text size never counts for this
+    /// one (design §2.1).
+    private func measurePage(width: CGFloat) {
+        guard width > 0 else { return }
+        let layout = SiteCommentsModel.PageLayout(width: width, textSize: model.textSizeNow())
+        model.pageLayoutChanged(layout)
+        guard let page = model.page else { return }
+        model.pageMeasured(fits: Self.pageFits(page, width: width - Self.pageChrome, textSize: layout.textSize), page: page, layout: layout)
     }
 
     // MARK: Mentions
@@ -115,21 +129,16 @@ struct SiteCommentsComposer: View {
 
     /// Whether `page` fits in 3 lines of footnote at `width` (design §2.1): one that does not is
     /// never sent, so nothing leaves unseen.
-    static func pageFits(_ page: String, width: CGFloat) -> Bool {
+    static func pageFits(_ page: String, width: CGFloat, textSize: UIContentSizeCategory? = nil) -> Bool {
         guard width > 0 else { return false }
-        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        let font = textSize.map { UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: $0)) }
+            ?? UIFont.preferredFont(forTextStyle: .footnote)
         let words = SiteCommentsWording.shownPage(page) as NSString
         let height = words.boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font], context: nil
         ).height
         return ceil(height) <= ceil(font.lineHeight * CGFloat(FixedChoices.commentMentionPageLines)) + 1
-    }
-
-    private struct PageMeasure: Equatable {
-        var page: String?
-        var width: CGFloat
-        var typeSize: DynamicTypeSize
     }
 
     // MARK: The field

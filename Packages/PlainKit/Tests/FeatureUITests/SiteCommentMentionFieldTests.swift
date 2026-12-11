@@ -180,6 +180,17 @@ import UIKit
     }
 
     /// A bounded wait: the sleep is the poll's interval.
+    /// The composer's measure, at the layout the composer last reported (a fixed one here: the
+    /// tests lay out the field, not the composer) and a fixed text size.
+    private func measured(_ model: SiteCommentsModel, fits: Bool, page: String) {
+        model.textSizeNow = { Self.textSize }
+        let layout = model.pageLayout ?? SiteCommentsModel.PageLayout(width: 358, textSize: Self.textSize)
+        model.pageLayoutChanged(layout)
+        model.pageMeasured(fits: fits, page: page, layout: layout)
+    }
+
+    static let textSize = UIContentSizeCategory.large
+
     private func until(_ condition: @MainActor () -> Bool) async {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
@@ -519,7 +530,7 @@ import UIKit
         let (model, field, window) = await sheet(client, friends: friends)
         defer { window.isHidden = true; model.close() }
         model.setPage(Self.page)
-        model.pageMeasured(fits: true, page: Self.page)
+        measured(model, fits: true, page: Self.page)
         type("  Olé @ro", in: field)
         field.mentions.pick(robin, how: "test")
         type("and @le", in: field)
@@ -713,14 +724,14 @@ import UIKit
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
         #expect(model.page == Self.page)
-        model.pageMeasured(fits: true, page: Self.page)
+        measured(model, fits: true, page: Self.page)
         #expect(!model.showsPage, "no mention yet: no capsule")
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         #expect(model.showsPage)
-        model.pageMeasured(fits: false, page: Self.page)
+        measured(model, fits: false, page: Self.page)
         #expect(!model.showsPage, "too long for 3 lines: never sent")
-        model.pageMeasured(fits: true, page: Self.page)
+        measured(model, fits: true, page: Self.page)
         model.removePage()
         #expect(!model.showsPage)
         model.post()
@@ -743,7 +754,7 @@ import UIKit
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
-        model.pageMeasured(fits: true, page: Self.page)
+        measured(model, fits: true, page: Self.page)
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         model.removePage()
@@ -770,14 +781,14 @@ import UIKit
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
-        model.pageMeasured(fits: true, page: Self.page)
+        measured(model, fits: true, page: Self.page)
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         let next = "https://www.nytimes.com/2026/12/10/tech/y.html"
         model.pageChanged(URL(string: next), isPrivate: false)
         #expect(model.page == next)
         #expect(!model.showsPage, "not on screen until the composer measured it")
-        model.pageMeasured(fits: true, page: next)
+        measured(model, fits: true, page: next)
         model.post()
         await until { client.posts.count == 1 && !model.isPosting }
         #expect(client.posts[0].mentioning?.page == next)
@@ -791,7 +802,7 @@ import UIKit
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
-        model.pageMeasured(fits: true, page: Self.page)
+        measured(model, fits: true, page: Self.page)
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         #expect(model.showsPage)
@@ -811,6 +822,56 @@ import UIKit
         await hold.open()
         await until { client.posts.count == 1 && !model.isPosting }
         #expect(client.posts[0].mentioning?.page == nil, "never sent unseen")
+    }
+
+    /// Review C12 item 2: the page's approval was bound to its address only, so a Post waiting
+    /// on the daily counts could send an address measured at a wider composer or a smaller text
+    /// size, which may run past 3 lines as the composer is now. A new width, a text size the
+    /// composer has laid out, and one it has not laid out yet each stop the page until measured.
+    @Test(arguments: ["width", "laidOutTextSize", "liveTextSize"])
+    func row20d_c12_2_aPageMeasuredAtAnotherLayoutNeverGoes(change: String) async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        measured(model, fits: true, page: Self.page)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(model.showsPage)
+        let hold = Hold(), asked = Hold()
+        model.mentionCounts = { _, _ in
+            await asked.open()
+            await hold.wait()
+            return [:]
+        }
+        model.post()
+        await asked.wait()
+        let before = model.pageLayout!
+        switch change {
+        case "width":
+            // The sheet narrows (a fold, a rotation): the composer lays out narrower.
+            model.pageLayoutChanged(SiteCommentsModel.PageLayout(width: before.width - 120, textSize: before.textSize))
+        case "laidOutTextSize":
+            model.textSizeNow = { .accessibilityExtraLarge }
+            model.pageLayoutChanged(SiteCommentsModel.PageLayout(width: before.width, textSize: .accessibilityExtraLarge))
+        default:
+            // Larger text, before the composer has laid out again.
+            model.textSizeNow = { .accessibilityExtraLarge }
+        }
+        #expect(!model.showsPage, "measured at another layout: not shown")
+        await hold.open()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts[0].mentioning?.page == nil, "never sent unmeasured (\(change))")
+        #expect(client.posts[0].mentioning != nil, "the mention itself still goes")
+    }
+
+    /// The composer's own measure: an address that fits at one width runs past 3 lines at a
+    /// much narrower one, and at the largest text size.
+    @Test func row20e_c12_2_theMeasureFollowsWidthAndTextSize() {
+        let page = "www.nytimes.com/2026/12/10/climate/a-rather-long-story-name-for-the-capsule.html"
+        #expect(SiteCommentsComposer.pageFits(page, width: 320, textSize: .large))
+        #expect(!SiteCommentsComposer.pageFits(page, width: 60, textSize: .large))
+        #expect(!SiteCommentsComposer.pageFits(page, width: 320, textSize: .accessibilityExtraExtraExtraLarge))
     }
 
     // MARK: A mention in a comment

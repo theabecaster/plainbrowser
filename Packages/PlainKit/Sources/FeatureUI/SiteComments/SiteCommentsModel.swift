@@ -274,12 +274,17 @@ public struct SiteCommentPerson: Identifiable {
     public private(set) var page: String?
     /// The capsule's `xmark` left the page out: for this draft (back with the next).
     public private(set) var pageRemoved = false
-    /// The address fits in 3 lines at the composer's width and text size (the composer measures):
-    /// one that does not is never sent (nothing leaves unseen).
-    public private(set) var pageFits = true
-    /// The page `pageFits` was measured for: a new address shows (and goes) only once the
-    /// composer has measured it, so nothing leaves that was never on screen (design §2.1).
-    private var pageMeasuredFor: String?
+    /// The composer's layout the page is measured against: its inner width and the text size.
+    /// Nil until the composer has laid out.
+    public private(set) var pageLayout: PageLayout?
+    /// The last measure: the address, the layout it was measured at, and whether it fits in 3
+    /// lines there. The page shows (and goes) only while all of it is what holds now: a new
+    /// address, a narrower composer or a larger text size shows nothing until measured again,
+    /// so nothing leaves that was not on screen as it is (design §2.1).
+    private var pageMeasure: PageMeasure?
+    /// The text size now, read live: a change the composer has not laid out yet still stops the
+    /// page (the measure keeps the size it was taken at).
+    @ObservationIgnored var textSizeNow: @MainActor () -> UIContentSizeCategory = { UIApplication.shared.preferredContentSizeCategory }
     /// The strip above the field: its height, 0 when closed.
     public private(set) var stripHeight: CGFloat = 0
     /// The field has the caret.
@@ -1384,7 +1389,26 @@ public struct SiteCommentPerson: Identifiable {
     /// The capsule shows: the draft names someone, the page passes every rule and fits in 3
     /// lines, and the writer has not left it out. Post sends `page` only then.
     public var showsPage: Bool {
-        draftHasMention && page != nil && pageMeasuredFor == page && !pageRemoved && pageFits && isSignedIn && !isReadOnly
+        guard draftHasMention, let page, !pageRemoved, isSignedIn, !isReadOnly, let pageLayout,
+              let measure = pageMeasure, measure.fits, measure.page == page, measure.layout == pageLayout
+        else { return false }
+        return pageLayout.textSize == textSizeNow()
+    }
+
+    /// Where the page capsule is measured: the composer's inner width and the text size.
+    public struct PageLayout: Equatable {
+        public var width: CGFloat
+        public var textSize: UIContentSizeCategory
+        public init(width: CGFloat, textSize: UIContentSizeCategory) {
+            self.width = width
+            self.textSize = textSize
+        }
+    }
+
+    private struct PageMeasure: Equatable {
+        var page: String
+        var layout: PageLayout
+        var fits: Bool
     }
 
     /// The tab committed an address (or Reader opened its article): the capsule's string, cleaned
@@ -1406,15 +1430,21 @@ public struct SiteCommentPerson: Identifiable {
         withAnimation(SiteCommentsMotion.quick) { pageRemoved = true }
     }
 
-    /// The composer measured `measured` at its width and text size (each change of the page,
-    /// the width or the text size measures again, in the same update). A measure of another
-    /// address than the one now held says nothing.
-    func pageMeasured(fits: Bool, page measured: String) {
-        guard measured == page, fits != pageFits || pageMeasuredFor != measured else { return }
-        withAnimation(SiteCommentsMotion.quick) {
-            pageFits = fits
-            pageMeasuredFor = measured
-        }
+    /// The composer laid out at `layout` (a new width or text size): any measure taken at
+    /// another layout stops counting at once, before the composer measures again.
+    func pageLayoutChanged(_ layout: PageLayout) {
+        guard layout != pageLayout else { return }
+        pageLayout = layout
+    }
+
+    /// The composer measured `measured` at `layout` (each change of the page, the width or the
+    /// text size measures again, in the same update). A measure of another address, or at
+    /// another layout, than the ones now held says nothing.
+    func pageMeasured(fits: Bool, page measured: String, layout: PageLayout) {
+        guard measured == page, layout == pageLayout else { return }
+        let new = PageMeasure(page: measured, layout: layout, fits: fits)
+        guard new != pageMeasure else { return }
+        withAnimation(SiteCommentsMotion.quick) { pageMeasure = new }
     }
 
     // A mention in a comment (design §1.5).

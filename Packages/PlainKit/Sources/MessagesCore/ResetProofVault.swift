@@ -40,7 +40,10 @@ public struct ResetProofVault: Sendable {
         case .notProof:
             break
         case .proof(let account):
-            if !names.contains(where: { $0.kind == .proof && $0.account == account && $0.id == id }) {
+            // Once per token, whichever account an answer names: a token is one account's, so a
+            // later answer naming another is not believed over the first, and never takes a
+            // second place in the room, which would push out another proof (review rx-adv12).
+            if !names.contains(where: { $0.kind == .proof && $0.id == id }) {
                 // A token asked about keeps its place in the order: promoting it never makes it
                 // newer than tokens kept after it (review rx-code10).
                 let place = names.first(where: { $0.kind == .toAsk && $0.id == id })?.keptAtMs ?? Self.next(after: names, nowMs: nowMs)

@@ -665,6 +665,22 @@ struct ResetProofTests {
         #expect(try vault.proofs(account, nowMs: 4_000) == [newest] + Array(later.reversed()), "a newer proof went in its place")
     }
 
+    /// A server naming one token a proof of a new account each time (review rx-adv12): the token
+    /// keeps its one place under the first account, and another proof is never pushed out by its
+    /// copies.
+    @Test func aTokenNamedForManyAccountsKeepsOnePlace() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let owner = ID16.random(), first = ID16.random()
+        let kept = Crypto.random32(), named = Crypto.random32()
+        try vault.record(kept, .proof(owner), nowMs: 1_000)
+        try vault.record(named, .proof(first), nowMs: 2_000)
+        for i in 0..<ResetProofName.limit { try vault.record(named, .proof(ID16.random()), nowMs: 3_000 + UInt64(i)) }
+        #expect(try vault.proofs(owner, nowMs: 4_000) == [kept], "another account's answers pushed out the owner's proof")
+        #expect(try vault.proofs(first, nowMs: 4_000) == [named])
+        #expect(try store.resetProofNames().count == 2, "one token took more than one place")
+    }
+
     /// The same with the room already full of newer proofs (review rx-code11, rx-adv11): the
     /// promoted token is the oldest, so it is the one that goes, and all eight newer proofs stay.
     @Test func aPromotedTokenOlderThanAFullRoomGoesItself() throws {

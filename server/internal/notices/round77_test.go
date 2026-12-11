@@ -2,8 +2,12 @@ package notices_test
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The fixes after code reviews 77 and 78: each test failed before its fix.
@@ -36,8 +40,19 @@ func TestAPreviousBuildsLogRowWaitsForTheCommentsLock(t *testing.T) {
 	if _, err := old.Exec(ctx, `SET LOCAL lock_timeout = '1s'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.Exec(ctx, `INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2)`, e.clock.Now(), c.String()); err == nil {
-		t.Fatal("the previous build's log row did not wait for the comment's lock")
+	_, err = old.Exec(ctx, `INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2)`, e.clock.Now(), c.String())
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("the previous build's log row did not wait for the comment's lock: %v", err)
+	}
+	// Once the backfill's lock is gone, the row goes in and counts.
+	if err := backfill.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := e.count(`SELECT coalesce((SELECT n FROM target_changes WHERE target = 'c:' || $1::text), 0)`, c)
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2)`, e.clock.Now(), c.String())
+	if after := e.count(`SELECT coalesce((SELECT n FROM target_changes WHERE target = 'c:' || $1::text), 0)`, c); after != before+1 {
+		t.Fatalf("the log row moved the count from %d to %d", before, after)
 	}
 }
 
@@ -77,5 +92,20 @@ func TestAnAcknowledgmentWhoseSessionEndsWhileItWaitsRecordsNothing(t *testing.T
 	e.want(r, 401, "session_invalid")
 	if n := e.count(`SELECT count(*) FROM mod_events WHERE id::text = $1 AND (seen_rev > 0 OR shown_at IS NOT NULL)`, ev.ID); n != 0 {
 		t.Fatal("an acknowledgment from an ended session was recorded")
+	}
+}
+
+// Review 80-1: a cursor whose times are outside the database's range is a
+// bad request (400), never a server failure.
+func TestACursorOutOfRangeIsABadRequest(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	for _, raw := range []string{
+		"-1000000000000000000.0.0." + ana.id.String(),
+		"0.0.-1000000000000000000." + ana.id.String(),
+		"9000000000000000000.0.0." + ana.id.String(),
+	} {
+		cur := base64.RawURLEncoding.EncodeToString([]byte(raw))
+		e.want(e.call("GET", "/v1/account/notices?before="+cur, ana.token, nil), 400, "bad_request")
 	}
 }

@@ -78,6 +78,11 @@ func Check(r Reply, req Request, h *Help) Checked {
 		name := "who"
 		if len(req.Turns) > 0 {
 			switch q := req.Turns[len(req.Turns)-1].Text; {
+			case h.matchesPhrase("privacy", req.Lang, q):
+				// "Which company gets my questions?": the policy, nothing
+				// more (owner, 2026-12-10). Before the provider test, which
+				// "which company" would pass too.
+				name = "privacy"
 			case asksProvider(q):
 				name = "provider"
 			case personLine(q) != "":

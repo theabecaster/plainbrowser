@@ -401,6 +401,27 @@ var defaultLines = map[string]map[string]string{
 		"en": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
 		"es": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
 	},
+	// The identity lines with AI answers off (lead's ruling, 2026-12-10). The
+	// bot answers only under a current yes, so it never sends them; they are
+	// here so the defaults hold every line the app has.
+	"whoAuto": {
+		"en": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
+		"es": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
+	},
+	"personAuto": {
+		"en": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
+		"es": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	"botAuto": {
+		"en": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
+		"es": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	// "Which company gets my questions?" (owner, 2026-12-10): where the policy
+	// is, and nothing more. The only fixed line that names the policy.
+	"privacy": {
+		"en": "That's in the Privacy Policy: Settings › About.",
+		"es": "Está en la Privacy Policy: Settings › About.",
+	},
 	"rough": {
 		"en": "Sorry it's being a pain. What were you trying to do?",
 		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",

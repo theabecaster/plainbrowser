@@ -60,8 +60,15 @@ func TestFixedLinesAreInPlainTeamsVoice(t *testing.T) {
 		if p := robotic(v); p != "" {
 			t.Errorf("%s says %q: %q", name, p, v)
 		}
-		if strings.Contains(v, "Privacy Policy") || strings.Count(v, "!") > 1 || strings.Contains(v, "AI provider") {
+		// The policy is named by one line only: the answer to "which company gets my
+		// questions?" (owner, 2026-12-10).
+		if strings.Contains(v, "Privacy Policy") != strings.HasSuffix(name, ".privacy") || strings.Count(v, "!") > 1 ||
+			strings.Contains(v, "AI provider") {
 			t.Errorf("%s: %q", name, v)
+		}
+		// With AI answers off the phone never says it is the AI (lead's ruling, 2026-12-10).
+		if strings.HasSuffix(name, "Auto") && (strings.Contains(v, " AI") || strings.Contains(v, " IA")) {
+			t.Errorf("%s says it is the AI: %q", name, v)
 		}
 		long := strings.HasSuffix(name, ".safety") || strings.HasSuffix(name, ".welcome")
 		// Short: the owner's own "Yep, I'm the Plain Team AI. Need a person? Just say so." is the

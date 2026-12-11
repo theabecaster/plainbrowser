@@ -24,7 +24,7 @@ const (
 // and SMALLTALK_EXTRA_WORDS; helpStop and smallTalkFiller its STOP and
 // SMALLTALK_FILLER (copied by hand; local_test.go checks them against the
 // script).
-var smallTalkOrder = []string{"person", "bot", "who", "rough", "thanks", "hello"}
+var smallTalkOrder = []string{"person", "bot", "privacy", "who", "rough", "thanks", "hello"}
 
 const smallTalkExtraWords = 3
 
@@ -114,7 +114,9 @@ var defaultPhrases = map[string][]string{
 	"who":    {"who are you", "what are you", "who is this", "quien eres", "que eres"},
 	"person": {"are you a real person", "are you real", "are you human", "are you a human",
 		"eres una persona", "eres una persona real", "eres real", "eres humano"},
-	"bot":     {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
+	"bot": {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
+	"privacy": {"which company gets my questions", "who sees my questions", "where do my questions go",
+		"que empresa recibe mis preguntas", "quien ve mis preguntas", "a donde van mis preguntas"},
 	"rough":   {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
 	"problem": {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
 }
@@ -143,8 +145,8 @@ func (h *Help) phrases(group string) [][]string {
 }
 
 // Classify returns the local decision for a message: LocalSafety,
-// LocalPassOn, a small-talk group ("person", "bot", "who", "rough", "thanks",
-// "hello"), or "" when the provider may see it.
+// LocalPassOn, a small-talk group ("person", "bot", "privacy", "who", "rough",
+// "thanks", "hello"), or "" when the provider may see it.
 func (h *Help) Classify(text string) string {
 	words := phraseFold(text)
 	for _, p := range h.phrases("danger") {
@@ -244,7 +246,7 @@ func (h *Help) matchesPhrase(group, _ string, text string) bool {
 // fixed line for it (or the built-in one). No line means send nothing.
 func (h *Help) localOutcome(decision, lang string) Outcome {
 	kind := map[string]string{LocalSafety: KindSafety, LocalPassOn: KindReport, "person": KindIdentity, "bot": KindIdentity, "who": KindIdentity,
-		"rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk}[decision]
+		"privacy": KindSmallTalk, "rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk}[decision]
 	line := h.Line(decision, lang)
 	if kind == "" || line == "" {
 		return Outcome{}

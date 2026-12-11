@@ -1373,7 +1373,7 @@ struct NewDeviceJoinTests {
     }
 
     /// A joined phone signs out offline with history it has not sent up; when it is back, the
-    /// server shows no list. That proves nothing: the records wait, and go once the list shows.
+    /// server shows no list. No list decides the sealed records: they go all the same.
     @Test func aHiddenListKeepsAJoinedPhonesLeftovers() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-hidden-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1399,9 +1399,6 @@ struct NewDeviceJoinTests {
         await new.engine.leavingTask?.value
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         await server.hideList(of: "ana")
-        await new.engine.retryPendingSignOut()
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a hidden list finished the sign-out")
-        await server.showRealList(of: "ana")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "a hidden list cost the history")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
@@ -1956,7 +1953,7 @@ struct NewDeviceJoinTests {
         if noteStuck {
             #expect(await again.engine.forgetNotedJoinedKeys() == [account], "a note that stayed on disk let its account go")
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            #expect(await again.engine.forgetNotedJoinedKeys().isEmpty, "the note stayed once it could go")
+            #expect(await again.engine.forgetNotedJoinedKeys()?.isEmpty == true, "the note stayed once it could go")
         }
         await again.probe.stop()
     }
@@ -1998,6 +1995,16 @@ struct NewDeviceJoinTests {
     /// (review final26): no session starts that could use the key again. Unlocked, the sign-in
     /// works and the key is gone first.
     @Test func aSignInWaitsUntilANotedJoinedKeyIsGone() async throws {
+        try await signInWaits(unreadableNotes: false)
+    }
+
+    /// The same, but the notes cannot be read when the sign-in comes (review final29): nothing is
+    /// taken as clear, and the sign-in waits until they can be.
+    @Test func aSignInWaitsWhileTheNotesCannotBeRead() async throws {
+        try await signInWaits(unreadableNotes: true)
+    }
+
+    private func signInWaits(unreadableNotes: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-removed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
@@ -2012,7 +2019,16 @@ struct NewDeviceJoinTests {
         new.secrets.refusesDelete = { $0 == item }
         let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
         await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        let notes = directory.appending(path: "forget-joined-key")
+        if unreadableNotes {
+            // Unlocked, but the notes cannot be read.
+            new.secrets.refusesRead = nil
+            new.secrets.refusesDelete = nil
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: notes.path)
+        }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: notes.path) }
         await #expect(throws: (any Error).self) { try await new.engine.signInForDevelopment(name: "ana") }
+        if unreadableNotes { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: notes.path) }
         new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil
         #expect(try new.secrets.read(item) != nil)

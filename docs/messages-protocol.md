@@ -435,7 +435,7 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    only: offline, or quit first, they are dropped, and the device's entry goes at the account's
    next enrollment. Its leftovers that are sealed already (history records, forgets, the saved
    name) need no key: they wait on disk with the pending sign-out, as any device's, and go with
-   its session while the list is still signed by the key they were made under. Every other erase of
+   its session whatever list the server shows ("A joined phone's leftovers", below). Every other erase of
    the session (a sign-out finished at launch, a switch to another account) deletes it too.
    A Start Fresh on this device keeps its new key device-only too (marked made, with the key it
    replaced); a late copy of the replaced key in iCloud Keychain sits beside the new key's own

@@ -272,6 +272,10 @@ struct PassportHomeView: View {
     /// The form Start Fresh's question came up in (the alert at the accessibility text sizes),
     /// held while it is up; nil when it is not (`startFreshQuestion(asAlert:)`).
     @State private var startFreshAsAlert: Bool?
+    /// Sign Out's and Delete Account's questions, while up: alerts at the accessibility sizes
+    /// (`AccessibleQuestion`).
+    @State private var signOutAsAlert: Bool?
+    @State private var deleteAsAlert: Bool?
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -418,7 +422,7 @@ struct PassportHomeView: View {
                     .disabled(leavesDisabled)
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
-                    .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+                    .accessibleQuestion(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), asAlert: $signOutAsAlert) {
                         Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
                     }
                 } footer: {
@@ -443,7 +447,7 @@ struct PassportHomeView: View {
                         .accessibilityLabel(Text("Delete Account"))
                         .accessibilityIdentifier("passportDelete")
                         .disabled(leavesDisabled)
-                        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+                        .accessibleQuestion(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), asAlert: $deleteAsAlert) {
                             Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                         }
                         if let line = home.leaveLine {
@@ -492,7 +496,7 @@ struct PassportHomeView: View {
         }
         .tint(Style.ink)
         // The Start Fresh alert at the accessibility sizes: nothing bright under it.
-        .environment(\.passportQuiet, startFreshAsAlert == true)
+        .environment(\.passportQuiet, startFreshAsAlert == true || signOutAsAlert == true || deleteAsAlert == true)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
         // scrolled away would not show it at all (Start Fresh asks from the top).

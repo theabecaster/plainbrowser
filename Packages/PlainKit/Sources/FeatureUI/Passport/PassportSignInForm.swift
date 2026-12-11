@@ -115,6 +115,8 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var confirmsStartFresh = false
+    /// Its question, while up: an alert at the accessibility sizes (`AccessibleQuestion`).
+    @State private var startFreshAsAlert: Bool?
     @State private var showsJoinCode = false
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var fit = PassportFormFit()
@@ -208,11 +210,11 @@ struct PassportSignInForm: View {
                             .disabled(flow.isStartingFresh || flow.service.setupProblem != nil)
                             .accessibilityIdentifier("introMessagesStartFresh")
                             .transition(arrival)
-                            .confirmationDialog(MessagesWording.startFreshTitle(isPad: isPad), isPresented: $confirmsStartFresh, titleVisibility: .visible) {
+                            .accessibleQuestion(
+                                MessagesWording.startFreshTitle(isPad: isPad), message: MessagesWording.startFreshWarning(isPad: isPad),
+                                isPresented: $confirmsStartFresh, asAlert: $startFreshAsAlert
+                            ) {
                                 Button(MessagesWording.startFresh, role: .destructive) { Task { await flow.startFresh() } }
-                                Button("Cancel", role: .cancel) {}
-                            } message: {
-                                Text(MessagesWording.startFreshWarning(isPad: isPad))
                             }
                             if flow.startFreshFailed {
                                 Text(flow.startFreshNeedsPassport ? MessagesWording.startFreshLater : MessagesWording.startFreshFailed)

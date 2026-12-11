@@ -331,13 +331,14 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         await model.load()
         #expect(model.mentionsOn)
         #expect(model.threads.isEmpty)
-        // Refused in the end: it comes back with "Couldn't delete.", and the refusal is shown.
+        // Refused in the end: it comes back with "Couldn't delete.", and once the one open sheet
+        // has read the refusal Messages forgets it.
         service.commentsDeleting = []
-        service.commentDeletesRefused.insert(Self.comment)
+        service.commentDeleteRefused(Self.comment)
         await until { model.threads.contains { $0.id == Self.comment } }
         #expect(model.threads.map(\.id) == [Self.comment])
         #expect(model.toast == String(localized: "Couldn't delete."))
-        #expect(service.commentDeletesRefused.isEmpty)
+        #expect(service.commentDeleteRefusals.isEmpty)
 
         // The field names Messages' friends; a block takes that friend out at once.
         let anaID = try #require(UUID(uuidString: Self.ana))
@@ -345,6 +346,53 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         try await service.block(accountID: Self.ana)
         await until { model.field.friends[anaID] == nil }
         #expect(model.field.friends[anaID] == nil)
+    }
+
+    /// Independent review round 5: two windows' sheets both hide the comment whose Delete is
+    /// pending. One refusal reaches both, whichever looks first; a sheet opened after it shows
+    /// the comment.
+    @Test func wiringPutsBackARefusedDeleteInEverySheetThatHidIt() async throws {
+        let service = MessagesService.preview()
+        Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
+        func sheet() -> (model: SiteCommentsModel, wiring: SiteCommentsMentionWiring) {
+            let model = SiteCommentsModel(
+                host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
+                client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
+            )
+            return (model, SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) })
+        }
+        let first = sheet()
+        defer { first.wiring.stop() }
+        let second = sheet()
+        defer { second.wiring.stop() }
+        // Messages is still repeating this comment's Delete: both reads keep it hidden.
+        service.commentsDeleting = [Self.comment]
+        await first.model.load()
+        await second.model.load()
+        #expect(first.model.threads.isEmpty)
+        #expect(second.model.threads.isEmpty)
+        // Refused in the end: each sheet puts it back with "Couldn't delete.".
+        service.commentDeleteRefused(Self.comment)
+        await until { [first.model, second.model].allSatisfy { $0.threads.contains { $0.id == Self.comment } } }
+        for model in [first.model, second.model] {
+            #expect(model.threads.map(\.id) == [Self.comment])
+            #expect(model.toast == String(localized: "Couldn't delete."))
+        }
+        // Both sheets read it, so Messages forgets it; the comment is no longer being deleted.
+        #expect(service.commentDeleteRefusals.isEmpty)
+        #expect(!service.commentsDeleting.contains(Self.comment))
+        // A sheet opened after the refusal never hides the comment, so it has nothing to put back.
+        let third = sheet()
+        defer { third.wiring.stop() }
+        await third.model.load()
+        #expect(third.model.threads.map(\.id) == [Self.comment])
+        #expect(third.model.toast == nil)
+        // Every sheet closed: Messages keeps no reader, and a refusal nobody can have hidden is
+        // not kept.
+        for open in [first, second, third] { open.wiring.stop() }
+        #expect(service.commentDeleteRefusalReaders.isEmpty)
+        service.commentDeleteRefused(UUID())
+        #expect(service.commentDeleteRefusals.isEmpty)
     }
 }
 #endif

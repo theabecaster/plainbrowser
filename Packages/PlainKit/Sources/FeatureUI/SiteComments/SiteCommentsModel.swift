@@ -1522,9 +1522,9 @@ public struct SiteCommentPerson: Identifiable {
         return out
     }
 
-    /// Messages' repeated Delete was refused (`MessagesService.commentDeletesRefused`): the
+    /// Messages' repeated Delete was refused (`MessagesService.readCommentDeleteRefusals`): the
     /// comment comes back where it was, with "Couldn't delete.". False when this sheet never hid
-    /// it (the shell leaves the refusal for the sheet that did).
+    /// it (every open sheet hears each refusal; only those that hid the comment act).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
         guard !isClosed, let copy = deletingCopies.removeValue(forKey: id) else { return false }
         let isReply = copy.thread != id

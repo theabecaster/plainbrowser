@@ -344,6 +344,10 @@ struct AddressPillCollapseTests {
         /// How far the crossover has gone, as the spec has it, and as the pill reports it.
         let crossover: CGFloat
         let reported: CGFloat
+        /// What it compared: the reference (the small pill's drawing placed plain) and the
+        /// opacity the spec wants at each pixel column, recorded where a check fails.
+        let reference: UIImage
+        let alphas: [Double]
 
         /// Rounding: each layer's 8-bit drawing and its resampling, with the fade applied before
         /// the resampling on screen and after it here (a sixtieth of the fade a pixel at 3x).
@@ -413,6 +417,8 @@ struct AddressPillCollapseTests {
             }
             let a = AddressPillCollapseTests.gray(frame), b = AddressPillCollapseTests.gray(reference)
             let w = frame.cgImage!.width, h = frame.cgImage!.height
+            self.reference = reference
+            self.alphas = (0..<w).map { alpha(at: (CGFloat($0) + 0.5) / scale) }
             var most = 0.0, mostAt = start, ink = 0.0
             for px in max(0, Int((start * scale).rounded(.up)))..<w {
                 let contentX = (CGFloat(px) + 0.5) / scale
@@ -428,6 +434,15 @@ struct AddressPillCollapseTests {
         }
 
         var holds: Bool { most <= Self.tolerance && ink > 0.3 && abs(crossover - reported) < 0.000_1 }
+
+        /// A failing check's frame, reference and wanted opacities, to read the miss from.
+        func record(_ frame: UIImage, named name: String) {
+            guard let framePNG = frame.pngData(), let referencePNG = reference.pngData() else { return }
+            Attachment.record(framePNG, named: "\(name)-frame.png")
+            Attachment.record(referencePNG, named: "\(name)-reference.png")
+            Attachment.record("start \(start) scale \(frame.scale)\n" + alphas.map { String(format: "%.4f", $0) }.joined(separator: " "),
+                              named: "\(name)-alphas.txt")
+        }
         var description: String {
             "shared from \(index) at \(start): most \(most) at \(mostAt), ink \(ink), crossover \(reported) (spec \(crossover))"
         }
@@ -488,7 +503,10 @@ struct AddressPillCollapseTests {
                     continue
                 }
                 checks.append("e \(e): \(check.description)")
-                if !check.holds { failing.append("e \(e): \(check.description)") }
+                if !check.holds {
+                    if failing.count < 2 || e == 0.5 { check.record(frame, named: String(format: "%@-miss-%dx-e%03d", name, Int(scale), Int((e * 100).rounded()))) }
+                    failing.append("e \(e): \(check.description)")
+                }
                 // The whole host is shared: never split inside it.
                 let wide = try #require(pill.wideHostView as? HostLabel)
                 let hostStart = (wide.attributedText?.length ?? 0) - (wide.hostLength ?? 0)
@@ -519,7 +537,14 @@ struct AddressPillCollapseTests {
             // Over the glass as wide as it is now, the whole host inside it.
             let now = content.bounds
             #expect(wide.frame.minX >= now.minX - 0.5 && wide.frame.maxX <= now.maxX + 0.5, "the end's host inside the glass, at \(scale)x")
-            #expect(Self.inkDifference(renderer.render(scale: scale), renderer.render(.only(wide), scale: scale), in: now, most: true) <= Self.same, "the end, at \(scale)x")
+            let endFrame = renderer.render(scale: scale), endAlone = renderer.render(.only(wide), scale: scale)
+            let endMiss = Self.inkDifference(endFrame, endAlone, in: now, most: true)
+            if endMiss > Self.same {
+                Attachment.record(try #require(endFrame.pngData()), named: "\(name)-end-\(Int(scale))x-frame.png")
+                Attachment.record(try #require(endAlone.pngData()), named: "\(name)-end-\(Int(scale))x-alone.png")
+                Attachment.record(Self.layers(content), named: "\(name)-end-\(Int(scale))x-layers.txt")
+            }
+            #expect(endMiss <= Self.same, "the end, at \(scale)x")
         }
         for label in labels {
             label.contentScaleFactor = screenScale
@@ -565,7 +590,13 @@ struct AddressPillCollapseTests {
         pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
         let zeroAfter = renderer.render()
         #expect(Self.inkDifference(zeroAfter, zeroBefore, in: all, most: true) <= Self.same, "the resting frame after a whole widening")
-        #expect(Self.inkDifference(zeroAfter, renderer.render(.only(host)), in: all, most: true) <= Self.same, "the resting drawing alone")
+        let restAlone = renderer.render(.only(host))
+        if Self.inkDifference(zeroAfter, restAlone, in: all, most: true) > Self.same {
+            Attachment.record(try #require(zeroAfter.pngData()), named: "\(name)-rest-frame.png")
+            Attachment.record(try #require(restAlone.pngData()), named: "\(name)-rest-alone.png")
+            Attachment.record(Self.layers(content), named: "\(name)-rest-layers.txt")
+        }
+        #expect(Self.inkDifference(zeroAfter, restAlone, in: all, most: true) <= Self.same, "the resting drawing alone")
         #expect(content.subviews.compactMap { $0 as? HostLabel }.allSatisfy { $0.layer.mask == nil })
         // Moving and fading only: nothing draws again while the widening goes on, a faded
         // head's unwinding included (an opacity over a drawing made once).
@@ -662,7 +693,10 @@ struct AddressPillCollapseTests {
                     }
                     let wide = try #require(pill.wideHostView as? HostLabel)
                     if wideWidth < 560, e == 0.001, wide.drawing?.fades == true { bothFade += 1 }
-                    if !check.holds { failing.append("\(width) in \(wideWidth) at \(e): \(check.description)") }
+                    if !check.holds {
+                        if failing.count < 3 { check.record(frame, named: String(format: "faded-head-%d-in-%d-e%03d", Int(width), Int(wideWidth), Int((e * 100).rounded()))) }
+                        failing.append("\(width) in \(wideWidth) at \(e): \(check.description)")
+                    }
                     guard e == 0.001 || e == 1 else { continue }
                     // The ends, against each drawing alone: the first frame over the host is the
                     // small pill's drawing scaled to the rest and faded as the rest, the last its
@@ -689,19 +723,24 @@ struct AddressPillCollapseTests {
     /// pill's drawing, the warning in words before it, has room for it only with its head faded.
     /// The head turns from whole to that fade over the crossover, and is never faded at its start.
     @Test func aHeadTheSmallPillFadesTurnsToItsFade() throws {
-        var cases = 0, failing: [String] = []
+        var cases = 0, failing: [String] = [], seen: [String] = []
         for count in stride(from: 8, through: 40, by: 4) {
             let host = String(repeating: "m", count: count) + ".com"
             for extra: CGFloat in [24, 60, 100] {
                 let width: CGFloat = 226, wideWidth = width + extra
                 let pill = pill(width: width, url: URL(string: "http://\(host)/"), notSecure: true)
-                guard !pill.restingHostFades else { continue }
                 let rest = try #require(pill.hostLabelView as? HostLabel)
+                func note(_ why: String) {
+                    let shown = (pill.wideHostView as? HostLabel).map { "wide \($0.bounds.width) scale \($0.drawing?.scale ?? -1) fades \($0.drawing?.fades ?? false)" } ?? "no wide"
+                    seen.append("\(count) m, +\(extra): \(why); rest \(rest.bounds.width) scale \(rest.drawing?.scale ?? -1) fades \(pill.restingHostFades); \(shown); tail \(pill.wideHostTailView != nil)")
+                }
+                guard !pill.restingHostFades else { note("rest fades"); continue }
                 let content = try #require(rest.superview)
                 let renderer = Renderer(content: content)
                 pill.setCollapse(0.5)
                 pill.setCollapseOutset(1, widening: 0.001, wideWidth: wideWidth)
-                guard let wide = pill.wideHostView as? HostLabel, wide.drawing?.fades == true, pill.wideHostTailView != nil else { continue }
+                guard let wide = pill.wideHostView as? HostLabel, wide.drawing?.fades == true, pill.wideHostTailView != nil else { note("skipped"); continue }
+                note("case")
                 cases += 1
                 for e: CGFloat in [0.001, 0.3, 0.5, 0.8, 1] {
                     pill.setCollapseOutset(1 + e * extra / 2, widening: e, wideWidth: wideWidth)
@@ -738,6 +777,7 @@ struct AddressPillCollapseTests {
                 }
             }
         }
+        Attachment.record(seen.joined(separator: "\n"), named: "head-turns-cases.txt")
         try #require(cases > 0, "no resting host drawn whole had a small pill that fades it")
         #expect(failing.isEmpty, "\(failing)")
     }
@@ -818,6 +858,14 @@ struct AddressPillCollapseTests {
                     bBefore = Self.inkDifference(fromOnly, blank, in: CGRect(x: 0, y: 0, width: max(0, caret - reach), height: 40), most: true)
                 }
                 if both > Self.same || aPast > Self.same || bBefore > Self.same {
+                    if failing.isEmpty {
+                        let tag = "parts-\(lead)-\(Int(room))-\(Int(scale))x-at\(index)"
+                        let caret = a.caretX(index) ?? -1
+                        for (image, kind) in [(render([a, b]), "both"), (whole, "whole"), (render([a]), "before"), (render([b]), "from")] {
+                            Attachment.record(try #require(image.pngData()), named: "\(tag)-\(kind).png")
+                        }
+                        Attachment.record("caret \(caret) origin \(a.lineOrigin) scale \(a.drawing?.scale ?? -1) fades \(a.drawing?.fades ?? false)", named: "\(tag).txt")
+                    }
                     failing.append("\(index) at \(room) pt, \(scale)x: both \(both), before part past its caret \(aPast), from part before it \(bBefore)")
                 }
             }
@@ -907,6 +955,16 @@ struct AddressPillCollapseTests {
     /// soft edges share a pixel (4 of 255 measured), against 0.1 and more for a letter cut,
     /// missing or drawn twice.
     static let same = 5.0 / 255
+
+    /// Each view in the glass's content as drawn: kind, frame, alpha, hidden, transform, part.
+    static func layers(_ content: UIView) -> String {
+        func line(_ view: UIView, _ depth: Int) -> [String] {
+            var text = "\(String(repeating: "  ", count: depth))\(type(of: view)) frame \(view.frame) alpha \(view.alpha) hidden \(view.isHidden) transform \(view.transform)"
+            if let label = view as? HostLabel { text += " part \(label.part) text '\(label.attributedText?.string ?? "")' scale \(label.contentScaleFactor)" }
+            return [text] + view.subviews.flatMap { line($0, depth + 1) }
+        }
+        return line(content, 0).joined(separator: "\n")
+    }
 
     static func gray(_ image: UIImage) -> [UInt8] {
         let cg = image.cgImage!

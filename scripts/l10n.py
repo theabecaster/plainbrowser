@@ -692,6 +692,11 @@ def plural_shape_problems(key, en, loc, lang):
     for name, sb in en_subs.items():
         mine = subs.get(name)
         if mine is None:
+            if "plural" in sb.get("variations", {}):
+                # A count the English pluralizes is counted in the translation too: written as a
+                # plain argument it would read "1 fotos" (Codex round 2).
+                out.append(f"(d) the English counts {name!r} with a plural, the {lang} does not: {key!r}")
+                continue
             if f"%#@{name}@" not in json.dumps(loc, ensure_ascii=False):
                 continue  # the translation says it another way, checked by its specifiers
             out.append(f"(d) substitution {name!r} missing: {key!r} ({lang})")

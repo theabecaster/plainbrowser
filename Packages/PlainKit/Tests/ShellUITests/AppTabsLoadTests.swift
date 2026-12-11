@@ -417,6 +417,41 @@ import WebKit
         #expect(app.isLoaded)
         #expect(app.store.tabs(in: y, private: true).map(\.id) == [inB.id], "B's private tab is Y's, not closed with X")
         #expect(app.store.tabs[inA.id] == nil, "A's private tab closed with X, which took A")
+        // The private file says so too, by the windows' ids now: a relaunch brings it back in Y.
+        var written: [SavedPrivateWindow] = []
+        for _ in 0..<200 {
+            if case .windows(let windows) = await database.privateTabs.read(), windows.contains(where: { $0.id == y }) {
+                written = windows
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(written.map(\.id) == [y])
+        #expect(written.first?.tabs.map(\.id) == [inB.id])
+    }
+
+    @Test func aPrivateTabShownWhileUnreadStaysInItsWindowOnALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let (a, b) = try await twoSavedWindows(in: database)
+        let inA = privateTab("a"), inB = privateTab("b")
+        #expect(await database.privateTabs.write([
+            SavedPrivateWindow(id: a, tabs: [inA]), SavedPrivateWindow(id: b, tabs: [inB]),
+        ]))
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let x = app.claim(saved: nil)
+        let y = app.claim(saved: nil)
+        app.sessionWindowIDs = { [x, y] }
+        await app.load()
+        await app.privateTabs.reading?.value
+        // X shows B's tab: X's engine tab takes its saved state (as `EngineTabs.tab` does) and
+        // keeps its web view; the user moves on.
+        _ = try #require(app.privateTabs.takeRestoration(for: inB.id))
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.windowID(of: inB.id) == x, "a tab with its engine in X stays in X")
+        #expect(app.store.windowID(of: inA.id) == x)
     }
 
     @Test func privateTabsKeepTheirOpenerAfterALateRead() async throws {

@@ -96,6 +96,11 @@ final class PrivateTabsKeeper {
         load()
     }
 
+    /// A restored tab no window has made its engine tab for yet (`takeRestoration` not called).
+    func holdsRestoration(for id: TabID) -> Bool {
+        restorations[id] != nil
+    }
+
     /// The saved state of a restored tab, once: its engine tab is being made now.
     func takeRestoration(for id: TabID) -> TabRestorationState? {
         restorations.removeValue(forKey: id)

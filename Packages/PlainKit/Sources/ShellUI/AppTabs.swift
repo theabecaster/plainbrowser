@@ -342,8 +342,11 @@ public final class AppTabs {
         // Private tabs opened before the session loaded stay (the store never saves them), with
         // their splits.
         // Those the private file brought back while the session was unread go to the window that
-        // took their saved one.
-        let homes = privateHomes.mapValues { renamed[$0] ?? $0 }
+        // took their saved one, while no window has made their engine tab (it stays with its
+        // web view and history).
+        let homes = privateHomes.filter { id, _ in
+            privateTabs.holdsRestoration(for: id) && !engines.contains { $0.engine?.privateHistory(of: id) != nil }
+        }.mapValues { renamed[$0] ?? $0 }
         privateHomes = [:]
         for window in current.windows {
             loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id, homes: homes)
@@ -369,6 +372,9 @@ public final class AppTabs {
         }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+        // Private tabs read while the session was unread are kept under their saved windows' old
+        // ids: written again under the ids those windows have now, and where they went.
+        if !renamed.isEmpty || !homes.isEmpty { privateTabs.scheduleSave() }
     }
 
     private func wirePrivateTabs() {

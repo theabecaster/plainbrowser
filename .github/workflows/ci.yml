@@ -46,8 +46,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  # A lane's newer ci/** push replaces its older one; every push to dev keeps its own run.
+  # A lane's newer ci/** push replaces its older one. Every other run (each push to dev, the
+  # nightly, a dispatch) has a group of its own: GitHub keeps only one pending run per group, so a
+  # shared group would drop a waiting dev push when the next one came.
+  group: ${{ startsWith(github.ref, 'refs/heads/ci/') && format('ci-{0}-{1}', github.event_name, github.ref) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -224,6 +226,7 @@ jobs:
             build/test/swift*.log
             build/test/swift*.xml
             build/test/swift-rerun
+            build/test/flaky.txt
           retention-days: 3
           # Nothing to upload fails the job, so scripts/ci.sh keeps its run.
           if-no-files-found: error
@@ -331,6 +334,7 @@ jobs:
           path: |
             build/test/package-ios*.log
             build/test/package-ios*.xcresult
+            build/test/flaky.txt
             build/pkg-build.log
             build/warm-*.log
           retention-days: 3
@@ -513,6 +517,7 @@ jobs:
           path: |
             build/test/*.log
             build/test/*.xcresult
+            build/test/flaky.txt
             build/warm-*.log
             build/build.log
             build/enumerate.log

@@ -62,7 +62,8 @@ while (( $# )); do
 done
 out=${out:A}
 lane=${PLAIN_LANE:-${ROOT:t}}
-[[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "PLAIN_LANE must be letters, digits, . _ -"; exit 1; }
+# Lowercase: GitHub's concurrency groups ignore case, so Foo and foo would cancel each other's runs.
+[[ $lane =~ '^[a-z0-9._-]+$' ]] || { print -u2 "PLAIN_LANE must be lowercase letters, digits, . _ -"; exit 1; }
 branch=ci/$lane
 # Checked before anything goes up: a bad value found later would end the script and so cancel the run.
 poll=${PLAIN_CI_POLL:-600}
@@ -208,12 +209,12 @@ note_flaky() {
   fi
   local -a list=(${(f)ids})
   # A "ci-save:" line (a warm-up that needed another try, or failed) counts too: the run is saved.
-  print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ ci-save: /) { sub(/^[0-9TZ:.-]+ /, "", $3); print $3 }' \
-    | sort -u >&2 || return 1
+  local saves
+  saves=$(print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ ci-save: /) { sub(/^[0-9TZ:.-]+ /, "", $3); print $3 }' \
+    | sort -u) || return 1
+  [[ -z $saves ]] || print -r -- $saves >&2
   flaky_count=${#list}
-  if print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ ci-save: / { found = 1 } END { exit !found }'; then
-    flaky_count=$(( flaky_count + 1 ))
-  fi
+  [[ -z $saves ]] || flaky_count=$(( flaky_count + 1 ))
 }
 flaky_count=0
 # A --tier2 run that passed goes into plain-check.log as check.sh --merge records its own (time,

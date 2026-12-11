@@ -1,0 +1,284 @@
+import Foundation
+import Testing
+@testable import FeatureUI
+
+/// `HiddenIndex` judges only what changed (hidden-visit-index). Its every answer must equal the
+/// visit's passes over the whole history, as the conversation made them before the index: random
+/// sequences of what happens in a chat (messages coming in, edits, marks from another device, a
+/// deletion, an older page, Hide, Unhide, a tap, Show All, Hide Again, Hide Media on and off, the
+/// gallery's reports), checked after every step on histories of 200 to 3,000 messages.
+@Suite struct HiddenIndexTests {
+    /// `ConversationViewController.hiddenModelChanged` before the index (dev 6704a33fb): every
+    /// step a pass over the whole history.
+    static func reference(
+        _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>, lastCovered: Set<UUID>
+    ) -> HiddenIndex.Outcome {
+        if lastCovered.isEmpty, !visit.mayShow, !visit.showsAny, !visit.touches(raw, hidesMedia: hidesMedia) {
+            return .init(shown: raw, untouched: true, header: visit.headerAction(raw, hidesMedia: hidesMedia), covered: [], newlyCovered: [])
+        }
+        visit.settle(raw)
+        visit.coverRehidden(raw, hidesMedia: hidesMedia)
+        let loaded = Set(raw.lazy.map(\.id))
+        let elsewhere = hidesMedia || !storeHidden.subtracting(loaded).isEmpty
+        visit.endIfNothingHidden(raw, hidesMedia: hidesMedia, hiddenElsewhere: elsewhere)
+        if !asking { visit.closeIfNothingShows(raw, hidesMedia: hidesMedia) }
+        let header = visit.headerAction(raw, hidesMedia: hidesMedia)
+        let shown = visit.apply(raw, hidesMedia: hidesMedia)
+        let covered = Set(shown.lazy.filter(\.isCovered).map(\.id))
+        return .init(shown: shown, untouched: false, header: header, covered: covered, newlyCovered: covered.subtracting(lastCovered))
+    }
+
+    struct Generator: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    static let me = ChatPerson(id: UUID(), name: "Abe", handle: "abe")
+    static let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
+
+    /// One chat: its whole history, the window the model has loaded, and the screen's two sides,
+    /// the old passes and the index, each with its own visit.
+    struct World {
+        var random: Generator
+        var all: [ChatMessage] = []
+        var lo = 0, hi = 0
+        var hidesMedia = false
+        var asking = false
+        var referenceVisit = HiddenVisit()
+        var indexVisit = HiddenVisit()
+        var index = HiddenIndex()
+        var lastCovered: Set<UUID> = []
+        var clock = Date(timeIntervalSinceReferenceDate: 0)
+        var steps = 0
+
+        var raw: [ChatMessage] { Array(all[lo..<hi]) }
+
+        mutating func message(own: Bool = false) -> ChatMessage {
+            clock.addTimeInterval(60)
+            var m = ChatMessage(id: UUID(), sender: own ? HiddenIndexTests.me : HiddenIndexTests.ana, isOwn: own, text: "m\(all.count)", date: clock)
+            let roll = Int.random(in: 0..<20, using: &random)
+            if roll < 3 { m.isHidden = true }
+            if roll >= 3, roll < 6 {
+                m.media = [ChatMedia(id: "\(m.id)/0", index: 0, kind: .photo, aspect: 1, thumb: nil, state: .ready)]
+            }
+            if roll >= 6, roll < 10, !all.isEmpty {
+                let target = all[Int.random(in: max(0, all.count - 400)..<all.count, using: &random)]
+                m.quote = ChatQuote(messageID: target.id, author: target.sender.name, text: target.text, isHidden: target.isHidden)
+            }
+            if roll == 19 { m.kind = .notice }
+            return m
+        }
+
+        init(seed: UInt64, count: Int) {
+            random = Generator(state: seed)
+            for _ in 0..<count { all.append(message()) }
+            lo = 0
+            hi = count
+        }
+
+        var storeHidden: Set<UUID> { Set(all.lazy.filter(\.isHidden).map(\.id)) }
+
+        /// Both sides take the history as it is now; their answers and visits must match.
+        mutating func update(unchangedOverlap: Bool = false) {
+            steps += 1
+            let raw = self.raw, store = storeHidden
+            let expected = HiddenIndexTests.reference(
+                raw, visit: &referenceVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered
+            )
+            let got = index.update(
+                raw, visit: &indexVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered,
+                unchangedOverlap: unchangedOverlap
+            )
+            #expect(got == expected, "step \(steps): the index's answer equals the whole passes")
+            #expect(indexVisit == referenceVisit, "step \(steps): the visits match")
+            // The screen keeps what covers, as the conversation does.
+            if !expected.untouched { lastCovered = expected.covered }
+            // Keep going from the reference's state, so one drift is reported once.
+            indexVisit = referenceVisit
+        }
+
+        /// Both visits take the same action of the person.
+        mutating func act(_ action: (inout HiddenVisit) -> Void) {
+            action(&referenceVisit)
+            action(&indexVisit)
+        }
+
+        var hiddenLoaded: [ChatMessage] { raw.filter { referenceVisit.isHidden($0, hidesMedia: hidesMedia) } }
+        var coveredLoaded: [ChatMessage] { raw.filter { referenceVisit.isCovered($0, hidesMedia: hidesMedia) } }
+
+        mutating func randomLoaded() -> Int? {
+            hi > lo ? Int.random(in: lo..<hi, using: &random) : nil
+        }
+
+        /// One thing happening in the chat, then the screen's update.
+        mutating func stepOnce() {
+            let roll = Int.random(in: 0..<100, using: &random)
+            switch roll {
+            case 0..<30:
+                // A message comes in; the window slides (or grows).
+                all.append(message())
+                hi = all.count
+                if Bool.random(using: &random), hi - lo > 1 { lo += 1 }
+                update(unchangedOverlap: Bool.random(using: &random))
+            case 30..<36:
+                // An own send, shown in this visit.
+                let m = message(own: true)
+                all.append(m)
+                hi = all.count
+                act { $0.sent([m.id]) }
+                update()
+            case 36..<44:
+                // An edit or a reaction in place.
+                guard let at = randomLoaded() else { return }
+                all[at].text += " edited"
+                all[at].isEdited = true
+                update()
+            case 44..<52:
+                // A mark from another device (or the model catching up with one made here).
+                let at = Int.random(in: 0..<all.count, using: &random)
+                all[at].isHidden.toggle()
+                for i in all.indices where all[i].quote?.messageID == all[at].id { all[i].quote?.isHidden = all[at].isHidden }
+                update()
+            case 52..<55:
+                // A deletion inside the history.
+                guard let at = randomLoaded(), hi - lo > 2 else { return }
+                all.remove(at: at)
+                hi -= 1
+                update()
+            case 55..<58:
+                // An older page.
+                guard lo > 0 else { return }
+                lo = max(0, lo - 20)
+                update()
+            case 58..<61:
+                // The person is back at the bottom: the earlier pages go.
+                guard hi - lo > 40 else { return }
+                lo += 20
+                update()
+            case 61..<67:
+                // Hide.
+                guard let at = randomLoaded(), HiddenMessages.canHide(all[at]) else { return }
+                let id = all[at].id
+                let raw = self.raw, hides = hidesMedia
+                act {
+                    $0.hide(id)
+                    $0.closeIfNothingShows(raw, hidesMedia: hides)
+                }
+                lastCovered.insert(id)
+                if Bool.random(using: &random) { all[at].isHidden = true }
+                update()
+            case 67..<71:
+                // Unhide.
+                guard let target = hiddenLoaded.randomElement(using: &random), target.isHidden else { return }
+                let raw = self.raw, hides = hidesMedia
+                act {
+                    $0.unhide(target.id)
+                    $0.closeIfNothingShows(raw, hidesMedia: hides)
+                }
+                lastCovered.remove(target.id)
+                if Bool.random(using: &random), let at = all.firstIndex(where: { $0.id == target.id }) { all[at].isHidden = false }
+                update()
+            case 71..<79:
+                // A tap shows one.
+                guard let target = coveredLoaded.randomElement(using: &random) else { return }
+                let raw = self.raw, hides = hidesMedia
+                act {
+                    $0.confirm()
+                    $0.show([target.id], in: raw, hidesMedia: hides)
+                }
+                lastCovered.remove(target.id)
+                update()
+            case 79..<84:
+                // Show All.
+                let ids = coveredLoaded.map(\.id)
+                guard !ids.isEmpty else { return }
+                let raw = self.raw, hides = hidesMedia
+                act {
+                    $0.confirm()
+                    $0.show(ids, in: raw, hidesMedia: hides)
+                }
+                lastCovered.subtract(ids)
+                update()
+            case 84..<88:
+                // Hide Again.
+                act { $0.end() }
+                lastCovered.formUnion(hiddenLoaded.map(\.id))
+                update()
+            case 88..<91:
+                // Hide Media on or off.
+                hidesMedia.toggle()
+                update()
+            case 91..<96:
+                // The gallery tells how the items it has loaded (not loaded here) stand.
+                let outside = all[..<lo] + all[hi...]
+                let items = outside.shuffled(using: &random).prefix(8).map {
+                    (id: $0.id, marked: $0.isHidden, byChat: hidesMedia && HiddenMessages.carriesMedia($0))
+                }
+                let loaded = Set(raw.map(\.id))
+                if Bool.random(using: &random) {
+                    let shows = Dictionary(items.filter { $0.marked || $0.byChat }.map { ($0.id, (marked: $0.marked, byChat: $0.byChat)) }, uniquingKeysWith: { a, _ in a })
+                    act { $0.showElsewhere(shows) }
+                }
+                act { $0.noteElsewhere(items, loadedHere: loaded) }
+                update()
+            default:
+                // An ask starts or ends.
+                asking.toggle()
+                update()
+            }
+        }
+    }
+
+    @Test(arguments: [(UInt64(1), 200), (2, 200), (3, 200), (4, 600), (5, 3000)])
+    func everyStepEqualsTheWholePasses(seed: UInt64, count: Int) {
+        var world = World(seed: seed, count: count)
+        world.update()
+        for _ in 0..<(count >= 3000 ? 120 : 300) { world.stepOnce() }
+        #expect(world.steps > 50)
+    }
+
+    /// The common case, a message coming in, in a chat with something hidden (every tenth message,
+    /// Hide Media on, three shown): the index's cost at 3,000 loaded messages is the cost at 60, in
+    /// the flat shape of `ConversationCostTests` (at most twice, or 2 ms more).
+    @Test func aMessageComingInCostsTheSameAt60And3000() {
+        func cost(_ count: Int) -> Double {
+            var world = World(seed: 9, count: count + 40)
+            for i in world.all.indices {
+                world.all[i].isHidden = i % 10 == 3
+                world.all[i].quote = nil
+            }
+            world.hi = count
+            world.hidesMedia = true
+            let raw = world.raw
+            let shown = raw.filter(\.isHidden).suffix(3).map(\.id)
+            world.indexVisit.confirm()
+            world.indexVisit.show(shown, in: raw, hidesMedia: true)
+            var covered: Set<UUID> = []
+            covered = world.index.update(raw, visit: &world.indexVisit, hidesMedia: true, asking: false, storeHidden: [], lastCovered: covered).covered
+            var times: [Double] = []
+            for _ in 0..<15 {
+                world.lo += 1
+                world.hi += 1
+                let next = world.raw
+                let start = ContinuousClock.now
+                let outcome = world.index.update(
+                    next, visit: &world.indexVisit, hidesMedia: true, asking: false, storeHidden: [], lastCovered: covered, unchangedOverlap: true
+                )
+                let took = ContinuousClock.now - start
+                times.append(Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000)
+                covered = outcome.covered
+                #expect(outcome.shown.count == count)
+            }
+            return times.sorted()[times.count / 2]
+        }
+        let small = cost(60), large = cost(3000)
+        print("COST hidden.index.arrival n=60 ms=\(String(format: "%.3f", small)) n=3000 ms=\(String(format: "%.3f", large))")
+        #expect(large <= max(2 * small, small + 2), "flat: \(large) ms at 3,000 against \(small) ms at 60")
+    }
+}

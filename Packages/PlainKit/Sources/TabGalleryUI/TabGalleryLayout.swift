@@ -623,9 +623,9 @@ enum SwitcherSwipe {
 /// nothing. The card is only estimated here: at these first points the page has moved a few
 /// hundredths of the way, and the card's size changes the page's by that share of the difference.
 public enum SwitcherPreview {
-    /// The cascade's card for a page of `page`'s shape: two thirds of its width (`TabGalleryLayout`).
+    /// The cascade's card for a page of `page`'s shape: two thirds of its width (`TabGalleryMetrics`).
     public static func estimatedCard(for page: CGRect) -> CGRect {
-        let width = (page.width * TabGalleryLayout.cascadeWidthFraction).rounded(.down)
+        let width = (page.width * TabGalleryMetrics.cascadeWidthFraction).rounded(.down)
         let height = page.height * width / max(1, page.width)
         return CGRect(x: page.midX - width / 2, y: page.midY - height / 2, width: width, height: height)
     }

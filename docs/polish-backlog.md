@@ -21,6 +21,13 @@ New items go under "Open" or "New".
 
 ## New
 
+### Escape and context menus (2026-12-11, hidden-rework lane)
+
+- **Escape leaves a context menu open; Command-period closes it.** Stock iOS, not Plain: a
+  Messages list row's plain context menu behaves the same as a message's menu (XCUITest keys on
+  the iPhone 17, iPad and Duo outer simulators; build/menu-keys-close-proof/runs/first.log).
+  Recheck with a real keyboard in the device pass; a fix only if stock menus close there and ours don't.
+
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
 - At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even

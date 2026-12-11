@@ -614,7 +614,14 @@ public final class MessagesThread {
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var limit = MessagesThread.pageSize
+    /// Reads started, the one whose answer `messages` holds, and the last read that may no longer
+    /// show (the window's size changed after it began: `loadEarlier`, `dropEarlier`). A read
+    /// shows when it is newer than the one shown, so messages that keep coming never hold back
+    /// every answer (Codex review on c532467f0: "the newest read wins" showed nothing while each
+    /// read was overtaken by the next).
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var shownRead = 0
+    @ObservationIgnored private var lastVoidRead = 0
     @ObservationIgnored private var optimistic: [MessageItem] = []
     /// Where the last read's newest page begins (the engine's `newestPage`): the cut back to one page.
     @ObservationIgnored private var newestPage: String?
@@ -640,6 +647,8 @@ public final class MessagesThread {
     public func loadEarlier() async {
         guard hasEarlier else { return }
         limit += Self.pageSize
+        // A read of the smaller window still on its way never shows: it would take the rows asked for.
+        lastVoidRead = generation
         await load()
     }
 
@@ -659,8 +668,8 @@ public final class MessagesThread {
             messages.removeFirst(first)
             hasEarlier = true
         }
-        // A read of the old limit still on its way would put the pages back: it loses now.
-        generation += 1
+        // A read of the old limit still on its way would put the pages back: it never shows.
+        lastVoidRead = generation
         reload()
     }
 
@@ -703,8 +712,8 @@ public final class MessagesThread {
         message(id).map { .init(messageID: id, sender: $0.sender, text: $0.text, isHidden: $0.isHidden) }
     }
 
-    /// Reads the window again and waits for it. False when a newer read started meanwhile, so
-    /// what `messages` holds is not yet this read's.
+    /// Reads the window again and waits for it. True when `messages` holds this read's answer or a
+    /// newer one's; false when a newer read is still on its way, or the window's size changed.
     func refresh() async -> Bool { await load() }
 
     @discardableResult
@@ -712,11 +721,11 @@ public final class MessagesThread {
         generation += 1
         let mine = generation
         let page = await backend.messages(conversationID: conversationID, limit: limit)
-        // A newer read started meanwhile: its answer wins (and this one's page, as long as the
-        // history, goes off the main actor).
-        guard mine == generation else {
+        // A newer read already showed, or the window's size changed since this one began: it
+        // never shows (and its page, as long as the history, goes off the main actor).
+        guard mine > shownRead, mine > lastVoidRead else {
             releaseOffMain(page)
-            return false
+            return shownRead >= mine
         }
         if let derive {
             // Off the main actor: which waiting bubbles the store has now, the window, whether it
@@ -735,11 +744,12 @@ public final class MessagesThread {
                 let stale = last.map { $0.items != merged } ?? true
                 return (stillWaiting, merged, changed, stale ? derive(merged, last) : nil)
             }.value
-            guard mine == generation else {
-                // A newer read wins: this one's window and conversion, as long as the history,
-                // go off the main actor too (Codex review on aa347c39c).
-                releaseOffMain((merged, output))
-                return false
+            guard mine > shownRead, mine > lastVoidRead else {
+                // A newer read showed meanwhile: this one's page, window and conversion, as long
+                // as the history, go off the main actor too (Codex reviews on aa347c39c and
+                // c532467f0).
+                releaseOffMain((page, merged, output))
+                return shownRead >= mine
             }
             if optimistic != optimisticBefore {
                 // A send (or its failure) during the work: the bubbles the store has go, the new
@@ -759,10 +769,13 @@ public final class MessagesThread {
                     derived = Derived(items: previous, output: output)
                 }
             }
-            // The window and the screen's messages just replaced are as long as the history: their
-            // last references go off the main actor, so a message coming in never frees a
-            // history's worth on it (Codex review on 3ed2fb811).
-            releaseOffMain((previous, last))
+            // The window and the screen's messages just replaced, and the page and window this
+            // read made (kept, or not when nothing changed or a send came meanwhile), are as long
+            // as the history: their last references go off the main actor, so a message coming
+            // in never frees a history's worth on it (Codex reviews on 3ed2fb811 and c532467f0).
+            // What is kept is already held twice (`messages` and `derived`), so this hold for a
+            // moment copies nothing more on a send.
+            releaseOffMain((previous, last, page, merged, output))
         } else {
             // An optimistic bubble stays until the store has it.
             if !optimistic.isEmpty {
@@ -772,6 +785,7 @@ public final class MessagesThread {
             let merged = optimistic.isEmpty ? page.items : page.items + optimistic
             if messages != merged { messages = merged }
         }
+        shownRead = mine
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }
         newestPage = page.newestPage

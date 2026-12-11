@@ -32,6 +32,11 @@ New items go under "Open" or "New".
   over the next message and checks only the send after it; XCUITest's press-and-hold gives no
   look mid-gesture. The package tests check rows under the finger through the delegate calls,
   not UIKit's own drag state. Check a row's frame during the hold, from a recording's frames.
+- **The throw tests drive the delegate, not UIKit's deceleration (2026-12-11, chat-send-scroll,
+  Codex review on c532467f0):** `ConversationPinTests` calls `scrollViewDidEndDragging(_:
+  willDecelerate: true)` and lands this screen's own move by hand, so it checks the screen's
+  state changes, not that a real throw stops when a jump takes over. A UI test that flicks and
+  then taps a quote, reading the offset after, would.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

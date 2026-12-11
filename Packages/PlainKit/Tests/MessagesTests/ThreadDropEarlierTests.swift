@@ -122,6 +122,54 @@ import Testing
         }
     }
 
+    /// Messages that keep coming start a read each: a read overtaken by a newer one still shows
+    /// when it ends first, so a steady stream never holds every answer back (Codex review on
+    /// c532467f0: only the newest read started could show). Each read's conversion waits at its
+    /// own gate, so the older one ends while the newer one is still on its way, every run.
+    @Test(.timeLimit(.minutes(1))) func anOverlappedReadThatEndsFirstStillShows() async throws {
+        let pair = try await Pair.make()
+        try await store(60, in: pair)
+        let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
+        final class Gates: @unchecked Sendable {
+            let lock = NSLock()
+            var entered = 0
+            let gates = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
+        }
+        let gates = Gates()
+        let (reached, reach) = AsyncStream<Int>.makeStream()
+        thread.derive = { items, _ in
+            let call = gates.lock.withLock {
+                gates.entered += 1
+                return gates.entered
+            }
+            reach.yield(call)
+            // The first read shows at once; the next two wait for the test.
+            if call >= 2 { _ = gates.gates[call - 2].wait(timeout: .now() + 10) }
+            return items.count
+        }
+        // Each read's conversion says when it begins: the test waits for that, never for time.
+        var calls = reached.makeAsyncIterator()
+        func entered(_ count: Int) async {
+            while let call = await calls.next(), call < count {}
+        }
+        #expect(await thread.refresh())
+        let first = try #require(thread.messages.last?.id)
+        try await store(1, in: pair)
+        let older = Task { await thread.refresh() }
+        await entered(2)
+        try await store(1, in: pair)
+        let newer = Task { await thread.refresh() }
+        await entered(3)
+        // The older read ends while the newer one is still on its way: it shows.
+        gates.gates[0].signal()
+        #expect(await older.value, "an overtaken read that ended first never showed")
+        let shown = try #require(thread.messages.last?.id)
+        #expect(shown != first, "the older read's message is not in the window")
+        gates.gates[1].signal()
+        #expect(await newer.value)
+        #expect(thread.messages.last?.id != shown, "the newer read's message is not in the window")
+    }
+
     @Test func theEarlierPagesGoAtOnceAndStayGone() async throws {
         let pair = try await Pair.make()
         try await store(300, in: pair)

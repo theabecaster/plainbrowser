@@ -15507,7 +15507,11 @@ and performant bad message scrolling shows bad quality right off the bat."
   visit's end, a quote whose message was hidden where the screen cannot see it): it was made with
   the message uncovered. A grid's reveal waits for rows measured
   with the grid open. The store's read also does off the main actor which waiting bubbles it
-  holds now (a send not stored yet no longer hashes the window there on every message). What
+  holds now (a send not stored yet no longer hashes the window there on every message). A read
+  shows when it is newer than the one shown, not only when it is the newest started: messages
+  that keep coming start a read each, and before, each was overtaken by the next, so nothing new
+  showed until they stopped (Codex review on c532467f0). A read begun before the window's size
+  changed (an earlier page asked for, the earlier pages let go) never shows. What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

@@ -230,10 +230,14 @@ struct ExplorerTests {
         var hits = Set<String>()
         for (_, cfg) in Self.scenarios() {
             // The scenario's own alphabet reaches deep rows; every family reaches the rest.
+            // Two random seeds per start, so a rare ordering (R5's waiting tap) is reached by the
+            // walks, not by one seed's luck (round 10).
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
-                let r = Explorer.walks("coverage", cfg, from: seed, prefix: prefix, walks: 3_000, length: 60,
-                                       seed: 11 &+ UInt64(seedName.count))
-                hits.formUnion(r.coverage.hits)
+                for rng: UInt64 in [11, 101] {
+                    let r = Explorer.walks("coverage", cfg, from: seed, prefix: prefix, walks: 3_000, length: 60,
+                                           seed: rng &+ UInt64(seedName.count))
+                    hits.formUnion(r.coverage.hits)
+                }
             }
             var all = cfg
             all.families = Set(Family.allCases)
@@ -254,7 +258,7 @@ struct ExplorerTests {
         // Round 8: the orderings Codex round 7 found unreachable are reached.
         let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero",
                                              "13.3.dueWindow", "13.7.rowActionAnsweredNothing", "13.4.startRetriedAtForeground",
-                                             "13.7.readOlderThanTap"])
+                                             "13.7.readOlderThanTap", "R5.tapWaitsForStart", "R5.waitingTapTaken"])
             .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
     }

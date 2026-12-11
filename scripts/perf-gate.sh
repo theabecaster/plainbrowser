@@ -4,7 +4,7 @@
 #
 # Usage: scripts/perf-gate.sh [--sim | --device]
 #   --sim (default)  On the <prefix>-perf-duo simulator (iPhone Duo; prefix PLAIN_SIM_PREFIX, default
-#                    `plain`). Shut down afterwards, and deleted when this run created it. Fails on a test failure, or when a metric is more than
+#                    `plain-<lane>`, PLAIN_LANE or the checkout's folder name). Shut down afterwards, and deleted when this run created it. Fails on a test failure, or when a metric is more than
 #                    simRegressionTolerance (perf/budgets.json) worse than the previous `sim` row.
 #                    Metrics marked deviceOnly (the hitch ratios: XCTHitchMetric reports nothing on a
 #                    simulator) read n/a. PLAIN_PERF_SIM_DEVICE=<device type> (for example
@@ -40,12 +40,12 @@ esac
 BUDGETS=perf/budgets.json
 LOG=docs/perf-log.md
 METRICS=(${(f)"$(jq -r '.metrics | keys_unsorted[]' $BUDGETS)"})
-SIM_NAME=${PLAIN_SIM_PREFIX:-plain}-perf-duo
+SIM_NAME=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}-perf-duo
 SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
 SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 SIM_TARGET=sim
 if [[ -n ${PLAIN_PERF_SIM_DEVICE:-} ]]; then
-  SIM_NAME=${PLAIN_SIM_PREFIX:-plain}-perf-ipad
+  SIM_NAME=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}-perf-ipad
   SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.$PLAIN_PERF_SIM_DEVICE
   SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
   SIM_TARGET=sim-ipad

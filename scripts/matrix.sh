@@ -14,8 +14,8 @@
 #   --out        where the shots, sheets and logs go (default build/matrix; relative paths are
 #                from the repo root). Emptied first.
 #   --host       run on this test Mac (scripts/lib/remote.zsh) and bring the results back to
-#                --out. `local`: this Mac's shared slot (waits for it). `auto:<name>`: this
-#                Mac's slot when it is free, else <name>. Default: PLAIN_TEST_HOST, from the
+#                --out. `local`: a slot of this Mac's shared ones (waits for it). `auto:<name>`:
+#                this Mac's slot when one is free, else <name>. Default: PLAIN_TEST_HOST, from the
 #                environment or scripts/local.env.
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
@@ -29,8 +29,9 @@
 # side), <out>/<row>/xcodebuild.log (and result.xcresult, on the Mac that ran it),
 # <out>/summary.txt.
 #
-# Simulators: <prefix>-<row>, prefix PLAIN_SIM_PREFIX (default plain-matrix; must start with
-# plain-matrix). Each is cloned from the Mac's template (scripts/lib/sim.zsh) for its row,
+# Simulators: <prefix>-<row>, prefix PLAIN_SIM_PREFIX (default plain-matrix-<lane>, the lane being
+# PLAIN_LANE or this checkout's folder name, so two lanes' matrices on one Mac never share a
+# simulator; must start with plain-matrix). Each is cloned from the Mac's template (scripts/lib/sim.zsh) for its row,
 # booted alone, shut down after it and deleted; the exit trap deletes any this run made. No other
 # simulator is touched (the templates stay; nothing boots them).
 # The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
@@ -42,7 +43,7 @@ setopt extended_glob
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix}
+PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
 [[ $PREFIX == plain-matrix* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain-matrix"; exit 1; }
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
@@ -100,7 +101,7 @@ while (( $# )); do
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,36p' $0; exit 0 ;;
+    -h|--help) sed -n '2,37p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -204,7 +205,7 @@ if (( sheets_only )); then
   exit ${failed:-0}
 fi
 
-# --host local, or auto:<name> while this Mac's one shared slot is free: the same matrix here,
+# --host local, or auto:<name> while one of this Mac's shared slots is free: the same matrix here,
 # nice'd, in that slot (scripts/lib/remote.zsh), then the build output removed. Otherwise, on a
 # test Mac: sync this checkout there, run the same matrix in one of its job slots, bring the
 # shots, sheets, logs and summary back (not the result bundles), and make the sheets here if the

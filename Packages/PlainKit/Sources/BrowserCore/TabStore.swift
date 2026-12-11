@@ -1223,6 +1223,12 @@ public final class TabStore {
 
     // MARK: Persistence
 
+    /// Writes the session as it is now, with no change behind it: after a load that took in tabs
+    /// opened before it (`AppTabs.load`), so they never wait for a later change to be written.
+    public func save() {
+        saveSession()
+    }
+
     /// Writes every change so far. Call it when the app moves to the background.
     public func flush() async {
         await persistence?.flush()

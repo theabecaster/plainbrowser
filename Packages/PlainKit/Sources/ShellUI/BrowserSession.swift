@@ -195,12 +195,20 @@ public final class BrowserSession {
 
     /// Writes the tab list now, with archived tabs past their 30 days cleared, and the private
     /// tabs kept for the next launch. The pool saves each regular tab's page state on its own
-    /// when the app resigns active.
+    /// when the app resigns active. Runs in a background task of its own: the write may wait for
+    /// the saved session's first read (`AppTabs.flush`), longer than the pool's task lasts. When
+    /// the system's time runs out first, the wait stops (the write still goes once the read is
+    /// in); nothing half-written is left either way.
     public func saveTabs() async {
-        tabs.pruneArchive()
-        await tabs.flush()
-        // The private tabs with their history as they are now, for the next launch.
-        await tabs.app.privateTabs.saveNow()
+        let save = Task {
+            tabs.pruneArchive()
+            await tabs.flush()
+            // The private tabs with their history as they are now, for the next launch.
+            await tabs.app.privateTabs.saveNow()
+        }
+        let background = BackgroundWork.begin("Plain.saveTabList") { save.cancel() }
+        defer { background?.end() }
+        await save.value
     }
 
     /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).

@@ -133,6 +133,24 @@ import UIKit
 
     // MARK: Sends
 
+    /// A send while an earlier one still waits to be stored: the store's answer puts the new
+    /// message before the waiting one (stored first, then the unstored, as the service merges
+    /// them), not at the end. The view still goes to it (Codex review, round 1).
+    @Test func aSendBeforeAMessageStillWaitingShowsTheMessage() async throws {
+        var messages = history(60)
+        let waiting = ChatMessage(id: MessagesFixtureModel.id(71_000), sender: me, isOwn: true, text: "Earlier, not stored yet", date: Date(), delivery: .failed)
+        messages.append(waiting)
+        let screen = try await open(messages)
+        scroll(screen, toDistanceFromEnd: 200)
+        let id = try #require(send(screen, "And this one"))
+        // In the same turn, the store's answer: the window slid, the new message stored before the
+        // one still waiting.
+        let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
+        screen.model.replaceHistory(messages.dropFirst(2).filter { $0.id != waiting.id } + [sent, waiting], in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[id] != nil }
+        #expect(shows(screen, id), "\(describe(screen))")
+    }
+
     /// The owner's report: reading a little above the newest message with the keyboard up, Send.
     /// The store's answer comes as one change: the window of 60 slid (its oldest message left as the
     /// sent one came in). The sent message stays under the composer unless the view follows it.
@@ -312,18 +330,23 @@ import UIKit
         let screen = Screen(controller: controller, model: model, window: window)
         let page = MessagesFixtureModel.windowPage
         try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
-        // Up to the top twice: two earlier pages come in.
+        // The fixture's long group: message n of 3,000 is id 200,000 + n; the first page holds the
+        // last 60. Up to the top twice: two earlier pages come in, and show.
+        let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3)
         for pages in 2...3 {
+            let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages)
             screen.controller.scrollViewWillBeginDragging(screen.list)
             screen.list.contentOffset.y = 0
             screen.controller.scrollViewDidScroll(screen.list)
             screen.controller.scrollViewDidEndDragging(screen.list, willDecelerate: false)
-            try await settle(screen) { $0.model.messages(in: conversation).count >= page * pages && $0.controller.measuredMessages.count >= page * pages }
+            try await settle(screen) { $0.controller.indexByMessage[first] != nil }
         }
-        #expect(screen.model.messages(in: conversation).count >= page * 3)
-        // Back down to the newest message by hand.
+        let shownOldest = screen.controller.indexByMessage[oldest] != nil
+        #expect(shownOldest, "three pages show")
+        // Back down to the newest message by hand: the earlier pages go, at once.
         scroll(screen, toDistanceFromEnd: 0)
-        try await settle(screen) { $0.model.messages(in: conversation).count <= page + 1 && $0.controller.measuredMessages.count <= page + 1 }
+        try await settle(screen) { $0.controller.indexByMessage[oldest] == nil }
+        #expect(screen.model.messages(in: conversation).count <= page + 1)
         #expect(abs(screen.distanceFromEnd) < 0.5, "still on the newest message: \(describe(screen))")
         model.setVisible(false, conversation: conversation)
     }

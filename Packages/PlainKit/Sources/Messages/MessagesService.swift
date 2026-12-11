@@ -633,9 +633,19 @@ public final class MessagesThread {
     /// Back at the newest message after reading far up: the earlier pages are let go, so each
     /// change reads and shows one page again, not the whole way up (chat-send-scroll lane). They
     /// come back a page at a time, as before.
+    /// The window is cut here and now, on the main actor, while the person is at the newest
+    /// message (a read would answer later, when they may have gone back up into those pages); a
+    /// read of the new limit follows, and any read still on its way for the old one loses to it.
     public func dropEarlier() {
         guard limit > Self.pageSize else { return }
         limit = Self.pageSize
+        let stored = messages.count - optimistic.count
+        if stored > Self.pageSize {
+            messages.removeFirst(stored - Self.pageSize)
+            hasEarlier = true
+        }
+        // A read of the old limit still on its way would put the pages back: it loses now.
+        generation += 1
         reload()
     }
 

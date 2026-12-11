@@ -143,6 +143,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var hiddenPicture: UUID?
     /// Messages sent from this screen that have not left yet.
     var sendsInFlight: Set<UUID> = []
+    /// Sends from this screen whose rows have not shown yet: when one shows, wherever the rows put
+    /// it (after a message still waiting to be stored, say), the view goes to the newest message.
+    private var followOnArrival: Set<UUID> = []
     /// Retry, answered at once (owner 2026-12-07: "the ui for retry needs to feel more
     /// responsive"): messages whose Retry was tapped show "Sending…" until the send settles
     /// (`sawSending`: the engine took it up), and those that failed again say so.
@@ -653,6 +656,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         indexByMessage = [:]
         for (index, row) in new.enumerated() where row.id.part == .message { indexByMessage[row.id.message] = index }
+        // A send from this screen shows for the first time: the view goes to the newest message,
+        // in whatever change and at whatever place its row came.
+        let sentArrived = followOnArrival.filter { indexByMessage[$0] != nil }
+        followOnArrival.subtract(sentArrived)
         let heights = new.map(\.height)
         let width = measuredWidth
 
@@ -743,7 +750,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
             // the engine's answer to a send does.)
-            let follows = wasAtEnd || ownSend
+            let follows = wasAtEnd || ownSend || !sentArrived.isEmpty
             if follows { followsNewest = true }
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
@@ -833,13 +840,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // stays over the composer; the user's own message among those below brings the view to
             // it, as a plain append does. Reading further up, the same message stays under the eye
             // and Jump to Latest counts what arrived below.
+            // New messages below the first row that stayed (an earlier page comes in above it).
             let kept = Set(oldIDs)
-            let lastKept = oldIDs.last.flatMap { newIDs.lastIndex(of: $0) } ?? -1
-            let below = new.indices.filter { $0 > lastKept && new[$0].id.part == .message && !kept.contains(new[$0].id) }
+            let firstKept = new.indices.first { kept.contains(new[$0].id) } ?? new.count
+            let below = new.indices.filter { $0 > firstKept && new[$0].id.part == .message && !kept.contains(new[$0].id) }
             let ownBelow = below.contains { index in
                 if case .bubble(_, let bubble) = new[index].row { bubble.message.isOwn } else { false }
             }
-            if wasAtEnd || ownBelow {
+            if wasAtEnd || ownBelow || !sentArrived.isEmpty {
                 followsNewest = true
                 scrollToEnd(animated: false)
             } else {
@@ -1372,6 +1380,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if !mentions.isEmpty { Signposts.signposter.emitEvent(Signposts.messagesMentionPick, "sent \(mentions.count)") }
         let sent = model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.insert(sent)
+        followOnArrival.insert(sent)
         hiddenVisit.sent([sent])
         replyingTo = nil
         composer.clearContext()
@@ -1388,6 +1397,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
         let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
+        followOnArrival.formUnion(ids)
         hiddenVisit.sent(ids)
         replyingTo = nil
         composer.clearContext()

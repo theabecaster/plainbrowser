@@ -1,0 +1,61 @@
+import BrowserCore
+import Foundation
+import PlainSQLite
+@testable import Messages
+import MessagesCore
+import Testing
+
+/// Back at the newest message, a conversation lets go of the earlier pages it read on the way up
+/// (`MessagesThread.dropEarlier`, chat-send-scroll lane): at once, so no read answering later can
+/// take away rows the person has scrolled back into.
+@MainActor
+@Suite(.serialized) struct ThreadDropEarlierTests {
+    private struct Missing: Error {}
+
+    /// `count` text messages from Ben in the pair's conversation, oldest first.
+    private func store(_ count: Int, in pair: Pair) async throws {
+        let store = try #require(await pair.ana.engine.store)
+        let conversation = pair.conversation
+        try await store.write { db in
+            guard let row = try Int64.fetchOne(db, sql: "SELECT id FROM conversation WHERE server_id = ?", arguments: [conversation]),
+                  let author = try Int64.fetchOne(db, sql: "SELECT id FROM contact ORDER BY id DESC LIMIT 1") else { throw Missing() }
+            let first = (try Int64.fetchOne(db, sql: "SELECT max(sort_key) FROM message WHERE conversation_id = ?", arguments: [row]) ?? 0) + 1
+            for index in 0..<count {
+                let seq = first + Int64(index)
+                try db.execute(
+                    sql: """
+                        INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        row, author, Data((0..<16).map { _ in UInt8.random(in: 0...255) }), seq, seq, 1_765_000_000_000 + seq * 60_000,
+                        1_765_000_000_000 + seq * 60_000, StoredMessageKind.text.rawValue, StoredMessageState.received.rawValue, "Message \(index)",
+                    ]
+                )
+            }
+        }
+    }
+
+    @Test func theEarlierPagesGoAtOnceAndStayGone() async throws {
+        let pair = try await Pair.make()
+        try await store(300, in: pair)
+        let page = MessagesThread.pageSize
+        let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
+        #expect(await thread.refresh())
+        await thread.loadEarlier()
+        await thread.loadEarlier()
+        #expect(thread.messages.count == page * 3)
+        let newest = thread.messages.suffix(page).map(\.id)
+
+        thread.dropEarlier()
+        // Now, before any read answers.
+        #expect(thread.messages.map(\.id) == newest, "the newest page, at once")
+        #expect(thread.hasEarlier)
+
+        // The next read is of one page: the earlier ones stay gone.
+        _ = await thread.refresh()
+        #expect(thread.messages.map(\.id) == newest)
+        await thread.loadEarlier()
+        #expect(thread.messages.count == page * 2, "the pages come back one at a time")
+    }
+}

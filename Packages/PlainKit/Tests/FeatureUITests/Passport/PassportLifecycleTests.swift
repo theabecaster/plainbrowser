@@ -54,6 +54,22 @@ struct PassportLifecycleTests {
         #expect(flow.stage == .offer)
     }
 
+    /// Which lines speak comes from the session's state, not from comparing the words: a plain
+    /// sign-in again has a note and no end line; a fresh offer has neither.
+    @Test func linesFollowTheSessionNotTheWords() {
+        let again = PassportFixtureService()
+        again.show(.signInAgain, method: .email)
+        let asked = flow(again)
+        #expect(asked.endLine == nil)
+        #expect(asked.offerNote == "Sign in again to use Messages.")
+        let fresh = flow(PassportFixtureService())
+        #expect(fresh.endLine == nil)
+        #expect(fresh.offerNote == nil)
+        let deleted = PassportFixtureService()
+        deleted.show(.signedOut, end: .accountDeleted)
+        #expect(flow(deleted).endLine == "Your account was deleted from another device.")
+    }
+
     /// Deleted from another device: the signed-out offer says so once; closing clears it.
     @Test func deletedElsewhereIsSaidOnce() {
         let service = PassportFixtureService()

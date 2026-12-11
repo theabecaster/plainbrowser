@@ -396,8 +396,7 @@ struct PassportSignInForm: View {
         default:
             // The heading over the form says what Messages is, on the sheet and the intro alike:
             // the line speaks only after a session ended.
-            if flow.offerLine == PassportFlow.whatMessagesIsLine { return nil }
-            return flow.offerLine
+            return flow.offerNote
         }
     }
 

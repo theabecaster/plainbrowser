@@ -435,10 +435,22 @@ public final class PassportFlow {
         }
     }
 
-    /// Only the lines that say why a session ended (shown over the email step too).
+    /// Only the lines that say why a session ended (shown over the email step too). Chosen by
+    /// the session's state, never by comparing the words (they are in the person's language).
     public var endLine: String? {
-        let line = offerLine
-        return line == Self.whatMessagesIsLine || line == Self.signInAgainLine ? nil : line
+        switch (service.account, service.sessionEnd) {
+        case (.signInAgain, .replaced?), (.signInAgain, .removed?), (.signedOut, .accountDeleted?): offerLine
+        default: nil
+        }
+    }
+
+    /// The offer's line when it says more than what Messages is (the heading over the form says
+    /// that): a session ended, or Messages asks to sign in again.
+    public var offerNote: String? {
+        switch (service.account, service.sessionEnd) {
+        case (.signInAgain, _), (.signedOut, .accountDeleted?): offerLine
+        default: nil
+        }
     }
 
     /// The offer's line when no session ended: what Messages is.

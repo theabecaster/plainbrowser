@@ -144,17 +144,19 @@ extension MessagesEngine {
         await publishAll()
         emit(.messagesChanged(conversationID: conversation.uuidString))
         let sources = attachments.map(\.file)
-        let copied = await Task.detached(priority: .userInitiated) { () -> Bool in
+        // Off the engine and one of its tasks, in bounded chunks: a close (Sign Out) cancels it
+        // between two chunks and waits for it; cancelled or refused, nothing is copied.
+        let copied = (try? await tasks.detached(.userInitiated) { () -> Bool in
             for (source, copy) in zip(sources, copies) {
                 do {
-                    try FileManager.default.copyItem(at: source, to: outgoing.appending(path: copy.name))
+                    try Self.copyInChunks(from: source, to: outgoing.appending(path: copy.name))
                 } catch {
                     for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
                     return false
                 }
             }
             return true
-        }.value
+        }) ?? false
         copyingMessages.remove(messageRow)
         let still = (try? await store.read { db in try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageRow, client.bytes]) != nil }) ?? false
         guard copied, still else {
@@ -192,6 +194,26 @@ extension MessagesEngine {
         return (client, author, r["id"], r["author_id"])
     }
 
+    /// A picked file copied into the engine's folder a megabyte at a time, checking for a cancel
+    /// between two: a close (Sign Out) never waits for the whole of a long video. A copy cut
+    /// short is removed.
+    nonisolated static func copyInChunks(from source: URL, to destination: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let output = try FileHandle(forWritingTo: destination)
+            defer { try? output.close() }
+            while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try Task.checkCancellation()
+                try output.write(contentsOf: chunk)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
     // MARK: The transfer loop
 
     /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
@@ -221,15 +243,16 @@ extension MessagesEngine {
             // A sealed object a crash left behind (S13.1's rule for `.tmp` files).
             let folder = transfersFolder()
             // Off the engine, and still one of its tasks: a close waits for it to leave the folder.
-            spawn { _ in
-                await Task.detached(priority: .background) {
+            spawn { engine in
+                try? await engine.tasks.detached(.background) {
                     let fm = FileManager.default
                     for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                        guard !Task.isCancelled else { return }
                         let url = folder.appending(path: name)
                         let date = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
                         if Date().timeIntervalSince(date) > 3600 { try? fm.removeItem(at: url) }
                     }
-                }.value
+                }
             }
         }
         // Past the cut-over no photo or file goes up in a DM without proof, however its item
@@ -517,9 +540,9 @@ extension MessagesEngine {
             let kind = item.kind
             let prepared: MediaPreparer.Prepared
             do {
-                prepared = try await Task.detached(priority: .utility) {
+                prepared = try await tasks.detached(.utility) {
                     kind == .video ? try await MediaPreparer.prepareVideo(source, into: outgoing) : try MediaPreparer.preparePhoto(source, into: outgoing)
-                }.value
+                }
             } catch MediaPreparer.Failure.tooLarge {
                 throw UploadError.final("too_large")
             } catch is CancellationError {
@@ -565,7 +588,9 @@ extension MessagesEngine {
         defer { try? FileManager.default.removeItem(at: sealedFile) }
         let sealed: (size: Int, sha256: Bytes32)
         do {
-            sealed = try await Task.detached(priority: .utility) { try AttachmentCipher.sealFile(from: plain, to: sealedFile, key: key) }.value
+            sealed = try await tasks.detached(.utility) { try AttachmentCipher.sealFile(from: plain, to: sealedFile, key: key) }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw UploadError.final("unreadable")
         }
@@ -1102,14 +1127,14 @@ extension MessagesEngine {
             let name = MediaPreparer.name(ext)
             let destination = folder.appending(path: name)
             let key = load.key, size = Int(load.size), kind = load.kind
-            try await Task.detached(priority: .utility) {
+            try await tasks.detached(.utility) {
                 try AttachmentCipher.openFile(from: sealedFile, to: destination, key: key, expectedSize: size, expectedSHA256: sha256)
                 // Never trusted as a picture until ImageIO reads its size.
                 if kind == StoredAttachmentKind.photo.rawValue, !Self.isImage(destination) {
                     try? FileManager.default.removeItem(at: destination)
                     throw AttachmentError.badChunk
                 }
-            }.value
+            }
             await finish(state: .stored, file: name)
         } catch let error as APIError where error.isUnknownOutcome || {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }

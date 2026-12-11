@@ -85,21 +85,17 @@ extension MessagesEngine {
     /// Plain closed, for a test that needs it so: sign-up starts the loops by itself
     /// (`setHandle`), so `Pair.make(activate: false)` alone leaves both phones connected, sending,
     /// answering with receipts and writing the extensions' snapshot whenever the stream brings
-    /// something. Stops the loops and waits until the stream and the outbox have ended, then
-    /// until the work they leave behind (a history read or upload, a snapshot write) is done.
-    /// With the stream gone nothing new comes in to start more. `setActive(true)` opens Plain
-    /// again.
+    /// something. Every task the engine started is cancelled and ended (`MessagesEngine.close`,
+    /// the one way: a test never lists tasks itself), then it is opened again with its loops
+    /// stopped; `setActive(true)` starts them.
     func closeForTest() async throws {
-        let running = [streamTask, outboxTask].compactMap { $0 }
-        active = false
-        stopLoops()
-        let done = Flag()
+        let closed = Flag()
         Task {
-            for task in running { await task.value }
-            done.set()
+            await self.close()
+            self.reopen()
+            closed.set()
         }
-        try await eventually("the loops to end") { done.isSet }
-        try await eventually("the loops' own work to end") { await self.loopsWorkEnded }
+        try await eventually("every task the engine started to end") { closed.isSet }
     }
 
     /// No history read or upload, account-data sync (settings, profile, history), profile sync or
@@ -114,7 +110,7 @@ extension MessagesEngine {
     /// recheck or a queue batch, an upload or a download, a publish round). The loops, and the
     /// wakes that wait for their time, run on.
     var workEnded: Bool {
-        loopsWorkEnded && tasks.none(of: [.work, .transfer, .pump])
+        loopsWorkEnded && tasks.none(of: [.work, .transfer, .pump, .call])
     }
 }
 
@@ -171,7 +167,7 @@ struct TestDevice: Sendable {
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
         directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
-        enrollRetry: TimeInterval? = nil
+        enrollRetry: TimeInterval? = nil, signOutTaskWait: TimeInterval? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -184,6 +180,7 @@ struct TestDevice: Sendable {
         // Tests count requests: setup retries by itself only where a test asks for it.
         config.enrollRetryDelay = enrollRetry
         config.historyUploadDelay = 0.02
+        if let signOutTaskWait { config.signOutTaskWait = signOutTaskWait }
         config.baseURL = baseURL
         config.shared = shared
         // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.

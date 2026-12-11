@@ -258,14 +258,11 @@ import Testing
         await w.gate.hold(at: .afterRead)
         let a = Task { await w.ana.engine.publishAll() }
         try await eventually("A holds its read", seconds: 30) { await w.gate.isHeld }
-        // Sign Out erases only once every task the engine started ended (`EngineTasks`): it
-        // waits for the round, which is held. Released once Sign Out cancelled the rest.
-        let tasks = w.ana.engine.tasks
-        let leaving = Task { await w.ana.engine.signOut() }
-        try await eventually("Sign Out waits for the round alone", seconds: 30) { tasks.isClosed && tasks.running == [.pump: 1] }
-        await w.gate.release()
-        await leaving.value
+        // The held round ignores its cancel: Sign Out lets it go at its bound
+        // (`messagesSignOutTaskWait`) and erases, and the round, let go, sends nothing.
+        await w.ana.engine.signOut()
         try await eventually("signed out", seconds: 30) { await w.ana.probe.conversations.isEmpty }
+        await w.gate.release()
         await a.value
         try await quiet(w.ana)
         // The S1 it had read never shows: the lists stay the signed-out ones.

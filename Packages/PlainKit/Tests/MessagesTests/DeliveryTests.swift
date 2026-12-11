@@ -190,7 +190,7 @@ import Testing
     /// Minor: a muted conversation keeps its own count but raises no badge.
     @MainActor @Test func mutedRaisesNoBadge() async throws {
         let pair = try await Pair.make()
-        let service = MessagesService(backend: pair.ben.engine)
+        let service = MessagesService(backend: OwnedMessagesEngine(engine: pair.ben.engine))
         _ = await pair.ana.send("psst", in: pair.conversation)
         try await eventually("counted") { await MainActor.run { service.unreadCount == 1 } }
         try await pair.ben.engine.setMuted(until: .distantFuture, conversationID: pair.conversation)
@@ -203,7 +203,7 @@ import Testing
     /// Minor: a send the store does not take says "Not Delivered" (never "Sending" forever).
     @MainActor @Test func unsavedSendFails() async throws {
         let pair = try await Pair.make()
-        let service = MessagesService(backend: pair.ana.engine)
+        let service = MessagesService(backend: OwnedMessagesEngine(engine: pair.ana.engine))
         try await eventually("ready") { await MainActor.run { service.account.isReady } }
         let nowhere = ID16.random().uuidString
         let thread = service.thread(for: nowhere)

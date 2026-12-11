@@ -1059,22 +1059,63 @@ extension MessagesEngine {
     /// `messagesSignOutFlushWait`, so the erase never hangs on the network (sync minors). What
     /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
     /// while it waits, the device stays in the list (its removal would end that session).
+    ///
+    /// The tap takes effect on screen at once (owner, 2026-12-11: state is never unclear): the
+    /// signed-out state goes out first, the loops stop, every event that would show the account
+    /// is held back, and the app's requests wait until the erase is done (they then run on no
+    /// account). The token is kept as pending before the flush, so a crash from that instant on
+    /// finishes the erase at the next start. The flush, the wait for the engine's tasks
+    /// (`messagesSignOutTaskWait`) and the erase run behind the signed-out screen.
     func signOut() async {
         await boot()
+        guard !signingOut else { return }
+        signingOut = true
+        tasks.holdCalls(true)
         let held = token
+        let pending = held.flatMap(Base64URL.decode).flatMap(PendingSignOuts.id(of:))
+        signingOutID = pending
+        let kept = held.map(keepPendingSignOut) ?? true
+        stopLoops()
+        showSignedOut()
         var leftovers: SignOutLeftovers?
         if held != nil {
+            // Kept from the start too: a crash during the flush sends them with the session at
+            // the next start (the server keeps one copy of each).
+            if kept, let pending { saveLeftovers(await accountDataLeftovers(), id: pending) }
             await flushBeforeSignOut()
             leftovers = await accountDataLeftovers()
         }
         let removal = leftovers == nil ? deviceRemoval() : nil
-        let kept = held.map(keepPendingSignOut) ?? true
-        if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
-            saveLeftovers(leftovers, id: id)
-        }
+        if kept, let pending { saveLeftovers(leftovers, id: pending) }
         await eraseLocal(deleteAccountKey: false)
+        signingOutID = nil
+        signingOut = false
+        tasks.holdCalls(false)
         let unkept = kept ? nil : held
         leavingTask = spawn { await $0.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+    }
+
+    /// The signed-out state, sent at the tap of Sign Out: the screen shows no account from then
+    /// on, and the events that would show it are held back (`emit`) until the erase sends the
+    /// same state for good.
+    private func showSignedOut() {
+        hidingAccount = false
+        emit(.sessionEnd(nil))
+        emit(.account(.signedOut))
+        emit(.signInMethod(nil))
+        emit(.bannedRule(nil))
+        emit(.connection(.offline))
+        emit(.codeFingerprint(nil))
+        emit(.profile(MessagesProfile()))
+        emit(.photos([:]))
+        emit(.unsentCount(0))
+        emit(.conversations([]))
+        emit(.requests([]))
+        emit(.friends([]))
+        emit(.blocked([]))
+        for conversation in typingIn.keys { emit(.typing(conversationID: conversation.uuidString, people: [])) }
+        if let visible = visibleConversation { emit(.messagesChanged(conversationID: visible.uuidString)) }
+        hidingAccount = true
     }
 
     /// What removing this device from the list at Sign Out needs, read before the erase: the
@@ -1330,7 +1371,8 @@ extension MessagesEngine {
     }
 
     private func signOutPendingTokens() async {
-        for id in pendingSignOutIDs() {
+        // Not the Sign Out under way: its session still sends what the account lacks.
+        for id in pendingSignOutIDs() where id != signingOutID {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
             // What the phone changed and could not send before it signed out goes first, with
             // the session it was made under (sync minors).
@@ -1423,11 +1465,15 @@ extension MessagesEngine {
     ///
     /// Every task the engine started is cancelled and has ended before the store is closed and
     /// its files removed (`close`): none of the old session's work still uses them.
+    ///
+    /// The wait is bounded (`messagesSignOutTaskWait`): a task still running then is let go
+    /// (`EngineTasks.close(within:)`, its kind logged), and the store is closed under it, so a
+    /// stuck task never keeps an account on the phone.
     func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
         // From one of the engine's own tasks, a wait for every task would wait for itself: the
         // erase that does not wait lets the store go once that task ended too.
         guard !tasks.isRunningInOwnTask else { return eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice) }
-        await tasks.close()
+        _ = await tasks.close(within: config.signOutTaskWait)
         eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
         tasks.open()
     }
@@ -1438,6 +1484,8 @@ extension MessagesEngine {
     /// engine started has ended (`EngineTasks.closeThen`), which cancels them all now and starts
     /// none until then. A new store waits for it (`runEnrollment`).
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
+        // What follows sends the signed-out state for good.
+        hidingAccount = false
         let old = store, directory = config.directory
         store = nil
         tasks.closeThen {

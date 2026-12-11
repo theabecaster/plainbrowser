@@ -37,7 +37,7 @@ extension MessagesService {
         configuration.shared = shared?.files
         configuration.trustNotification = shared?.trustNotification
         let engine = MessagesEngine(configuration)
-        return MessagesService(backend: engine)
+        return MessagesService(backend: OwnedMessagesEngine(engine: engine))
     }
 
     /// The app's Keychain store for this build's server, alone: what `live` reads its secrets

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -39,7 +40,9 @@ import Testing
     /// (one-shot work); a photo's upload held by the server (a transfer); a publish round held
     /// before its read (the pump).
     private func everyKindUnderWay(in directory: URL? = nil) async throws -> (ana: TestDevice, ben: TestDevice, gate: PumpGate, picks: MediaTests.Picks) {
-        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
+        // Sign Out's wait for the held round is not cut at its 2 s bound here: the test that
+        // cuts it is `signOutLetsAStuckTaskGoAtItsBound`.
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory, signOutTaskWait: 600)
         let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
         try await ana.signUp(name: "ana", handle: "ana")
         try await ben.signUp(name: "ben", handle: "ben")
@@ -134,6 +137,8 @@ import Testing
             await ana.engine.signOut()
             signedOut.set()
         }
+        // The screen is signed out at the tap, before anything waits.
+        try await eventually("signed out on screen") { await ana.probe.account == .signedOut }
         // The flush before the erase waits for at most `messagesSignOutFlushWait`; then the close.
         try await eventually("everything but the held round ended", seconds: 30) { tasks.isClosed && tasks.running == [.pump: 1] }
         #expect(!signedOut.isSet, "Sign Out returned while a publish round was still under way")
@@ -185,6 +190,54 @@ import Testing
         #expect(!(await log.all.contains("started after close")))
         #expect(tasks.running.isEmpty)
         #expect(await d.shutDown())
+    }
+
+    /// Sign Out with a task that ignores its cancel (owner, 2026-12-11): the screen is signed out
+    /// at the tap; the erase comes at the 2 s bound (`messagesSignOutTaskWait`) with the task
+    /// still running; the task then finds no store, writes nothing of the old account and can
+    /// start nothing.
+    @Test func signOutLetsAStuckTaskGoAtItsBound() async throws {
+        let folder = StoreFolder("plain-engine-close")
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        let file = folder.url.appending(path: "messages.sqlite")
+        try await folder.run { try await stuckTaskAtSignOut(folder, file) }
+    }
+
+    private func stuckTaskAtSignOut(_ folder: StoreFolder, _ file: URL) async throws {
+        let ana = folder.add(await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: folder.url))
+        try await ana.signUp(name: "ana", handle: "ana")
+        await ana.engine.setActive(true)
+        try await eventually("connected") { await ana.probe.connection == .connected }
+        let engine = ana.engine
+        let gate = PumpGate(), log = Log()
+        let stuck = await engine.spawn(.work) { engine in
+            await gate.pass()
+            let store = engine.store
+            await log.add(store == nil ? "no store" : "a store")
+            let wrote = await store?.attempt("test.stuckTask") { db -> Void in
+                try db.execute(sql: "UPDATE account SET read_receipts = 0 WHERE id = 1")
+            } != nil
+            await log.add(wrote ? "wrote" : "wrote nothing")
+            await log.add(engine.spawn { _ in } == nil ? "started nothing" : "started a task")
+        }
+        #expect(stuck != nil)
+        let start = ContinuousClock.now
+        let signedOut = Flag()
+        Task {
+            await engine.signOut()
+            signedOut.set()
+        }
+        try await eventually("signed out on screen") { await ana.probe.account == .signedOut }
+        #expect(await ana.probe.conversations.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: file.path), "erased before the wait for the stuck task")
+        #expect(!signedOut.isSet)
+        try await eventually("Sign Out returned at its bound", seconds: 30) { signedOut.isSet }
+        #expect(start.duration(to: .now) >= .seconds(FixedChoices.messagesSignOutTaskWait))
+        #expect(await engine.store == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        await gate.release()
+        await stuck?.value
+        #expect(await log.all == ["no store", "wrote nothing", "started nothing"])
     }
 
     private actor Log {

@@ -39,6 +39,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// How long accepted records wait before they go up to the history log (`FixedChoices`);
     /// tests shorten it.
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
+    /// How long an erase waits for the engine's tasks (`eraseLocal`); tests that hold a task on
+    /// purpose wait longer.
+    var signOutTaskWait: TimeInterval = FixedChoices.messagesSignOutTaskWait
     /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
     /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
@@ -100,7 +103,7 @@ enum ProfilePending: String, Codable, Sendable {
 /// Messages' engine: the store, the network client and the sync loops behind `MessagesService`
 /// (plan §8, "The app"). One actor: every change to the engine's state is serialized here, the
 /// database work runs on the SQLite layer's queues and the network on URLSession's.
-actor MessagesEngine: MessagesBackend {
+actor MessagesEngine {
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
@@ -344,6 +347,13 @@ actor MessagesEngine: MessagesBackend {
     var signOutTask: Task<Void, Never>?
     /// The server side of the last Sign Out, which runs after the erase.
     var leavingTask: Task<Void, Never>?
+    /// A Sign Out runs (`signOut`): from its tap to the end of its erase.
+    var signingOut = false
+    /// Its pending sign-out's id: the pass over pending sign-outs leaves it until the erase.
+    var signingOutID: ID16?
+    /// Events that would show the account are held back (`emit`): the screen was signed out at
+    /// the tap of Sign Out, before its erase.
+    var hidingAccount = false
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).
     var prekeyUpkeep = false
@@ -433,6 +443,13 @@ actor MessagesEngine: MessagesBackend {
 
     private func greet(_ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         await boot()
+        // A Sign Out under way: the screen is signed out already.
+        guard !hidingAccount else {
+            for event: MessagesBackendEvent in [.account(.signedOut), .connection(.offline), .profile(MessagesProfile()), .sessionEnd(nil)] {
+                continuation.yield(event)
+            }
+            return
+        }
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
@@ -444,11 +461,13 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func emit(_ event: MessagesBackendEvent) {
+        guard !hidingAccount else { return }
         for c in continuations.all { c.yield(event) }
     }
 
     var accountState: MessagesAccountState {
         guard booted else { return .loading }
+        if signingOut { return .signedOut }
         if updateRequired { return .updateRequired }
         guard let session else { return .signedOut }
         if session.banned { return .banned }
@@ -744,50 +763,7 @@ actor MessagesEngine: MessagesBackend {
         setConnection(.offline)
     }
 
-    // MARK: Tasks
-
-    /// Starts `work` as a task of this engine, registered with `tasks` in this step, so a close
-    /// that comes later cancels it and waits for it. Nil when the engine is closed: nothing
-    /// starts. `work` runs on the engine, as a `Task {}` started here would.
-    @discardableResult
-    func spawn<T: Sendable>(_ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async -> T) -> Task<T, Never>? {
-        guard let id = tasks.register(kind) else { return nil }
-        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
-        let task = Task {
-            defer { self.tasks.end(id) }
-            return await EngineTasks.$current.withValue(mark) { await work(self) }
-        }
-        tasks.attach(id) { task.cancel() }
-        return task
-    }
-
-    /// `spawn` for work that throws.
-    func spawnThrowing<T: Sendable>(
-        _ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async throws -> T
-    ) -> Task<T, any Error>? {
-        guard let id = tasks.register(kind) else { return nil }
-        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
-        let task = Task {
-            defer { self.tasks.end(id) }
-            return try await EngineTasks.$current.withValue(mark) { try await work(self) }
-        }
-        tasks.attach(id) { task.cancel() }
-        return task
-    }
-
-    /// `spawn` for a caller off the engine (a database write, a transfer's progress, a new
-    /// listener): registered in the caller's step, the work hops onto the engine.
-    @discardableResult
-    nonisolated func spawnOff(_ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) -> Task<Void, Never>? {
-        guard let id = tasks.register(kind) else { return nil }
-        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
-        let task = Task {
-            defer { self.tasks.end(id) }
-            await EngineTasks.$current.withValue(mark) { await work(self) }
-        }
-        tasks.attach(id) { task.cancel() }
-        return task
-    }
+    // MARK: Tasks (starting them: `EngineTasks.swift`)
 
     /// Plain closed: every task this engine started cancelled and ended (`EngineTasks.close`),
     /// and none starts until `reopen`. Then the loops' state is let go. The store stays open:

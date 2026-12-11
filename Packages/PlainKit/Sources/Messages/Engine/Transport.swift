@@ -115,6 +115,7 @@ final class URLSessionTransport: MessagesTransport {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPURLResponse, any Error>) in
                 let task = transferSession.uploadTask(with: request, fromFile: file) { _, response, error in
+                    box.finish()
                     if let error { return continuation.resume(throwing: error) }
                     guard let http = response as? HTTPURLResponse else { return continuation.resume(throwing: URLError(.badServerResponse)) }
                     continuation.resume(returning: http)
@@ -144,39 +145,57 @@ final class URLSessionTransport: MessagesTransport {
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         let (bytes, response) = try await streamSession.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        let chunks = AsyncThrowingStream<Data, any Error> { continuation in
-            let task = Task {
-                do {
-                    // Lines are the stream's own unit; a chunk per line keeps events prompt.
-                    var buffer = Data()
-                    for try await byte in bytes {
-                        buffer.append(byte)
-                        if byte == 0x0A {
-                            continuation.yield(buffer)
-                            buffer = Data()
-                        }
-                    }
-                    if !buffer.isEmpty { continuation.yield(buffer) }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in
-                task.cancel()
-                bytes.task.cancel()
-            }
-        }
+        // Read in the reader's own task, a line at a time: no task of the transport's own runs
+        // beside it, so a close that ends the reader ends the reading (`EngineTasks`).
+        let lines = LineReader(bytes)
+        let chunks = AsyncThrowingStream<Data, any Error>(unfolding: { try await lines.next() })
         return (http, chunks)
     }
 }
 
+/// The event stream's bytes as lines (the stream's own unit; a chunk per line keeps events
+/// prompt), read by whoever iterates them. The request ends with the reader.
+private final class LineReader: @unchecked Sendable {
+    private var bytes: URLSession.AsyncBytes.AsyncIterator
+    private let task: URLSessionDataTask
+    private var done = false
+
+    init(_ bytes: URLSession.AsyncBytes) {
+        self.bytes = bytes.makeAsyncIterator()
+        task = bytes.task
+    }
+
+    deinit { task.cancel() }
+
+    /// The next line, its newline kept; the last one without; nil at the end. Called by one
+    /// reader at a time (the stream's iteration).
+    func next() async throws -> Data? {
+        guard !done else { return nil }
+        var buffer = Data()
+        do {
+            while let byte = try await bytes.next() {
+                buffer.append(byte)
+                if byte == 0x0A { return buffer }
+            }
+        } catch {
+            done = true
+            task.cancel()
+            throw error
+        }
+        done = true
+        return buffer.isEmpty ? nil : buffer
+    }
+}
+
 /// An upload's task, its cancel and its progress: the task's byte counts are read on a timer
-/// (4 times a second) rather than by key-value observation, so nothing outlives the task.
+/// (4 times a second) rather than by key-value observation, so nothing outlives the task. A
+/// progress call runs under the lock, and `finish` takes it: once the upload ended, no call is
+/// under way and none comes.
 private final class TaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var cancelled = false
+    private var finished = false
     private var timer: DispatchSourceTimer?
 
     func start(_ task: URLSessionTask, fraction: @escaping @Sendable (URLSessionTask) -> Double?, progress: @escaping @Sendable (Double) -> Void) {
@@ -193,7 +212,10 @@ private final class TaskBox: @unchecked Sendable {
                 self.stopTimer()
                 return
             }
-            if let value = fraction(task) { progress(min(1, max(0, value))) }
+            self.lock.withLock {
+                guard !self.finished, let value = fraction(task) else { return }
+                progress(min(1, max(0, value)))
+            }
         }
         timer.resume()
         if go { task.resume() } else { task.cancel() }
@@ -213,6 +235,12 @@ private final class TaskBox: @unchecked Sendable {
             return self.task
         }
         task?.cancel()
+        stopTimer()
+    }
+
+    /// The upload ended: no progress call is under way, and none comes.
+    func finish() {
+        lock.withLock { finished = true }
         stopTimer()
     }
 

@@ -219,6 +219,12 @@ extension FixedChoices {
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.
     public static let messagesSignOutFlushWait: TimeInterval = 3
+    /// After that flush, Sign Out waits at most this long for the engine's own work to end
+    /// (`EngineTasks.close(within:)`) before it closes the store and removes its files. The
+    /// screen is signed out from the tap on, so the wait is never seen. Every task is cancelled
+    /// first and ends within milliseconds; 2 s covers a loaded phone, and a task still running
+    /// then is let go (its kind logged) so a stuck task never keeps an account on the phone.
+    public static let messagesSignOutTaskWait: TimeInterval = 2
 }
 
 // Photos, videos and files in Messages (media-send, owner 2026-12-07).

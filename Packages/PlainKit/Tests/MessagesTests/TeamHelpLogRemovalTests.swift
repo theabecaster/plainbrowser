@@ -149,12 +149,9 @@ struct TeamHelpLogRemovalTests {
         let file = folder.appending(path: "a.json")
         try JSONEncoder().encode(Log(text: "kept")).write(to: file)
         let engine = FakeEngine()
-        await engine.setFailing(true)
-        let store = TeamLogStore(eraseState: { await engine.state() }, openRetries: [.milliseconds(200), .milliseconds(200)])
-        let opening = Task { await store.open(file) }
-        try await Task.sleep(for: .milliseconds(100))
-        await engine.setFailing(false)
-        let (data, lease) = await opening.value
+        await engine.failNext(2)
+        let store = TeamLogStore(eraseState: { await engine.state() }, openRetries: [.milliseconds(10), .milliseconds(10), .milliseconds(10)])
+        let (data, lease) = await store.open(file)
         #expect(data.flatMap { try? JSONDecoder().decode(Log.self, from: $0) } == Log(text: "kept"))
         await store.write(Log(text: "more"), to: file, lease: lease)
         #expect(read(file) == Log(text: "more"))
@@ -319,6 +316,7 @@ struct TeamHelpLogRemovalTests {
 private actor FakeEngine {
     private var token: String?
     private var failing = false
+    private var failures = 0
     private var holding = false
     private var held: [CheckedContinuation<Void, Never>] = []
 
@@ -326,7 +324,8 @@ private actor FakeEngine {
 
     func state() async -> TeamHelpEraseState {
         let now: TeamHelpEraseState
-        if failing {
+        if failing || failures > 0 {
+            failures = max(0, failures - 1)
             now = .unknown
         } else if let token {
             now = .owed(token)
@@ -341,6 +340,8 @@ private actor FakeEngine {
     func acknowledge(_ token: String) { if self.token == token { self.token = nil } }
     func settle() { token = nil }
     func setFailing(_ on: Bool) { failing = on }
+    /// The next `count` reads fail, then reads work again.
+    func failNext(_ count: Int) { failures = count }
     func setHolding(_ on: Bool) { holding = on }
     func releaseHeld() {
         let waiting = held

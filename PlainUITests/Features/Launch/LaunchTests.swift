@@ -128,9 +128,18 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertFalse((field.value as? String ?? "").contains("/launch"), "the fresh search starts empty")
 
-        // A swipe down goes back to the tab, as it was.
-        app.otherElements["searchCard"].waitForStableFrame()
-        app.otherElements["searchCard"].swipeDown()
+        // A swipe down goes back to the tab, as it was. Not `swipeDown()`: its 0.2 s of moves can
+        // reach the app as only a touch down and a lift 200 pt lower on a loaded host, which no pan
+        // sees (lane ci-green, 2026-12-11: an instant drag leaves the sheet up, 2 of 2). A longer,
+        // half-second drag, past the collapse point and faster than the flick speed.
+        let card = app.otherElements["searchCard"]
+        card.waitForStableFrame()
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: card.frame.midX, dy: card.frame.midY - 100))
+        start.press(
+            forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
+            withVelocity: XCUIGestureVelocity(600), thenHoldForDuration: 0
+        )
         let gone = NSPredicate { _, _ in !app.keyboards.firstMatch.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3), .completed)
         app.waitForPage("Launch Page")

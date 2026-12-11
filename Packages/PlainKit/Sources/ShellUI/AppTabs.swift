@@ -70,7 +70,6 @@ public final class AppTabs {
         self.now = now
         privateTabs = PrivateTabsKeeper(database: database)
         store = TabStore(session: TabSession(windows: []), now: now)
-        freshProfileNames = Dictionary(uniqueKeysWithValues: store.profiles.map { ($0.id, $0.name) })
         // A fresh store has one empty window no scene asked for; claims replace it.
         unclaimedPlaceholder = store.windows.first?.id
         wireStore()
@@ -81,10 +80,6 @@ public final class AppTabs {
     let privateTabs: PrivateTabsKeeper
     /// Private tabs came back from the last launch (the lock closes over them).
     var onPrivateTabsRestored: (() -> Void)?
-
-    /// The profiles' names in the fresh store, before the session is in: one that differs at load
-    /// was renamed meanwhile.
-    private let freshProfileNames: [ProfileID: String]
 
     /// The empty window a fresh in-memory store starts with, until a scene claims its own.
     private var unclaimedPlaceholder: WindowID?
@@ -230,9 +225,12 @@ public final class AppTabs {
     /// Reads the saved session again when the last read failed. Call when the app comes back to
     /// the foreground: the tabs opened since launch join the session and are written, so none
     /// lives in memory only for longer than a trip to the background.
-    func retryLoad() async {
-        guard isLoadDone, !isLoaded else { return }
+    /// Returns whether the session is in now and was not before.
+    @discardableResult
+    func retryLoad() async -> Bool {
+        guard isLoadDone, !isLoaded else { return false }
         await load()
+        return isLoaded
     }
 
     /// `isRetry`: an earlier read failed, so each scene has saved its in-memory window's id with
@@ -321,11 +319,10 @@ public final class AppTabs {
         }
         let madeProfiles = before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
         session.profiles += madeProfiles
-        // A profile renamed meanwhile keeps its new name: the user's latest word. So does one that
-        // came while unread (iCloud sync, then perhaps renamed here): its name is newer than the
-        // saved one, written by an earlier launch.
+        // A profile named meanwhile (renamed here, or by iCloud sync) keeps that name: it is newer
+        // than the saved one, written by an earlier launch.
         var renamedProfiles = false
-        for profile in before.profiles where freshProfileNames[profile.id].map({ $0 != profile.name }) ?? true {
+        for profile in before.profiles where current.namedProfileIDs.contains(profile.id) {
             guard let index = session.profiles.firstIndex(where: { $0.id == profile.id }),
                   session.profiles[index].name != profile.name else { continue }
             session.profiles[index].name = profile.name
@@ -337,6 +334,11 @@ public final class AppTabs {
         let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
         store = loaded
         wireStore()
+        // A saved profile deleted meanwhile (here, or by iCloud sync) goes, with its saved and
+        // archived tabs, as it would have with the session in (writes).
+        for profile in current.deletedProfileIDs where loaded.profile(profile) != nil {
+            loaded.deleteProfile(profile)
+        }
         // A profile made meanwhile with a saved one's name gets a numbered name, as a synced one
         // does (writes when it renames).
         if !madeProfiles.isEmpty || renamedProfiles { loaded.applyRemoteProfiles([]) }

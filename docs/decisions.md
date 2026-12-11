@@ -2301,7 +2301,8 @@ its outer screen takes none, and iPhone has no system New Window button
   opened never live in memory only past a trip to the background (lead ruling, 2026-12-10).
   Private tabs come back whole (opener, dates) and go to the window that took their saved one
   (one whose engine tab a window made stays there), and the private file is written again;
-  empty halves stay as they were. A save on leaving whose background time runs out stops waiting for a slow write; the write goes
+  empty halves stay as they were; splits keep their identity. Profiles named or deleted meanwhile
+  (here or by iCloud sync) stay so, and a deleted one's data goes once the list is known. A save on leaving whose background time runs out stops waiting for a slow write; the write goes
   on. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.

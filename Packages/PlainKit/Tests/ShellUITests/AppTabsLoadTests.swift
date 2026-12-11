@@ -190,8 +190,9 @@ import WebKit
         app.store.close(closed)
         try await makeSessionReadable(database)
         // Back in the foreground (`BrowserSession.retrySessionRead`).
-        await app.retryLoad()
+        #expect(await app.retryLoad(), "this read brought the session in")
         #expect(app.isLoaded)
+        #expect(await app.retryLoad() == false, "once in, it is not read again")
         // Written with no further change: the store's own flush only waits for what is queued.
         await app.store.flush()
         let saved = try await database.loadTabSession()
@@ -573,6 +574,76 @@ import WebKit
         let savedNames = Dictionary(uniqueKeysWithValues: saved.profiles.map { ($0.id, $0.name) })
         #expect(savedNames[work] == "Office")
         #expect(savedNames[school] == "Study")
+    }
+
+    @Test func aSavedProfileNamedPersonalAgainWhileUnreadKeepsThatName() async throws {
+        let database = try AppDatabase.inMemory()
+        let earlier = AppTabs(database: { database })
+        _ = earlier.claim(saved: nil)
+        await earlier.load()
+        #expect(earlier.store.renameProfile(Profile.defaultID, to: "Home"))
+        await earlier.flush()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        _ = app.claim(saved: nil)
+        await app.load()
+        // iCloud names it Personal again: the name the unread store already shows.
+        app.applyRemoteProfiles([Profile(id: Profile.defaultID, name: "Personal")])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.store.profiles.first { $0.id == Profile.defaultID }?.name == "Personal")
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(saved.profiles.first { $0.id == Profile.defaultID }?.name == "Personal")
+    }
+
+    @Test func aSavedProfileDeletedWhileUnreadStaysDeleted() async throws {
+        let database = try AppDatabase.inMemory()
+        let earlier = AppTabs(database: { database })
+        let first = earlier.claim(saved: nil)
+        await earlier.load()
+        let work = try #require(earlier.store.addProfile(named: "Work"))
+        let kept = earlier.store.open(URL(string: "https://example.com/personal"), in: first)
+        let workTab = earlier.store.open(URL(string: "https://example.com/work"), in: first, profile: work)
+        await earlier.flush()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        _ = app.claim(saved: nil)
+        await app.load()
+        // iCloud brings the saved profile; the user deletes it here.
+        app.applyRemoteProfiles([Profile(id: work, name: "Work")])
+        app.store.deleteProfile(work)
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.profile(work) == nil, "the deleted profile does not come back")
+        #expect(app.store.tabs[workTab] == nil, "nor its saved tab")
+        #expect(app.store.tabs[kept] != nil)
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(!saved.profiles.contains { $0.id == work })
+        #expect(!saved.tabs.contains { $0.id == workTab })
+        #expect(saved.tabs.contains { $0.id == kept })
+    }
+
+    @Test func aProfileDeletedWhileUnreadThenSyncedBackStays() async throws {
+        let database = try AppDatabase.inMemory()
+        let earlier = AppTabs(database: { database })
+        _ = earlier.claim(saved: nil)
+        await earlier.load()
+        let work = try #require(earlier.store.addProfile(named: "Work"))
+        await earlier.flush()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        _ = app.claim(saved: nil)
+        await app.load()
+        app.applyRemoteProfiles([Profile(id: work, name: "Work")])
+        app.store.deleteProfile(work)
+        // Another device still has it and syncs it back.
+        app.applyRemoteProfiles([Profile(id: work, name: "Work")])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.store.profile(work) != nil)
     }
 
     @Test func aPrivateSplitKeepsItsIdentityOnALateRead() async throws {

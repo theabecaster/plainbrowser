@@ -35,6 +35,11 @@ public final class TabStore {
     /// trace. It stops being one once something loads in it. Memory only: at launch an empty tab
     /// in a split on screen is one again, since it stands where the empty pane stood.
     public private(set) var emptyHalfTabIDs: Set<TabID> = []
+    /// Profiles this store named (made, renamed, or named by iCloud sync) and deleted: a store
+    /// that takes over from it (`AppTabs`, a session read late) keeps those changes over its own.
+    /// Memory only.
+    @ObservationIgnored public private(set) var namedProfileIDs: Set<ProfileID> = []
+    @ObservationIgnored public private(set) var deletedProfileIDs: Set<ProfileID> = []
 
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
@@ -539,6 +544,7 @@ public final class TabStore {
         guard canAddProfile, let clean = Profile.cleanName(name), !isProfileNameTaken(clean) else { return nil }
         let profile = Profile(name: clean)
         profiles.append(profile)
+        namedProfileIDs.insert(profile.id)
         saveSession()
         return profile.id
     }
@@ -548,6 +554,7 @@ public final class TabStore {
     public func renameProfile(_ id: ProfileID, to name: String) -> Bool {
         guard let index = profiles.firstIndex(where: { $0.id == id }), let clean = Profile.cleanName(name),
               !isProfileNameTaken(clean, besides: id) else { return false }
+        namedProfileIDs.insert(id)
         guard profiles[index].name != clean else { return true }
         profiles[index].name = clean
         saveSession()
@@ -564,6 +571,8 @@ public final class TabStore {
         var changed = false
         for incoming in remote {
             guard let name = Profile.cleanName(incoming.name) else { continue }
+            namedProfileIDs.insert(incoming.id)
+            deletedProfileIDs.remove(incoming.id)
             if let index = profiles.firstIndex(where: { $0.id == incoming.id }) {
                 if profiles[index].name != name {
                     profiles[index].name = name
@@ -638,6 +647,8 @@ public final class TabStore {
         clearOpeners(of: Set(removed))
         recentlyClosed = Self.batches(recentlyClosed, keeping: Set(profiles.map(\.id)).subtracting([id]))
         profiles.removeAll { $0.id == id }
+        namedProfileIDs.remove(id)
+        deletedProfileIDs.insert(id)
         persistence?.enqueue(.deleteProfile(id))
         saveSession()
         return removed

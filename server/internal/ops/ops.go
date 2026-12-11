@@ -103,12 +103,12 @@ plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <te
 plain-server reports hold <id> on|off --reason <text> [--rev <n>]   (--rev: the report's revision as read)
 plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason account|comments) [--rev <n>] [--generation <token>]   (--report: rules 1-9; a banned account: no change; --rev: an account banned before, its ban_rev)
 plain-server unban <account_id|@handle> [--rev <n>] [--generation <token>] [--mistake]   (not banned: no change)
-plain-server invite mint [--count n] | invite hold|release <@handle> [--generation <token>]
+plain-server invite mint [--count n] | invite hold|release <@handle>
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server accounts cap [<n>]   (no number: show max_accounts and the active accounts; n is 1 to 1,000,000 and not below the active count)
 plain-server account history <account_id|@handle> [--json] [--database <url>]   (holds, removals, bans and appeals of one account)
-plain-server moderators add|remove <@handle> [--generation <token>]
+plain-server moderators add|remove <@handle>
 plain-server comments show <id> | comments held | comments sites [--json] [--database <url>]
 plain-server comments hold <id> --account <a> [--rev <n>] [--incarnation <token>] | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]
 plain-server comments restore <id> --account <a> [--rev <n>] [--incarnation <token>] [--mistake] | comments unsilence <id> --account <a> --rev <n>
@@ -1033,18 +1033,17 @@ func (e *Env) inviteMint(ctx context.Context, count string) error {
 	return e.logRow(ctx, "invite mint", nil, nil, nil, strconv.Itoa(n))
 }
 
-// inviteHold is invite hold|release: under the account's row lock, the
-// generation given checked (review 88-2: a ban sets the hold too), the flag
-// set and the log row written, in one transaction.
+// inviteHold is invite hold|release: the flag set and its log row, in one
+// transaction. An operator set-up verb with no person's content at stake:
+// it takes no --generation (the lead, 2026-12-11; docs/decisions.md).
 func (e *Env) inviteHold(ctx context.Context, who string, hold bool, flags map[string]string) error {
+	if err := noGeneration(flags); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(who, "@") {
 		return errors.New("an @handle is needed")
 	}
 	id, err := e.account(ctx, who)
-	if err != nil {
-		return err
-	}
-	gen, err := e.optGeneration(flags)
 	if err != nil {
 		return err
 	}
@@ -1053,12 +1052,6 @@ func (e *Env) inviteHold(ctx context.Context, who string, hold bool, flags map[s
 		name = "invite hold"
 	}
 	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
-			return err
-		}
-		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
-			return err
-		}
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET invite_hold = $2 WHERE id = $1`, id, hold); err != nil {
 			return err
 		}
@@ -1070,10 +1063,18 @@ func (e *Env) inviteHold(ctx context.Context, who string, hold bool, flags map[s
 	return nil
 }
 
+// noGeneration refuses --generation on a verb that does not take it.
+func noGeneration(flags map[string]string) error {
+	if _, ok := flags["generation"]; ok {
+		return errors.New("--generation is only for ban and unban")
+	}
+	return nil
+}
+
 // optGeneration reads --generation: the account as the operator read it
-// (account history's generation, review 88-2). Every command that acts on
-// an account by its id or handle takes it; without it the command acts and
-// warns on stderr (it becomes required once the moderation tool passes it).
+// (account history's generation, an opaque token, review 88-2). ban and
+// unban take it; without it they act and warn on stderr (it becomes
+// required once the moderation tool passes it).
 func (e *Env) optGeneration(flags map[string]string) (*string, error) {
 	v, ok := flags["generation"]
 	if !ok {
@@ -1157,18 +1158,17 @@ func (e *Env) gateOff(ctx context.Context) error {
 	return e.logRow(ctx, "gate off", nil, nil, nil, "")
 }
 
-// moderators is moderators add|remove: under the account's row lock (FOR
-// SHARE: a ban or unban waits), the generation given checked (review 88-2),
-// the change and its log row in one transaction.
+// moderators is moderators add|remove: the change and its log row in one
+// transaction. An operator set-up verb with no person's content at stake:
+// it takes no --generation (the lead, 2026-12-11; docs/decisions.md).
 func (e *Env) moderators(ctx context.Context, who string, add bool, flags map[string]string) error {
+	if err := noGeneration(flags); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(who, "@") {
 		return errors.New("an @handle is needed")
 	}
 	id, err := e.account(ctx, who)
-	if err != nil {
-		return err
-	}
-	gen, err := e.optGeneration(flags)
 	if err != nil {
 		return err
 	}
@@ -1177,12 +1177,6 @@ func (e *Env) moderators(ctx context.Context, who string, add bool, flags map[st
 		name = "moderators add"
 	}
 	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, id); err != nil {
-			return err
-		}
-		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
-			return err
-		}
 		var err error
 		if add {
 			_, err = tx.Exec(ctx, `INSERT INTO moderators (account_id, since) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, e.Clock.Now())

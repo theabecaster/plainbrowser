@@ -117,7 +117,14 @@ func lockForDelete(ctx context.Context, tx pgx.Tx, id ids.ID) (*account, error) 
 	if _, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID]); err != nil {
 		return nil, err
 	}
-	return lockAccount(ctx, tx, id)
+	a, err := lockAccount(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	// The deletion deletes the account's decisions, which writes the
+	// revision floor: its lock after the accounts rows, before anything
+	// else (modevents' order, after 2).
+	return a, modevents.LockFloor(ctx, tx)
 }
 
 func (s *Service) afterDelete() {

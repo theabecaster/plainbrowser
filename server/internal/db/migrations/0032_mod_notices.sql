@@ -80,6 +80,9 @@ CREATE INDEX mod_floor_rev ON mod_floor (rev);
 CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
 BEGIN
     IF OLD.kind IN ('comment', 'ban') THEN
+        -- Floor writes one at a time (review 95-1; modevents.LockFloor, which
+        -- every deleting path takes first: here only as a guard).
+        PERFORM pg_advisory_xact_lock(31032, 0);
         INSERT INTO mod_floor (rev) SELECT OLD.rev WHERE OLD.rev > (SELECT coalesce(max(rev), 0) FROM mod_floor);
     END IF;
     RETURN OLD;

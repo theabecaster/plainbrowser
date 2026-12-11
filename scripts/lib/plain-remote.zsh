@@ -341,14 +341,16 @@ for try in 1 2 3; do
   # Free slots: fs of the first $cap (simulator slots), fb of the rest (build-only). sims: the
   # simulator jobs the host may still start (its cap less those running), when it has a cap. A taken
   # slot holds a simulator job unless a live build job of this version says otherwise (<lock>.build,
-  # its pid): queue copies from before 2026-12-10 say no kind, so their jobs count as simulators.
+  # its pid and that process start time, so a pid used again says nothing): queue copies from
+  # before 2026-12-10 say no kind, so their jobs count as simulators.
   fs=0 fb=0 i=0 sims=$all
   for k; do
     i=$((i + 1))
     if /usr/bin/lockf -s -t 0 -k "$k" true; then if [ $i -le "$cap" ]; then fs=$((fs + 1)); else fb=$((fb + 1)); fi; continue; fi
     [ "$cap" -lt "$all" ] || continue
     [ "$k" = "$own" ] && continue
-    bp=$(cat "$k.build" 2>/dev/null) && num "$bp" && kill -0 "$bp" 2>/dev/null && continue
+    bp="" bs=""; read -r bp bs <"$k.build" 2>/dev/null
+    num "$bp" && [ -n "$bs" ] && [ "$(echo $(ps -o lstart= -p "$bp" 2>/dev/null))" = "$bs" ] && continue
     sims=$((sims - 1))
   done
   [ "$cap" -lt "$all" ] && sims=$((cap - (all - sims)))
@@ -411,7 +413,8 @@ fi
 # simulator cap does not count it as a simulator (see the gate).
 build=""
 if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
-  echo $$ >"$own.build.$$" && mv -f "$own.build.$$" "$own.build" && build=$own.build
+  echo $$ $(ps -o lstart= -p $$) >"$own.build.$$" && mv -f "$own.build.$$" "$own.build" && build=$own.build
+  rm -f "$own.build.$$"
 fi
 unset plain_gate plain_pool plain_cap plain_kind plain_colock
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
@@ -432,7 +435,7 @@ release() {
 }
 done_job() {
   release
-  [ -n "$build" ] && [ "$(cat "$build" 2>/dev/null)" = $$ ] && rm -f "$build"
+  [ -n "$build" ] && read -r bp bs <"$build" 2>/dev/null && [ "$bp" = $$ ] && rm -f "$build"
   end=$(date +%s); h=$label
   mkdir -p "${log%/*}" 2>/dev/null
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
@@ -512,7 +515,7 @@ on_host() {
 # waiton: every host this job may run on ("local" is this Mac's slots); ticketed: the hosts that
 # may hold its ticket; backoff[host]: the round until which this job leaves that host alone (its
 # sync there failed), so a lane that cannot sync never holds up the jobs behind it.
-waiton=() ticketed=() round=0 tries=0 unmarked_off=() down=()
+waiton=() ticketed=() round=0 tries=0 unmarked_off=() down=() withdrawn=()
 typeset -A backoff
 [[ $host == local || $host == auto:* ]] && waiton=(local)
 waiton+=($hosts)
@@ -530,6 +533,8 @@ put_tickets() {
     [[ -n $only && $h != $only ]] && continue
     backed_off $h && continue
     (( ${down[(Ie)$h]} )) && continue
+    # A host whose gate withdrew the ticket (held, busy) gets it back from its own gate only.
+    (( ${withdrawn[(Ie)$h]} )) && continue
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
     if [[ $h == local ]]; then on_host local "$put_sh" $ticket /local; continue; fi
     on_host $h "$put_sh" $ticket "" & putpids+=($!) hs+=($h)
@@ -691,7 +696,10 @@ while true; do
     fi
     # The gate of a priority job writes its mark there: it is cleaned up with the others.
     (( prio )) && [[ -n $v ]] && ! (( ${marked[(Ie)$h]} )) && marked+=($h)
+    if [[ $v == (held|busy) ]]; then (( ${withdrawn[(Ie)$h]} )) || withdrawn+=($h); else withdrawn=(${withdrawn:#$h}); fi
     [[ $v == go ]] || continue
+    # PLAIN_REMOTE_WAIT is the latest start: a go after it starts nothing (give_up says so).
+    (( wait_limit && EPOCHSECONDS - queued >= wait_limit )) && break
     if [[ $h == local ]]; then
       drop_tickets_bg local
       gone

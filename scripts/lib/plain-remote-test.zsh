@@ -368,6 +368,40 @@ test_checkout_order() {
   export PLAIN_REMOTE_POLL=1
 }
 
+# A build job's note left behind (its job killed) whose pid now belongs to another process says
+# nothing: the job in that slot still counts as a simulator.
+test_stale_build_note() {
+  export PLAIN_SIM_SLOTS="mac2=1"
+  hold fake2 plain-sim-2.lock
+  print -r -- "$$" >$T/hosts/fake2/tmp/plain-sim-2.lock.build
+  go sn
+  job sn mac2
+  sleep 3
+  check "a simulator job does not start beside it (a note with a live pid only)" eval '! started sn'
+  print -r -- "$$ Thu Jan 1 00:00:00 2026" >$T/hosts/fake2/tmp/plain-sim-2.lock.build
+  sleep 3
+  check "nor with that pid and another start time" eval '! started sn'
+  free fake2 plain-sim-2.lock
+  check "it starts once that job ends" wait_for "finished sn && [[ \$(rc_of sn) == 0 ]]" 10
+}
+
+# A job that waits for its checkout here is out of this Mac's line (another checkout may use the
+# free slot), and its tickets on the test Macs do not bring it back.
+test_withdrawn() {
+  export PLAIN_REMOTE_POLL=3
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock; hold fake2 plain-sim-1.lock; hold fake2 plain-sim-2.lock
+  job w1 local
+  check "a job runs in the checkout" wait_for "started w1" 8
+  job w2 auto:mac1
+  check "the next job of the checkout puts its tickets on the test Macs" wait_for "grep -qs '^fake2 .*plain-queue' $T/ssh.log" 10
+  local seen=0 end=$(( EPOCHSECONDS + 3 ))
+  while (( EPOCHSECONDS < end )); do [[ $(tickets local) == 0 ]] || seen=1; sleep 0.1; done
+  check "it has no ticket in this Mac's line meanwhile" eval "(( ! seen ))"
+  go w1 w2
+  check "both run" wait_for "finished w1 && finished w2" 20
+  export PLAIN_REMOTE_POLL=1
+}
+
 # With one simulator slot, a build job whose first try (the build-only slot) an older build job
 # needs takes the simulator slot instead, in the same try: no slot stays idle while both wait.
 test_build_backfill() {
@@ -637,7 +671,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

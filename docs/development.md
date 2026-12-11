@@ -153,7 +153,7 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   builds, macOS package tests, lint); `scripts/check.sh` says so itself for a run of macOS package
   tests only. A build job takes the build-only slot first and may go past an older simulator job
   that waits for a simulator slot (it never needs that slot). A running build job says so beside its
-  slot lock (`<lock>.build`, its pid); any other running job counts as a simulator, a job of a
+  slot lock (`<lock>.build`, its pid and start time); any other running job counts as a simulator, a job of a
   queue copy from before 2026-12-10 too, so no new simulator job starts beside it. Those copies know
   no kinds, though: until the ones still waiting have drained, one of them may start a simulator in
   the second slot beside a new simulator job.

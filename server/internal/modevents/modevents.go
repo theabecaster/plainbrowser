@@ -454,8 +454,11 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 // names it (CheckNew), so a delayed command never decides again after a
 // reversal it did not see.
 func CommentRev(ctx context.Context, q db.Querier, comment ids.ID) (int, error) {
-	n, err := nextRevQ(ctx, q, `comment_id = $1 AND kind = 'comment'`, comment)
-	return n - 1, err
+	// The comment's own decisions only: once they are all gone it has none
+	// to name (a new one still starts past the floor, nextRevQ).
+	var n int
+	err := q.QueryRow(ctx, `SELECT coalesce(max(rev), 0) FROM mod_events WHERE comment_id = $1 AND kind = 'comment'`, comment).Scan(&n)
+	return n, err
 }
 
 func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
@@ -482,21 +485,18 @@ func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error)
 }
 
 func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, error) {
-	// A comment's decisions start past the floor (0032's mod_targets): no
-	// row names a comment.
-	target := "b:" + fmt.Sprint(arg)
-	if strings.HasPrefix(where, "comment_id") {
-		target = CommentFloor
-	}
+	// A comment's decisions start past the floor (0032's mod_floor): no row
+	// names a comment. A ban's past its account's row in mod_targets.
 	var n int
+	if strings.HasPrefix(where, "comment_id") {
+		err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
+			coalesce((SELECT max(rev) FROM mod_floor), 0)) + 1`, arg).Scan(&n)
+		return n, err
+	}
 	err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
-		coalesce((SELECT rev FROM mod_targets WHERE target = $2), 0)) + 1`, arg, target).Scan(&n)
+		coalesce((SELECT rev FROM mod_targets WHERE target = $2), 0)) + 1`, arg, "b:"+fmt.Sprint(arg)).Scan(&n)
 	return n, err
 }
-
-// CommentFloor is mod_targets' one row for comments (0032): the highest
-// revision a deleted comment decision reached.
-const CommentFloor = "floor"
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source,

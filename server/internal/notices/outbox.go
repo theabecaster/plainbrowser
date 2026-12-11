@@ -80,11 +80,12 @@ func (s *Service) Send(ctx context.Context) error {
 	// job in turn, so a provider that takes connections and never answers
 	// holds them only this long. A row not reached stays pending, untried,
 	// for the next run. Each send keeps its own limit, so a run ends at most
-	// one row's sends past the budget.
-	start := time.Now()
+	// one row's sends past the budget. Read on the service's clock, which
+	// tests move.
+	start := s.now()
 	var firstErr error
 	for _, o := range due {
-		if time.Since(start) >= s.batchTimeout() {
+		if s.now().Sub(start) >= s.batchTimeout() {
 			break
 		}
 		if err := s.sendOne(ctx, o); err != nil && firstErr == nil {
@@ -144,9 +145,13 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		if err != nil || ev == nil {
 			return err
 		}
+		// The row as it stands under its lock, not as the run listed it: the
+		// backfill's adoption moves a waiting row to the decision's new
+		// revision (review 71), and a retry changes its tries.
 		var state string
 		var pushedTo []ids.ID
-		if err := tx.QueryRow(ctx, `SELECT state, pushed_to FROM mod_outbox WHERE id = $1 FOR UPDATE`, o.id).Scan(&state, &pushedTo); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT state, pushed_to, rev, tries, created_at FROM mod_outbox WHERE id = $1 FOR UPDATE`, o.id).Scan(
+			&state, &pushedTo, &o.rev, &o.tries, &o.created); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}

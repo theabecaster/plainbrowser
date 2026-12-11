@@ -98,8 +98,13 @@ BEGIN
     RETURN NULL;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER comments_changed AFTER INSERT OR DELETE ON comments FOR EACH ROW EXECUTE FUNCTION target_changed();
+-- A write of a moderation state counts even when the state stays (review
+-- 72): the previous build removes a removed comment again under another
+-- rule (its ops log has the rule; the row only its state), and that is a
+-- new decision. This build writes such a state only as part of a decision.
 CREATE TRIGGER comments_state_changed AFTER UPDATE OF state, body ON comments FOR EACH ROW
-    WHEN (OLD.state IS DISTINCT FROM NEW.state OR (OLD.body IS NULL) <> (NEW.body IS NULL)) EXECUTE FUNCTION target_changed();
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR (OLD.body IS NULL) <> (NEW.body IS NULL)
+          OR NEW.state IN ('held', 'removed')) EXECUTE FUNCTION target_changed();
 CREATE TRIGGER accounts_ban_changed AFTER UPDATE OF banned_at, ban_rule ON accounts FOR EACH ROW
     WHEN (OLD.banned_at IS DISTINCT FROM NEW.banned_at OR OLD.ban_rule IS DISTINCT FROM NEW.ban_rule) EXECUTE FUNCTION target_changed();
 

@@ -62,24 +62,28 @@ CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS N
 -- The last revision decisions reached, kept when a decision row goes, so a
 -- new decision's revisions always start past every earlier one on its
 -- target and a command retried with an old --rev never matches it. An
--- account's ('b:<account id>') goes with the account, whose id is never
--- given again. Comments share one row, 'floor' (reviews 68 and 69): the
--- highest revision any deleted comment decision reached. A client picks a
+-- account's ('b:<account id>' in mod_targets) goes with the account, whose
+-- id is never given again. Comments keep no row each (reviews 68, 69):
+-- mod_floor holds the highest revision any deleted comment decision
+-- reached, and a new decision on any comment starts past it, so past every
+-- revision an earlier comment under the same id had (a client picks a
 -- comment's id, and its author can post again under it once everything
--- about the old comment is gone; a new decision on any comment starts past
--- the floor, so past every revision the old one had. The floor names no
--- comment, account or date (docs/privacy.md promises none is kept).
+-- about the old comment is gone). The floor names no comment, account or
+-- date (docs/privacy.md promises none is kept). Rows are only added, never
+-- updated, so no deletion waits for another's lock (review 71: one shared
+-- row made retention and Delete Account wait on each other); one is added
+-- only above the highest so far, so the table stays a few rows.
 CREATE TABLE mod_targets (
     target text PRIMARY KEY,
     rev    integer NOT NULL
 );
--- The floor row is there from the start, so a deletion only raises it: a
--- deletion at or under it reads the row and locks nothing.
-INSERT INTO mod_targets (target, rev) VALUES ('floor', 0);
+CREATE TABLE mod_floor (
+    rev integer NOT NULL
+);
 CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
 BEGIN
     IF OLD.kind = 'comment' THEN
-        UPDATE mod_targets SET rev = OLD.rev WHERE target = 'floor' AND rev < OLD.rev;
+        INSERT INTO mod_floor (rev) SELECT OLD.rev WHERE OLD.rev > (SELECT coalesce(max(rev), 0) FROM mod_floor);
     ELSIF OLD.kind = 'ban' THEN
         INSERT INTO mod_targets (target, rev) VALUES ('b:' || OLD.account_id, OLD.rev)
         ON CONFLICT (target) DO UPDATE SET rev = greatest(mod_targets.rev, EXCLUDED.rev);

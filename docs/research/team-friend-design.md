@@ -404,7 +404,9 @@ The fallback is whichever of the first two passes second.
   and this person's AI thread: only their `team_q` questions after they agreed and the
   assistant's answers to them, at most six turns and 2,000 tokens. Never reports, Abraham's
   replies, questions from before the yes, other chats, or the account id, handle or name. What
-  the person types goes as typed: if they type their name, it goes.
+  the person types goes as typed, except that the bot masks email addresses, phone numbers and
+  long digit runs as "[email]", "[phone]" and "[number]" (`assist/mask.go`, 2026-12-10): if they
+  type their name, it goes.
 - **One call per answer:** no tools, no streaming. Structured output: `{kind, text, place}` with
   `place` an enum of the build's catalog ids. `max_tokens` 400; reasoning off or lowest; no
   sampling randomness where the provider allows. One deadline: 4.5 s in all, retry included (one
@@ -1136,7 +1138,7 @@ messages (§10.2).
 
 | What | Layer 1 (v1) | Layer 2 (after yes) |
 |---|---|---|
-| Questions and answers | Nowhere. Kept in a local help log on this phone only: not messages, never in the history log, the outbox, receipts, typing, the share sheet or a backup to Plain's server; they do not follow the account to a new phone (a help answer belongs to the build that wrote it) | Questions go to Plain Team, which reads them and sends them, the three articles and the AI thread (§4.5) to the provider. Plain adds nothing that identifies the person; what they typed goes as typed. Plain Team keeps the thread 24 hours |
+| Questions and answers | Nowhere. Kept in a local help log on this phone only: not messages, never in the history log, the outbox, receipts, typing, the share sheet or a backup to Plain's server; they do not follow the account to a new phone (a help answer belongs to the build that wrote it) | Questions go to Plain Team, which reads them and sends them, the three articles and the AI thread (§4.5) to the provider. Plain adds nothing that identifies the person; what they typed goes as typed, emails, phone numbers and long digit runs masked. Plain Team keeps the thread 24 hours |
 | The welcome, Abraham's replies | Messages from Plain Team, written by Abraham | Same |
 | A report | To Plain Team, which reads it and emails it to Plain's owner through Resend | Same |
 

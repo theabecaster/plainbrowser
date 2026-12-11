@@ -623,6 +623,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountLocal+localName(o))
 		return o, nil
 	}
+	// From here on the question is masked (mask.go): the moderation, the
+	// retrieval, the provider and the stored thread see "[email]", never the
+	// address.
+	q.Text = maskPersonal(q.Text)
 
 	var thread []Turn
 	abe := q.Abe
@@ -656,8 +660,11 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 	}
+	// Earlier turns stored before masking, scripted turns and Abe's words are
+	// masked too.
+	thread = maskTurns(thread)
 	req := BuildRequest(h, q.Text, lang, thread)
-	req.Abe = ownerTurns(abe)
+	req.Abe = ownerTurns(maskAll(abe))
 	req.SafetyID = s.safetyID(q.Account)
 	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
 	if s.cfg.DeviceAsk {

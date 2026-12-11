@@ -952,7 +952,13 @@ account's before the first of them, and someone who has only the email inbox mus
     until it can: a sign-in then fails with "Couldn't sign in. Try again." under the same
     buttons, and the same tap tries again (`SignedOutPassportTests`). The vault orders its
     tokens by the order it kept them (after every kept one, whatever the clock), so the newest is
-    always among the eight it sends. Until the vault has
+    always among the eight it sends. A Start Fresh sends the newest eight of the account's proofs
+    and of its tokens not asked about yet, read before anything of the Start Fresh is written.
+    Each start asks about the proofs too, so one the server no longer takes goes on its word. An
+    answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
+    session's item with no session file to go with it is kept before a sign-in writes over it. An
+    answer that left before the vault was emptied (Delete Account, another account signed in)
+    never writes into it. Until the vault has
     recorded it, the token stays where it was (the session's item, or a pending sign-out); a
     vault that cannot record it throws, and the caller keeps it there. A Keychain error is
     never read as "no proof".

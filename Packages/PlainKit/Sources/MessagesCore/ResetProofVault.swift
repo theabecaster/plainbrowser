@@ -73,10 +73,13 @@ public struct ResetProofVault: Sendable {
     /// yet that may be its (under it, or under no account yet), newest first, at most the room. A
     /// token signed in again a moment ago is sent before any start has asked (review rx-code6).
     public func startFreshTokens(_ account: ID16, nowMs: UInt64) throws -> [Data] {
-        let names = try live(nowMs: nowMs)
-        let proofs = try read(names.filter { $0.kind == .proof && $0.account == account })
-        let asked = try read(names.filter { $0.kind == .toAsk && ($0.account == account || $0.account == Self.unknownAccount) })
-        return Array((proofs + asked.filter { !proofs.contains($0) }).prefix(ResetProofName.limit))
+        // The newest across both kinds: eight proofs of older runs never push out the current
+        // run's token not asked about yet (review rx-adv7).
+        let names = try live(nowMs: nowMs).filter {
+            ($0.kind == .proof && $0.account == account) || ($0.kind == .toAsk && ($0.account == account || $0.account == Self.unknownAccount))
+        }
+        var seen = Set<Data>()
+        return try read(names, limit: names.count).filter { seen.insert($0).inserted }.prefix(ResetProofName.limit).map { $0 }
     }
 
     /// The account's proofs, newest first, as a Start Fresh sends them. A Keychain error throws:
@@ -87,12 +90,17 @@ public struct ResetProofVault: Sendable {
 
     /// Deletes every proof and token to ask about but the account's (nil: all of them): another
     /// account signed in, or Delete Account.
-    public func forget(except account: ID16?) throws {
+    /// Returns how many went.
+    @discardableResult
+    public func forget(except account: ID16?) throws -> Int {
         // A token whose account is not known yet stays until the server names it, except on
         // Delete Account (nil), which leaves nothing.
+        var gone = 0
         for name in try secrets.resetProofNames() where name.account != account && (account == nil || name.account != Self.unknownAccount) {
             try secrets.delete(.resetProof(name))
+            gone += 1
         }
+        return gone
     }
 
     // MARK: The check credential (review N15)
@@ -125,8 +133,8 @@ public struct ResetProofVault: Sendable {
     }
 
     /// Each name's token, newest first, checked against its name.
-    private func read(_ names: [ResetProofName]) throws -> [Data] {
-        try names.sorted { ($0.keptAtMs, $0.itemName) > ($1.keptAtMs, $1.itemName) }.prefix(ResetProofName.limit).compactMap { name in
+    private func read(_ names: [ResetProofName], limit: Int = ResetProofName.limit) throws -> [Data] {
+        try names.sorted { ($0.keptAtMs, $0.itemName) > ($1.keptAtMs, $1.itemName) }.prefix(limit).compactMap { name in
             guard let token = try secrets.read(.resetProof(name)), ResetProofName.id(of: token) == name.id else { return nil }
             return token
         }

@@ -431,6 +431,71 @@ struct ResetProofTests {
         #expect(try proofs(old, account).isEmpty, "a proof the server no longer takes stayed")
     }
 
+    /// A pending sign-out's answer that left before Delete Account emptied the vault and lands
+    /// after it (review rx-code7): it never brings the token back.
+    @Test func aPendingSignOutsLateAnswerNeverRefillsAnEmptiedVault() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        await server.setProofOnReplace(false)
+        let push = "/v1/devices/me/push"
+        await server.holdAnswers(push)
+        try await old.engine.signOut()
+        try await eventually("the sign-out on its way") { await server.answersWaiting(push) > 0 }
+        try await old.engine.signInForDevelopment(name: "ana")
+        try await old.engine.deleteAccount()
+        #expect(try old.secrets.resetProofNames().isEmpty)
+        await server.releaseAnswers(push)
+        await old.engine.leavingTask?.value
+        #expect(try old.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
+    }
+
+    /// A Start Fresh whose tokens cannot be read (review rx-code7): it fails before anything is
+    /// written, the device key and the enrollment's state included.
+    @Test func aStartFreshThatCannotReadItsTokensWritesNothing() async throws {
+        let server = FakeServer()
+        let (_, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        try ResetProofVault(new.secrets).record(Data(repeating: 7, count: 32), .proof(account), nowMs: 1)
+        let key = try new.secrets.deviceKey()?.publicKey
+        let enrollment = await new.engine.session?.enrollmentKey
+        new.secrets.refusesRead = Self.refusing(["vault"])
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        new.secrets.refusesRead = nil
+        #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
+        #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
+        #expect(try new.secrets.pendingAccountKey(account) == nil)
+    }
+
+    /// Eight proofs of older runs and the current run's token not asked about yet (review rx-adv7):
+    /// the newest eight across both go, so the current one is sent.
+    @Test func olderProofsNeverPushOutTheCurrentToken() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        for i in 0..<8 { try vault.record(Crypto.random32(), .proof(account), nowMs: 1_000 + UInt64(i)) }
+        let current = Crypto.random32()
+        try vault.record(current, .unknown(account), nowMs: 2_000)
+        let sent = try vault.startFreshTokens(account, nowMs: 2_000)
+        #expect(sent.count == 8)
+        #expect(sent.first == current, "the current run's token was left out")
+    }
+
+    /// A token in the session's item with no session file to go with it (review rx-adv7): signing
+    /// in keeps it in the vault before writing the new token over it.
+    @Test func aTokenWithNoSessionFileIsKeptBeforeASignIn() async throws {
+        let server = FakeServer()
+        let store = InMemorySecretStore()
+        let orphan = Crypto.random32()
+        try store.write(.session, orphan)
+        let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", secrets: store, cloud: InMemorySecretStore())
+        try await phone.signUp(name: "ana", handle: "ana")
+        let kept = try store.resetProofNames().contains { try store.read(.resetProof($0)) == orphan }
+        #expect(kept, "the sign-in wrote over a token nothing had kept")
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

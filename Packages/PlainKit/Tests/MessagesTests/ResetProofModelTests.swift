@@ -9,7 +9,7 @@ import Testing
 /// lost. Seeded random runs mix every path that ends, replaces or clears a session (hearing the
 /// answer, a bare answer, the start, signing in again, Sign Out, a reinstall), the Keychain
 /// refusing reads, writes and deletes of each item involved, races between an answer and a local
-/// action, and the clock moving both ways. After each step the token must still be somewhere the
+/// action launched together (their order is the scheduler's, not forced), and the clock moving both ways. After each step the token must still be somewhere the
 /// phone will look (the session's item, the vault, a pending sign-out); after the faults stop
 /// and the phone starts twice, it must be a proof in the vault.
 @Suite(.serialized)
@@ -134,6 +134,9 @@ struct ResetProofModelTests {
         await server.setProofOnReplace(false)
 
         var engine = old.engine
+        // The secrets the current install reads through: a reinstall's check wraps the Keychain,
+        // and a restart keeps the install's wrapper (review rx-code7).
+        var secrets: any SecretStore = store
         var defaults: [String] = []
         defer { for suite in defaults { UserDefaults().removePersistentDomain(forName: suite) } }
         let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
@@ -188,9 +191,10 @@ struct ResetProofModelTests {
                 let suite = "ResetProofModelTests.\(UUID().uuidString)"
                 defaults.append(suite)
                 directory = try folder()
+                secrets = FreshInstallSecrets(store, defaults: UserDefaults(suiteName: suite)!, directory: directory)
                 var config = MessagesEngineConfiguration(
                     server: .dev, directory: directory, clientHeader: "ios/1/1",
-                    secrets: FreshInstallSecrets(store, defaults: UserDefaults(suiteName: suite)!, directory: directory),
+                    secrets: secrets,
                     transport: server, devAuthSecret: "s"
                 )
                 config.baseURL = ResetProofTests.base
@@ -201,7 +205,7 @@ struct ResetProofModelTests {
                 engine = MessagesEngine(config)
             case .restart:
                 var config = MessagesEngineConfiguration(
-                    server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store, transport: server, devAuthSecret: "s"
+                    server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: server, devAuthSecret: "s"
                 )
                 config.baseURL = ResetProofTests.base
                 config.accountKeyWait = 0.1

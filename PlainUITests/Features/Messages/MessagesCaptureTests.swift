@@ -220,6 +220,9 @@ final class MessagesCaptureTests: XCTestCase {
         app.buttons["chat.composer.send"].firstMatch.tap()
         pause(1.5)
         shot("service-sent")
+        // Probe (not for merge): the same screen later, and the field dismissed.
+        pause(4)
+        shot("service-sent-later")
         app.terminate()
     }
 

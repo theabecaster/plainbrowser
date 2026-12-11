@@ -303,7 +303,42 @@ struct TierTests {
         harness.host.resubmitAnswer = true
         let again = harness.pool.makeTab(restoring: state)
         harness.pool.attach(again, to: harness.container)
-        try await waitUntil("sent again") { posts() == 2 && again.title == "B" }
+        let againView = try #require(harness.pool.existingWebView(for: again))
+        // What the tabs and the server were doing, for a failure message.
+        let served = { "posts \(posts()), asks \(harness.host.resubmitAsks), served \(harness.server.requests.map { "\($0.method) \($0.path)" })" }
+        try await waitUntil("sent again (\(served()))") {
+            posts() >= 2 && againView.url == harness.server.url("/b") && !againView.isLoading && again.title == "B"
+        }
+        // The declined tab's page process starts later than its answer: once it runs and has
+        // decided its history item's load, the form must still be unsent there (measured
+        // 2026-12-10: WebKit sent it as the process came up, 40 times in 40).
+        let restoredView = try #require(harness.pool.existingWebView(for: restored))
+        _ = try await harness.evaluate("0", in: restored)
+        try await waitUntil("declined tab settled (\(served()))") { !restoredView.isLoading }
+        #expect(posts() == 2, "\(served())")
+        #expect(restored.isAwaitingResubmit)
+    }
+
+    @Test func crashedFormResultWaitsForReloadBeforeSendingTheFormAgain() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
+        try await waitUntil("form result") { tab.title == "B" && !tab.isLoading }
+        let posts = { harness.server.requests.filter { $0.method == "POST" }.count }
+        #expect(posts() == 1)
+
+        // The crash's reload would send the form again: the page waits for the user's reload.
+        try kill(try #require(harness.pool.existingWebView(for: tab)))
+        try await waitUntil("waits after the crash (posts \(posts()))") { tab.isAwaitingResubmit || posts() > 1 }
+        #expect(posts() == 1)
+        #expect(tab.isAwaitingResubmit)
+
+        tab.reload()
+        try await waitUntil("sent on reload (posts \(posts()))") { posts() == 2 && !tab.isLoading && tab.title == "B" }
+        #expect(!tab.isAwaitingResubmit)
     }
 
     @Test func unreadableHistoryFallsBackToTheSavedURL() async throws {

@@ -130,43 +130,29 @@ import Testing
         let pair = try await Pair.make()
         try await store(60, in: pair)
         let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
-        final class Gates: @unchecked Sendable {
-            let lock = NSLock()
-            var entered = 0
-            let gates = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
-        }
-        let gates = Gates()
-        let (reached, reach) = AsyncStream<Int>.makeStream()
+        let calls = Count()
+        let gates = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
         thread.derive = { items, _ in
-            let call = gates.lock.withLock {
-                gates.entered += 1
-                return gates.entered
-            }
-            reach.yield(call)
+            let call = calls.raise()
             // The first read shows at once; the next two wait for the test (the newer one makes
             // its conversion again after the older one showed: that one goes straight through).
-            if (2...3).contains(call) { _ = gates.gates[call - 2].wait(timeout: .now() + 10) }
+            if (2...3).contains(call) { _ = gates[call - 2].wait(timeout: .now() + 10) }
             return items.count
-        }
-        // Each read's conversion says when it begins: the test waits for that, never for time.
-        var calls = reached.makeAsyncIterator()
-        func entered(_ count: Int) async {
-            while let call = await calls.next(), call < count {}
         }
         #expect(await thread.refresh())
         let first = try #require(thread.messages.last?.id)
         try await store(1, in: pair)
         let older = Task { await thread.refresh() }
-        await entered(2)
+        await calls.reach(2)
         try await store(1, in: pair)
         let newer = Task { await thread.refresh() }
-        await entered(3)
+        await calls.reach(3)
         // The older read ends while the newer one is still on its way: it shows.
-        gates.gates[0].signal()
+        gates[0].signal()
         #expect(await older.value, "an overtaken read that ended first never showed")
         let shown = try #require(thread.messages.last?.id)
         #expect(shown != first, "the older read's message is not in the window")
-        gates.gates[1].signal()
+        gates[1].signal()
         #expect(await newer.value)
         #expect(thread.messages.last?.id != shown, "the newer read's message is not in the window")
     }
@@ -179,57 +165,40 @@ import Testing
         let pair = try await Pair.make()
         try await store(60, in: pair)
         let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
-        final class Gate: @unchecked Sendable {
-            let lock = NSLock()
-            var calls = 0
-            var held = false
-            let older = DispatchSemaphore(value: 0)
-        }
-        let gate = Gate()
-        let (reached, reach) = AsyncStream<Int>.makeStream()
+        let calls = Count()
+        let older = DispatchSemaphore(value: 0)
         thread.derive = { items, _ in
-            let call = gate.lock.withLock {
-                gate.calls += 1
-                return gate.calls
-            }
-            reach.yield(call)
             // The second conversion is the older read's: it waits for the test.
-            if call == 2 { _ = gate.older.wait(timeout: .now() + 10) }
+            if calls.raise() == 2 { _ = older.wait(timeout: .now() + 10) }
             return items.count
         }
-        var calls = reached.makeAsyncIterator()
         #expect(await thread.refresh())
         let before = thread.messages.map(\.id)
         // The older read sees one more message.
         try await store(1, in: pair)
-        let older = Task { await thread.refresh() }
-        while let call = await calls.next(), call < 2 {}
+        let olderRead = Task { await thread.refresh() }
+        await calls.reach(2)
         // It is deleted before the newer read: that one sees the window as it shows now.
         let database = try #require(await pair.ana.engine.store)
         try await database.write { db in
             try db.execute(sql: "DELETE FROM message WHERE id = (SELECT max(id) FROM message)")
         }
-        let (answered, answer) = AsyncStream<Void>.makeStream()
-        let (resume, resumeNewer) = AsyncStream<Void>.makeStream()
+        let answered = Count(), resume = Count(), held = Count()
         thread.readAnsweredForTests = {
             // Only the first read that answers from here on, the newer one, is held.
-            let first = gate.lock.withLock {
-                defer { gate.held = true }
-                return !gate.held
-            }
-            guard first else { return }
-            answer.yield()
-            for await _ in resume { break }
+            guard held.raise() == 1 else { return }
+            answered.raise()
+            await resume.reach(1)
         }
-        let newer = Task { await thread.refresh() }
-        for await _ in answered { break }
+        let newerRead = Task { await thread.refresh() }
+        await answered.reach(1)
         // The older read shows first, with the message.
-        gate.older.signal()
-        #expect(await older.value)
+        older.signal()
+        #expect(await olderRead.value)
         #expect(thread.messages.map(\.id) != before, "the older read never showed its message")
         // Then the newer one, which saw it gone.
-        resumeNewer.yield()
-        #expect(await newer.value)
+        resume.raise()
+        #expect(await newerRead.value)
         #expect(thread.messages.map(\.id) == before, "the deleted message stayed after the newer read")
     }
 
@@ -274,5 +243,37 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
         _ = await thread.refresh()
         #expect(thread.messages.map(\.id) == twoPages, "two pages, the newest first page and the one asked for")
+    }
+}
+
+/// A count raised from any thread, that a test waits on for a value: the wait is for the event,
+/// never for time (docs/testing.md).
+private final class Count: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    private var waiting: [(Int, CheckedContinuation<Void, Never>)] = []
+
+    /// One more; returns the new value.
+    @discardableResult func raise() -> Int {
+        let (now, ready) = lock.withLock { () -> (Int, [CheckedContinuation<Void, Never>]) in
+            value += 1
+            let ready = waiting.filter { $0.0 <= value }.map(\.1)
+            waiting.removeAll { $0.0 <= value }
+            return (value, ready)
+        }
+        for continuation in ready { continuation.resume() }
+        return now
+    }
+
+    /// Returns once the count is at least `target`.
+    func reach(_ target: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let already = lock.withLock { () -> Bool in
+                if value >= target { return true }
+                waiting.append((target, continuation))
+                return false
+            }
+            if already { continuation.resume() }
+        }
     }
 }

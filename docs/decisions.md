@@ -15323,3 +15323,81 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Messages: the history follows the newest message as a state; a change costs what it changed (owner, 2026-12-10, chat-send-scroll)
+
+The owner, on the TestFlight build, in the only group chat of his production account: "the
+message I just sent would go under the text field", several plain-text sends in a row with the
+keyboard up, until he scrolled up and back down to the newest message. Then: "ensure its smooth
+and performant bad message scrolling shows bad quality right off the bat."
+
+- **The cause.** Whether the view followed the newest message was not kept anywhere: each change
+  worked it out again from where the view stood (within 60 pt of the end), and the user's own send
+  counted only when the rows changed as a plain append ending in it. In a chat longer than one
+  page (60 messages) the store's answer to every message is a window that slid (its oldest
+  message left), which is not an append. A send that reached the screen together with that answer
+  (a history over 200 rows is measured off the main thread, so the two coalesce; the store
+  answered first; someone's message landed in the same moment; a message still waiting to be
+  stored stayed last) followed only if the view was within 60 pt of the end. Reading a few lines
+  back, or left there by an interactive keyboard drag, each send landed under the composer, and
+  the next one too, until a scroll to the end. Messages from others that arrived between 60 and
+  320 pt below sat under the composer with no Jump to Latest and no count. Four tests of
+  `ConversationPinTests` failed on the code before (`build/chat-send-scroll-proof/failing-first/`).
+  How the owner's view came to rest above the end is not known; every way there ends the same.
+- **The fix.** `followsNewest` is the screen's state. It is set at open, when the user's own
+  message comes in below (from this screen, wherever its row lands: `followOnArrival`; or from
+  another device), after Jump to Latest, and when the person's scroll comes to rest within
+  `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll away or a
+  jump to an older message ends it. Under the finger nothing moves the history: a message that
+  comes in during a drag waits below, and a drag let go where the end was (within the follow
+  distance, not counting what came in meanwhile) follows again and glides to the newest. A send
+  whose row lands before messages still waiting to be stored is itself brought into view, not
+  only the end. Every change honours it: rows appended or changed any other
+  way, the keyboard and the composer (the offset is set to the end, not moved by the change:
+  UIKit may already have pulled it in as the room grew, and moving it again left 60 pt under the
+  composer; a test caught that), the typing bubble. Reading further up, what is under the eye
+  stays put and Jump to Latest shows and counts every message that arrived below. After each
+  change the screen checks the rule and emits `messages.followBroken` when it does not hold
+  (never expected; the tests assert none). No delay, no second scroll.
+- **The cost, measured.** Debug build, iPhone 17 simulator on the job queue's local slot, medians
+  of five, in ms; a long group's history of text short and long, photos, cards, quotes, reactions
+  and mentions (`ConversationCostTests`, `WindowReadCostTests`, `MessagesAdapterCostTests`; the
+  COST lines are in `build/chat-send-scroll-proof/costs/`). Main thread per message that comes in
+  (the window slides): 60 rows 5.6 before, 3.7 after; 180 rows 11.2 before, 5.5 after (a history
+  up to 200 rows is measured on the main thread, so the send shows in the same frame); 600 rows
+  4.9 and 5.2; 3,000 rows 18.7 and 19.6. Measuring the rows off the main thread after one change:
+  3,000 rows 115 before, 23 after (the cache: only the new row is measured; the rest is hashing);
+  600 rows 23 and 5. Until the change shows: 3,000 rows 152 and 77 ms. Reading the window from the
+  store (off the main thread): 1.4 ms at 60, 10.5 at 600, 53 at 3,000.
+- **Chosen for the cost.**
+  - `ChatMeasureCache`: the last measure's rows by what a row's layout depends on (the row, first
+    or not, a bubble above it, its stack or edits open), for one width, text size and kind of
+    chat. A change measures the rows it touched. It holds the shown rows only.
+  - The adapter keeps each thread's converted window while it is the same array: the screen asks
+    again on every change of the model (someone typing, another chat's message), and that was a
+    full conversion (4.2 ms at 3,000) and a compare each time.
+  - Back at the newest message (a scroll comes to rest there, Jump to Latest, a send), the earlier pages
+    read on the way up go (`MessagesThread.dropEarlier`), cut at once on the main actor so no
+    later read takes rows the person has gone back into. The 3,000-row costs above are now only
+    those of reading far up; at the newest message a change costs one page.
+  - Signposts `messages.apply` (rows shown) and `messages.loadEarlier` (an earlier page asked
+    for, until its rows show).
+- **Not chosen.** Reading only the new page on `loadEarlier` and keeping the rest: the read is off
+  the main thread (53 ms at 3,000, a page's latency, never a frame), the window must still be
+  read whole after an edit, a reaction or a receipt anywhere in it, and group-seen places faces by
+  the window's own messages; dropping the pages at the newest message bounds the cost instead.
+  Measuring every change off the main thread: the send would show a frame or more later.
+- **Not proven.** The main thread's 16 ms for rows shown at 3,000 rows is a Debug number on a Mac;
+  the device's Release number, and the long chat's hitch ratio at 120 Hz, come from
+  `PerfTests.testLongChatScrollHitches` (budget `chatScrollHitchMsPerS`, device only) in the
+  device pass.
+- **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
+  the history to its place (docs/ui-motion.md); they slid before.
+- **Tests.** `ConversationPinTests` (16: sends while reading above in every way the rows can
+  change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
+  springs back, an arrival under the finger, arrivals counted, the earlier pages dropped back at
+  the newest), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
+  change, and measures again only the rows a change touched),
+  `ThreadDropEarlierTests`, `ChatSendScrollTests` (the real keyboard, the long busy group, three
+  sends while reading above, a keyboard drag held while someone writes, and the frame strip), and the fixture scenario `scroll` (3,000
+  messages read through the store's window, someone writing every 1.5 s).

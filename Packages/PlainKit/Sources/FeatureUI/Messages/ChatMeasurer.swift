@@ -411,6 +411,8 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
     fileprivate(set) var category: UIContentSizeCategory?
     fileprivate(set) var isGroup = false
     fileprivate(set) var layouts: [Key: ChatRowLayout] = [:]
+    /// The rows the last measure had to measure (tests: what a change costs).
+    fileprivate(set) var misses = 0
 
     init() {}
 
@@ -482,6 +484,7 @@ nonisolated enum ChatMeasurer {
             cache = ChatMeasureCache(width: width, category: fonts.category, isGroup: isGroup)
         }
         var kept = [ChatMeasureCache.Key: ChatRowLayout](minimumCapacity: rows.count)
+        var misses = 0
         var previousWasBubble = false
         var layouts = [ChatRowLayout]()
         layouts.reserveCapacity(rows.count)
@@ -490,15 +493,22 @@ nonisolated enum ChatMeasurer {
                 row: row, isFirst: index == 0, afterBubble: previousWasBubble,
                 expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
             )
-            let layout = kept[key] ?? cache.layouts[key] ?? measure(
-                row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
-                expanded: key.expanded, editsShown: key.editsShown
-            )
+            let layout: ChatRowLayout
+            if let known = kept[key] ?? cache.layouts[key] {
+                layout = known
+            } else {
+                misses += 1
+                layout = measure(
+                    row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+                    expanded: key.expanded, editsShown: key.editsShown
+                )
+            }
             kept[key] = layout
             layouts.append(layout)
             previousWasBubble = row.isBubble
         }
         cache.layouts = kept
+        cache.misses = misses
         return layouts
     }
 

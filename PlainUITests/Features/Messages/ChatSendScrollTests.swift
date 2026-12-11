@@ -21,7 +21,7 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 10))
-        field.tap()
+        tap(field, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard comes up")
         pause(1)
         for number in 1...3 {
@@ -31,7 +31,7 @@ final class ChatSendScrollTests: XCTestCase {
             top.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.1)
             pause(0.6)
             let text = "Sent while reading \(number)"
-            if !app.keyboards.firstMatch.exists { field.tap() }
+            if !app.keyboards.firstMatch.exists { tap(field, in: app) }
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
             let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
@@ -42,6 +42,40 @@ final class ChatSendScrollTests: XCTestCase {
             XCTAssertLessThanOrEqual(bubble.frame.maxY, composerTop, "\(text): whole above the field (\(bubble.frame), field at \(composerTop))")
             XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "\(text): on screen (\(bubble.frame))")
         }
+    }
+
+    /// The keyboard pulled down by the finger and held there while someone writes (Codex review,
+    /// round 2: the history must not pull against the finger), then let go. Whether the keyboard
+    /// went or sprang back, the next send shows whole above the field.
+    func testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0"]
+        app.launch()
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        tap(field, in: app)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitFor(timeout: 5), "the keyboard comes up")
+        pause(1)
+        // From the history down into the keyboard's top, held past the next arrival (one every
+        // 1.5 s in this group).
+        let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        let into = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: history.frame.midX, dy: keyboard.frame.minY + 40))
+        start.press(forDuration: 0.05, thenDragTo: into, withVelocity: .slow, thenHoldForDuration: 1.8)
+        pause(1)
+        shot("send-drag-released", app)
+        if !keyboard.exists { tap(field, in: app) }
+        let text = "Sent after the drag"
+        field.typeText(text)
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
+        pause(0.8)
+        shot("send-drag-sent", app)
+        XCTAssertLessThanOrEqual(bubble.frame.maxY, field.frame.minY, "whole above the field (\(bubble.frame), field at \(field.frame.minY))")
+        XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "on screen (\(bubble.frame))")
     }
 
     /// The frame strip of one send while reading a little above (`PLAIN_CAPTURE=1` only): the
@@ -56,11 +90,11 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 10))
-        field.tap()
+        tap(field, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard comes up")
         let top = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         top.press(forDuration: 0.05, thenDragTo: history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.1)
-        if !app.keyboards.firstMatch.exists { field.tap() }
+        if !app.keyboards.firstMatch.exists { tap(field, in: app) }
         field.typeText("On my way, five minutes")
         let send = app.buttons["chat.composer.send"].firstMatch
         let before = XCUIScreen.main.screenshot()
@@ -74,6 +108,14 @@ final class ChatSendScrollTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+    }
+
+    /// A tap at the field's place on screen. In the matrix's resizable window (the Duo's inner
+    /// screen row) an element tap can be sent in the display's pixels, a third of the way to the
+    /// field, and the keyboard never comes up; a coordinate tap lands.
+    private func tap(_ field: XCUIElement, in app: XCUIApplication) {
+        let frame = field.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
     }
 
     private func shot(_ name: String, _ app: XCUIApplication) {

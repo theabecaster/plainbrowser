@@ -45,23 +45,27 @@ import UIKit
         var cache = ChatMeasureCache()
         var expanded = Set<UUID>()
         var width: CGFloat = 390
-        func check(_ step: String) {
+        /// `measured`: at most how many rows the change may measure again.
+        func check(_ step: String, measured: Int? = nil) {
             let cached = ChatMeasurer.measure(rows(messages), width: width, isGroup: true, fonts: fonts, expanded: expanded, cache: &cache)
             let full = ChatMeasurer.measure(rows(messages), width: width, isGroup: true, fonts: fonts, expanded: expanded)
             expectSame(cached, full, step)
             #expect(cache.count <= full.count, "\(step): the cache holds the shown rows only")
+            if let measured { #expect(cache.misses <= measured, "\(step): \(cache.misses) rows measured again") }
         }
         check("first")
-        // A message comes in; the window slides.
+        check("nothing changed", measured: 0)
+        // A message comes in; the window slides: the new row, the first row (now first) and a
+        // time line at most.
         messages = Array(messages.dropFirst()) + [ChatMessage(id: UUID(), sender: people[0], isOwn: false, text: "Coming?", date: MessagesFixtureModel.referenceNow)]
-        check("arrival")
+        check("arrival", measured: 4)
         // The user's own message, then the one above it gains a reaction and an edit.
         messages.append(ChatMessage(id: UUID(), sender: me, isOwn: true, text: "Yes, leaving now", date: MessagesFixtureModel.referenceNow.addingTimeInterval(5), delivery: .sending))
-        check("send")
+        check("send", measured: 4)
         messages[messages.count - 2].reactions = [ChatReaction(emoji: "❤️", count: 2, isMine: true)]
         messages[messages.count - 2].isEdited = true
         messages[messages.count - 1].delivery = .read
-        check("reaction, edit, delivery")
+        check("reaction, edit, delivery", measured: 4)
         // An earlier page above: the old first row is no longer the first.
         let first = messages[0].date
         let earlier = history(60).enumerated().map { index, message in
@@ -71,15 +75,16 @@ import UIKit
             return message
         }
         messages = earlier + messages
-        check("earlier page")
+        check("earlier page", measured: 75)
         // A stack of photos opens as a grid.
         if let stack = messages.first(where: { $0.media.count > 1 }) { expanded.insert(stack.id) }
-        check("stack opened")
+        check("stack opened", measured: 1)
         // A message leaves (Undo Send): the next one now follows a different row.
         messages.remove(at: messages.count / 2)
         check("unsent")
         width = 600
         check("wider column")
+        #expect(cache.misses == rows(messages).count, "a new width measures every row again")
     }
 }
 #endif

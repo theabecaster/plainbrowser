@@ -636,6 +636,12 @@ public final class MessagesThread {
     /// The window is cut here and now, on the main actor, while the person is at the newest
     /// message (a read would answer later, when they may have gone back up into those pages); a
     /// read of the new limit follows, and any read still on its way for the old one loses to it.
+    ///
+    /// The cut counts shown items, and a page is counted in stored rows (notices are added, a run
+    /// of photo changes is one item), so the read that follows can still add or take a few rows at
+    /// the very top. The person is at the newest message, and any scroll that reaches the top asks
+    /// for an earlier page first (`messagesLoadEarlierDistance`): that read starts later and wins,
+    /// at the larger limit, so the top rows stay.
     public func dropEarlier() {
         guard limit > Self.pageSize else { return }
         limit = Self.pageSize

@@ -53,7 +53,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     let layout = ChatCollectionLayout()
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     let composer = ChatComposerView()
-    private let jumpButton = JumpToLatestButton()
+    let jumpButton = JumpToLatestButton()
     private let pictures = ChatPictures()
     /// Photos' decoded pictures, the stacks' top cards, the stacks opened as grids and the
     /// messages whose earlier versions show.
@@ -95,13 +95,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// stands decide `followsNewest`.
     private var userScrolls = false
     /// A scroll this screen animates (Jump to Latest, a quote's original): it decides where it ends.
-    private var scrollAnimates = false
+    private(set) var scrollAnimates = false
     /// Times the rule above was found broken after a change (`messages.followBroken`), for tests.
     private(set) var followBreaks = 0
+    /// Under the finger: whether the view followed the newest message when the drag began, and
+    /// how much history came in below since. Let go where the end was (within the follow
+    /// distance, not counting what came in), the view follows again.
+    private var followedAtDrag = false
+    private var grownBelow: CGFloat = 0
     #if DEBUG
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
+    /// Tests: where the last animated scroll of this screen was sent (a package test has no display
+    /// to run UIKit's animation, so it lands the scroll itself).
+    private(set) var lastScrollTarget: CGFloat?
     #endif
     var replyingTo: ChatMessage?
     var editingMessage: ChatMessage?
@@ -628,9 +636,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         coverMoves = [:]
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
+        // Under the finger (a drag, its coast) nothing moves the history to the end: the rows
+        // under the eye stay put, and the view follows again when the scroll rests at the end.
+        let canMove = !userScrolls
+        let contentBefore = layout.contentHeight
+        let offsetBefore = collectionView.contentOffset.y
         // Following, a Jump to Latest still moving gives way: the rows' change places the view.
+        let jumpCut = followsNewest && scrollAnimates
         if followsNewest { stopOwnScroll() }
-        let wasAtEnd = followsNewest
+        let wasAtEnd = followsNewest && canMove
         // A group's faces where they stand now, before the rows change: those that move glide
         // from here (group-seen).
         let facesBefore = hasShownFirstRows && isGroup ? seenFaces(old) : [:]
@@ -657,9 +671,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         indexByMessage = [:]
         for (index, row) in new.enumerated() where row.id.part == .message { indexByMessage[row.id.message] = index }
         // A send from this screen shows for the first time: the view goes to the newest message,
-        // in whatever change and at whatever place its row came.
-        let sentArrived = followOnArrival.filter { indexByMessage[$0] != nil }
+        // in whatever change and at whatever place its row came (kept for later under a finger).
+        let sentArrived = canMove ? followOnArrival.filter { indexByMessage[$0] != nil } : []
         followOnArrival.subtract(sentArrived)
+        /// The send itself in view: when messages after it (ones still waiting to be stored,
+        /// someone's that came in the same moment) are taller than the view, the end alone would
+        /// leave it above the header.
+        func revealSent() {
+            guard let top = sentArrived.compactMap({ indexByMessage[$0] }).min(), let frame = layout.frame(at: top) else { return }
+            let view = collectionView.bounds
+            guard frame.minY < view.minY - 0.5 || frame.maxY > view.maxY + 0.5 else { return }
+            let limit = max(0, layout.contentHeight - view.height)
+            collectionView.contentOffset.y = min(limit, max(0, min(frame.minY, frame.maxY - view.height)))
+            followsNewest = isNearEnd
+            updateJump()
+        }
         let heights = new.map(\.height)
         let width = measuredWidth
 
@@ -750,7 +776,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
             // the engine's answer to a send does.)
-            let follows = wasAtEnd || ownSend || !sentArrived.isEmpty
+            let follows = wasAtEnd || (canMove && ownSend) || !sentArrived.isEmpty
             if follows { followsNewest = true }
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
@@ -772,6 +798,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.layoutIfNeeded()
             if follows {
                 collectionView.contentOffset.y = max(0, layout.contentHeight - collectionView.bounds.height)
+                revealSent()
                 collectionView.layoutIfNeeded()
                 newBelow = 0
                 updateJump()
@@ -847,9 +874,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let ownBelow = below.contains { index in
                 if case .bubble(_, let bubble) = new[index].row { bubble.message.isOwn } else { false }
             }
-            if wasAtEnd || ownBelow || !sentArrived.isEmpty {
+            if wasAtEnd || (canMove && ownBelow) || !sentArrived.isEmpty {
                 followsNewest = true
                 scrollToEnd(animated: false)
+                revealSent()
             } else {
                 restoreAnchor()
                 newBelow += below.count
@@ -860,6 +888,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         placeTyping()
         updateEdges()
         checkFollow("rows")
+        if !canMove {
+            grownBelow += max(0, (layout.contentHeight - contentBefore) - (collectionView.contentOffset.y - offsetBefore))
+        }
+        // Back at the newest message by a send or a Jump to Latest the rows cut short.
+        if jumpCut || !sentArrived.isEmpty { backAtNewest() }
         if let earlierInterval, newIDs.first != oldIDs.first {
             self.earlierInterval = nil
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
@@ -907,7 +940,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func showTyping(_ people: [ChatPerson]) {
         typingMoves += 1
-        let wasAtEnd = followsNewest
+        let wasAtEnd = followsNewest && !userScrolls
         typingShown = true
         // A leave or a handoff still fading: the bubble starts over from here.
         typingView.layer.removeAllAnimations()
@@ -974,7 +1007,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.typingView.alpha = 1
             self.typingView.bubbleView.transform = .identity
             let before = self.collectionView.contentOffset.y
-            let wasAtEnd = self.followsNewest
+            let wasAtEnd = self.followsNewest && !self.userScrolls
             // The offset moves inside the shorter content before the content shrinks. Left past
             // the end, the scroll view brings it back itself, in its own animation and on top
             // of this one: the history then came to rest a bubble too low.
@@ -1118,6 +1151,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         tapback?.dismiss(animated: true)
+        if !userScrolls {
+            followedAtDrag = followsNewest
+            grownBelow = 0
+        }
         userScrolls = true
         // The finger takes over from a jump still moving.
         scrollAnimates = false
@@ -1134,7 +1171,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func endUserScroll() {
         userScrolls = false
         followsNewest = isNearEnd
+            || (followedAtDrag && distanceFromEnd - grownBelow <= CGFloat(FixedChoices.messagesFollowDistance))
+        grownBelow = 0
         endScrollInterval()
+        // Resting near the end, the view settles on the newest message: what came in under the
+        // finger shows whole over the composer.
+        if followsNewest, distanceFromEnd > 0.5 {
+            scrollToEnd(animated: true)
+            if scrollAnimates { return }
+        }
         updateJump()
         backAtNewest()
     }
@@ -1143,7 +1188,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// arrived): the pages read on the way up are let go, so a long chat's next change costs one
     /// page, not the whole way up (chat-send-scroll lane). The rows above leave out of sight.
     private func backAtNewest() {
-        guard followsNewest, hasShownFirstRows else { return }
+        // Not while a quoted message is being looked for further up.
+        guard followsNewest, hasShownFirstRows, !userScrolls, pendingJump == nil else { return }
         model.dropEarlier(in: conversationID)
     }
 
@@ -1214,9 +1260,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// `scrollAnimates` until it ends; a move to where the view already is ends at once (UIKit
     /// reports no end for it).
     private func scrollTo(offset: CGFloat, animated: Bool) {
-        if animated, !Motion.prefersCrossfade, abs(collectionView.contentOffset.y - offset) > 0.5 {
-            scrollAnimates = true
-            collectionView.setContentOffset(CGPoint(x: 0, y: offset), animated: true)
+        if animated, abs(collectionView.contentOffset.y - offset) > 0.5 {
+            if Motion.prefersCrossfade {
+                // Reduce Motion: the history crossfades to its new place (docs/ui-motion.md).
+                Motion.crossfade(collectionView) { self.collectionView.contentOffset.y = offset }
+            } else {
+                scrollAnimates = true
+                #if DEBUG
+                lastScrollTarget = offset
+                #endif
+                collectionView.setContentOffset(CGPoint(x: 0, y: offset), animated: true)
+            }
         } else {
             collectionView.contentOffset.y = offset
         }

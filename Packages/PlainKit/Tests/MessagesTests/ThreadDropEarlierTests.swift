@@ -58,4 +58,24 @@ import Testing
         await thread.loadEarlier()
         #expect(thread.messages.count == page * 2, "the pages come back one at a time")
     }
+
+    /// Up again before the drop's own read answers: the earlier page asked for wins, and the rows
+    /// at the top stay (Codex review: a late read must not take rows the person scrolled into).
+    @Test func anEarlierPageAskedForRightAfterTheDropWins() async throws {
+        let pair = try await Pair.make()
+        try await store(300, in: pair)
+        let page = MessagesThread.pageSize
+        let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
+        #expect(await thread.refresh())
+        await thread.loadEarlier()
+        await thread.loadEarlier()
+        let twoPages = thread.messages.suffix(page * 2).map(\.id)
+
+        thread.dropEarlier()
+        await thread.loadEarlier()
+        // The drop's read, scheduled first, may answer after: give it every chance.
+        for _ in 0..<20 { await Task.yield() }
+        _ = await thread.refresh()
+        #expect(thread.messages.map(\.id) == twoPages, "two pages, the newest first page and the one asked for")
+    }
 }

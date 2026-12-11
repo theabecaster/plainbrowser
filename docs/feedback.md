@@ -13,8 +13,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   back down it is sending them and scrolling perfectly fine and as I expect." So: the only group
   chat on that account, plain text (no mention, no reply), keyboard up; several sends in a row
   each stayed under the field; scrolling up and back down to the newest message cleared it.
-  Being worked on in branch `chat-send-scroll`, with an audit of the conversation's scrolling
-  (long chats, loading earlier messages, a message arriving while scrolling, the keyboard).
+  Fixed on branch `chat-send-scroll`, for the next TestFlight once merged. The screen did not keep
+  "follow the newest message" as a state: it judged it again at each change from where the view
+  stood, and a send counted only when its row came as a plain addition at the end. In a chat over
+  60 messages each new message moves the loaded window, so a send that came with that move stayed
+  under the field for anyone a few lines up. Now the view follows the newest message from the send,
+  Jump to Latest, or a scroll that rests at the end, until the person scrolls away; messages that
+  arrive below while reading up are counted on Jump to Latest. Long chats measure only the rows
+  that changed and let go of the earlier pages when the person is back at the newest message.
+  docs/decisions.md, "Messages: the history follows the newest message as a state".
 
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the

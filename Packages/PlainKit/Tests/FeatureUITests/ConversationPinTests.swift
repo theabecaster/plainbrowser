@@ -178,12 +178,28 @@ import UIKit
         scroll(screen, toDistanceFromEnd: 160)
         let window = screen.model.messages(in: conversation)
         let id = try #require(send(screen, "Running late"))
-        // The model's change reaches the screen on the next turn; the store's answer right after.
-        await Task.yield()
+        // The store's answer in the same turn: the screen only ever sees the slid window.
         let sent = try #require(screen.model.messages(in: conversation).last)
+        let gone = try #require(window.first?.id)
         screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
-        try await settle(screen, until: lastRowIs(id))
+        try await settle(screen) { $0.controller.indexByMessage[gone] == nil && $0.controller.rows.last?.id.message == id }
         #expect(shows(screen, id), "the sent message is under the composer: \(describe(screen))")
+    }
+
+    /// The other order in a long history: the send's own rows show first (the view goes to them),
+    /// then the store's answer slides the window. The view stays on the newest message.
+    @Test func aSendInALongLoadedHistoryStaysInViewWhenTheStoreAnswersAfter() async throws {
+        let screen = try await open(history(260))
+        scroll(screen, toDistanceFromEnd: 160)
+        let window = screen.model.messages(in: conversation)
+        let id = try #require(send(screen, "Running late"))
+        try await settle(screen, until: lastRowIs(id))
+        #expect(shows(screen, id), "the send's own rows: \(describe(screen))")
+        let sent = try #require(screen.model.messages(in: conversation).last)
+        let gone = try #require(window.first?.id)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[gone] == nil }
+        #expect(shows(screen, id), "the store's answer: \(describe(screen))")
     }
 
     /// A send and someone's message land together (a busy group): the view follows to the newest.
@@ -314,6 +330,58 @@ import UIKit
         #expect(shows(screen, next.id), "\(describe(screen))")
     }
 
+    /// Messages still waiting to be stored, taller together than the view, stay after a new send
+    /// (stored first, then the unstored): the send itself shows, not only the end (Codex review,
+    /// round 2).
+    @Test func aSendBeforeTallWaitingMessagesShowsTheSend() async throws {
+        var messages = history(60)
+        let long = String(repeating: "This one did not go out, the signal dropped on the bridge. ", count: 5)
+        let waiting = (0..<3).map { n in
+            ChatMessage(id: MessagesFixtureModel.id(71_100 + n), sender: me, isOwn: true, text: long, date: Date(), delivery: .failed)
+        }
+        messages += waiting
+        let screen = try await open(messages)
+        scroll(screen, toDistanceFromEnd: 500)
+        let id = try #require(send(screen, "Trying again"))
+        let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
+        screen.model.replaceHistory(messages.dropFirst().filter { !waiting.map(\.id).contains($0.id) } + [sent] + waiting, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[id] != nil }
+        #expect(shows(screen, id), "\(describe(screen))")
+    }
+
+    // MARK: Under the finger
+
+    /// A message comes in while the finger drags near the end: the history does not pull against
+    /// the finger; the rows under it stay put. Let go near the end, the view settles on the newest.
+    @Test func anArrivalUnderTheFingerWaitsForTheRelease() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = screen.controller.layout.contentHeight - list.bounds.height - 30
+        screen.controller.scrollViewDidScroll(list)
+        let watched = try #require(screen.model.messages(in: conversation).dropLast(2).last?.id)
+        let before = try #require(screen.controller.indexByMessage[watched].flatMap { screen.controller.layout.frame(at: $0) }).minY - list.contentOffset.y
+        let theirs = incoming(5)
+        screen.model.replaceHistory(Array(screen.model.messages(in: conversation).dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let after = try #require(screen.controller.indexByMessage[watched].flatMap { screen.controller.layout.frame(at: $0) }).minY - list.contentOffset.y
+        #expect(abs(after - before) < 0.5, "the row under the finger moved \(after - before) pt")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(screen.controller.followsNewest, "let go where the end was: the view follows again (\(describe(screen)))")
+        // The glide to the newest message: sent to the end. A package test has no display to run
+        // UIKit's animation, so the test lands it where UIKit would and reports its end.
+        let end = max(0, screen.controller.layout.contentHeight - list.bounds.height)
+        #expect(screen.controller.scrollAnimates, "the history glides to the newest message")
+        #expect(abs((screen.controller.lastScrollTarget ?? -1) - end) < 0.5, "the glide ends at the newest message: \(describe(screen))")
+        if screen.controller.scrollAnimates {
+            list.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+            screen.controller.scrollViewDidEndScrollingAnimation(list)
+        }
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
+        #expect(shows(screen, theirs.id), "\(describe(screen))")
+        #expect(screen.controller.followsNewest)
+    }
+
     // MARK: A long chat
 
     /// Reading far up a long chat reads earlier pages; back at the newest message they are let
@@ -349,6 +417,65 @@ import UIKit
         #expect(screen.model.messages(in: conversation).count <= page + 1)
         #expect(abs(screen.distanceFromEnd) < 0.5, "still on the newest message: \(describe(screen))")
         model.setVisible(false, conversation: conversation)
+    }
+
+    /// The long group open, three pages read on the way up (the oldest of them shows), the view
+    /// `distance` above the newest message.
+    private func openLongGroupReadFarUp(atDistance distance: CGFloat) async throws -> (Screen, oldest: UUID) {
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
+        let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - Self.keyboard))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        let page = MessagesFixtureModel.windowPage
+        try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
+        let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3)
+        for pages in 2...3 {
+            let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages)
+            scroll(screen, toDistanceFromEnd: screen.controller.layout.contentHeight)
+            try await settle(screen) { $0.controller.indexByMessage[first] != nil }
+        }
+        scroll(screen, toDistanceFromEnd: distance)
+        #expect(screen.controller.indexByMessage[oldest] != nil, "three pages show")
+        #expect(!screen.controller.followsNewest, "reading far up")
+        return (screen, oldest)
+    }
+
+    /// Back at the newest message by a send: the earlier pages go, as for a scroll back down
+    /// (Codex review, round 2: a send never let them go, and every change after cost the whole
+    /// way up).
+    @Test func aSendFarUpALongChatLetsTheEarlierPagesGo() async throws {
+        let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        defer { screen.model.setVisible(false, conversation: conversation) }
+        let text = "Back to the plan"
+        screen.controller.composer.text = text
+        screen.controller.composer.send()
+        let id = try #require(screen.model.messages(in: conversation).last { $0.isOwn && $0.text == text }?.id)
+        try await settle(screen) { $0.controller.indexByMessage[oldest] == nil && $0.controller.indexByMessage[id] != nil }
+        #expect(screen.model.messages(in: conversation).count <= MessagesFixtureModel.windowPage + 2, "one page again")
+        #expect(shows(screen, id), "\(describe(screen))")
+    }
+
+    /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
+    /// message places the view at the newest, and the earlier pages still go (Codex review,
+    /// round 2: the cut-short glide never reported its end).
+    @Test func aJumpCutShortByAnArrivalLetsTheEarlierPagesGo() async throws {
+        let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        defer { screen.model.setVisible(false, conversation: conversation) }
+        let last = screen.controller.rows.last?.id
+        screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        #expect(screen.controller.followsNewest, "Jump to Latest follows")
+        // The scenario's next arrival (one every 1.5 s) lands while the glide is still under way: a
+        // package test has no display, so UIKit's animation never ends by itself.
+        try await settle(screen) { $0.controller.rows.last?.id != last && $0.controller.indexByMessage[oldest] == nil }
+        #expect(screen.model.messages(in: conversation).count <= MessagesFixtureModel.windowPage + 2, "one page again")
+        #expect(abs(screen.distanceFromEnd) < 0.5, "on the newest message: \(describe(screen))")
     }
 
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.

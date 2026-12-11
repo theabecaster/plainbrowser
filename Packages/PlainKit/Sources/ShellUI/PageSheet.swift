@@ -315,6 +315,11 @@ final class PageSheetController: UIViewController {
     /// The content's height at `width`: the sheet's detent and the popover's size.
     func fittingHeight(width: CGFloat) -> CGFloat {
         loadViewIfNeeded()
+        // Fitting runs no layout pass: each chip row picks one line or two for this width first.
+        let rowWidth = width - 2 * Spacing.l - 2 * Spacing.xs
+        for card in stack.arrangedSubviews {
+            for case let row as ChipRow in card.subviews { row.arrange(for: rowWidth) }
+        }
         let size = stack.systemLayoutSizeFitting(
             CGSize(width: width - 2 * Spacing.l, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
@@ -517,28 +522,10 @@ final class PageSheetController: UIViewController {
         case .chips(let actions):
             let card = Self.card()
             let chips = actions.map { chip($0) }
-            let row = UIStackView(arrangedSubviews: chips)
+            let row = ChipRow(chips: chips, captions: actions.map { Self.caption($0) }, font: Self.gridFont(.footnote))
             row.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(row)
             Self.pin(row, in: card, inset: Spacing.xs)
-            if chips.count > 4 {
-                // Five places do not fit as equal cells ("Reading List" alone needs 74 pt of
-                // each): every cell takes its caption's width and an equal share of what is
-                // left, so the narrowest (History) still clears 44 pt
-                // (`messages-placement.md`, "Five places chips: measured").
-                row.distribution = .fill
-                row.spacing = Spacing.xs
-                let share = UILayoutGuide()
-                card.addLayoutGuide(share)
-                for (chip, action) in zip(chips, actions) {
-                    let caption = (Self.caption(action) as NSString).size(withAttributes: [.font: Self.gridFont(.footnote)]).width
-                    let width = chip.widthAnchor.constraint(equalTo: share.widthAnchor, constant: ceil(caption))
-                    width.priority = .init(999)
-                    width.isActive = true
-                }
-            } else {
-                row.distribution = .fillEqually
-            }
             card.maximumContentSizeCategory = Self.gridLimit
             return card
         }
@@ -754,6 +741,84 @@ final class PageSheetController: UIViewController {
         button.accessibilityIdentifier = action.accessibilityIdentifier
         button.accessibilityLabel = action.accessibilityLabel
             ?? [action.title, action.subtitle].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// A card's row of captioned chips (Favorite, Read Later; History, Reading List, Settings). Each
+/// caption stays on one line while the row has room: up to four chips share it equally; five, or
+/// four with a long caption, take their caption's width and an equal share of what is left, so
+/// the narrowest (History) still clears 44 pt (`messages-placement.md`, "Five places chips:
+/// measured"). When a language's captions don't fit on one line beside each other (Spanish
+/// "Lista de lectura" and "Configuración" in the popover), they wrap at their spaces onto a
+/// second line, each chip as wide as its longest word plus an equal share: a word is never cut
+/// and nothing ends in "…" (spanish matrix, 2026-12-11). Decided at layout, from the row's width.
+private final class ChipRow: UIStackView {
+    private enum Fit: Equatable { case equal, captions, words }
+
+    private let chips: [UIButton]
+    private let captions: [String]
+    private let font: UIFont
+    private let share = UILayoutGuide()
+    private var widths: [NSLayoutConstraint] = []
+    private var fit: Fit?
+
+    init(chips: [UIButton], captions: [String], font: UIFont) {
+        self.chips = chips
+        self.captions = captions
+        self.font = font
+        super.init(frame: .zero)
+        chips.forEach(addArrangedSubview)
+        addLayoutGuide(share)
+        distribution = .fillEqually
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        if bounds.width > 0 { arrange(for: bounds.width) }
+        super.layoutSubviews()
+    }
+
+    private func width(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Picks how the captions fit `width` (the row's own width), once per change.
+    func arrange(for width: CGFloat) {
+        let full = captions.map(self.width)
+        let words = captions.map { caption in
+            caption.split(separator: " ").map { self.width(String($0)) }.max() ?? 0
+        }
+        let gaps = Spacing.xs * CGFloat(max(chips.count - 1, 0))
+        let next: Fit
+        if chips.count <= 4, (full.max() ?? 0) <= width / CGFloat(max(chips.count, 1)) {
+            next = .equal
+        } else if full.reduce(0, +) + gaps <= width {
+            next = .captions
+        } else {
+            next = .words
+        }
+        guard next != fit else { return }
+        fit = next
+        NSLayoutConstraint.deactivate(widths)
+        widths = []
+        if next == .equal {
+            distribution = .fillEqually
+            spacing = 0
+        } else {
+            distribution = .fill
+            spacing = Spacing.xs
+            for (chip, base) in zip(chips, next == .words ? words : full) {
+                let constraint = chip.widthAnchor.constraint(equalTo: share.widthAnchor, constant: base)
+                constraint.priority = .init(999)
+                widths.append(constraint)
+            }
+            NSLayoutConstraint.activate(widths)
+        }
+        for chip in chips {
+            chip.configuration?.titleLineBreakMode = next == .words ? .byWordWrapping : .byTruncatingTail
+        }
     }
 }
 #endif

@@ -21,6 +21,16 @@ New items go under "Open" or "New".
 
 ## New
 
+### Launch after the app died in the foreground (2026-12-11, phone-bar-plain)
+
+- A launch after a crash or a memory kill in the foreground opens to search, keyboard up, over the
+  last page, not to the last tab. The launch hint is written only in `sceneWillResignActive`
+  (SceneDelegate, `rememberForLaunch`, its picture written asynchronously), so an app that dies
+  while active leaves none, and `LaunchRules.opening(hint: nil)` is `.search`. Found through UI
+  tests that terminated the app in the foreground (`terminateKeepingLastTab` fixes the tests). A
+  later lane decides whether the hint should be kept current while the app runs (for example on
+  each committed page, off the main thread).
+
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
 - At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even

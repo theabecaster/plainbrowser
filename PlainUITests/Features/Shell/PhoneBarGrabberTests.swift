@@ -284,6 +284,9 @@ final class PhoneBarGrabberTests: XCTestCase {
             } else {
                 // The relaunch shows Page A again: the tabs opened behind it stayed behind.
                 app.waitForPage("Page A")
+                // The last tab, not search over it: a search sheet would take every hold below.
+                XCTAssertTrue(app.textFields["searchField"].waitForNonExistence(timeout: 2),
+                              "launch \(launchIndex + 1) opened to the last tab, not to search")
             }
             let log = log(app)
             if !first {
@@ -304,7 +307,7 @@ final class PhoneBarGrabberTests: XCTestCase {
                 openBInBackground(app)
                 XCTAssertFalse(waitUntil(timeout: 4) { self.events(log, since: again).contains("hint") }, "once a launch")
             }
-            app.terminate()
+            app.terminateKeepingLastTab()
         }
         XCTAssertEqual(shown, 3)
     }

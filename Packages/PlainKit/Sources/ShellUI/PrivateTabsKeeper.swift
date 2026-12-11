@@ -22,7 +22,8 @@ final class PrivateTabsKeeper {
     private var readState = ReadState.unread
     /// Something changed before the file was read: write once it is.
     private var changedBeforeRead = false
-    private var pendingSave: Task<Void, Never>?
+    /// The save `scheduleSave` holds back a moment (AppTabsLoadTests wait on it).
+    private(set) var pendingSave: Task<Void, Never>?
     /// The last write handed to the store: each write waits for the one before, so an older
     /// snapshot never lands after a newer one.
     private(set) var lastWrite: Task<Void, Never>?
@@ -125,6 +126,9 @@ final class PrivateTabsKeeper {
     private var readWaiters: [WaitOnce] = []
     /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
     var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
+    /// Called each time `isSaveWaitingForRead` may have changed: AppTabsLoadTests wait on it,
+    /// never on a time.
+    var onReadWaitersChange: () -> Void = {}
 
     /// A read is going (`load`); a newer one started by an unlock counts as the same.
     private var isReadInFlight = false
@@ -135,6 +139,7 @@ final class PrivateTabsKeeper {
         let waiting = readWaiters
         readWaiters = []
         for waiter in waiting { waiter.resume() }
+        onReadWaitersChange()
     }
 
     /// Writes now (the app is going to the background, or the delay passed). While the file's
@@ -148,12 +153,14 @@ final class PrivateTabsKeeper {
         while readState == .reading, isReadInFlight, !Task.isCancelled {
             let waiter = WaitOnce()
             readWaiters.append(waiter)
+            onReadWaitersChange()
             await withTaskCancellationHandler {
                 await withCheckedContinuation { waiter.set($0) }
             } onCancel: {
                 waiter.resume()
             }
             readWaiters.removeAll { $0 === waiter }
+            onReadWaitersChange()
         }
         guard readState == .read, !Task.isCancelled else { return }
         pendingSave?.cancel()

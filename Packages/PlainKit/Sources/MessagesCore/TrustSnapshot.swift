@@ -89,6 +89,9 @@ public struct TrustSnapshot: Equatable, Sendable {
     public var accountID: ID16
     public var deviceID: ID16
     public var selfHandle: String
+    /// The account's own shown name (2026-12-09, group mentions): what a mention of it covers.
+    /// Optional in the file, so a snapshot written before it still reads.
+    public var selfName: String?
     public var contacts: [Contact]
     /// Most recently active first: when the file would pass 1 MiB, conversations are left out
     /// from the end, which an extension treats as unknown.
@@ -157,7 +160,9 @@ public struct TrustSnapshot: Equatable, Sendable {
         return .object([
             .init("v", .int(Self.version)), .init("generation", .int(generation)), .init("generated_at", .int(generatedAt)),
             .init("account_id", .string(accountID.uuidString)), .init("device_id", .string(deviceID.uuidString)),
-            .init("self_handle", .string(selfHandle)), .init("contacts", .array(contacts)),
+            .init("self_handle", .string(selfHandle)),
+        ] + (selfName.map { [.init("self_name", .string($0))] } ?? []) + [
+            .init("contacts", .array(contacts)),
             .init("conversations", .array(conversations)), .init("self_list", Self.list(selfList)),
         ])
     }
@@ -253,7 +258,9 @@ public struct TrustSnapshot: Equatable, Sendable {
             conversations: conversations, selfList: selfList
         )
         guard selfList.list.accountID == snapshot.accountID else { throw BodyError.malformed }
-        return snapshot
+        var named = snapshot
+        named.selfName = try o.optional("self_name", nullIsAbsent: true, o.string)
+        return named
     }
 
     // MARK: avatars
@@ -351,7 +358,8 @@ public enum NSEOpening {
             // header says `ping` (the ping cap), so `ping` can stand only on a Mentions row (`p`).
             let ceiling: Notify = kind == .mentions || h.notify != .ping ? h.notify : .normal
             let notify = EnvelopeMatrix.effectiveNotify(
-                ceiling, header: h, body: body, ownAccount: snapshot.accountID, ownHandle: snapshot.selfHandle
+                ceiling, header: h, body: body, ownAccount: snapshot.accountID, ownHandle: snapshot.selfHandle, ownName: snapshot.selfName,
+                mentionRanges: MessageMentions.ranges(inBody: p.body), isGroup: conversation.kind == .group
             )
             return .show(OpenedEnvelope(plaintext: p, body: body, notify: notify))
         default:

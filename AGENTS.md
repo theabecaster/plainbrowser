@@ -31,8 +31,8 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 
 ## Git
 
-- `dev` is where work happens, and it feeds TestFlight. `main` is the latest release. Commit to `dev`, and merge into `main` only for a release. After the App Store launch, production fixes go on `release/<version>` branches.
-- A bug TestFlight testers hit gets a small hotfix lane: fix, `dev`, `main`, a TestFlight build, quickly.
+- `dev` is where work happens, and every TestFlight build is cut from `dev`. `main` holds production builds only: `dev` is merged into `main` when there is a release candidate for the App Store, never for a TestFlight build (owner, 2026-12-09). Commit to `dev`. After the App Store launch, production fixes go on `release/<version>` branches.
+- A bug TestFlight testers hit gets a small hotfix lane: fix, `dev`, a TestFlight build from `dev`, quickly.
 - Commit small and often, then push.
 - Never commit secrets, device IDs or machine names. Local values go in the gitignored `scripts/local.env`; the test Macs are `mac1` and `mac2` there (`PLAIN_BUILD_HOSTS`), and docs call them test Mac 1 and test Mac 2.
 - License: AGPL-3.0-only. Code from other projects must use a compatible license, recorded in `docs/decisions.md`.

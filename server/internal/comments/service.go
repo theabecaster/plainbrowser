@@ -23,6 +23,7 @@ import (
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ratelimit"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 // The fixed numbers of §7 and §10.
@@ -69,23 +70,8 @@ func hostBusy(retryAfterS int) *httpx.Error {
 		Message: "too many comments on this host this minute", RetryAfter: retryAfterS}
 }
 
-//go:embed blocked-words.txt
-var blockedWordsFile string
-
 //go:embed blocked-hosts.txt
 var blockedHostsFile string
-
-// listLines returns a list file's entries: one a line, # comments out.
-func listLines(file string) []string {
-	var out []string
-	for _, line := range strings.Split(file, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "#") {
-			out = append(out, line)
-		}
-	}
-	return out
-}
 
 // Service is the Site Comments layer.
 type Service struct {
@@ -107,23 +93,28 @@ type Service struct {
 	ReportStored func()
 
 	mu           sync.RWMutex
-	words        *wordFilter         // the word filter
+	words        *wordlist.Filter    // the word filter
 	blockedHosts map[string]struct{} // link-filter hosts
 
 	reads readLimiter
 }
 
-// New returns the service with the bundled filter lists.
-func New(pool *pgxpool.Pool, c clock.Clock, log *slog.Logger, a *auth.Service, rateKey []byte) *Service {
+// New returns the service with the word list config.Load chose (the built-in
+// one or PLAIN_BLOCKED_WORDS; it embeds none itself) and the bundled host
+// list. It logs which list runs: source, count and hash, never a word.
+func New(pool *pgxpool.Pool, c clock.Clock, log *slog.Logger, a *auth.Service, rateKey []byte, words wordlist.List) *Service {
 	s := &Service{Pool: pool, Clock: c, Log: log, Auth: a, RateKey: rateKey}
-	s.SetBlockedWords(listLines(blockedWordsFile))
-	s.SetBlockedHosts(listLines(blockedHostsFile))
+	s.SetBlockedWords(words.Entries)
+	s.SetBlockedHosts(wordlist.Lines(blockedHostsFile))
+	if log != nil {
+		log.Info("word list", "source", words.Source, "entries", len(words.Entries), "sha256", words.Hash())
+	}
 	return s
 }
 
 // SetBlockedWords replaces the word filter's entries.
 func (s *Service) SetBlockedWords(entries []string) {
-	words := newWordFilter(entries)
+	words := wordlist.NewFilter(entries)
 	s.mu.Lock()
 	s.words = words
 	s.mu.Unlock()
@@ -143,12 +134,12 @@ func (s *Service) SetBlockedHosts(hosts []string) {
 func (s *Service) now() time.Time { return s.Clock.Now() }
 
 // blockedWord reports whether a filter entry occurs in the body as whole
-// words (wordfilter.go).
+// words (wordlist/filter.go).
 func (s *Service) blockedWord(body string) bool {
 	s.mu.RLock()
 	f := s.words
 	s.mu.RUnlock()
-	return f.match(body)
+	return f.Match(body)
 }
 
 // blockedLink reports whether the link's host, or a parent domain of it,

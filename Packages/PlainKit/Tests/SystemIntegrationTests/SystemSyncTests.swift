@@ -86,13 +86,19 @@ private actor FakeIconFetcher: SiteIconFetching {
         SharedFavorite(url: URL(string: "https://\(name).example")!, title: name.uppercased())
     }
 
-    /// Waits until `condition` holds; the observation delivers on the database's own queue.
-    private func eventually(_ condition: @escaping () async -> Bool) async throws {
-        for _ in 0 ..< 200 {
+    /// Waits until `condition` holds; the observation delivers on the database's own queue. It
+    /// returns as soon as the condition holds, so the deadline is only a guard against a hang:
+    /// two seconds (the old one) ran out on test Macs at load averages of 50 to 400 and on the
+    /// 3-core hosted runners (lane flaky-load, 2026-12-09).
+    private func eventually(
+        _ what: String, seconds: Double = 30, _ condition: @escaping () async -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
-        Issue.record("condition never held")
+        Issue.record("timed out waiting for \(what)")
     }
 
     @Test func followsEveryFavoritesWriter() async throws {
@@ -105,12 +111,14 @@ private actor FakeIconFetcher: SiteIconFetching {
         defer { following.cancel() }
 
         try await database.addFavorite(url: URL(string: "https://a.example")!, title: "A")
-        try await eventually { file.read().map(\.title) == ["A"] }
+        try await eventually("A written") { file.read().map(\.title) == ["A"] }
         try await database.addFavorite(url: URL(string: "https://b.example")!, title: nil)
-        try await eventually { file.read().map(\.title) == ["A", "b.example"] }
+        try await eventually("b written") { file.read().map(\.title) == ["A", "b.example"] }
         try await database.removeFavorite(url: URL(string: "https://a.example")!)
-        try await eventually { file.read().map(\.title) == ["b.example"] }
-        try await eventually { await index.calls.last == .replace(["favorite:https://b.example"], domain: "favorites") }
+        try await eventually("a removed") { file.read().map(\.title) == ["b.example"] }
+        // The shared file is written first; Spotlight and its record after, in the same operation.
+        await sync.settled()
+        #expect(await index.calls.last == .replace(["favorite:https://b.example"], domain: "favorites"))
         #expect(widgets.reloads >= 3)
         #expect(indexed.read().map(\.title) == ["b.example"])
         try? FileManager.default.removeItem(at: folder)
@@ -133,7 +141,7 @@ private actor FakeIconFetcher: SiteIconFetching {
         try await database.addFavorite(url: URL(string: "https://www.a.example/")!, title: "A")
         try await database.addFavorite(url: URL(string: "https://b.example/page")!, title: "B")
         try await database.addFavorite(url: URL(string: "https://c.example")!, title: "C")
-        try await eventually { file.read().map { $0.icon != nil } == [true, true, false] }
+        try await eventually("the icons") { file.read().map { $0.icon != nil } == [true, true, false] }
         let shared = file.read()
         #expect(file.iconData(for: shared[0]) == visited)
         #expect(file.iconData(for: shared[1]) == fetched)
@@ -142,14 +150,16 @@ private actor FakeIconFetcher: SiteIconFetching {
 
         // Another change asks no site twice.
         try await database.addFavorite(url: URL(string: "https://d.example")!, title: "D")
-        try await eventually { file.read().count == 4 }
+        try await eventually("d written") { file.read().count == 4 }
         // The fetch runs after the list is written, in the background.
-        try await eventually { await fetcher.asked.count >= 3 }
+        try await eventually("three sites asked") { await fetcher.asked.count >= 3 }
         #expect(await fetcher.asked.sorted() == ["b.example", "c.example", "d.example"])
 
         // An icon no favorite names any more goes.
         try await database.removeFavorite(url: URL(string: "https://www.a.example/")!)
-        try await eventually { file.read().count == 3 }
+        try await eventually("a removed") { file.read().count == 3 }
+        // The icons go right after the list that stops naming them, in the same operation.
+        await sync.settled()
         #expect(file.iconData(for: shared[0]) == nil)
         try? FileManager.default.removeItem(at: folder)
     }
@@ -238,7 +248,7 @@ private actor FakeIconFetcher: SiteIconFetching {
         let index = FakeIndex(holdFirst: true)
         let sync = SystemSync(file: nil, index: index, widgets: FakeWidgets())
         let first = Task { await sync.apply([favorite("a")]) }
-        try await eventually { await index.holding }
+        try await eventually("the first replace held") { await index.holding }
         let clear = Task { await sync.browsingDataCleared() }
         try await Task.sleep(for: .milliseconds(20))
         let removal = Task { await sync.apply([]) }

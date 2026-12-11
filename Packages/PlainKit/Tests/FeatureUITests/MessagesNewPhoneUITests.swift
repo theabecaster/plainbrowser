@@ -117,6 +117,8 @@ import UIKit
         #expect(MessagesFixtureModel(.setupWaiting).setup == .waitingForKey)
         #expect(MessagesFixtureModel(.setupWaiting).conversations.isEmpty)
         #expect(MessagesFixtureModel(.setupMissing).setup == .keyMissing)
+        #expect(MessagesFixtureModel(.setupFresh).setup == .keyMissing)
+        #expect(MessagesFixtureModel(.setupFresh).conversations.isEmpty)
         #expect(MessagesFixtureModel(.standard).setup == nil)
     }
 

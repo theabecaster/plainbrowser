@@ -294,3 +294,19 @@ What shortens a page title for a cut row (docs/decisions.md, "Short tab titles")
 - **The rules (`TitleShortener`, no model) on the corpus** (`TitleShortenerCorpus`, 130 real titles from stores, references, developer sites, news in four languages, social, search and tools, each with the short title a person would write): exact match 102 of 130 (78%); shortened 112 of 130 (86%); never longer. What they miss: store product lines ("Apple AirPods Pro (2nd Generation) Wireless Ear Buds" for "AirPods Pro"), headlines with a dek after a colon, a few sites' own naming.
 - **The model on top (same corpus, rules first, model only where the rules leave 4+ words).** The first prompt gave telegraph style and rewrites ("Ban cars downtown", "Are you robot?", "Fruit fly brain map", "Index of"), and on 1–3 word titles it leaked its instructions ("the product article subject question or name"). With the guard (`ShortTitleGuard`: one or two runs of the title's own words in order, no gap of only small words, no small word at the end, a leading number kept, one of the rules' longer words kept) it was accepted for 41 of 72: 32 clearly better than the rules (all 11 store product lines, e.g. "AirPods Pro", "Keurig K-Mini", "LEGO Millennium Falcon", "KALLAX Shelf unit"; headlines such as "Storm Darragh", "Hurricane season 2025", "Chiefs clinch playoff spot"), 7 about the same, 2 worse ("iPhone 17 Pro Max" for "iPhone 17 Pro and iPhone 17 Pro Max"; "SwiftUI ready 2025"). Refused answers fall back to the rules.
 - **Where the model adds.** Product pages and long headlines in narrow rows. Everywhere else the rules already give the person's short title, so most of the value needs no model and works on every phone.
+
+## A share extension's height (checked 2026-12-09)
+
+- **A custom share extension's sheet has only the large detent.** Its view controller's
+  `sheetPresentationController` detents and `preferredContentSize` are ignored on iPhone (Apple
+  Frameworks Engineer, developer forums thread 694643, November 2021; no later change found).
+- **`modalPresentationStyle = .overFullScreen`, set in the principal view controller's
+  initializers** (the host reads it before the view loads; `viewDidLoad` is too late), makes the
+  host present the extension over the full screen with no sheet: the extension draws its own dim,
+  card, swipe to dismiss and tap outside, and pins its card to `keyboardLayoutGuide`. Open-source
+  extensions still shipping it: eai04191/scia (2026-11-23), ZhFahim/anchor (2026-10-28).
+  Plain's card: docs/decisions.md, "Share sheet: a card sized to its content".
+- **A clear view inside the system sheet no longer shows the host app** on iOS 26: the sheet
+  stays opaque white (developer forums 806117, FB20934974, 2025-11 to 2026-04).
+- `NSExtensionActionWantsFullScreenPresentation` is an action-extension key; one report (developer
+  forums 756469, June 2024) says a share extension ignores it.

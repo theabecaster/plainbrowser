@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -9,6 +11,8 @@ import (
 	"encoding/pem"
 	"strings"
 	"testing"
+
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // 32 zero bytes
@@ -42,7 +46,8 @@ func withProd(m map[string]string) map[string]string {
 		"PLAIN_APPLE_PRIVATE_KEY": goodP8, "PLAIN_APNS_KEY_ID": "KEY7654321", "PLAIN_APNS_PRIVATE_KEY": goodP8,
 		"PLAIN_BUCKET_ENDPOINT": "https://bucket.example", "PLAIN_BUCKET_NAME": "b", "PLAIN_BUCKET_ACCESS_KEY_ID": "a",
 		"PLAIN_BUCKET_SECRET_ACCESS_KEY": "s", "PLAIN_RESEND_API_KEY": "re_x", "PLAIN_TRUST_PROXY": "1",
-		"PLAIN_SUPPORT_EMAIL": "help@example.com", "PLAIN_DB_VOLUME_BYTES": "1000000000"}
+		"PLAIN_SUPPORT_EMAIL": "help@example.com", "PLAIN_DB_VOLUME_BYTES": "1000000000",
+		"PLAIN_BLOCKED_WORDS": "builtin"}
 	for k, v := range m {
 		if k != "PLAIN_ENV" {
 			out[k] = v
@@ -66,6 +71,7 @@ func TestProdRequires(t *testing.T) {
 		"PLAIN_TRUST_PROXY=1":   {"PLAIN_TRUST_PROXY"},
 		"PLAIN_SUPPORT_EMAIL":   {"PLAIN_SUPPORT_EMAIL"},
 		"PLAIN_DB_VOLUME_BYTES": {"PLAIN_DB_VOLUME_BYTES"},
+		"PLAIN_BLOCKED_WORDS":   {"PLAIN_BLOCKED_WORDS"},
 	} {
 		m := map[string]string{}
 		for k, v := range base {
@@ -425,6 +431,71 @@ func TestReviewSignIns(t *testing.T) {
 	}
 }
 
+// encodeList is the variable's value for a list's text (made-up entries).
+func encodeList(t *testing.T, text string) string {
+	t.Helper()
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	_, _ = w.Write([]byte(text))
+	_ = w.Close()
+	return base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+// PLAIN_BLOCKED_WORDS (docs/research/private-tuning-design.md §2): unset is
+// the built-in list in dev and a refusal in prod that names builtin;
+// builtin is the built-in list everywhere; a list replaces it; a malformed
+// value is refused in every environment, before any database work, and no
+// error names an entry.
+func TestBlockedWords(t *testing.T) {
+	dev := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	prod := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+	with := func(m map[string]string, v string, set bool) map[string]string {
+		out := map[string]string{}
+		for k, x := range m {
+			out[k] = x
+		}
+		delete(out, wordlist.Var)
+		if set {
+			out[wordlist.Var] = v
+		}
+		return out
+	}
+	builtin := wordlist.Default()
+	c, err := Load(env(with(dev, "", false)))
+	if err != nil || c.BlockedWords.Source != wordlist.SourceDefault || c.BlockedWords.Hash() != builtin.Hash() {
+		t.Fatalf("dev unset: %v %+v", err, c.BlockedWords.Source)
+	}
+	if _, err := Load(env(with(prod, "", false))); err == nil || !strings.Contains(err.Error(), "PLAIN_BLOCKED_WORDS") || !strings.Contains(err.Error(), "builtin") {
+		t.Fatalf("prod unset: %v", err)
+	}
+	if _, err := Load(env(with(prod, "  ", true))); err == nil || !strings.Contains(err.Error(), "PLAIN_BLOCKED_WORDS") {
+		t.Fatalf("prod blank: %v", err)
+	}
+	for _, m := range []map[string]string{dev, prod} {
+		c, err := Load(env(with(m, "builtin", true)))
+		if err != nil || c.BlockedWords.Source != wordlist.SourceBuiltin || c.BlockedWords.Hash() != builtin.Hash() {
+			t.Fatalf("%s builtin: %v", m["PLAIN_ENV"], err)
+		}
+		value := encodeList(t, "# made up\nzqxv token\nfrobnitz\n")
+		c, err = Load(env(with(m, value+"\n", true)))
+		if err != nil || c.BlockedWords.Source != wordlist.SourceEnv || len(c.BlockedWords.Entries) != 2 {
+			t.Fatalf("%s list: %v", m["PLAIN_ENV"], err)
+		}
+		for name, bad := range map[string]string{
+			"not base64": "%%%", "cut": value[:len(value)-8], "empty list": encodeList(t, "# nothing\n"),
+			"folds to nothing": encodeList(t, "frobnitz\n...\n"),
+		} {
+			_, err := Load(env(with(m, bad, true)))
+			if err == nil || !strings.Contains(err.Error(), "PLAIN_BLOCKED_WORDS") {
+				t.Errorf("%s %s: got %v", m["PLAIN_ENV"], name, err)
+			}
+			if err != nil && (strings.Contains(err.Error(), "frobnitz") || strings.Contains(err.Error(), bad)) {
+				t.Errorf("%s %s: the error leaks: %v", m["PLAIN_ENV"], name, err)
+			}
+		}
+	}
+}
+
 func TestReportAlertSettings(t *testing.T) {
 	base := func(extra map[string]string) map[string]string {
 		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
@@ -454,6 +525,41 @@ func TestReportAlertSettings(t *testing.T) {
 			_, err := Load(env(base(map[string]string{name: bad})))
 			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "secret") {
 				t.Fatalf("%s=%q: %v", name, bad, err)
+			}
+		}
+	}
+}
+
+// PLAIN_MOD_NOTICES: unset or "off" is off, "routes" and "all" pass through
+// (surrounding space trimmed), anything else is refused by name without the
+// value, in dev and prod alike.
+func TestModNotices(t *testing.T) {
+	dev := func(v *string) map[string]string {
+		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+		if v != nil {
+			m["PLAIN_MOD_NOTICES"] = *v
+		}
+		return m
+	}
+	prod := func(v *string) map[string]string {
+		m := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+		if v != nil {
+			m["PLAIN_MOD_NOTICES"] = *v
+		}
+		return m
+	}
+	str := func(s string) *string { return &s }
+	for _, build := range []func(*string) map[string]string{dev, prod} {
+		for in, want := range map[*string]string{nil: "off", str(""): "off", str("off"): "off", str("routes"): "routes", str(" all "): "all"} {
+			c, err := Load(env(build(in)))
+			if err != nil || c.ModNotices != want {
+				t.Fatalf("%v: %q %v, want %q", in, c.ModNotices, err, want)
+			}
+		}
+		for _, bad := range []string{"on", "ALL", "secret-x"} {
+			_, err := Load(env(build(&bad)))
+			if err == nil || !strings.Contains(err.Error(), "PLAIN_MOD_NOTICES") || strings.Contains(err.Error(), "secret") {
+				t.Fatalf("%q: %v", bad, err)
 			}
 		}
 	}

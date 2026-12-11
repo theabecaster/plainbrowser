@@ -449,6 +449,7 @@ import Testing
         )
         config.accountKeyWait = 0.4
         config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
         config.baseURL = Self.base
         let engine = MessagesEngine(config)
         let probe = Probe()

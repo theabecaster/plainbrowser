@@ -102,8 +102,12 @@ extension MessagesEngine {
         try await eventually("the loops' own work to end") { await self.loopsWorkEnded }
     }
 
-    /// No history read or upload, profile sync or snapshot write under way.
-    var loopsWorkEnded: Bool { !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !snapshotWriting }
+    /// No history read or upload, account-data sync (settings, profile, history), profile sync or
+    /// snapshot write under way.
+    var loopsWorkEnded: Bool {
+        !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !settingsSyncing && !snapshotWriting
+            && accountDataSyncs == 0
+    }
 }
 
 /// A thread-safe one-way switch.
@@ -123,7 +127,8 @@ struct TestDevice: Sendable {
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
         directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
-        shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4
+        shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
+        enrollRetry: TimeInterval? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -133,6 +138,8 @@ struct TestDevice: Sendable {
         )
         config.accountKeyWait = keyWait
         config.accountKeyPoll = 0.05
+        // Tests count requests: setup retries by itself only where a test asks for it.
+        config.enrollRetryDelay = enrollRetry
         config.historyUploadDelay = 0.02
         config.baseURL = baseURL
         config.shared = shared

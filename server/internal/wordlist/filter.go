@@ -1,4 +1,4 @@
-package comments
+package wordlist
 
 import (
 	"strings"
@@ -8,9 +8,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// wordFilter is §10's word filter. It matches whole words and phrases,
-// never a part of a word, so an entry does not refuse an ordinary word
-// that happens to contain it (the Scunthorpe problem).
+// Filter is the Site Comments word filter (docs/research/site-comments.md
+// §10). It matches whole words and phrases, never a part of a word, so an
+// entry does not refuse an ordinary word that happens to contain it (the
+// Scunthorpe problem).
 //
 // Body and entries are split into words the same way (filterWords). A
 // one-word entry matches a body word equal to it or to its plural; a phrase
@@ -19,14 +20,14 @@ import (
 // "handjob"). Inside a run of one-character words, any stretch of them
 // also counts as a word, so a stray "a" before dotted letters cannot hide
 // them.
-type wordFilter struct {
+type Filter struct {
 	single  map[string]struct{}   // one-word forms, plurals included
 	phrases map[string][][]string // phrases of 2+ words, by first word
 	longest int                   // runes in the longest one-word form
 }
 
-func newWordFilter(entries []string) *wordFilter {
-	f := &wordFilter{single: map[string]struct{}{}, phrases: map[string][][]string{}}
+func NewFilter(entries []string) *Filter {
+	f := &Filter{single: map[string]struct{}{}, phrases: map[string][][]string{}}
 	for _, e := range entries {
 		words := filterWords(e)
 		if len(words) == 0 {
@@ -48,12 +49,12 @@ func newWordFilter(entries []string) *wordFilter {
 	return f
 }
 
-// empty reports whether the filter has no entries.
-func (f *wordFilter) empty() bool { return f == nil || len(f.single) == 0 }
+// Empty reports whether the filter has no entries.
+func (f *Filter) Empty() bool { return f == nil || len(f.single) == 0 }
 
-// match reports whether an entry occurs in the text as whole words.
-func (f *wordFilter) match(text string) bool {
-	if f.empty() {
+// Match reports whether an entry occurs in the text as whole words.
+func (f *Filter) Match(text string) bool {
+	if f.Empty() {
 		return false
 	}
 	tokens := splitWords(text)
@@ -77,7 +78,7 @@ func (f *wordFilter) match(text string) bool {
 // matchLetterRuns reports whether any stretch of 2 or more one-character
 // words in a row, run together, is a one-word form. Stretches are capped at
 // the longest form, so the work stays linear in the text.
-func (f *wordFilter) matchLetterRuns(tokens []string) bool {
+func (f *Filter) matchLetterRuns(tokens []string) bool {
 	var b strings.Builder
 	for i := range tokens {
 		b.Reset()

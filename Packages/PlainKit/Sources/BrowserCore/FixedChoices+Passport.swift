@@ -91,6 +91,11 @@ extension FixedChoices {
     /// (seconds). The read takes well under a second; past this the Keychain is not answering
     /// (locked, restoring) and the step says Messages can't be reached.
     public static let passportSessionWait = 5
+    /// Start Fresh tapped on the Messages list opens the Passport with its confirmation up. The
+    /// confirmation waits this long after the Passport's home appears: a dialog asked for while
+    /// the sheet is still arriving is dropped by the system, and one that lands a beat after the
+    /// sheet reads as its answer rather than a second thing at once.
+    public static let passportStartFreshAskDelay: TimeInterval = 0.6
     /// The profile photo as stored and sent: a square this many pixels wide, JPEG at this quality.
     /// Avatars draw at 44 to 96 pt, so 320 px holds at 3x, and the file stays near 30 KB.
     public static let profilePhotoSide = 320

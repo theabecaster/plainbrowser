@@ -19,16 +19,22 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let cardCaption: UIFont
     let cardMeta: UIFont
     let reaction: UIFont
+    /// A mention's words in a bubble (group mentions): the body, semibold.
+    let mention: UIFont
     /// The text's colors, taken on the main actor (the palette is its own), used off it.
     let ownText: UIColor
     let theirText: UIColor
     let quietText: UIColor
+    /// A mention in someone else's bubble.
+    let mentionText: UIColor
 
     @MainActor
     init(category: UIContentSizeCategory) {
         ownText = MessagesDesign.ownText
         theirText = MessagesDesign.theirText
         quietText = Palette.inkSecondary
+        let accent = Palette.accentOnPaper
+        mentionText = accent
         self.category = category
         let traits = UITraitCollection(preferredContentSizeCategory: category)
         body = ChatMetrics.font(.body, traits: traits)
@@ -43,6 +49,7 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         cardCaption = ChatMetrics.font(.subheadline, traits: traits)
         cardMeta = ChatMetrics.font(.footnote, traits: traits)
         reaction = ChatMetrics.font(.footnote, weight: .medium, traits: traits)
+        mention = ChatMetrics.font(.body, weight: .semibold, traits: traits)
     }
 }
 
@@ -292,6 +299,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var text: CGRect?
     var attributedText: NSAttributedString?
     var links: [(range: NSRange, url: URL)] = []
+    /// The mentions in `attributedText` (its own units): a tap on one opens that person.
+    var mentions: [(range: NSRange, mention: ChatMention)] = []
     var isEmojiOnly = false
     var reactions: CGRect?
     var reactionText: String?
@@ -347,7 +356,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// Everything the message itself draws (earlier versions, photos, card, bubble), as measured:
     /// what a cover closes over and opens from.
     var contentFrame: CGRect? {
-        let parts = [media, card, bubble, cover].compactMap { $0 } + edits.map(\.bubble)
+        // An emoji-only message has no bubble: its text is what shows (and what a cover closes
+        // over; without it Hide left such a message readable until the next measure).
+        let parts = [media, card, bubble, cover, isEmojiOnly ? text : nil].compactMap { $0 } + edits.map(\.bubble)
         guard let first = parts.first else { return nil }
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }
@@ -370,6 +381,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.text = nil
         covered.attributedText = nil
         covered.links = []
+        covered.mentions = []
         covered.isEmojiOnly = false
         covered.reactions = nil
         covered.reactionText = nil
@@ -421,16 +433,11 @@ nonisolated enum ChatMeasurer {
         return CGSize(width: ceil(rect.width), height: ceil(rect.height))
     }
 
-    nonisolated(unsafe) private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    /// The links in `text` (web addresses only).
+    /// The links in `text` (web addresses only): the same detector mentions are checked with
+    /// (`MessageMentions.links`), so a mention and a link never disagree about an address.
     static func links(in text: String) -> [(range: NSRange, url: URL)] {
-        // Nothing that could be an address: no detector run (most messages).
-        guard text.contains("."), let linkDetector else { return [] }
-        return linkDetector.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).compactMap { match in
-            guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
-            return (match.range, url)
-        }
+        MessageMentions.links(in: text).map { ($0.range, $0.url) }
     }
 
     static func bubbleWidth(in width: CGFloat) -> CGFloat {
@@ -534,10 +541,16 @@ nonisolated enum ChatMeasurer {
         }
 
         let isWaiting = message.kind == .waiting
-        let text = isWaiting ? MessagesWording.waitingForMessage : message.text
+        // A group's mentions drawn as the people's current names (design §3.4), with every span
+        // moved into the shown text by one transformation (`MentionDisplay`).
+        let shown: MentionDisplay? = isWaiting || message.mentions.isEmpty || message.kind != .message ? nil
+            : MentionDisplay.make(text: message.text, ranges: message.mentionRanges) { range, _ in
+                message.mentions.first { $0.range.location == range.start }?.name
+            }
+        let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
         if !text.isEmpty || message.quote != nil {
             if layout.card != nil || layout.media != nil { y += 3 }
-            let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && ChatMetrics.isEmojiOnly(text)
+            let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
             let textColor = own ? fonts.ownText : fonts.theirText
             let attributed = NSMutableAttributedString(string: text, attributes: [
@@ -545,9 +558,19 @@ nonisolated enum ChatMeasurer {
                 .foregroundColor: isWaiting ? fonts.quietText : textColor,
             ])
             if !isWaiting, !emojiOnly {
-                layout.links = links(in: text)
+                layout.links = shown?.links ?? links(in: text)
                 for link in layout.links {
                     attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
+                }
+                for span in shown?.mentions ?? [] {
+                    guard let mention = message.mentions.first(where: { $0.person.uuidString.lowercased() == span.account.uuidString }) else { continue }
+                    // Semibold always; the accent on someone else's bubble (it fails contrast
+                    // on the own bubble's ink). No wash, also when it is the user.
+                    attributed.addAttribute(.font, value: fonts.mention, range: span.range)
+                    if !own { attributed.addAttribute(.foregroundColor, value: fonts.mentionText, range: span.range) }
+                    var tapped = mention
+                    tapped.range = span.range
+                    layout.mentions.append((span.range, tapped))
                 }
             }
             if !text.isEmpty { layout.attributedText = attributed }

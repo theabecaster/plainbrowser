@@ -369,10 +369,33 @@ Each entry: what was chosen, and why. Newest last.
   fetch so it wakes no suspended process.
 - **Restore checks itself:** if `interactionState` does not decode (WebKit drops it silently), the
   saved URL loads instead. A page that was a form result (POST) asks the shell before sending the
-  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload.
+  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload. While it
+  waits, a load that would send a form (POST or a form resubmit) is cancelled in the navigation
+  policy: WebKit loads the restored history item on its own when the page's process comes up
+  (measured 2026-12-10: after a "no", 40 times in 40). So after a "no" Plain starts the page's
+  process before history comes back, and keeps the user's commands waiting until the page's load
+  has been decided (held, committed, or its process ended). Then the next load that sends
+  a form can only be one the user asked for (Reload, Back, Forward, a history pick), and it goes,
+  with its redirects. A Reload given while the tab comes back is the answer: nothing is asked and
+  the form goes once. Past `EngineChoices.heldPageSettleTimeout` without that decision (a process
+  that never answers) the commands run, but none sends a form until a page commits or the
+  process ends: from then on no held load can be told from the user's. Why not a fresh web view instead: WebKit's only
+  public way to bring history back, `interactionState`, always loads its current entry (at once,
+  or when the process starts), and that archive is WebKit's private format, so a web view can't
+  hold the history without that load. Holding the history off the web view until the user acts
+  would lose Back on the page (`canGoBack` comes from the web view's list).
+  Not covered: private tabs restored after a relaunch don't keep whether their page was a form
+  result (`PrivateTabsKeeper`), so they don't ask.
 - **A killed process is not always a crash.** A hidden tab's process kill (iOS reclaims suspended
   processes) discards the tab, so it restores in place. A visible tab reloads at once, or when the
-  app is active again; only those reloads count toward the crash-loop limit.
+  app is active again; only those reloads count toward the crash-loop limit. A visible form result
+  does not reload (it would send the form again): it waits for the user's reload, as a restored
+  one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
+  download.
+- **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
+  result's own load): the commands would be lost. Tier limits apply to it again at the next
+  enforcement, not when its commands have run: enforcing right then could discard the tab whose
+  command just started (2026-12-10, accepted).
 - **`window.close()`** closes only tabs a page opened.
 - **Scroll restore lag (measured):** WebKit copies the scroll position into the history item a few
   hundred ms after scrolling stops (not at 200 ms, always by 350 ms on the simulator). A tab
@@ -2292,7 +2315,18 @@ its outer screen takes none, and iPhone has no system New Window button
   else a new empty window. A window asked for with Open in New Window or New Window always gets
   a new empty one, and a saved window another open scene session names waits for that session.
   A window that connected before the saved session loaded joins its
-  saved window at load, tabs opened meanwhile included. Windows no open scene names (their scene
+  saved window at load, tabs opened meanwhile included. The store has no writer until then, so
+  the load writes those tabs at once, and the save on leaving waits for a load under way: a load
+  that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10).
+  A read that fails writes nothing (a write would replace the saved session with one that never
+  held its tabs); the session is read again when the app comes back to the foreground or leaves,
+  and this launch's tabs, open and recently closed, join it then and are written. Tabs a person
+  opened never live in memory only past a trip to the background (lead ruling, 2026-12-10).
+  Private tabs come back whole (opener, dates) and go to the window that took their saved one
+  (one whose engine tab a window made stays there), and the private file is written again;
+  empty halves stay as they were; splits keep their identity. Profiles named or deleted meanwhile
+  (here or by iCloud sync) stay so, and a deleted one's data goes once its deletion is written. A save on leaving whose background time runs out stops waiting for a slow write; the write goes
+  on. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.
 - **Web views per window:** each scene keeps its own pool. A tab never moves between windows
@@ -2334,7 +2368,7 @@ Research: docs/research/groups-profiles.md.
 - **Profiles only.** A profile is its own open tabs, archive, recently closed tabs, history,
   favorites, typed-input learning, and its own website data store (cookies, logins, caches, site
   storage). Settings, per-site choices (zoom, Desktop Site, blocking, permissions), downloads and
-  private tabs belong to the app. **No tab groups:** tabs archive themselves after a week by default, so the
+  private tabs belong to the app. **No tab groups:** tabs archive themselves after a day by default (a week until 2026-12-09), so the
   list stays short, and groups are where Safari's iPhone confusion and "lost tabs" come from. Two
   logins to one site is the need people state, and only a separate store meets it.
 - **Personal is the first profile and keeps everything Plain had** (`Profile.defaultID`, fixed):
@@ -2558,6 +2592,14 @@ From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
 ## Archive after a week by default (2026-11-27)
 
 The owner asked for a week instead of a day. A day archived tabs people still meant to come back to within the week; a week keeps those and still clears the clutter. People who already picked a value in Settings keep it; only the default changes (`FixedChoices.defaultArchiveAfter`).
+
+## Archive after a day by default, again (2026-12-09)
+
+The owner: "change the default clean up for tabs to one day, I like it better." `FixedChoices.defaultArchiveAfter` goes from One Week back to One Day; the 2026-11-27 entry above stays as history. "After 1 Day" was already a choice, so no choice is added. The Intro's "Tabs you leave for a day move to a searchable archive." and the App Store text follow.
+
+- **Everyone gets it (owner, 2026-12-09 night, asked whether testers with One Week saved should move too):** "everyone gets one day". A one-time change at the first launch of this build turns a saved One Week into One Day, and only that: any other saved value (12 hours, One Day, Never) can only be an explicit choice and stays. It runs once per install (`AppDatabase.applyArchiveDayOnce`, called when the shell attaches the database, off the main thread): the new value and a marker row (`archiveDayApplied`) are written in one transaction, so a kill leaves neither or both and the next launch tries again; the marker stays, so someone who picks One Week afterwards keeps it. Nothing is written for a person who never chose: the default (One Day) applies. Settings live in the device's own database and iCloud sync does not carry them (`SyncSchema` has no setting table), so two devices cannot flip the value back and forth; each runs its own change once.
+- **First pass after the update:** one pass at launch archives every tab not opened for a day, except pinned, private, empty, on-screen and media-playing tabs, and the switcher says "N tabs archived · Show" once (the existing notice counts every pass; a test pins it for a pass of 40). Tabs sit in Archived Tabs for 30 days and one tap brings one back.
+- **The 1,000-tab archive limit no longer drops tabs silently:** the archive keeps at most 1,000 tabs (`FixedChoices.archivedTabLimit`) and used to delete its oldest past that, so a big first pass could push out older archived tabs. A pass now moves only what fits (limit minus what the archive holds, counted after the 30-day prune), longest idle first, and leaves the rest open for a later pass. This holds for every pass, not only the first, so a full archive stops taking tabs until its oldest leave after 30 days.
 
 ## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
 
@@ -4913,8 +4955,8 @@ has." Three options were prototyped, captured on four phones and reviewed three 
   Appearance glyph gives the host its room (Site Settings and the page sheet keep the control);
   a private page cuts the host at its head and keeps "Private" until fewer than ten host
   characters would be left (`FixedChoices.privatePillKeepsHostCharacters`), then keeps the mark
-  alone. The collapsed pill takes the whole row once the collapse rests (and narrows before the
-  capsules show again), so the reading pill is as wide as before and never lies over a capsule. These
+  alone. The collapsed pill takes the whole row once the capsules are gone, widening with the scroll
+  (2026-12-09, "The bar's collapse follows the finger"), so the reading pill is as wide as before and never lies over a capsule. These
   rules apply only between the phone bar's capsules (`AddressPill.fitsNarrowRow`); the Duo's
   pills are as they were.
 - **A dimmed Back on the phone bar's private glass is half white** (`Palette.privateGlyphDimmed`), set through
@@ -10792,7 +10834,9 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - **The grid.** Round faces, 64 pt, with the name under each: one line cut with "…", two at the
   accessibility sizes. Three to a phone's row (every iPhone is 343 to 408 pt inside the
   margins), two at the accessibility sizes, up to six on a wide sheet, from the grid's own width
-  (`ShareGrid` in DesignSystem, shared by both, since the extension has no `FixedChoices`). Most
+  (`ShareGrid` in DesignSystem, shared by both, since the extension has no `FixedChoices`; since
+  2026-12-09 the extension's card uses the denser `ShareGrid.Card`, "Share sheet: a card sized to
+  its content"). Most
   recently active first; in Send in Plain a pinned chat is not moved up: here the order is who
   the user talks to now. The two lists before it (recents as avatars over a list of rows in Send
   in Plain, rows with circles in the extension) are gone.
@@ -14287,6 +14331,75 @@ before and after contact sheets, counts.md).
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
 
+## Site Comments: a tap on a person (2026-12-09, comment-person lane)
+
+Owner, 2026-12-09, testing as an App Review reviewer: "I should be able to tap on a person in Site
+Comments and it opens Messages or Passport appropriately to request them as a friend."
+
+- **What existed:** a comment shows "@ana" and the age, no avatar (a thread is for reading). The
+  row has no tap of its own; its menu (long press, •••, VoiceOver's actions) had Reply, Like, Copy
+  Text, Send in Messages, "Add @ana" (Add Friends over the sheet with Ana looked up) or "Message
+  @ana" (a friend), Report and "Block @ana". The person card (`FoundCardView`, add-friends-redesign
+  §3.4) was what a scan or a link opens: picture, name, "@username", one button.
+- **The username is a button** (`SiteCommentRow.author`, `SiteCommentsModel.authorTap`): it opens
+  the person card over the thread, the same card a scan or a link opens, never a new screen. By
+  state: a stranger, Add (the card then says Requested, with Message); a request already sent,
+  Requested with Message (no second Add); they asked you, Accept (then Friends, with Message); a
+  friend, their name and Message, which closes the thread for the conversation; blocked, "You
+  blocked @ana." and Unblock (blocked wins over their request); one's own username, one's own
+  Passport; signed out, the Passport's sign-in, then the card; this phone still setting up
+  Messages, the Passport, which says where it stands (Start Fresh when the account key is not on
+  this phone, as "Finish Setting Up to Comment" opens it). Not a button on a deleted comment, a
+  comment still posting, for a banned reader, or in a window without Messages.
+- **The card opens from the phone's own lists, with no request** (`PassportFoundModel(commenter:)`):
+  the comment carries the author's account id and username; friends, requests and blocks are on
+  the phone. So a tap tells the server nothing, and the card is there at once (no "Checking…").
+  Only the card's button reaches the server, with the same calls Add Friends makes for a typed
+  username: a lookup by username (60 an hour) right before Add, then the ordinary request (one
+  hidden message, 20 new people a day in an account's first week and 50 after, one quiet
+  notification per person). The lookup must find
+  the commenter's own account: a username that changed hands since the thread loaded is refused
+  ("No account found for @ana."), never added. An account gone since the thread loaded reads the
+  same line, calm, with no button and no Share My Link.
+- **What the server learns:** nothing at the tap. At Add, what it learns from Add by username:
+  this account looked up that username, then asked that person. The request carries no host, no
+  comment and no sign of where they met. Honest limit, as for "Add @ana" before: the lookup is
+  signed in and the thread's read is not, so the server could guess from the timing that an
+  account read a thread its new contact wrote in.
+- **No faster way to find people:** a card shows only who the thread already shows (its author's
+  username), opening one sends nothing, and the lookups and requests keep the server's limits.
+- **Blocks hold both ways:** the card reads Messages' blocks (`PassportService.blockedAccountIDs`,
+  new on the seam) live, so a block from anywhere turns its button to Unblock at once; a person
+  who blocked you meets the server's refusal ("Couldn't add @ana."), as by username.
+- **Report and Block stay one tap away on the card**, in the header's ••• (the one a request's row
+  has): Report… reports the comment the person was met through, on the comment's own report sheet,
+  once the card has gone (Plain reports content, never a profile: moderation §14); Block @ana is
+  the comment menu's Block. The ••• is left out once they are blocked. The comment's own menu is
+  unchanged, except that its "Add @ana" now opens the same card (one way to a person): Add Friends
+  would turn People Nearby on and look the name up before any tap.
+- **A 44 pt target without a second tap target on the row:** the username sits at the foot of a
+  44 pt tall, at least 44 wide button that takes the row's top margin (the row is 14 pt taller);
+  the text stays right under it. The row itself still has no tap.
+- **VoiceOver:** the username is its own element, "@ana, commenter", a button with the hint
+  "Double-tap to open."; the comment's element after it reads the age, the text, likes and
+  replies (the username no longer repeats there). The username follows Dynamic Type, so it needs
+  no Large Content Viewer.
+- **Motion:** the system sheet's own (UIKit's, never re-timed; its Reduce Motion form); the card's
+  answers in place as on a scan's card. A phone's half-height thread first takes its full height
+  (as when the field takes the caret): over a half-height sheet the card hid the thread (design
+  review 1). The ••• leaves out Block for an account that is gone; Report stays for its comment.
+- **Signposts:** `comments.person` (the tap to the card's first frame; its message says where the
+  tap went: card, own, signIn, setup) and `comments.person.action` (the card's button until it
+  answers).
+- **No setting to refuse strangers' requests**, as decided for Messages ("No 'who can add me'"):
+  a commenter's username was already public in the thread and already reachable from its menu.
+  For the owner: if comments bring unwanted requests, the lever is the server's (a lower daily
+  limit for requests to people met nowhere else, or no push for them), not a switch.
+- **Tests:** `CommentPersonTests` (FeatureUITests: the card's action for each relation and what
+  each sends, the tap's route for each reader), `CommentPersonTests` and
+  `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
+  `-PlainPassport comments`: the scripted reader Robin and one commenter per state).
+
 ## Open Copied Link's Paste button is whole (2026-12-09)
 
 - **The bug:** on the owner's Duo the copied link's row ended in "a weird cut out piece of a
@@ -14532,6 +14645,116 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
   stream.
 
+## Messages: group mentions (2026-12-09, group-mentions lane)
+
+Owner, 2026-12-09: "in group chats I should be able to tag group members; see how iMessage does
+this and replicate, but fitted to our own style and feel." Design, sources and the three review
+rounds: docs/research/group-mentions-design.md.
+
+- **`@` opens the suggestions, never a bare name.** A name typed in a sentence stays a sentence;
+  iMessage's grey-name tap is hard to find. `@` at a word's start (never in an address) lists the
+  group's members but the user and anyone blocked, those who wrote last first, filtered by every
+  word of the name and the username without case or accents. Up to 4 rows, at most 40% of the
+  conversation's height, then it scrolls (`FixedChoices.messagesMentionRows`,
+  `messagesMentionListShare`). Hardware keys: ↑ ↓, Return or Tab picks, Escape closes it for that
+  `@`. VoiceOver hears "3 people".
+- **A pick is one unit.** The `@query` becomes the person's name and a space (one Undo step). The
+  name is an attribute on its characters in the field's text storage, unique per pick; any edit
+  that changes its words turns it back to plain text. Backspace at its end takes it whole; a caret
+  never rests inside it (an arrow crosses it, a tap goes to its nearer edge). Drafts keep their
+  names (`draft.mentions`); Edit loads the message as shown, its names as units.
+- **On the wire, ranges inside the encrypted body.** `mention_ranges` (UTF-16 offsets, as Signal
+  and Telegram count them, the unit of every text view Plain and a future Android build use) on
+  every message kind that has text, and on edits. The text always holds the words, so builds before
+  this one read the same sentence; they ignore the member.
+- **One accepted set.** The same function decides the app's ping, the NSE's ping, the notification
+  text and the bubble: ranges validated in a fixed order (bounds, grapheme edges, visible words, no
+  `https://` address, no overlap), plus an older sender's typed `@handle`s. A mention that alerts is
+  always a mention that shows.
+- **A mention alerts only when its words are the reader's name.** A range alerts its person only
+  when it covers their current shown name, bare username or `@username`, as the `@handle` rule
+  always required: hidden or unrelated words under a range never alert. Only such a named range is
+  drawn as the person's current name later (a rename shows); other words stay as sent, styled.
+- **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
+  text color: Lagoon on ink fails contrast). A mention of the user looks the same: the soft accent
+  wash behind it was dropped on 2026-12-10 (owner: "keep the styling except the highlighted
+  part"), and with it the two `FixedChoices` opacities. No motion of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  shown.
+- **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
+  its count. No "Ana mentioned you" line: the mark says it.
+- **Notifications:** unchanged rules, widened check. A mention of you alerts in a muted group, as
+  `@username` already did; the body reads as the bubble ("Ana: Robin, are you in?"). In a DM no
+  mention pings any more (the message is already to you). The server's cap gains 10 an hour per
+  sender per conversation beside 3 a minute (`devices/bundles.go` `pingsPerHour`), so one member
+  breaks a mute for a reader at most 10 times a clock hour.
+- **What the server learns:** nothing new. The ranges are sealed; `ping` per recipient existed
+  and stays the server's only signal (without the filtering entitlement mute must be decided by the
+  server). It now also marks a mention in a caption.
+- **Old builds:** they show the words; a name mention reaches them as a quiet row (they cannot see
+  `@handle` in it). Accepted (lead decision D5, 2026-12-09).
+- **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); mentions in quotes, edit
+  history and the list's line (sent words, plain).
+- **Lead decisions (2026-12-09, design §9):** D1 no switch for mentions in muted chats (the hourly
+  cap bounds a noisy member; Leave and Block remain); D2 `@` only; D3 the `@` mark in the list; D4
+  no privacy-policy change (the server learns nothing new); D5 quiet notifications on older builds
+  accepted.
+- **Undo, paste and a hardware keyboard keep a name one unit.** A name taken out (Backspace, an
+  edit over it) keeps its person until the field is emptied, so Undo puts it back as a name, not
+  words. Pasted words are words, a pasted copy of a name too (the field pastes no attributes); a
+  pasted `@username` becomes a mention only at send, by the engine's `@handle` rule. A photo pasted
+  or dropped while the suggestions show closes them for that `@`, as Escape does.
+- **A tap asks the server nothing** (who the user looked at is theirs; even opening a chat with
+  them would say it, by its read position and visible signal): one's own name opens the Passport,
+  anyone else's their person card (comment-person's, `PassportHost.commenterCard` through
+  `MessagesViewController.makePersonCard`), shown from the phone's own lists as a commenter's is:
+  Add, Requested, Accept, Message or Unblock as things stand. Message opens their chat. No Report
+  or Block on it (a mention is no content of theirs; both stay in the chat and Info). Without a
+  Passport or a username, the group's Info, where they are listed.
+- **DMs:** the composer offers no one, the engine sends no range and no `ping` for a typed
+  `@username`, and a DM's Mentions row from an older sender keeps the server's level (a DM's
+  message is to the reader anyway).
+- **Signposts:** `messages.mention.suggest` (interval, keystroke to the list at rest),
+  `messages.mention.pick`, `messages.mention.open`; `messages.send` as before.
+- **Numbers (iPhone 17 simulator, 2026-12-09):** `messages.mention.suggest` 0.48 s from the `@`
+  keystroke to the list at rest (5 runs, within 2 ms; the spring is 0.32 s). The hitch metric
+  reports nothing on a simulator: the device pass measures it (`MentionsPerfTests`).
+
+## The word list is private configuration; refusals are limited (2026-12-09, private-tuning)
+
+The server code stays public, so anyone can check the end-to-end encryption claim; the abuse
+tuning moves private (owner, 2026-12-09). Design and reviews: `docs/research/private-tuning-design.md`.
+
+- **One variable, `PLAIN_BLOCKED_WORDS`.** The base64 of the gzip of a word list, one entry a
+  line, read by `config.Load` before the database is opened. It **replaces** the built-in list
+  (`server/internal/wordlist/blocked-words.txt`), never merges. `builtin` runs the built-in
+  list as a stated choice (a self-hoster). Unset: the built-in list in dev; **prod refuses to
+  start**, so a missing setting never starts a service that looks healthy with a weaker
+  filter. A malformed value (not base64 or gzip, a cut or damaged gzip, over 64 KiB encoded or
+  256 KiB decoded, over 10,000 entries or 100 bytes an entry, not UTF-8, no entry, an entry
+  that folds to nothing) is refused in every environment and never falls back.
+- **Never a word in the output.** The start log and `plain-server check-config` print the
+  list's source, count and the first 12 hex digits of the SHA-256 of its entries; errors name
+  a line number. `plain-server words encode < list.txt` makes the value (stdout) and prints the
+  count and hash (stderr); it refuses a list with two entries equal once folded, an entry not
+  refused in its three test forms, or one of the 13 innocent sentences refused. It reads no
+  configuration and opens no database.
+- **`internal/wordlist`**, a leaf package (no database, no HTTP): the built-in file, the
+  folding and the filter (moved from `comments`), the parser, the checks and the hash, so
+  `config.Load` validates with the matcher's own folding.
+- **The probing limit.** Each `blocked_text` refusal counts (`comment_blocked` in
+  `rate_limits`, per account), committed after the post's transaction rolled back. Past 10 in a
+  UTC day, every post of the account answers `429 rate_limited` until the next day; the check
+  runs before the word filter. Without it, anyone could read a private list out with a
+  dictionary in minutes. A retry of a stored comment still answers it; a refusal whose count
+  cannot be saved answers 500, never `blocked_text`. The app already shows this 429 as "You
+  can post again in …" (`CommentsWire.error`, `rate_limited`), on the shipped build too; no app
+  change. The number stays public: a 429 shows it.
+- **No threshold moves**: when this was decided no automatic hold, reporter weight or
+  eligibility existed, and every other limit is stated in the server's own answers. A new
+  automatic action is added as a variable with a public default that production may set
+  privately; the automatic hold added the same day (report-alerts, below) is one:
+  `PLAIN_AUTO_HOLD_REPORTERS`, default 3.
+
 ## Delete Account as quiet red words (2026-12-09, delete-account-style lane)
 
 Owner, 2026-12-09, on the Passport: "see if there's a more elegant way, maybe Delete Account
@@ -14679,6 +14902,75 @@ went to the owner's phone (at most one per 10 minutes), and nothing else acted. 
 - **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
   the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
 
+## Moderation notices and appeals: the server (2026-12-09, mod-notices)
+
+Owner, 2026-12-09: "the whole appeals thing and moderation TUI has to be properly set up with
+limitations and properly designed and planned"; "only ban on my command from the TUI, never
+automated"; "do allow me to unban from the TUI"; "I do want to be able to see when a user keeps
+getting these so I can ban them". Design: `docs/research/mod-notices-design.md` (three review
+rounds; §15 lists where the build differs).
+
+- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` (whose insert triggers refuse a new comment or report an id a decision still names, from either build, once 0032's tables exist; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
+  adds `mod_events`, `mod_appeals`, `report_holds`, `mod_outbox` and backfills what stands
+  (bans, held comments, removals of the last 90 days). Every hold, automatic hold, removal,
+  restore, ban and unban changes its decision in the same transaction. `PLAIN_MOD_NOTICES`
+  (`off` default, `routes`, `all`) only opens the app's four routes (wire §12b) and the push
+  and email. Why one variable with three values: the email must not start before its privacy
+  sentence is published (R4), while the routes can be on earlier (R1).
+- **Only a person bans**, as a test: `ops/invariant_test.go` fails on any non-ops path to a ban.
+  The terms' "Only a person ends an account, never a machine." holds for sanctions. Two
+  machine deletions exist and are not sanctions: an account that never picks a handle is
+  deleted after 30 days, and Apple's account-delete notice deletes an Apple-only account.
+- **The operator names the target** (`--account`, `--rev`) on every change, and repeats are safe
+  (`ban` of a banned account, `unban` of an unbanned one change nothing; `comments remove`
+  refuses a removed comment). Why: a wrong id or a stale screen must not act, and a command
+  retried after a lost answer must not tell the person twice.
+- **Appeals reach the operator by email only** (owner, 2026-12-09: "don't push anything to my
+  phone, just email"): the report alert mail and the digest name each waiting appeal by
+  decision id, kind, age and handle; never its text or who reported. `reports summary --json`
+  counts them for the terminal client.
+- **Reporters** get a quiet "Report reviewed" entry ("Plain acted on it." or "No rule was
+  broken."), never which action.
+- **Comment commands log the author's account id** in `ops_log` (ids only), so the 12-month
+  counts behind the `Repeat` marker cover holds and removals and survive Delete Account.
+- **The person's push and email**: generic push text, 2 a day; email only to an email sign-in
+  address, for a ban, unban and ban appeal answer, text only, no sign-in link, with an
+  idempotency key; 10 minutes held so `--mistake` retracts.
+- **One rule for the deploy overlap** (2026-12-10). The previous build changes comments and bans
+  without decisions while the new one starts. Triggers count every change of a target
+  (`target_changes`: a comment's insert, delete, state and text; an account's ban), and a
+  decision notes the count at each revision (`changes_seen`). A decision is its target's while
+  the two agree, or while the only change since is its comment's deletion. Every command,
+  answer and send checks that in one place (`modevents.Lock`); anything else is refused or
+  cancelled until the backfill decides it again. Why: twenty review rounds added a check per
+  transition (lifted holds, the author, `banned_at` in the outbox) and each round found one
+  more; a count does not care which transition happened. Cost: `0031` takes a short share lock
+  on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
+  whose standing decision the previous build moved past waits for the backfill.
+- **A command acts only on what was just read** (lead, 2026-12-11, reviews 88 to 96). A verb
+  that changes a person's content or standing passes the token of the read the operator just
+  made, and every token changes on every change of its target: a comment's (`--incarnation`:
+  the comment in its state, with its decisions), an account's (`--generation`), a decision's or
+  a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
+  retention, after the previous build's change, after a repost) that the next review found; one
+  property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
+- **A token is a stamp from one sequence** (lead, 2026-12-11, after reviews 97 and 99). A
+  comment's and an account's token name the target's stamp (`target_stamps`), which triggers
+  set to the next value of one database sequence on every change of the target and on every
+  decision made, changed or deleted, by either build. An account with no stamp reads the stamp
+  floor, which takes a fresh value whenever retention forgets a stamp; a comment's stamp stays
+  while the comment does. Why: the token had been a tuple of counts, revisions and a floor;
+  each could be reset or left unmoved by some path, and rounds 91 to 99 each found one more. A
+  sequence gives no value twice, so no path needs its own argument
+  (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it,
+  and a stamp is a row every writer of its target locks: retention, which deleted decisions in
+  one statement with no target lock, now deletes them one target per transaction under the
+  locks that target's writers take, in Delete Account's order (reviews 108-3 and 110), and
+  forgets a count before its stamp. A deleted account's sanction takes the floors' lock too.
+- **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
+  2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
+  the value they name. They refuse the flag rather than ignore it.
+
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 
 A TestFlight friend could not paste a picture into a message. The composer's field was a plain
@@ -14771,3 +15063,479 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   Building starts when both Codex rounds are clean and C14 has passed; a Neon round runs when its
   quota is back, before the countdown ships.
 - Dependencies: none new (ActivityKit and AppIntents are Apple's).
+
+## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
+
+Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share
+extension UI can be made more elegant; the buttons are huge right now and the share in Plain
+Messages should be the top priority; make the UI layout and just overall feel less bulky and
+loaded with options while not getting rid of the features we already have." Before: a full-height
+sheet with a header, a link card, two large tiles (Read Later, Add to Favorites), a search field,
+three 64 pt faces to a row, and once someone was picked a note and a full-width "Send to Ana"
+button rising over the grid; signed out, the tiles and a sentence over an empty page.
+
+- **Compared (2026-12-09; sources and dates in the lane's research):** iOS 26's own share sheet
+  (a half sheet that grows: a row of about 60 pt people, the apps, four favorite actions as icons;
+  MacStories, September 2025); Telegram's share screen (source as of November 2026: 60 pt avatars
+  in a grid, `max(3, width/72)` columns, a check ring on a pick, the caption field arriving only
+  after a pick, and one bottom button that is a secondary action, Copy Link, until a pick makes it
+  Send; opens at about 540 pt and grows to full for search); Signal's share extension (source,
+  2026-12-02: a list, the search field always there, picked names in one footer line with Send);
+  WhatsApp (a list with frequent contacts as a two-row grid, May 2026); Apple Messages (its
+  compose sheet). The calm parts taken: one surface of faces is the sheet; ~60 pt faces with
+  short names; nothing to fill in before a pick; one bottom place whose job changes with the
+  pick; a short sheet that grows only for search; a small link, never the hero.
+- **Chosen: a card at the screen's foot, sized to its content.** iOS gives a share extension's
+  sheet only its large detent: `sheetPresentationController` detents and `preferredContentSize`
+  are ignored (Apple Frameworks Engineer, developer forums thread 694643, November 2021; nothing
+  later changes it). So the extension asks to be presented over the full screen
+  (`modalPresentationStyle = .overFullScreen`, set in its initializers, which the host reads
+  before the view loads; still used by shipping open-source extensions in November 2026) and
+  draws a paper card over the dimmed host app itself, with the system sheet's grabber, a swipe
+  down on its header, a tap above it and VoiceOver's escape as Cancel. The card is as tall as
+  what it holds (a link and one row of faces is about a third of an iPhone 17), at most up to 12
+  pt under the status bar, where its body scrolls; the search field in use takes all the room.
+  It rises on `Motion.surfaceArrive` once its content is laid out, so it arrives at its height,
+  and goes down on `surfaceLeave` before the extension ends (Reduce Motion: fades).
+  - *Rejected: a clear view inside the system sheet with a card pinned to its bottom* (what
+    `expo-share-extension` does): on iOS 26 the sheet stays opaque white whatever the view's
+    color (developer forums 806117, FB20934974, November 2025 to April 2026); the workaround
+    clears private superviews.
+  - *Rejected: `NSExtensionActionWantsFullScreenPresentation`*: an action-extension key with a
+    June 2024 report that a share extension ignores it.
+  - *Cost:* the system sheet's own glass, dim and pull-to-dismiss are drawn by Plain; App Review
+    has no rule or known rejection against it (Apple's engineer called it "not recommended",
+    meaning the look). Verified on the iOS 27.2 simulator by opening the real extension from
+    Plain's own share sheet (`ShareExtensionLiveTests`, on the SE, 17, Pro Max, Duo outer, dark
+    and Reduce Motion rows): the card sits on the screen's foot over the dimmed share sheet, and
+    a tap above it closes it. Left for the device pass: the same on a phone, and the card with the
+    software keyboard up (the simulators run with a hardware keyboard, so no capture shows it; the
+    foot is pinned to `keyboardLayoutGuide` and nothing of the card is under it by construction).
+- **Hierarchy: sending first.** The link is one compact line (its symbol on a small plate, the
+  title in two lines at most, the site), no card. The people fill the card: 56 pt faces (the
+  system's people row is about 60) with the name in two lines, four to a row on every phone (five
+  squeezed the names on the Pro Max: design review), five on the Duo's outer screen
+  (`ShareGrid.Card`). Send in Plain keeps its
+  larger grid (64 pt, three to a row): it is Plain's own sheet at 72% of the screen, not a card
+  inside another app (an owner's call if he wants them the same).
+- **Read Later and Add to Favorites move to the card's foot**, two quiet capsules side by side
+  (the symbol in the accent before the name, the card's paper a step lighter behind them), never
+  tiles. Labelled, not icon-only: signed out they are the card's only actions, and a first-time
+  user must not have to guess what eyeglasses mean. The foot is one place with one job at a time:
+  keep the link while nobody is picked; once someone is, the note with Send inside it replaces
+  them in a crossfade, and nothing above moves (Telegram's bottom button). This also states the
+  old rule (the saves are off while someone is picked: keeping the page closes the sheet) by
+  layout instead of a dimmed tile.
+- **Send is the accent plate inside the note's field** (Plain's chat composer's arrow on its
+  plate), not a full-width button with the recipients in its title: who is picked shows on the
+  faces, with their count on the plate's corner from two picks on (a search or a scroll can hide
+  picked faces: design review; Telegram counts on its Send), and VoiceOver hears "Send separately
+  to Ana Morales and Leo". The wait is the system's
+  indicator on the plate, the outcome the arrow turning into a check with one bounce. Try Again
+  and Send Later from Plain stay full buttons in the foot after a send that did not go (a rare
+  state that needs words).
+- **Search** shows only once the faces pass three rows of the grid (12 on a phone), and while it
+  holds a query: above a few friends it was a row of its own for nothing.
+- **Fewer words.** Signed out: "Sign in to Messages in Plain to send." (was "Open Plain and sign
+  in to Messages to send this."), with its symbol, once, in the people's place; the session ended:
+  "Sign in again in Plain to send."; nobody listed: "Open Plain to load your friends." (was "…,
+  then share this again."). The extension can open neither Plain nor a sign-in, so a line it
+  stays; no symbol alone says where to sign in. Saved: the button itself turns to "Added to
+  Reading List" / "Added to Favorites" in the accent with its symbol filled, instead of a
+  full-sheet line.
+- **Unchanged:** every feature and outcome (send to people and groups with a note, several picks
+  as separate sends, Try Again, Send Later from Plain, the failure lines, Read Later and Add to
+  Favorites through the App Group's inbox, signed out, sign in again, banned, nobody listed,
+  shared text); the network: the link's card is still built from the moment the sheet opens with
+  friends listed (`warm` in `load`), so the privacy policy's sentence holds; the extension still
+  never opens Plain's database; the avatar cache (16 MB) and thumbnail decoding, now at 56 pt.
+- **Identifiers.** Kept: `share.send` (now the plate), `share.note`, `share.search`, `share.grid`,
+  `share.composer` (now the card's foot), `share.later`, `share.readLater`, `share.favorite`,
+  `share.hint`, `share.noteCut`. New: `share.retry` (Try Again, or Send Later from Plain as the
+  main button, which `share.send` was), `share.card`, `share.dim`, `share.link`, `share.count`.
+
+Fixed values (`ShareChoices`): `cardRadius` 20, `cardTopGap` 12, `grabber` 36 x 5,
+`headerHeight` 48, `linkPlate` 36, `titleLines` 2, `plate` 34, `countFont` 11, `rowsBeforeSearch` 3,
+`dragCommit` 0.28, `dragFlick` 500 pt/s, `bodyMinimum` 96; `ShareGrid.Card` (56 pt, 85 pt
+columns, 14 pt rows, two-line names, 20 pt check), `countSide` 18. Signpost `messages.share.dismiss`. Tests:
+`ShareSheetTests` (the card's height, the foot's swap in place, the tap outside, the search
+threshold, every earlier outcome), `ShareExtensionLiveTests` (the real extension, on request).
+
+## Settings, simplified: the person first, rows in cards (2026-12-09, settings-clean)
+
+Owner, 2026-12-09: "there should be a way in Settings to view Passport, it only makes sense.
+Simplify Settings, don't remove features, just think about it and clean it up." Research
+(read 2026-12-09: iOS Settings, Safari, Chrome, Firefox, Brave, DuckDuckGo and Signal from their
+help pages and open source; Arc Search, Orion, Telegram partly): the account leads Settings
+everywhere it exists (avatar, name, a handle or email; signed out, one line that opens sign-in);
+apps with 12 to 25 rows group with gaps and no headers; no browser has search in its own
+settings, even at 25 to 40 rows; sign out and delete account live on the account page, never
+in the root list; history, bookmarks and downloads are never in Settings.
+
+- **The Passport leads Settings.** Its first row is the Passport's own account (the service the
+  Passport shows, `PassportHost.installedService`), so the row and the Passport never disagree:
+  signed in, the picture, the name and "@username"; otherwise "Messages" and the line the
+  sign-in page leads with for the state. A tap opens the Passport over Settings, the same sheet
+  Messages' avatar opens, with the existing sign-in, setup and ban flows. **One place:** the
+  Passport stays the only account screen; Settings links to it and copies none of its rows
+  (Blocked, Read Receipts, Notifications, Sign Out, Delete Account stay on the thing they act
+  on). From Settings a finished sign-in closes the Passport back to Settings rather than opening
+  Messages: the person came from Settings. Without the Passport installed (no Messages in that
+  build or launch) the row is left out, never dead. Why a sheet over Settings and not a page
+  pushed inside it (iOS's own account row pushes): the Passport is its own coordinator with its
+  own navigation, sheets and scanner; pushing it would mean a second Passport host inside
+  Settings, two ways to the same screens. Owner choice below.
+- **Rows in cards, by how often they are needed.** Eleven cards of one row each became six:
+  the person; how you browse (Search Engine, Archive Tabs, Tab Layout); how it looks (Appearance,
+  Page Appearance, App Icon); what Plain keeps for you (AutoFill, Privacy Report, Import); About;
+  Clear History and Data alone at the end, the one destructive button. Tab Layout moved to the end
+  of its card so its one line ("This screen is too narrow for a tab list.") sits under it. No
+  section headers: the gaps group, and a header is one more line to read. No search: twelve
+  rows, two levels.
+- **Nothing moved down a level and nothing left.** Every row was already one tap from the top;
+  none takes a tap more. Considered and kept: Privacy Report (Site Settings shows a page's report
+  only where a tracker was blocked, so Settings is the one way to the 30 days on any page), Page
+  Appearance (the page's menu changes a site, Settings the default with no page open), Import
+  (the start screen and empty Favorites offer it only while empty), App Icon (once, but nowhere
+  else). History, Reading List, Favorites and Downloads were never in Settings and stay out.
+- **Values that say what they are.** Page Appearance's unchosen value reads "Original" in
+  Settings (was "Off", which didn't say what is off: polish backlog, 2026-12-09); the page's
+  menu keeps "Off" beside its line "As the site made it", where the page is right there.
+- **Glyphs.** Each row but the person's and Clear's leads with its symbol in the accent, the row
+  glyph the Passport's rows already use, each symbol one Plain already gives that thing where it
+  has one (`shield.lefthalf.filled` for the report, `circle.lefthalf.filled` for page
+  appearance, `archivebox` for archived tabs, `sidebar.left` for the tab list). Colored tiles
+  were rejected: one accent, and at twelve rows plain glyphs scan.
+- **Feel.** `settings.show` (new interval): from the page sheet's Settings until the sheet has
+  settled; `settings.passport` (event) for the row's tap, before the Passport's own
+  `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
+
+## A held message lifts by itself (2026-12-09, msg-hold-menu)
+
+- **The bug:** the owner, on TestFlight: "when I hold a message in a group the person's profile
+  pic bubble disappears". The menu's preview was the cell's whole `contentView`, with the bubble's
+  outline as its visible path. The system takes the preview's view for the length of the menu
+  and shows only what is inside the path, so the rest of the row went at the first frame of the
+  press, about 0.5 s before the blur came: the sender's face and name, the footer, the faces of
+  who read it, earlier versions. On the way back the system gives the view back only when it
+  reports the close over, about 0.7 s after the blur has cleared; until then the row was bare
+  text with no bubble (frame strips: `build/msg-hold-menu-proof/before/`).
+- **Chosen:** the message's own parts (card, photos, bubble, quote, text, reactions, cover) sit
+  in one view, `ChatMessageCell.liftView`, which fills the row so every frame keeps the row's
+  coordinates. That view is the preview; its visible path is the same outline as before
+  (`liftPath()`), with no shadow for text that has no bubble. The row's furniture stays in the
+  row, under the conversation's blur, as in Messages, Signal and Telegram, where the transcript
+  behind a held message blurs or dims and nothing in it moves or goes.
+- **Rows wait under a menu.** A message arriving while a menu was up reloaded the list
+  (`apply`), which can give the lifted row's cell to another message. From the press until the system reports
+  the menu's close over (about 1 s after the close begins, 0.7 s after the blur has cleared: it
+  keeps the lifted view until then), a new set of rows is kept and shown after. A timer was
+  tried (0.45 s, when the message looks landed) and dropped in review: the system still holds
+  the view then, so a reload would detach the bubble from its row. A press let go before its
+  menu shows gives the rows back after 1.5 s (`FixedChoices.messagesMenuPressWait`); should the
+  close never be reported, 3 s after it began (`messagesMenuRowsHold`). Hide covers the waiting
+  rows too, so they never bring back what was covered. Known cost: Undo Send's row, and a
+  reaction's pill picked from the menu, show about 0.7 s after the blur clears, as on dev. A change in place is not held: it fills the rows that
+  are there. The row a message returns to is found by the message's id, not the index path
+  the menu opened on.
+- **Not chosen:** a preview of Plain's own (a snapshot, or a second copy of the bubble): it
+  would double the bubble's drawing and lose live changes (a reaction arriving under the menu).
+  Lifting the face with the message: it is not part of what the menu acts on. Taking the
+  conversation's blur away so the face reads sharp under the menu: the system moves the lifted
+  message over its neighbours, and the blur keeps them apart (design round, 2026-12-07).
+- **Cost:** nothing new on the hold: no cell is reloaded, measured or redrawn. On the iPhone 17
+  simulator, five holds each, before and after: `messages.menu.lift` 1.572 s and 1.560 s
+  (0.9 s of it is the test's press), `messages.menu.drop` 0.975 s and 0.974 s (the system's
+  own length), the app's CPU time for a hold and its close 0.957 s and 0.830 s, instructions
+  6.01 and 5.82 billion (the system moves one small view where it moved the whole row). A simulator reports no hitch data; the device pass reads it.
+- **Tests:** `ChatMessageLiftTests` (package, iOS): the face, name, footer and seen faces are
+  outside the lift view and stay in the row; the outline is the bubble with its reactions; text
+  with no bubble has no plate; a reused row shows its message. `MessageHoldTests` (UI): holds
+  the last message of someone's run in a group, with their face and the seen faces, and reads
+  the face's color from the screen under the menu and after it; a direct conversation's two
+  sides land in rows that look as they did. It fails on dev's code.
+
+## A new device without the account key: the ask, Start Fresh, and a phone that keeps looking (2026-12-09, new-device-keys lane)
+
+The owner signed in to an existing account on a phone whose iCloud Keychain does not hold the
+account's key, and read the phone as stuck: "it seemed kind of stuck; this whole experience needs
+to be improved, I think it'll be a common use case". The way out existed (Set Up on This iPhone)
+but showed after a minute's spinner, again at every return to Plain, three taps deep in the
+Passport, and Site Comments had a sentence with nothing to tap. Research, the flow, the threat
+model and the later steps: `docs/research/new-device-keys.md`. This replaces the wait and the
+wording of "A phone without the account key waits, then asks" (2026-12-05); the replacement
+itself, its re-authentication and the trust policy are unchanged.
+
+- **Ten seconds, then the ask; the phone keeps looking.** `messagesAccountKeyWait` 60 → 10. After
+  it the phone asks and goes on polling the Keychain every 2 s while Plain is in front; a key
+  that comes late finishes setup with no tap. Rejected: a longer spinner (it hides the action
+  and cannot tell a slow key from none); the action at once (it would flash at a person whose
+  key lands a moment after sign-in).
+- **The ask stays.** `StoredSession.keyAsked` keeps it across returns and launches: no spinner
+  takes the choice away again. A new sign-in starts over.
+- **One action, one name, everywhere: Start Fresh.** A filled button on the Passport (above the
+  card, so never under the fold) and on the empty Messages list; a text button in the intro's
+  step; in Site Comments the composer's place holds "Finish Setting Up to Comment", which opens
+  the Passport. From the list, the Passport opens with the confirmation up. The Passport runs
+  it, since it owns the re-authentication. Check Again is gone: the phone is already checking.
+  "Set Up on This iPhone" said what the phone does, not what the person gets or gives up.
+- **One honest line before it runs:** "This iPhone won't get your earlier messages. Your other
+  devices are signed out of Messages. Friends see that your key changed." True on a new phone
+  and on a returning one. What it leaves out (pins, verified marks, the same-Apple-ID case) is
+  in the research doc, §3.3.
+- **A ready phone never replaces.** `runEnrollment` returns when the phone became ready while a
+  Start Fresh waited its turn (the key came during the confirmation); before, it enrolled a
+  second device under a bound session and left the session naming a device the server refused.
+- **Setup retries by itself** every 10 s (`messagesEnrollRetryDelay`) when the server could not
+  be reached, while Plain is in front. Before, "Setting up Messages" sat until the next return.
+- **Plain Team greets per account key**, and in review mode takes a new key by itself for
+  `@plain.review` only. A second reviewer who starts fresh gets an empty chat and the hello.
+- **Left for later, in order:** comments with the session alone, the replacement ending every
+  other session, and 3 replacements a day (server, step 1b); Use My Other Device, a QR scan that
+  moves the key sealed (step 2); the share extension's line and Start Fresh at the device cap
+  (step 3).
+- **Accepted limits, said in the research doc:** a person on the same Apple ID who starts fresh
+  before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
+  one account until step 2; a friend who never verified moves to the new key with the quiet row
+  only (owner, 2026-12-06).
+
+## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
+
+The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
+just logged out, I see a log in view that stutters a bunch as I drag the dialog up and down with
+the keyboard out; this seems like a huge bug". Two per-frame loops, both in
+`KeyboardFittingSheet` (the Passport's sheet and the report sheet):
+
+1. The content's foot was pinned to `keyboardLayoutGuide`, the keyboard's top in the sheet's
+   coordinates, which moves every frame the sheet moves under a still keyboard: the page got a
+   new height each frame.
+2. SwiftUI's own keyboard room answers the keyboard's overlap with the view, none at rest but
+   more each frame the sheet is dragged down behind the keyboard. `safeAreaRegions = .container`
+   did not turn it off, and each screen of a NavigationStack takes it on its own. The sign-in's
+   scroll view shrank and took a new inset each frame (container 239 to 449 pt, inset 210 to 0),
+   its `room` changed, the page and form ran their bodies, the heading stepped aside and the form
+   scrolled Continue with Apple away mid-drag, then back.
+
+- **The room is set when the keyboard moves, never while the sheet does.** The content's foot is a
+  constant set from the keyboard's notifications, in the keyboard's own animation and curve, from
+  where the sheet stands then; a form sheet that rose over the keyboard (iPad, the Duo's inner
+  screen) gets it again once the keyboard is at rest, and a turn or fold once the transition ends.
+  Rejected: freezing the guide only while a drag runs (UIKit says nothing about a sheet's drag;
+  guessing it from frames is the per-frame work this removes). A window moved over a still
+  keyboard (Stage Manager) refits from the scene's geometry, and only the keyboard of the
+  sheet's own screen counts (a keyboard notification names its screen; a second display has its
+  own).
+- **No keyboard room of SwiftUI's own in the sheet.** Its root ignores the keyboard region
+  (`KeyboardFree`), and so does each screen of a navigation stack in it (`keyboardFittedPage()`,
+  a no-op outside the sheet, keyed on an environment value the sheet sets). Dragged, the content
+  moves with the sheet as one picture, its foot behind the keyboard, as a system sheet's does.
+  The report sheet keeps the room that follows the keyboard live, as before
+  (`followsKeyboardLive`): with the room set at rest its note's last line sat under the
+  keyboard's edge on the iPhone 17 (6 matrix runs of 6, with or without SwiftUI's room; whole on
+  dev). Its page is a list of rows, not the sign-in's form; its drag is as it was.
+- **A drag that springs back can end the editing.** It did before this change too; the keyboard
+  comes back with a tap on the field. Not changed here.
+- **Proof:** `SheetDragTests` drags the sheet with the keyboard up (220 pt slow, 160 pt quick) on
+  the sign-in's email, code and username and Add Friends' search, and fails when the content's
+  height changes or the page's bodies run while it moves or just after. Where the page stands
+  scrolled to keep the field above the keyboard (the Duo's outer screen, the code), the first
+  drag takes the page to its top and the sheet stays, as UIKit's sheets do; the trace records
+  the page's scroll too, so that drag is checked as well, and the same drag again moves the
+  sheet (`-PlainSheetTrace`, Debug builds:
+  counts, not times, so it holds on a loaded Mac). iPhone 17 simulator, the email's slow drag:
+  before, 9 height changes, 304 bodies and 9 late frames in 34, the main thread busy up to
+  333 ms in a frame; after the first fix alone, 0 height changes but 428 bodies, up to 250 ms;
+  after both, 0, 0 and 0 late in 69, busy at most 6 ms. Strips and numbers:
+  `build/signin-sheet-stutter-proof/` (gitignored).
+- **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
+  so it has no drag to trace; it gets the same keyboard rule. The cause is open
+  (docs/polish-backlog.md, "Keyboard sheets").
+
+## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
+
+A TestFlight tester on a regular iPhone sent a video of Plain beside Basement Browser: the bottom
+bar "stutters" as it turns into the small pill and back. The frames (60 fps capture, 664x1440;
+`build/bar-scroll-stutter-proof/tester/`) show what it was. The pill tracked the finger into the
+small pill in 4 frames, 9 px a frame, then held still for 10 frames (167 ms) while the hide had
+already started, and dropped 45 px (27 pt) in one frame. Coming back, the buttons were out by the
+6th frame, but the pill stayed small and low for 10 frames, then jumped 34 px up, 70 px sideways
+and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a frame, eased over
+11 frames.
+
+- **The cause:** `applyCollapse` changed the phone bar's pill from between the capsules to the
+  whole row once the collapse reached the pill (`pillWideWhileCollapsed`), on the next run loop
+  turn, inside `Motion.animate(Motion.quick)` with the pill's transform set in the same block. That
+  0.15 s UIKit animation owned the pill's drawn transform until it ended: every frame the scroll or
+  the snap set meanwhile was not drawn, and the last one appeared at once. It also made the motion
+  two motions: the pill shrank to 139 pt and then grew to 275 pt after the finger had stopped.
+- **The fix:** the pill's frame never changes while the bar moves. Its glass widens past the frame
+  (`AddressPill.setCollapseOutset`; the glass, rim and soft ground placed by frame, the pill's own
+  views only: the pill's own pass, the glyphs' room and the host's fit and text measuring, does not
+  run for it; Auto Layout keeps the host centred in the resized glass, and the soft ground's
+  shadow follows it, one rounded rectangle a frame), per frame, from the
+  collapse progress (`ChromeGeometry.phoneBarPill`): the capsules drop and fade over the first
+  third (`phoneBarCapsulesGone`) while the pill keeps its place and width between them; then the
+  pill widens to the row and comes to its centre over the other two thirds, at a steady pace with
+  soft ends (`phoneBarWidening`), so its width only ever grows on the way down and shrinks on the
+  way back. No animation of its own, nothing after the finger, the same at 120 Hz. Page Appearance
+  fades with Reload instead of leaving, takes taps only while whole and comes back with the bar
+  however the bar comes back. The host keeps its resting room through the motion (no text fit per
+  frame); where the small pill shows it differently ("Not Secure —" in words, a long host no longer
+  drawn smaller or faded) a second drawing, fitted once to the wide glass, crosses over the
+  widening, their ends together and the letters the same size, and ends centred and whole: the
+  host stays whole in the small pill (the owner's behaviour; 028883046 cut it and was reverted).
+  The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
+  under a collapsed bar (Forward's slot, a new width), the same layout pass places it again.
+- **The widening, two designs compared (2026-12-10).** The first fix widened over the last 40% of
+  the collapse on a smoothstep: 6.4 times the finger, about 30 pt a frame on a slow drag, and the
+  host's refit popped at the small pill. Both candidates were built behind a debug switch and
+  recorded on the iPhone 17 and the Duo's outer screen (`BarScrollMotionTests`, the app's probe
+  per frame, and video frame strips; `build/bar-scroll-stutter-proof/strips/`). Largest edge step
+  per frame on the iPhone 17, with the finger's pace:
+
+  | Gesture | With the finger (chosen) | A spring after the collapse |
+  |---|---|---|
+  | Slow drag down | 14.6 pt (finger 5) | 13.9 pt (finger 5) |
+  | Slow drag up | 16.2 pt (finger 12) | 27.9 pt (finger 5), the spring narrowing alone |
+  | Turn mid-collapse | 8.9 pt (finger 5), the pill follows | 2.5 pt: no widening until the small pill |
+  | Fast flick down | 69.7 pt (finger 24): the whole collapse in 3 frames | 16.2 pt |
+  | Drag up / flick up | 31.9 / 32.3 pt | 52.5 / 53.9 pt |
+  | Host pops | 0 | 0 |
+
+  Chosen: with the finger. Motion the finger starts stays tied to the finger; a spring is for
+  release, not for tracking (the design lead's rule, `docs/ui-motion.md`). The spring moved the
+  pill 28 to 54 pt a frame on its own while the finger moved 5 to 14, and it never followed a turn.
+  Its one lead, a fast flick, is a collapse that takes three frames anyway: the whole bar moves as
+  fast. The Duo's outer screen has no capsules beside the pill (it spans the row at rest), so it
+  has no widening; both runs there stayed under 21 pt a frame with no host pop.
+- **Kept:** the page's inset still changes once per motion, at rest or as a reveal starts (engine
+  rule 4). The page's layout viewport follows that inset, not the bar's motion: on the iPhone 17
+  simulator it is 730 pt with the bar out and 778 pt with it hidden, and WebKit sends `resize`
+  at those two moments (`BarScrollMotionTests` notes the heights; 2026-12-10). Reduce Motion as
+  before: the finger still moves the bar; snaps, hides and reveals crossfade.
+- **Rejected:** a spring of the small pill's own for the widening (above); the width in one Auto Layout constant per frame (it lays out the whole chrome and
+  the view controller every frame); a horizontal scale of the pill (it stretches the capsule's ends
+  and the text); dropping the wide collapsed pill (round 2 of the phone bar's design review asked
+  for the host whole while reading).
+- **Proof:** `BarScrollMotionTests` (the app's own per-frame probe, `-PlainChromeProbe`): no
+  animation on the bar's views, drawn as set every frame, no step past the finger's, the width one
+  way, a held finger holds the bar still, a turn inside the widening, the one-step reveal back at
+  the resting width. `AddressPillCollapseTests` for the crossfade and a rest that narrows under the
+  small pill. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches` and the
+  device budget `collapseHitchMsPerS`. Strips of the final code on the iPhone 17, the Duo's outer
+  screen and the iPhone 17 with Reduce Motion (the same finger-driven widening; only snaps,
+  hides and reveals crossfade): `build/bar-scroll-stutter-proof/strips/final-*`.
+
+## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
+
+- **What broke.** The owner reinstalled and every row in the Messages list showed the same time,
+  in the wrong order, while each thread showed its messages' real times. A conversation's list
+  time (`conversation.last_activity_at`) started at the time this phone wrote the row
+  (`MessagesEngine+Trust.swift`, `insertConversation`: `last_activity_at = nowMs`) and a new
+  message only raised it (`bumpConversation`: `max(last_activity_at, at)`). Messages restored from
+  the history log are older than the restore, so the restore time won for every chat. A new
+  phone, Start Fresh and the queue catching up after a reinstall wrote rows the same way.
+- **The rule, as iMessage orders.** Newest activity first: a conversation's time is the time of
+  its latest message, sent or received (Apple Support Community, "How to set Most Recent
+  iMessage on top?", discussions.apple.com/thread/254121087; pinned conversations stay above the
+  list, discussions.apple.com/thread/7802841). Reactions, edits,
+  unsends, receipts, typing and drafts do not move a row: they change no message's time, and a
+  row that jumps for a tapback reads as a new message that is not there (iOS does not document
+  what a tapback does to the order; Plain takes the calm rule). A group's rename, photo or member
+  change is a line, not a message. An unsent message keeps its place, as its bubble does. A
+  message deleted for me (or a send that never left, taken back) takes the row back to the
+  message before it: a phone restoring the history, where it is gone, shows the same, whichever
+  came first.
+- **Which time.** The server's time for the message (`server_at`, the queue row's `at`), not
+  the sender's clock: a phone with a wrong clock would otherwise put its chats on top, or below,
+  for ever (iMessage's 2018 order bug was this class, thenextweb.com/news/imessage-bug-order-
+  messages). It is also the order the thread uses (`seq`). The user's own message not yet
+  ordered leads at the time it was sent here; once the server takes it, its time replaces the
+  phone's. The thread keeps showing the sender's time; the two differ only by clock skew.
+- **Derived, stored, indexed.** `listTime` reads the latest counted message by the
+  `message_on_conversation_sort` index; every bump writes the result to `last_activity_at`, which
+  `conversation_on_list` orders. Nothing is computed per scroll. A late older message, a replay
+  and a restore of 1,000 messages give the same time. Equal times order by the row's id, newest
+  first. An empty conversation keeps the time it was made here.
+- **Repair.** Migration `m15.list-time` (`repairListTimes`, signposted
+  `messages.listTimeRepair`) dates every conversation with messages by its latest one, once, in
+  the store's open, before the list reads anything: no move on screen. Idempotent.
+- **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
+  take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
+  actions out, the rows keep their places and move once their hands are off (a resting finger
+  ends with no scroll callback: the wait looks again every `messagesReorderRecheck`, 0.33 s).
+- **Search field.** It drew square once until the app came back (owner, same day). The cell read
+  the field's height for its corner radius in its own `layoutSubviews`, before Auto Layout had
+  placed the field (zero on a first pass, the old height after a text-size change). The field is
+  a capsule by `cornerConfiguration = .capsule()` now, which needs no height.
+- **Also checked after a restore:** unread counts and the dot (the account's read position,
+  `recountRestored`), the seen faces and Read/Delivered (from the log), pins and marked unread
+  (the settings record), mutes (the server's conversation list), "You:" previews (read from the
+  latest message), requests (their time is this same list time, so fixed with it): correct.
+- **A thread's order after a request (tester report, same day).** The report: someone wrote while
+  their request waited, the other side accepted and replied, and the writer's phone showed the
+  reply above their own words. Tested on the real Go server with two phones
+  (`LiveThreadOrderTests`, `server/scripts/with-local-server.sh`): a request's message; words
+  held for the accept; an Add's request; an accept by a reply; each with the writer's phone on
+  and away. Every case ends in one order on both phones, and every message of the writer's has
+  the server's place (`seq`, `sort_key` = `seq`): the guess that the held message never got its
+  place locally is wrong. Two phones showing different orders is not reproduced (open: the
+  server's `seq` for the two messages would settle it). The writer's own view matches the rule:
+  a request allows one message; words written after it wait on the writer's phone (marked as
+  waiting, at the end) and go when the accept arrives there, so a reply sent before they go
+  comes first, on both phones. With the
+  writer's phone away the reply always wins. Ordering them before the reply on every phone would
+  need the server to take and number them while the request waits (owner decision, open).
+  Repair: the same migration first puts any message whose place is known but still sorts as one
+  on its way in its place (`repairThreadOrder`); no path writes that today.
+  Drafts stay on the phone that wrote them and do not come back after a reinstall, as before.
+
+## A confirmation hangs on its control, outside its `.disabled` (owner, 2026-12-09, passport-dialog-anchor)
+
+The owner, on the Duo: Sign Out's and Delete Account's dialogs came up at the top of the screen,
+not from their buttons. Cause: `d15291a09` moved the Passport's confirmations off a section that
+is disabled while one runs onto the whole List (`PassportView.swift:341-362` on dev `7140b7f08`),
+so no dialog took a disabled state. In a regular width SwiftUI draws `confirmationDialog` as a
+popover from the view it is attached to (Apple's docs for `confirmationDialog`: "In regular size
+classes in iOS, the system renders confirmation dialogs as a popover"); the modifier has no anchor
+parameter on iOS 27.2, so the view it hangs on is its anchor. Hung on the screen, it pointed at
+the screen.
+
+- **Chosen: the dialog on the control itself, after the control's own `.disabled`.** The
+  section-wide `.disabled` became one on each control (Sign Out, Delete Account, Start Fresh),
+  and each `confirmationDialog` comes after it. `.disabled` sets the enabled state of the view it
+  wraps; a modifier outside it is outside that state, so the dialog's buttons never inherit it.
+  The single state that asks stays (`confirming`, `ask(_:)`, `canAskStartFresh`): one question
+  at a time. The code alert stays on the screen: the system centers an alert, and it must work
+  while Delete Account is disabled.
+- **Rejected: a clear zero-size anchor view in the control's background.** It works, but it
+  is a second view per control to keep in step with the control's frame, for nothing the
+  modifier's placement doesn't already give. `.disabled(false)` inside a disabled container does
+  not re-enable (SwiftUI ANDs the enabled state down the tree), so the dialog cannot simply sit
+  in the old disabled section.
+- **Start Fresh asked from outside** (the Messages list) comes from the Passport's Start Fresh
+  button: when the button is off the screen the list scrolls to it and the question waits for it
+  to show, then asks only if the choice is still there; a question left up when the button goes
+  is cleared, so nothing waits unseen and blocks Sign Out or Delete Account.
+- **Start Fresh at the accessibility text sizes is an alert.** Its question (a title and three
+  sentences) is taller there than the room above or below its button: on iPhone 17 at AX3 the
+  system laid the popover over the button, its arrow at the card below. An alert is centered and
+  scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
+  holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
+  keep the popover.
+- **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
+  (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
+  Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
+  no control asked it.
+- **Checked, already right:** Settings' Clear History and Data (on its button, after its
+  `.disabled`); Close All Tabs (the switcher's More button, the tabs button or the menu's item as
+  `sourceItem`/`sourceView`); Close Other Tabs; a conversation's mute and delete action sheets
+  (the cell or header); the intro's Start Fresh, Use a New Account, Open Email App (each on its
+  button). Alerts, centered by the system: Block (the person card, chat info, menus), chat info's
+  Leave Group, Delete Conversation and Remove, the email-code alert. No confirmation at all:
+  Unblock in the Blocked list, Site Comments' Report (a sheet) and Delete (one's own comment).
+- **Tests:** `PassportDialogAnchorTests` (Sign Out, Delete Account, Start Fresh, banned) and
+  `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen (a wide
+  screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
+  accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
+  for the iPad run.

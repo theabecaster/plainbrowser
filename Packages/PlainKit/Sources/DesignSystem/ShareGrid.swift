@@ -28,10 +28,35 @@ public enum ShareGrid {
 
     /// How many columns a grid of this width gets: three on a phone, two at the accessibility
     /// text sizes, more on a wide sheet. From the grid's own width, never the device.
-    public static func columns(width: CGFloat, accessible: Bool) -> Int {
-        let narrowest = accessible ? minColumnWidthAccessible : minColumnWidth
+    /// `narrowest`: a column's least width at the default sizes (the Share extension's denser
+    /// grid passes `Card.minColumnWidth`).
+    public static func columns(width: CGFloat, accessible: Bool, narrowest: CGFloat = minColumnWidth) -> Int {
+        let narrowest = accessible ? minColumnWidthAccessible : narrowest
         let fit = width.isFinite && width > 0 ? Int(width / narrowest) : 0
         return min(maxColumns, max(accessible ? 2 : 3, fit))
+    }
+
+    /// The Share extension's grid ("Plain" in another app's share sheet), a step denser than Send
+    /// in Plain's (owner, 2026-12-09: "the buttons are huge ... less bulky"): it sits in a card
+    /// sized to its content inside someone else's app, where the system's own share sheet shows
+    /// its people at about 60 pt, four or five to a row, with the name under each on up to two
+    /// lines. Send in Plain keeps the larger grid above (docs/decisions.md, "Share sheet: a card
+    /// sized to its content").
+    public enum Card {
+        /// A picture's side: the system share sheet's people row is about 60 pt; 56 leaves the
+        /// picked ring's 5.5 pt inside a four-to-a-row column on an SE.
+        public static let avatarSide: CGFloat = 56
+        /// The narrowest a column gets: four to a row on every phone (343 to 408 pt inside the
+        /// margins; at 80 the Pro Max took five and squeezed the names: design review), five on
+        /// the Duo's outer screen (434).
+        public static let minColumnWidth: CGFloat = 85
+        /// The gap between two rows: the names take two lines, so less air than the larger grid.
+        public static let rowSpacing: CGFloat = 14
+        /// A name takes up to two lines, as the system's people row does: a first name and a
+        /// surname each get a line ("Lucía / Fernández") instead of one cut line.
+        public static let nameLines = 2
+        /// The picked check's side, in step with the smaller picture.
+        public static let checkSide: CGFloat = 20
     }
 
     /// The lines a name may take: one, cut with "…", as a home screen label is; two at the

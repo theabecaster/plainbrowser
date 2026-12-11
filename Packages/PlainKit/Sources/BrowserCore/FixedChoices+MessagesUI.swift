@@ -45,6 +45,15 @@ extension FixedChoices {
     /// corner still catches it, and the empty row beside it stays Back's (owner, 2026-12-07:
     /// "only if I swipe the bubble of that message").
     public static let messagesReplySwipeSlop = 4.0
+    /// From the press that lifts a message until its menu has closed, no row of the conversation
+    /// comes or goes, so the message lands in the row it left; rows that waited show when the
+    /// system reports the close over (about 1 s after it begins: `messages.menu.drop`, 0.97 s on
+    /// the iPhone 17 simulator, 2026-12-09). Should the system never report it, they show this
+    /// long after the close began.
+    public static let messagesMenuRowsHold: TimeInterval = 3
+    /// A press let go before its menu shows is never reported: the rows stop waiting this long
+    /// after the press began, unless the menu is up by then (it shows about 0.5 s into a press).
+    public static let messagesMenuPressWait: TimeInterval = 1.5
     /// How far the conversation slides to show its times.
     public static let messagesTimestampReveal = 64.0
     /// Jump to Latest shows once the newest message is further below than this.
@@ -66,6 +75,10 @@ extension FixedChoices {
     public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
     public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
+    /// How often the Messages list looks again at an order that waits for the person's hands
+    /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
+    /// enough that the move reads as an answer to letting go, rare enough to cost nothing.
+    public static let messagesReorderRecheck: TimeInterval = 0.33
     /// How many conversations may be pinned (`messages.md` §5).
     public static let messagesMaxPinned = 9
     /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows

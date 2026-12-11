@@ -86,10 +86,12 @@ final class SiteCommentsCaptureTests: XCTestCase {
         let app = launch(state: "loaded")
         XCTAssertTrue(sheet(in: app).waitFor(timeout: 30))
         pause(2)
+        // The username is its own element (a button where it opens the person), then the comment.
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "@ana, commenter")).firstMatch.exists)
         let comment = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label BEGINSWITH %@", "@ana, 4 hours ago, The crossword page")
+            NSPredicate(format: "label BEGINSWITH %@", "4 hours ago, The crossword page")
         ).firstMatch
-        XCTAssertTrue(comment.exists, "a comment reads its handle, age and text")
+        XCTAssertTrue(comment.exists, "a comment reads its age and text")
         XCTAssertTrue(comment.label.hasSuffix("12 likes, 2 replies"), comment.label)
         let like = app.buttons.matching(identifier: "siteComment.like").element(boundBy: 0)
         XCTAssertEqual(like.label, "Like")

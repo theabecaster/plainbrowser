@@ -231,6 +231,9 @@ protocol ConversationListHost: AnyObject {
     func listAddFriend()
     /// The Passport: the account, friends, Sign Out and Delete Account.
     func listShowPassport()
+    /// Start Fresh, tapped on the list of a phone without the account key: the Passport opens
+    /// with the confirmation up (docs/research/new-device-keys.md §3.2).
+    func listStartFresh()
     func listShowRequests()
     /// More items for a conversation's menu (Report, Block).
     func listMenuItems(for conversation: UUID) -> [UIMenuElement]
@@ -259,6 +262,13 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var passportAvatar: ChatAvatarView?
     private var setup: ChatSetup?
     private var requestCount = 0
+    /// New activity would move rows while the person scrolls or swipes one: the list keeps its
+    /// order until their hands are off it, then moves once (docs/state-rules.md, "Messages: list
+    /// order").
+    private var reorderWaits = false
+    /// A look again at a waiting order is due: a finger resting on the list ends with no scroll
+    /// callback, so the wait checks every `FixedChoices.messagesReorderRecheck` until it is gone.
+    private var reorderRecheck = false
 
     nonisolated enum Item: Hashable, Sendable {
         case search
@@ -346,6 +356,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let row = UICollectionView.CellRegistration<ConversationRowCell, UUID> { [weak self] cell, _, id in
             guard let self, let summary = self.summaries[id] else { return }
             cell.show(summary, now: Date(), showsPin: summary.isPinned && self.pinned.isEmpty)
+            // A swipe put away: an order that waited for it moves now, after the row has settled.
+            cell.onSwipeEnded = { [weak self] in DispatchQueue.main.async { self?.reorderIfWaiting() } }
         }
         let search = UICollectionView.CellRegistration<ListSearchCell, Int> { [weak self] cell, _, _ in
             cell.field.delegate = self
@@ -360,7 +372,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                 let setup = self.setup ?? .publishing
                 let choice = setup == .keyMissing || setup == .tooManyDevices
                 cell.show(
-                    symbol: choice ? "exclamationmark.icloud" : "icloud.and.arrow.down", text: MessagesWording.setupTitle(setup),
+                    symbol: setup == .tooManyDevices ? "exclamationmark.icloud" : "icloud.and.arrow.down", text: MessagesWording.setupTitle(setup),
                     isAction: choice, identifier: "messages.setupLine"
                 )
             case .requests:
@@ -384,7 +396,15 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
 
         emptyState.onAction = { [weak self] in self?.host?.listAddFriend() }
-        emptyState.onSetupAction = { [weak self] in self?.showSetup() }
+        emptyState.onSetupAction = { [weak self] in
+            guard let self else { return }
+            if self.setup == .keyMissing {
+                Signposts.signposter.emitEvent(Signposts.messagesSetupBanner, "startFresh")
+                self.host?.listStartFresh()
+            } else {
+                self.showSetup()
+            }
+        }
         for subview in [collectionView!, emptyState, header] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
@@ -427,7 +447,20 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             self.openInterval = nil
         }
         hasDrawn = true
+        #if DEBUG
+        // Frame strips (`-PlainAnimationSpeed`, `MessagesListOrderTests`): the window's animations
+        // run at that share of their speed, so screenshots sample a row's move.
+        if let speed = Self.debugAnimationSpeed, speed > 0 { view.window?.layer.speed = speed }
+        #endif
     }
+
+    #if DEBUG
+    private static let debugAnimationSpeed: Float? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainAnimationSpeed"), index + 1 < arguments.count else { return nil }
+        return Float(arguments[index + 1])
+    }()
+    #endif
 
     // MARK: Rows
 
@@ -449,8 +482,17 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let grid = !searching && !large
         pinned = grid ? Array(shown.filter(\.isPinned).prefix(FixedChoices.messagesMaxPinned)) : []
         let pinnedIDs = Set(pinned.map(\.id))
-        let rows = shown.filter { !pinnedIDs.contains($0.id) }.sorted { first, second in
-            first.isPinned != second.isPinned ? first.isPinned : first.date > second.date
+        var rows = Self.ordered(shown.filter { !pinnedIDs.contains($0.id) }, engineOrder: all.map(\.id))
+        let before = dataSource.snapshot().itemIdentifiers.compactMap { item -> UUID? in
+            if case .conversation(let id) = item { id } else { nil }
+        }
+        let moves = Self.moves(rows.map(\.id), from: before)
+        reorderWaits = false
+        if moves, hasDrawn, !searching, isHandsOn {
+            rows = Self.held(rows, places: before)
+            reorderWaits = true
+            scheduleReorderRecheck()
+            Signposts.signposter.emitEvent(Signposts.messagesListReorder, "waits")
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
@@ -473,7 +515,78 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                 && dataSource.snapshot().indexOfItem(fixed) != nil { changed.append(fixed) }
             snapshot.reconfigureItems(changed)
         }
+        if moves, !reorderWaits, animated, hasDrawn, !searching {
+            // A row moving up with new activity: the list's own move, once; under Reduce Motion
+            // the rows take their places inside one crossfade.
+            Signposts.signposter.emitEvent(Signposts.messagesListReorder, "moved")
+            if Motion.prefersCrossfade {
+                Motion.crossfade(collectionView) { [dataSource] in dataSource?.apply(snapshot, animatingDifferences: false) }
+            } else {
+                dataSource.apply(snapshot, animatingDifferences: true)
+            }
+            return
+        }
         dataSource.apply(snapshot, animatingDifferences: animated && !Motion.prefersCrossfade)
+    }
+
+    /// The list's rows in their order (docs/state-rules.md, "Messages: list order"): pinned
+    /// people past the grid's room first, then newest activity first (`ChatSummary.date`, the
+    /// engine's stored time of the latest message); equal times keep the engine's order.
+    static func ordered(_ rows: [ChatSummary], engineOrder: [UUID]) -> [ChatSummary] {
+        let place = Dictionary(engineOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.sorted { first, second in
+            if first.isPinned != second.isPinned { return first.isPinned }
+            if first.date != second.date { return first.date > second.date }
+            return place[first.id, default: .max] < place[second.id, default: .max]
+        }
+    }
+
+    /// Whether `rows` puts any two rows the list shows now (`shown`) in another order.
+    static func moves(_ rows: [UUID], from shown: [UUID]) -> Bool {
+        let kept = Set(rows), wasShown = Set(shown)
+        return rows.filter { wasShown.contains($0) } != shown.filter { kept.contains($0) }
+    }
+
+    /// `rows` while the person's hands are on the list: the rows it shows keep their places, and
+    /// one new to it leads (it is the newest).
+    static func held(_ rows: [ChatSummary], places shown: [UUID]) -> [ChatSummary] {
+        let place = Dictionary(shown.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.filter { place[$0.id] == nil } + rows.filter { place[$0.id] != nil }.sorted { place[$0.id]! < place[$1.id]! }
+    }
+
+    /// The person is moving the list or has a row's swipe actions out.
+    private var isHandsOn: Bool {
+        collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
+            || collectionView.visibleCells.contains { $0.configurationState.isSwiped }
+    }
+
+    /// The order that waited for the person's hands takes its place now.
+    private func reorderIfWaiting() {
+        guard reorderWaits, !isHandsOn else { return }
+        refresh(animated: true)
+    }
+
+    private func scheduleReorderRecheck() {
+        guard !reorderRecheck else { return }
+        reorderRecheck = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesReorderRecheck) { [weak self] in
+            guard let self else { return }
+            self.reorderRecheck = false
+            guard self.reorderWaits else { return }
+            if self.isHandsOn { self.scheduleReorderRecheck() } else { self.reorderIfWaiting() }
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+        DispatchQueue.main.async { [weak self] in self?.reorderIfWaiting() }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { reorderIfWaiting() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        reorderIfWaiting()
     }
 
     static func matches(_ summary: ChatSummary, _ query: String) -> Bool {
@@ -656,6 +769,8 @@ final class ConversationRowCell: UICollectionViewListCell {
     private let preview = UILabel()
     private let state = UIImageView()
     private let count = UILabel()
+    /// `@`: a group with an unread mention of the user or reply to them (group mentions).
+    private let mentionMark = UIImageView(image: UIImage(glyph: .mention))
     private let top = UIStackView()
 
     override init(frame: CGRect) {
@@ -691,7 +806,14 @@ final class ConversationRowCell: UICollectionViewListCell {
         top.addArrangedSubview(meta)
         top.spacing = Spacing.xs + Spacing.xxs
         top.alignment = .firstBaseline
-        let bottom = UIStackView(arrangedSubviews: [preview, count])
+        mentionMark.tintColor = Palette.accentOnPaper
+        mentionMark.contentMode = .center
+        mentionMark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        mentionMark.setContentHuggingPriority(.required, for: .horizontal)
+        mentionMark.setContentCompressionResistancePriority(.required, for: .horizontal)
+        mentionMark.isHidden = true
+        let bottom = UIStackView(arrangedSubviews: [preview, mentionMark, count])
         bottom.spacing = Spacing.s
         bottom.alignment = .top
         let text = UIStackView(arrangedSubviews: [top, bottom])
@@ -729,10 +851,16 @@ final class ConversationRowCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The row's swipe actions went away (`isSwiped` true, then false).
+    var onSwipeEnded: () -> Void = {}
+    private var wasSwiped = false
+
     override func updateConfiguration(using state: UICellConfigurationState) {
         var background = UIBackgroundConfiguration.clear()
         background.backgroundColor = state.isHighlighted || state.isSelected ? Palette.pressed : .clear
         backgroundConfiguration = background
+        if wasSwiped, !state.isSwiped { onSwipeEnded() }
+        wasSwiped = state.isSwiped
     }
 
     func show(_ summary: ChatSummary, now: Date, showsPin: Bool) {
@@ -786,12 +914,14 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.image = symbol.flatMap { UIImage(systemName: $0) }
         state.tintColor = tint
         state.isHidden = symbol == nil
-        // The dot says unread; the count shows from two on.
+        // The dot says unread; the count shows from two on; `@` says one of them is about the user.
+        mentionMark.isHidden = !(summary.hasUnreadMention && unread)
         count.isHidden = summary.unreadCount < 2
         count.text = summary.unreadCount > 99 ? "99+" : " \(summary.unreadCount) "
         isAccessibilityElement = true
         accessibilityLabel = [
-            summary.title, unread ? MessagesWording.unread : nil, preview.attributedText?.string ?? preview.text, time.text,
+            summary.title, unread ? MessagesWording.unread : nil, summary.hasUnreadMention && unread ? MessagesWording.mentionedYou : nil,
+            preview.attributedText?.string ?? preview.text, time.text,
             summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
             muted ? MessagesWording.muted : nil,
         ].compactMap { $0 }.joined(separator: ", ")
@@ -817,6 +947,11 @@ final class ListSearchCell: UICollectionViewListCell {
         field.textColor = Palette.ink
         field.borderStyle = .none
         field.backgroundColor = Palette.iconLetterFill
+        // A capsule by its own shape, not a radius read from a height: the cell's layout used to
+        // read the field's height before Auto Layout had placed it (zero on a first pass, the
+        // old height after a text-size change), and the field drew square until the next
+        // layout (owner, 2026-12-09).
+        field.cornerConfiguration = .capsule()
         field.clipsToBounds = true
         field.clearButtonMode = .whileEditing
         let glass = UIImageView(image: UIImage(systemName: "magnifyingglass"))
@@ -855,12 +990,6 @@ final class ListSearchCell: UICollectionViewListCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        // A capsule at every text size.
-        field.layer.cornerRadius = field.bounds.height / 2
-    }
 }
 
 /// One quiet line in the list: why nothing sends, how many requests wait, no matches.
@@ -1045,8 +1174,9 @@ final class PinnedTile: UIControl {
         name.textColor = typing == nil ? Palette.ink : Palette.inkSecondary
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
-        // The row's two marks that ask something of the user, in the row's order: a send that
-        // failed, then a key change waiting for Accept.
+        // The marks that ask something of the user, in the row's order: a send that failed, a
+        // key change waiting for Accept, then a mention of the user not read yet.
+        let mentioned = summary.hasUnreadMention && summary.isUnread
         if summary.hasFailed {
             mark.image = UIImage(glyph: .notSent)
             mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
@@ -1055,12 +1185,17 @@ final class PinnedTile: UIControl {
             mark.image = UIImage(glyph: .keyChanged)
             mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
             mark.tintColor = Palette.accentOnPaper
+        } else if mentioned {
+            mark.image = UIImage(glyph: .mentioned)
+            mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
+            mark.tintColor = Palette.accentOnPaper
         }
-        mark.isHidden = !summary.hasFailed && summary.keyChanged.isEmpty
+        mark.isHidden = !summary.hasFailed && summary.keyChanged.isEmpty && !mentioned
         ringDot()
         accessibilityLabel = [
             summary.title, summary.isUnread ? MessagesWording.unread : nil, summary.hasFailed ? MessagesWording.notSent : nil,
             summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
+            mentioned ? MessagesWording.mentionedYou : nil,
             MessagesWording.typing(summary.typing, isGroup: summary.isGroup) ?? summary.preview,
         ].compactMap { $0 }.joined(separator: ", ")
         largeContentTitle = summary.title
@@ -1081,7 +1216,7 @@ final class PinnedTile: UIControl {
 /// the way to the choices when there are any.
 final class ListEmptyView: UIView {
     var onAction: () -> Void = {}
-    /// The setup's button: the Passport, where Check Again and Set Up on This iPhone are.
+    /// The setup's button: Start Fresh (the Passport, its confirmation up), or the Passport.
     var onSetupAction: () -> Void = {}
     private let button = UIButton(type: .system)
     private let symbol = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right"))
@@ -1158,11 +1293,13 @@ final class ListEmptyView: UIView {
         guard setup != self.setup else { return }
         let announce = setup != nil
         self.setup = setup
-        let waits = setup == .publishing || setup == .waitingForKey
+        // A wait turns the spinner, and so does the ask of a phone without the account key: it
+        // is still looking for the key while it offers Start Fresh.
+        let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing
         symbol.image = UIImage(systemName: setup == nil ? "bubble.left.and.bubble.right" : "exclamationmark.icloud")
-        symbol.isHidden = waits
-        spinner.isHidden = !waits
-        if waits { spinner.startAnimating() } else { spinner.stopAnimating() }
+        symbol.isHidden = busy
+        spinner.isHidden = !busy
+        if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         title.isHidden = setup == nil
         title.text = setup.map(MessagesWording.setupTitle)
         label.text = setup.map(MessagesWording.setupDetail) ?? MessagesWording.emptyList
@@ -1176,8 +1313,9 @@ final class ListEmptyView: UIView {
         if let setup {
             // Only a choice to make has a button; a wait has nothing to tap.
             button.isHidden = setup == .publishing || setup == .waitingForKey
-            button.configuration?.title = MessagesWording.setupOptions
-            button.accessibilityIdentifier = "messages.setup.options"
+            // Start Fresh is said where it is offered; too many devices leads to the Passport.
+            button.configuration?.title = setup == .keyMissing ? MessagesWording.startFresh : MessagesWording.setupOptions
+            button.accessibilityIdentifier = setup == .keyMissing ? "messages.setup.startFresh" : "messages.setup.options"
         } else {
             button.isHidden = !showsAction
             button.configuration?.title = MessagesWording.addFriend

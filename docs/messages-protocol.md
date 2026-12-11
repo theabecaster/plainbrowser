@@ -310,15 +310,18 @@ Replacing is an identity change; revoking a device is not.
 A phone that signs in to an account whose list it cannot sign (no account key here, or an old
 one) never replaces the key by itself:
 
-1. **Wait.** iCloud Keychain usually brings the key within seconds of signing in. Setup shows
-   "Waiting for iCloud Keychain" and looks for the key every 2 s for up to 60 s
-   (`FixedChoices.messagesAccountKeyWait`). If it comes, the phone enrolls as an ordinary new
-   device. Each later start waits again the same way.
-2. **Ask.** When the wait ends without it, setup stops and the Passport asks, in plain words:
-   "Your Messages key hasn't arrived. It's in iCloud Keychain on your other device. Open Plain
-   there, or check that iCloud Keychain is on in Settings." with **Check Again** and **Set Up on
-   This iPhone**, which confirms first: "Your other device will be signed out of Messages. Friends will see a notice
-   that your Messages key changed."
+1. **Wait.** Setup shows "Setting up Messages" and looks for the key every 2 s for up to 10 s
+   (`FixedChoices.messagesAccountKeyWait`; 60 s until 2026-12-09). If it comes, the phone enrolls
+   as an ordinary new device.
+2. **Ask, and keep looking** (2026-12-09, docs/research/new-device-keys.md). When the wait ends
+   without it, the phone asks, the same way on the Passport, the Messages list, the intro and
+   (as a way to the Passport) Site Comments: "Looking for your messages", "They arrive on their
+   own from a device that shares your iCloud Keychain.", and **Start Fresh**, which confirms
+   first: "This iPhone won't get your earlier messages. Your other devices are signed out of
+   Messages. Friends see that your key changed." While it asks and Plain is in front, it goes on
+   looking every 2 s and enrolls by itself when the key comes. The ask is kept with the session
+   (`keyAsked`): a return to Plain or a launch shows it at once, and only looks; a new sign-in
+   waits again.
 3. **Re-authenticate when asked.** The replacement needs a re-authentication under 5 minutes
    old. A sign-in carries one (auth §5.5), so right after signing in nothing more is asked. Later,
    the server answers `reauth_required`; the Passport runs the account's reauth (Apple's sheet,
@@ -478,12 +481,18 @@ message; `quiet` to the author of a reacted-to message for a reaction that adds 
 every recipient of the original that got `normal` or `ping`.
 
 **When `ping` stands [recipient].** A recipient keeps `ping` only if (a) the header's reply target
-names the recipient's account, or (b) the body's `mentions` holds the recipient's account id
-**and** its `text` contains `@` followed by the recipient's current handle, matched ASCII
+names the recipient's account, or (b) in a group, one accepted set of mentions names it: the
+body's `mention_ranges` (§9 "Mention ranges") and, from a `text` body whose `mentions` holds the
+recipient's account id, each `@` + the recipient's current handle its `text` spells (matched ASCII
 case-insensitively, preceded by the start of the text or a character outside `[a-z0-9._]`, and
-followed by the end of the text or a character outside `[a-z0-9_]` (a trailing `.` ends the
-mention). Otherwise `ping` is treated as `normal`. The NSE runs the same rule with the handle from
-the snapshot's `self_handle`. A recipient never raises a value.
+followed by the end of the text or a character outside `[a-z0-9_]`; a trailing `.` ends the
+mention, a `.` followed by a letter or digit does not), validated together (supplied ranges first
+where they overlap, never inside an `https://` address), and one of them names the recipient with
+words that are its current shown name, its bare handle or `@` + its handle (without case, after
+NFC). In a DM no mention keeps `ping` (2026-12-09; before, a DM's `@handle` did). Otherwise
+`ping` is treated as `normal`. The NSE runs the same rule with the snapshot's `self_handle` and
+`self_name` and its conversation's kind. A recipient never raises a value
+(docs/research/group-mentions-design.md §4.3).
 
 **Required devices** of a `message` bundle at membership version `v`: every non-dormant device in
 the server's current list of every member at `v`, the sender's own devices included, minus the
@@ -653,7 +662,7 @@ so two clients never read one signed body two ways:
 
 | `t` | Members (all lengths in Unicode scalars unless bytes) | Rules |
 |---|---|---|
-| `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32), `countdown` (optional, below), `countdown_change` (optional, below) | |
+| `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32: since 2026-12-09 only those whose `@handle` the text spells), `mention_ranges` (optional, below), `countdown` (optional, below), `countdown_change` (optional, below; a change carries no `mentions` and no `mention_ranges`) | |
 | `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | Photos and videos, in the order picked; `text` is the caption |
 | `file` | `file` (a file ref, below); optional `text` ≤ 4,000 | One document a message (2026-12-07). A build before `file` shows it as "This message needs a newer version of Plain." (the unknown-kind rule above): files never ride in `media`, whose items an older build would refuse as `malformed` |
@@ -682,6 +691,20 @@ point, at most three `add_s`. `answer` on a `reaction` with its own emoji (`in` 
 👎), not a removal; a person's answer is their newest such reaction by `seq` while it runs, and a
 plain reaction clears it; at the end the answers freeze. Every phone folds the same events
 (`CountdownTimeline`), so arrival order never changes the result.
+
+**Mention ranges** (2026-12-09, group mentions; docs/research/group-mentions-design.md §4):
+`mention_ranges`, optional on `text`, `card`, `media` and `file` (beside their `text`) and on an
+`edit` of mode `text`, is a list of at most 32 objects `{"a": account id, "s": start, "l": length}`,
+offsets in UTF-16 code units of the body's `text` as sent. A recipient drops the whole list when
+it is not a list, holds more than 32 entries, or `text` is not already clean (compared scalar by
+scalar with its sanitized form); then each entry alone when `a` is not a lowercase id, `s` or `l`
+not an integer, `l` 0 or over 256, the range passes the text, either end is not a grapheme
+boundary, its words hold a line break or nothing visible, or it overlaps an `https://` address;
+then sorts by `s`, `l`, place, and drops each overlapping one already kept; then, for display,
+those naming a non-member at the envelope's version or the sender. A failure never makes the body
+`malformed` (the §9 JSON rules still apply to the whole body). An `edit` without the member means
+the new text has none. Builds before it ignore the member and show the text, which always holds
+the words.
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
 whole encrypted object, base64url), `size` (encrypted bytes), `type` (`image/heic`,
@@ -1418,6 +1441,7 @@ UTF-8 JSON:
 | `generation` | `u64`, higher on every write (storage's `trust_state.generation`) |
 | `generated_at` | ms |
 | `account_id`, `device_id`, `self_handle` | This device's identity and the account's current handle |
+| `self_name` (optional, 2026-12-09) | The account's current shown name, for the `ping` rule of mention ranges (§8); absent in an older file: only `@handle` and the bare handle then name the reader |
 | `contacts[]` | `account_id`, `handle`, `name`, `avatar` (file name, optional), `key_state` (`tofu`, `verified`, `changed`), `account_key`, `list` (`DL` and `sig`, base64), `list_version`, `removed[]` (device ids), `blocked` |
 | `conversations[]` | `id`, `kind`, `name`, `avatar`, `membership_version`, `membership_hash`, `members[]` (account id, role), `state` (`accepted`, `request`), `muted_until` |
 | `self_list` | This account's accepted list |

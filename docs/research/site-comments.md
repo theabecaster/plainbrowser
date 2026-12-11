@@ -465,13 +465,17 @@ category is 5 (Something else). The header line says the thread is not the site'
 
 ### Filters, before a comment is stored
 
-- **Word filter:** slurs, hate terms and sexually explicit terms in
-  `server/internal/comments/blocked-words.txt` (owner-maintained, seeded from LDNOOBW and
-  trimmed; decisions 2026-12-06). Body and entries are both folded (NFKD, lowercase, accents
+- **Word filter:** slurs, hate terms and sexually explicit terms. Production's list is private:
+  the `PLAIN_BLOCKED_WORDS` variable, which replaces the built-in
+  `server/internal/wordlist/blocked-words.txt` (owner-maintained, seeded from LDNOOBW and
+  trimmed; decisions 2026-12-06). Dev and tests use the built-in list
+  (docs/research/private-tuning-design.md). Body and entries are both folded (NFKD, lowercase, accents
   dropped) and split into words at every character that is not a letter or digit; a match is an
   entry's words in a row (the last maybe plural), or run together as one word. Never part of a
   word. A match: `422 blocked_text` ("This comment can't be posted."). It is a
-  floor, not a judge; reports do the rest.
+  floor, not a judge; reports do the rest. Each refusal counts: past 10 in a UTC day, the
+  account's posts answer `429 rate_limited` until the next day, so the private list cannot be
+  read out by probing it (decisions 2026-12-09).
 - **Links:** section 7.
 - **Link filter:** a link whose host, or any parent domain of it, is in
   `server/internal/comments/blocked-hosts.txt` (owner-maintained; it starts with the common URL shorteners,

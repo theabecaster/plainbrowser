@@ -147,6 +147,8 @@ final class ShareSheetTests: XCTestCase {
         controller.saves = saves
         controller.input = input
         controller.close = { _ in }
+        // At rest at once: the card's rise and fall are the captures' and the strip's.
+        controller.moves = false
         let window = UIWindow(windowScene: scene)
         window.frame = size.map { CGRect(origin: .zero, size: $0) } ?? scene.effectiveGeometry.coordinateSpace.bounds
         if let style { window.overrideUserInterfaceStyle = style }
@@ -189,23 +191,23 @@ final class ShareSheetTests: XCTestCase {
         let (sheet, source) = try await sheet(.ready(Self.targets))
         XCTAssertFalse(sheet.grid.isHidden)
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 4)
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send")
-        XCTAssertFalse(sheet.sendButton.isEnabled, "nothing picked: Send is off")
         XCTAssertTrue(sheet.status.isHidden)
-        XCTAssertTrue(sheet.composer.isHidden, "the note and Send wait for a pick")
+        XCTAssertTrue(sheet.noteRow.isHidden, "the note and Send wait for a pick")
+        XCTAssertFalse(sheet.savesRow.isHidden, "the foot keeps the link meanwhile")
         capture("share-ready")
 
         sheet.pick(0)
-        XCTAssertFalse(sheet.composer.isHidden, "a pick brings the note and Send")
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to Ana")
+        XCTAssertFalse(sheet.noteRow.isHidden, "a pick brings the note and Send")
+        XCTAssertTrue(sheet.savesRow.isHidden, "in the saves' place")
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send to Ana Morales")
         XCTAssertTrue(sheet.sendButton.isEnabled)
         sheet.pick(2)
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to 2")
         XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send separately to Ana Morales and Leo")
         window?.layoutIfNeeded()
         // Cancel stays in the header and Send on screen, whatever the title's length.
         let bounds = sheet.view.bounds
-        XCTAssertTrue(bounds.contains(sheet.sendButton.convert(sheet.sendButton.bounds, to: sheet.view)))
+        let send = sheet.sendButton.convert(sheet.sendButton.bounds, to: sheet.view)
+        XCTAssertTrue(bounds.contains(send) && !send.isEmpty, "Send at \(send) in \(bounds)")
         XCTAssertTrue(bounds.contains(sheet.cancelButton.convert(sheet.cancelButton.bounds, to: sheet.view)))
         // The picked faces' rings and checks finish springing in.
         sheet.note.text = "This one is for Saturday"
@@ -221,11 +223,11 @@ final class ShareSheetTests: XCTestCase {
         withNote.text = "This one is for Saturday"
         XCTAssertEqual(source.sent.first?.0, withNote, "the link, with the note")
         XCTAssertEqual(source.sent.first?.1.map(\.title), ["Ana Morales", "Leo"])
-        // Sent: the button says so, in place; nothing else replaces the sheet.
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
-        XCTAssertNotNil(sheet.sendButton.configuration?.image)
+        // Sent: the plate says so, in place; nothing else replaces the sheet.
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Sent")
+        XCTAssertEqual(sheet.sendButton.configuration?.image, UIImage(systemName: ShareViewController.sentSymbol))
         XCTAssertFalse(sheet.sendButton.isUserInteractionEnabled)
-        XCTAssertTrue(sheet.cancelButton.isHidden && sheet.status.isHidden && !sheet.grid.isHidden)
+        XCTAssertTrue(!sheet.cancelButton.isEnabled && sheet.status.isHidden && !sheet.grid.isHidden)
         try await Task.sleep(for: .milliseconds(350))
         window?.layoutIfNeeded()
         capture("share-sent")
@@ -242,7 +244,7 @@ final class ShareSheetTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         sheet.send()
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sending")
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Sending")
         XCTAssertEqual(sheet.sendButton.configuration?.showsActivityIndicator, true)
         XCTAssertFalse(sheet.sendButton.isUserInteractionEnabled)
         XCTAssertFalse(sheet.cancelButton.isEnabled)
@@ -251,7 +253,7 @@ final class ShareSheetTests: XCTestCase {
         capture("share-sending")
         source.release()
         await sheet.sendTask?.value
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Sent")
         XCTAssertNil(closed, "the check is seen before the sheet goes")
         try await Task.sleep(for: .milliseconds(ShareChoices.sentHoldMs + 400))
         XCTAssertEqual(closed, true)
@@ -268,7 +270,9 @@ final class ShareSheetTests: XCTestCase {
         sheet.send()
         await sheet.sendTask?.value
         XCTAssertEqual(sheet.notice.label.text, "No connection. Not sent to Ana Morales.")
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Try Again")
+        XCTAssertEqual(sheet.retryButton.configuration?.title, "Try Again")
+        XCTAssertFalse(sheet.retryButton.isHidden)
+        XCTAssertTrue(sheet.sendButton.isHidden, "Try Again is the one way on")
         XCTAssertFalse(sheet.laterButton.isHidden)
         XCTAssertEqual(sheet.laterButton.configuration?.title, "Send Later from Plain")
         XCTAssertFalse(sheet.cancelButton.isHidden)
@@ -279,12 +283,12 @@ final class ShareSheetTests: XCTestCase {
         capture("share-failed")
 
         source.failing = [:]
-        sheet.sendButton.sendActions(for: .primaryActionTriggered)
+        sheet.retryButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertEqual(source.sent.count, 2)
         XCTAssertEqual(source.sent.last?.1.map(\.title), ["Ana Morales"])
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
-        XCTAssertTrue(sheet.notice.isHidden && sheet.laterButton.isHidden)
+        XCTAssertEqual(sheet.retryButton.accessibilityLabel, "Sent")
+        XCTAssertTrue(sheet.notice.isHidden && (sheet.laterButton.isHidden || sheet.laterButton.alpha == 0))
     }
 
     func testSendLaterHandsItToPlainAndSaysSo() async throws {
@@ -299,7 +303,7 @@ final class ShareSheetTests: XCTestCase {
         await sheet.sendTask?.value
         XCTAssertEqual(source.later, 1)
         XCTAssertEqual(sheet.status.text, "Saved. Open Plain to send it.")
-        XCTAssertTrue(sheet.grid.isHidden && sheet.cancelButton.isHidden)
+        XCTAssertTrue(sheet.grid.isHidden && !sheet.cancelButton.isEnabled)
         window?.layoutIfNeeded()
         capture("share-send-later")
     }
@@ -313,12 +317,12 @@ final class ShareSheetTests: XCTestCase {
         sheet.send()
         await sheet.sendTask?.value
         XCTAssertEqual(sheet.notice.label.text, "Leo hasn't accepted your request yet.\nSent to Ana Morales.")
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send Later from Plain")
+        XCTAssertEqual(sheet.retryButton.configuration?.title, "Send Later from Plain")
         XCTAssertTrue(sheet.laterButton.isHidden)
         window?.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(500))
         capture("share-failed-request")
-        sheet.sendButton.sendActions(for: .primaryActionTriggered)
+        sheet.retryButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertEqual(source.later, 1)
         XCTAssertEqual(source.sent.count, 1, "nothing is sent again")
@@ -347,11 +351,11 @@ final class ShareSheetTests: XCTestCase {
         let shared = "Read this: https://www.example.com/articles/the-long-way-home"
         let (sheet, source) = try await sheet(.ready(Self.targets), input: HandoffRecord.Content(url: nil, text: shared))
         XCTAssertTrue(sheet.noteLine.isHidden)
+        sheet.pick(0)
         sheet.note.text = String(repeating: "word ", count: 1000)
         sheet.fitNote()
         XCTAssertFalse(sheet.noteLine.isHidden, "the cut is said")
         XCTAssertLessThanOrEqual((sheet.note.text ?? "").unicodeScalars.count, sheet.noteRoom)
-        sheet.pick(0)
         sheet.send()
         await sheet.sendTask?.value
         let text = try XCTUnwrap(source.sent.first?.0.text)
@@ -368,6 +372,8 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(sheet.favoriteButton.configuration?.title, "Add to Favorites")
         XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
         XCTAssertFalse(sheet.cancelButton.isHidden)
+        // A short card: the link, the line, the two saves; most of the screen is the host app.
+        XCTAssertLessThan(sheet.card.frame.height, sheet.view.bounds.height * 0.6)
         capture("share-signed-out")
     }
 
@@ -383,8 +389,11 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(saves.saved.map(\.place), [.readingList])
         XCTAssertEqual(saves.saved.first?.url, Self.link.url)
         XCTAssertEqual(saves.saved.first?.title, "The long way home")
-        XCTAssertEqual(sheet.status.text, "Added to Reading List")
-        XCTAssertTrue(sheet.grid.isHidden && sheet.cancelButton.isHidden)
+        // Said in place, on the button that did it; the card keeps its size.
+        XCTAssertEqual(sheet.readLaterButton.configuration?.title, "Added to Reading List")
+        XCTAssertTrue(sheet.readLaterButton.accessibilityTraits.contains(.selected))
+        XCTAssertTrue(sheet.favoriteButton.isHidden, "the line takes the foot's width")
+        XCTAssertTrue(sheet.status.isHidden && !sheet.grid.isHidden && !sheet.cancelButton.isEnabled)
         try await Task.sleep(for: .milliseconds(350))
         window?.layoutIfNeeded()
         capture("share-saved")
@@ -399,24 +408,26 @@ final class ShareSheetTests: XCTestCase {
         let (sheet, _) = try await sheet(.ready(Self.targets))
         XCTAssertFalse(sheet.savesRow.isHidden)
         XCTAssertTrue(sheet.hint.isHidden, "there is someone to send to: nothing to explain")
-        XCTAssertFalse(sheet.search.superview?.isHidden ?? true)
+        XCTAssertTrue(sheet.search.superview?.isHidden ?? false, "four friends: every face in sight, no search field")
         sheet.pick(0)
+        XCTAssertTrue(sheet.savesRow.isHidden, "the note and Send take their place")
         XCTAssertFalse(sheet.readLaterButton.isEnabled || sheet.favoriteButton.isEnabled)
         sheet.favoriteButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertTrue(saves.saved.isEmpty)
         sheet.pick(0)
         XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
+        XCTAssertFalse(sheet.savesRow.isHidden)
         sheet.favoriteButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertEqual(saves.saved.map(\.place), [.favorites])
-        XCTAssertEqual(sheet.status.text, "Added to Favorites")
+        XCTAssertEqual(sheet.favoriteButton.configuration?.title, "Added to Favorites")
     }
 
     /// Shared text has nowhere to be kept: signed out, the line alone, and no dead buttons.
     func testSharedTextSignedOutSaysWhatSendingNeeds() async throws {
         let (sheet, _) = try await sheet(.signedOut, input: .init(url: nil, text: "Saturday, 10 am?"))
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
+        XCTAssertTrue(sheet.grid.isHidden && sheet.noteRow.isHidden && sheet.savesRow.isHidden)
         XCTAssertEqual(sheet.status.text, ShareViewController.signedOutLine)
         XCTAssertNil(sheet.status.actionTitle)
     }
@@ -444,19 +455,18 @@ final class ShareSheetTests: XCTestCase {
         sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertEqual(saves.saved.count, 1)
-        XCTAssertEqual(sheet.status.text, "Added to Reading List")
+        XCTAssertEqual(sheet.readLaterButton.configuration?.title, "Added to Reading List")
     }
 
     /// The link and its two choices, with `hint` under them; nothing of the picker.
     private func assertSavesOnly(_ sheet: ShareViewController, hint: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertFalse(sheet.grid.isHidden, "the link and its choices", file: file, line: line)
         XCTAssertFalse(sheet.savesRow.isHidden, file: file, line: line)
-        XCTAssertEqual(sheet.hint.isHidden ? nil : sheet.hint.text, hint, file: file, line: line)
+        XCTAssertEqual(sheet.hint.isHidden ? nil : sheet.hint.label.text, hint, file: file, line: line)
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 0, "no faces", file: file, line: line)
         XCTAssertTrue(sheet.search.superview?.isHidden ?? false, "no search field", file: file, line: line)
-        // The composer may still be fading out (its alpha is already 0).
-        XCTAssertTrue(sheet.composer.isHidden || sheet.composer.alpha == 0, file: file, line: line)
-        XCTAssertTrue(sheet.sendButton.isHidden && sheet.status.isHidden, file: file, line: line)
+        XCTAssertTrue(sheet.noteRow.isHidden && sheet.retryButton.isHidden, "no note, no Send", file: file, line: line)
+        XCTAssertTrue(sheet.status.isHidden, file: file, line: line)
     }
 
     func testASignOutDuringSendShowsSignedOut() async throws {
@@ -528,8 +538,8 @@ final class ShareSheetTests: XCTestCase {
             failed: [.init(target: Self.targets[1], reason: .conversationGone), .init(target: Self.targets[2], reason: .notSaved)]
         )))
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 3)
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to Leo")
-        XCTAssertTrue(sheet.sendButton.isEnabled && !sheet.cancelButton.isHidden)
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send to Leo")
+        XCTAssertTrue(sheet.sendButton.isEnabled && !sheet.sendButton.isHidden && sheet.cancelButton.isEnabled)
         window?.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(500))
         capture("share-partial")
@@ -540,7 +550,7 @@ final class ShareSheetTests: XCTestCase {
         await sheet.sendTask?.value
         XCTAssertEqual(source.sent.last?.1.map(\.title), ["Leo"])
         XCTAssertTrue(sheet.notice.isHidden)
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Sent")
     }
 
     func testAGoneChatWithTheRestSentClosesOnTheOutcome() async throws {
@@ -551,7 +561,7 @@ final class ShareSheetTests: XCTestCase {
         }
         sheet.send()
         await sheet.sendTask?.value
-        XCTAssertTrue(sheet.grid.isHidden && sheet.cancelButton.isHidden)
+        XCTAssertTrue(sheet.grid.isHidden && !sheet.cancelButton.isEnabled)
         XCTAssertFalse(sheet.status.isHidden)
         window?.layoutIfNeeded()
         capture("share-gone-rest-sent")
@@ -565,8 +575,8 @@ final class ShareSheetTests: XCTestCase {
         await sheet.sendTask?.value
         XCTAssertFalse(sheet.notice.isHidden)
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 3)
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send")
-        XCTAssertFalse(sheet.sendButton.isEnabled)
+        XCTAssertTrue(sheet.noteRow.isHidden, "nobody picked: no note, no Send")
+        XCTAssertFalse(sheet.savesRow.isHidden, "the link's two choices are back")
         window?.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(300))
         capture("share-gone")
@@ -602,10 +612,10 @@ final class ShareSheetTests: XCTestCase {
         assertSavesOnly(empty, hint: ShareViewController.noOneYet)
         capture("share-no-conversations")
         let (text, _) = try await sheet(.ready([]), input: .init(url: nil, text: "hi"))
-        XCTAssertTrue(text.grid.isHidden && text.sendButton.isHidden)
+        XCTAssertTrue(text.grid.isHidden && text.noteRow.isHidden)
         XCTAssertEqual(text.status.text, ShareViewController.noOneYet)
         let (nothing, _) = try await sheet(.ready(Self.targets), input: .init(url: nil, text: nil))
-        XCTAssertTrue(nothing.grid.isHidden && nothing.sendButton.isHidden)
+        XCTAssertTrue(nothing.grid.isHidden && nothing.noteRow.isHidden)
     }
 
     func testDarkAndLargeTextKeepTheHeaderReachable() async throws {
@@ -618,9 +628,10 @@ final class ShareSheetTests: XCTestCase {
         window?.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(500))
         let bounds = large.view.bounds
-        XCTAssertTrue(bounds.contains(large.sendButton.convert(large.sendButton.bounds, to: large.view)))
+        let send = large.sendButton.convert(large.sendButton.bounds, to: large.view)
+        XCTAssertTrue(bounds.contains(send) && !send.isEmpty, "Send at \(send) in \(bounds)")
         XCTAssertTrue(bounds.contains(large.cancelButton.convert(large.cancelButton.bounds, to: large.view)))
-        // The save tiles push the faces low: the picked face scrolls up clear of the composer.
+        // The picked face is in sight, clear of the card's foot.
         let face = try XCTUnwrap(large.grid.layoutAttributesForItem(at: IndexPath(item: 0, section: ShareViewController.targetsSection)))
         let faceBottom = large.grid.convert(face.frame, to: large.view).maxY
         XCTAssertLessThanOrEqual(faceBottom, large.composer.convert(large.composer.bounds, to: large.view).minY + 1)
@@ -667,11 +678,13 @@ final class ShareSheetTests: XCTestCase {
         return row.count
     }
 
-    func testTheGridHasThreeColumnsOnAPhoneTwoAtAccessibilitySizesMoreWhenWide() async throws {
+    func testTheGridHasFourColumnsOnAPhoneTwoAtAccessibilitySizesMoreWhenWide() async throws {
         let (phone, _) = try await sheet(.ready(Self.crowd))
-        XCTAssertEqual(columns(phone), 3)
+        XCTAssertEqual(columns(phone), 4)
         let (se, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 375, height: 667))
-        XCTAssertEqual(columns(se), 3)
+        XCTAssertEqual(columns(se), 4)
+        let (widest, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 440, height: 956))
+        XCTAssertEqual(columns(widest), 4, "the Pro Max: four, the names whole")
         let (large, _) = try await sheet(.ready(Self.crowd), category: .accessibilityExtraExtraExtraLarge)
         XCTAssertEqual(columns(large), 2)
         let (wide, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 700, height: 668))
@@ -680,12 +693,14 @@ final class ShareSheetTests: XCTestCase {
 
     func testSearchFiltersLiveAndKeepsEveryPick() async throws {
         let (sheet, source) = try await sheet(.ready(Self.crowd))
+        XCTAssertFalse(sheet.search.superview?.isHidden ?? true, "past three rows of faces: the search field")
         sheet.pick(0) // Ana Morales
         sheet.searchBar(sheet.search, textDidChange: "@hana")
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 1, "Hana, by her username")
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to Ana", "a pick the search hides still counts")
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send to Ana Morales", "a pick the search hides still counts")
         sheet.pick(0) // Hana Sato
-        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to 2")
+        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send separately to Ana Morales and Hana Sato")
+        XCTAssertEqual(sheet.pickCount.isHidden ? nil : sheet.pickCount.text?.trimmingCharacters(in: .whitespaces), "2", "a pick the search hides still counts, on the plate")
         sheet.searchBar(sheet.search, textDidChange: "lucia")
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 2, "Lucía, and the group she is in, without the accent")
         sheet.searchBar(sheet.search, textDidChange: "zzz")
@@ -702,6 +717,152 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(source.sent.first?.1.map(\.title), ["Ana Morales", "Hana Sato"], "picks in the order they were made")
     }
 
+    // MARK: The card (share-sheet-design, owner, 2026-12-09)
+
+    /// A few friends make a short card over the host app; a crowd takes the room there is and
+    /// scrolls, under the status bar's strip of the app.
+    func testTheCardIsAsTallAsItsContent() async throws {
+        let (few, _) = try await sheet(.ready(Self.targets), size: CGSize(width: 402, height: 874))
+        let fewHeight = few.card.frame.height
+        XCTAssertLessThan(fewHeight, 874 * 0.55, "one row of faces: a short card")
+        XCTAssertEqual(few.card.frame.maxY, few.view.bounds.maxY, accuracy: 0.5, "on the screen's foot")
+        let (crowd, _) = try await sheet(.ready(Self.crowdWithGroupPhoto), size: CGSize(width: 402, height: 874))
+        XCTAssertGreaterThan(crowd.card.frame.height, fewHeight)
+        XCTAssertGreaterThanOrEqual(crowd.card.frame.minY, crowd.view.safeAreaInsets.top + ShareChoices.cardTopGap - 0.5)
+        let (signedOut, _) = try await sheet(.signedOut, size: CGSize(width: 402, height: 874))
+        XCTAssertLessThan(signedOut.card.frame.height, fewHeight, "no faces: shorter still")
+    }
+
+    /// A pick puts the note and Send where Read Later and Add to Favorites were: the card keeps
+    /// its height and the faces stay where they are.
+    func testAPickSwapsTheSavesForTheNoteInPlace() async throws {
+        let (sheet, _) = try await sheet(.ready(Self.targets), size: CGSize(width: 402, height: 874))
+        let before = sheet.card.frame
+        let face = try XCTUnwrap(sheet.grid.layoutAttributesForItem(at: IndexPath(item: 0, section: ShareViewController.targetsSection))).frame
+        sheet.pick(0)
+        window?.layoutIfNeeded()
+        XCTAssertFalse(sheet.noteRow.isHidden)
+        XCTAssertTrue(sheet.savesRow.isHidden)
+        XCTAssertEqual(sheet.card.frame.minY, before.minY, accuracy: 1, "the card does not jump")
+        let after = try XCTUnwrap(sheet.grid.layoutAttributesForItem(at: IndexPath(item: 0, section: ShareViewController.targetsSection))).frame
+        XCTAssertEqual(after.minY, face.minY, accuracy: 0.5)
+        // Send sits inside the note's field, at least a finger's width to touch.
+        XCTAssertTrue(sheet.noteRow.bounds.contains(sheet.sendButton.convert(sheet.sendButton.bounds, to: sheet.noteRow)))
+        let center = CGPoint(x: sheet.sendButton.bounds.midX, y: sheet.sendButton.bounds.midY)
+        XCTAssertTrue(sheet.sendButton.point(inside: center.applying(.init(translationX: 21, y: 0)), with: nil), "44 pt to touch")
+    }
+
+    /// A tap above the card and a swipe down are Cancel; while a send is on its way neither is.
+    func testATapAboveTheCardCancels() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        var closed: Bool?
+        sheet.close = { closed = $0 }
+        source.holds = true
+        sheet.pick(0)
+        sheet.send()
+        try await Task.sleep(for: .milliseconds(200))
+        sheet.dim.sendActions(for: .touchUpInside)
+        XCTAssertNil(closed, "a send on its way is never dropped by a tap outside")
+        source.release()
+        await sheet.sendTask?.value
+        let (other, _) = try await self.sheet(.ready(Self.targets))
+        var otherClosed: Bool?
+        other.close = { otherClosed = $0 }
+        other.dim.sendActions(for: .touchUpInside)
+        XCTAssertEqual(otherClosed, false)
+    }
+
+    /// The pick count shows from two picks on, and never without Send beside it.
+    func testThePickCountGoesWithSend() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        sheet.pick(0)
+        XCTAssertTrue(sheet.pickCount.isHidden, "one pick: the face says it")
+        sheet.pick(2)
+        XCTAssertFalse(sheet.pickCount.isHidden)
+        source.failing = ["Ana Morales": .offline, "Leo": .offline]
+        sheet.note.text = "Saturday?"
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.sendButton.isHidden && sheet.pickCount.isHidden, "Try Again's state: no Send, no count")
+    }
+
+    /// Cancel twice (VoiceOver's escape, a tap outside while the card goes down) ends the
+    /// extension once, after the card has gone; a send's kept records are dropped once.
+    func testTheCardClosesOnce() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        var closes: [Bool] = []
+        sheet.close = { closes.append($0) }
+        source.failing = ["Ana Morales": .offline]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        sheet.moves = true
+        XCTAssertTrue(sheet.accessibilityPerformEscape())
+        XCTAssertFalse(sheet.accessibilityPerformEscape(), "already closing")
+        sheet.dim.sendActions(for: .touchUpInside)
+        await sheet.sendTask?.value
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(closes, [false])
+        XCTAssertEqual(source.discarded, 1)
+    }
+
+    /// Try Again that goes: its own place shows the check, with or without a note; nothing still
+    /// spins and the card keeps its height.
+    func testATryAgainThatGoesShowsTheCheckInPlace() async throws {
+        for typed in ["", "Saturday?"] {
+            let (sheet, source) = try await sheet(.ready(Self.targets))
+            source.failing = ["Ana Morales": .offline]
+            sheet.pick(0)
+            sheet.note.text = typed
+            sheet.send()
+            await sheet.sendTask?.value
+            XCTAssertFalse(sheet.retryButton.isHidden)
+            source.failing = [:]
+            window?.layoutIfNeeded()
+            let height = sheet.card.frame.height
+            sheet.retryButton.sendActions(for: .primaryActionTriggered)
+            await sheet.sendTask?.value
+            window?.layoutIfNeeded()
+            XCTAssertEqual(sheet.card.frame.height, height, accuracy: 0.5, typed)
+            XCTAssertFalse(sheet.retryButton.isHidden, typed)
+            XCTAssertEqual(sheet.retryButton.configuration?.showsActivityIndicator, false, typed)
+            XCTAssertEqual(sheet.retryButton.configuration?.image, UIImage(systemName: ShareViewController.sentSymbol), typed)
+            XCTAssertEqual(sheet.retryButton.accessibilityLabel, "Sent", typed)
+        }
+    }
+
+    /// A send that did not go at an accessibility size on an SE: Try Again and Send Later from
+    /// Plain are on screen, under the card's body, never pushed off its foot.
+    func testTryAgainIsOnScreenAtLargeText() async throws {
+        let (sheet, source) = try await sheet(
+            .ready(Self.crowd), size: CGSize(width: 375, height: 667), category: .accessibilityExtraLarge
+        )
+        source.failing = ["Ana Morales": .offline]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        window?.layoutIfNeeded()
+        let bounds = sheet.view.bounds
+        for button in [sheet.retryButton, sheet.laterButton, sheet.cancelButton] {
+            let frame = button.convert(button.bounds, to: sheet.view)
+            // Whole: never squeezed by the body (an SE at AX3 once had Try Again 0 pt tall).
+            if button !== sheet.cancelButton { XCTAssertGreaterThanOrEqual(frame.height, 43.5, button.accessibilityIdentifier ?? "") }
+            XCTAssertTrue(bounds.contains(frame) && !frame.isEmpty, "\(button.accessibilityIdentifier ?? "") at \(frame), card \(sheet.card.frame), grid \(sheet.grid.frame), foot \(sheet.composer.frame)")
+        }
+        XCTAssertGreaterThanOrEqual(sheet.card.frame.minY, 0)
+    }
+
+    /// The search field shows only past three rows of faces, and then stays while it has a query.
+    func testSearchShowsPastThreeRows() async throws {
+        let (few, _) = try await sheet(.ready(Self.targets))
+        XCTAssertTrue(few.search.superview?.isHidden ?? false)
+        let twelve = Array(Self.crowd.prefix(12))
+        let (full, _) = try await sheet(.ready(twelve))
+        XCTAssertTrue(full.search.superview?.isHidden ?? false, "three rows of four: all in sight")
+        let (more, _) = try await sheet(.ready(Array(Self.crowd.prefix(13))))
+        XCTAssertFalse(more.search.superview?.isHidden ?? true)
+    }
+
     func testAFaceSaysItsNameAndWhetherItIsPicked() async throws {
         let (sheet, _) = try await sheet(.ready(Self.targets))
         let path = IndexPath(item: 0, section: ShareViewController.targetsSection)
@@ -715,7 +876,7 @@ final class ShareSheetTests: XCTestCase {
         sheet.pick(0)
         XCTAssertFalse(cell.accessibilityTraits.contains(.selected), "a second tap unpicks")
         try await Task.sleep(for: .milliseconds(600))
-        XCTAssertTrue(sheet.composer.isHidden, "nobody picked: the composer goes")
+        XCTAssertTrue(sheet.noteRow.isHidden, "nobody picked: the note and Send go")
     }
 
     /// The extension's memory: a crowd of faces with photos, scrolled end to end, stays far
@@ -888,6 +1049,164 @@ final class ShareSheetTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         window?.layoutIfNeeded()
         capture("saves-failed")
+    }
+
+    // MARK: Captures of every state (share-sheet-design, owner, 2026-12-09)
+
+    /// The crowd with a group that has a photo of its own (group photos, 2026-12-09).
+    private static let crowdWithGroupPhoto: [ShareTarget] = {
+        var all = crowd
+        all.insert(ShareTarget(
+            id: id(62), title: "Climbing crew", detail: "5 people", avatar: "photo-group", isGroup: true,
+            faces: [ShareFace(account: id(105), name: "Hana", avatar: nil), ShareFace(account: id(107), name: "Grace", avatar: nil)]
+        ), at: 1)
+        return all
+    }()
+
+    /// Every state of the sheet on the matrix's rows (scripts/matrix.sh
+    /// `-only-testing:PlainTests/ShareSheetTests/testCaptureStates`): at the screen's own size,
+    /// text size and appearance. Written against what the sheet had before and after the
+    /// redesign, so one test captures both.
+    func testCaptureStates() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        func open(
+            _ state: ShareSession.State, input: HandoffRecord.Content = Self.link
+        ) async throws -> (ShareViewController, Source) {
+            let made = try await sheet(state, input: input, size: nil, style: nil, category: nil)
+            try await Task.sleep(for: .milliseconds(400))
+            window?.layoutIfNeeded()
+            return made
+        }
+        func settle(_ ms: Int = 600) async throws {
+            try await Task.sleep(for: .milliseconds(ms))
+            window?.layoutIfNeeded()
+        }
+
+        _ = try await open(.ready(Self.targets))
+        capture("state-few")
+        let (many, _) = try await open(.ready(Self.crowdWithGroupPhoto))
+        capture("state-many")
+        many.pick(0)
+        try await settle()
+        capture("state-picked-one")
+        many.pick(2)
+        many.pick(5)
+        many.note.text = "Saturday, 10 am?"
+        try await settle()
+        capture("state-picked-several")
+        many.note.becomeFirstResponder()
+        try await settle(900)
+        capture("state-note-keyboard")
+        many.view.endEditing(true)
+        try await settle(500)
+        many.searchBar(many.search, textDidChange: "an")
+        many.search.text = "an"
+        try await settle(300)
+        capture("state-search")
+
+        let (sending, sendingSource) = try await open(.ready(Self.targets))
+        sendingSource.holds = true
+        sending.pick(0)
+        try await settle(500)
+        sending.send()
+        try await settle(300)
+        capture("state-sending")
+        sendingSource.release()
+        await sending.sendTask?.value
+        try await settle(350)
+        capture("state-sent")
+
+        let (failed, failedSource) = try await open(.ready(Self.targets))
+        failedSource.failing = ["Ana Morales": .offline]
+        failed.pick(0)
+        failed.send()
+        await failed.sendTask?.value
+        try await settle(500)
+        capture("state-failed-offline")
+
+        let (saving, _) = try await open(.ready(Self.targets))
+        saving.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await saving.sendTask?.value
+        try await settle(450)
+        capture("state-saved-reading-list")
+        let (favoring, _) = try await open(.signedOut)
+        favoring.favoriteButton.sendActions(for: .primaryActionTriggered)
+        await favoring.sendTask?.value
+        try await settle(450)
+        capture("state-saved-favorites")
+        let (saveFailing, _) = try await open(.signedOut)
+        saves.fails = .fileWriteOutOfSpace
+        saveFailing.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await saveFailing.sendTask?.value
+        try await settle(300)
+        capture("state-save-failed")
+
+        _ = try await open(.signedOut)
+        capture("state-signed-out")
+        _ = try await open(.ended(.signInAgain))
+        capture("state-sign-in-again")
+        _ = try await open(.ready([]))
+        capture("state-nobody-listed")
+        _ = try await open(.signedOut, input: .init(url: nil, text: "Saturday, 10 am? Bring the blue tent."))
+        capture("state-signed-out-text")
+
+        let long = HandoffRecord.Content(
+            url: URL(string: "https://www.example.com/articles/the-long-way-home"),
+            title: "The long way home: a walk across the Pyrenees in eleven days, with a tent, two maps and no plan at all",
+            text: nil
+        )
+        _ = try await open(.ready(Self.targets), input: long)
+        capture("state-long-title")
+        _ = try await open(.ready(Self.targets), input: .init(url: URL(string: "https://www.example.com/articles/the-long-way-home"), text: nil))
+        capture("state-no-title")
+        let (text, _) = try await open(.ready(Self.targets), input: .init(url: nil, text: "Saturday, 10 am? Bring the blue tent."))
+        text.pick(1)
+        try await settle()
+        capture("state-text-only")
+
+        let (rtl, _) = try await open(.ready(Self.crowdWithGroupPhoto))
+        window?.traitOverrides.layoutDirection = .rightToLeft
+        rtl.view.semanticContentAttribute = .forceRightToLeft
+        for view in Self.descendants(of: rtl.view) { view.semanticContentAttribute = .forceRightToLeft }
+        rtl.grid.collectionViewLayout.invalidateLayout()
+        rtl.pick(0)
+        try await settle()
+        capture("state-rtl")
+    }
+
+    /// A frame strip of pick, note and send at 30 fps (`-only-testing:` this test, rows 17 and
+    /// 17-motion): the composer arriving, the note, the wait and the check.
+    func testCaptureStrip() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let (sheet, source) = try await sheet(.ready(Self.crowdWithGroupPhoto), size: nil, style: nil, category: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        window?.layoutIfNeeded()
+        capture("strip-00-open")
+        source.holds = true
+        sheet.pick(0)
+        for frame in 1...10 {
+            capture(String(format: "strip-%02d-pick", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        sheet.note.text = "Saturday, 10 am?"
+        try await Task.sleep(for: .milliseconds(300))
+        window?.layoutIfNeeded()
+        capture("strip-11-note")
+        sheet.send()
+        for frame in 12...16 {
+            capture(String(format: "strip-%02d-send", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        source.release()
+        await sheet.sendTask?.value
+        for frame in 17...26 {
+            capture(String(format: "strip-%02d-sent", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+    }
+
+    private static func descendants(of view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap { descendants(of: $0) }
     }
 }
 

@@ -21,159 +21,49 @@ public struct SettingsView: View {
     private let importModel: ImportModel?
     /// Saved addresses and cards; nil leaves the AutoFill row out.
     private let autoFill: AutoFillSettingsModel?
+    /// The account behind Messages, for the first row; nil (no Messages here) leaves it out.
+    private let passport: SettingsPassport?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
     ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
+    ///   - passport: the account and the way to the Passport, for the first row.
     public init(
         model: SettingsModel, importModel: ImportModel? = nil, showsAppIcon: Bool = AppIcons.isSupported,
         privacyReport: (any PrivacyReportStoring)? = nil, autoFill: AutoFillSettingsModel? = nil,
-        onDone: (() -> Void)? = nil
+        passport: SettingsPassport? = nil, onDone: (() -> Void)? = nil
     ) {
         self.model = model
         self.autoFill = autoFill
         self.importModel = importModel
         self.showsAppIcon = showsAppIcon
+        self.passport = passport
         self.onDone = onDone
         _privacyReport = State(initialValue: privacyReport.map(PrivacyReportModel.init(store:)))
     }
 
+    // One card per kind of thing, in the order people need them (docs/ui-reference.md,
+    // "Settings"): who you are, how you browse, how Plain looks, what Plain keeps for you, the
+    // app itself, then the one destructive button, alone at the end.
     public var body: some View {
         NavigationStack {
             List {
                 Group {
-                    Section {
-                        NavigationLink {
-                            SearchEngineView(model: model)
-                        } label: {
-                            ValueLabel("Search Engine", value: model.isLoaded ? model.settings.searchEngine.name : "")
-                        }
-                        .disabled(!model.isLoaded)
+                    if let passport {
+                        Section { SettingsPassportRow(passport: passport) }
                     }
-
-                    Section {
-                        Picker("Tab Layout", selection: Binding(
-                            get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
-                        )) {
-                            ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
-                        .accessibilityIdentifier("settings.tabLayout")
-                    } footer: {
-                        // The one line: why the row is dimmed on this screen (blocked, not a hint).
-                        if !model.isTabLayoutAvailable { SettingsFooter(Wording.tabLayoutUnavailableFooter) }
-                    }
-
-                    Section {
-                        Picker("Archive Tabs", selection: Binding(
-                            get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
-                        )) {
-                            ForEach(ArchiveAfter.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .disabled(!model.isLoaded)
-                    }
-
-                    Section {
-                        Picker("Appearance", selection: Binding(
-                            get: { model.settings.appearance }, set: { model.setAppearance($0) }
-                        )) {
-                            ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .disabled(!model.isLoaded)
-                        .accessibilityIdentifier("settings.appearance")
-                    }
-
-                    // Under Appearance, but its own row: it is how websites look, never Plain itself.
-                    Section {
-                        Picker("Page Appearance", selection: Binding(
-                            get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
-                        )) {
-                            ForEach(PageAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .disabled(!model.isLoaded)
-                        .accessibilityIdentifier("settings.pageAppearance")
-                    }
-
-                    if showsAppIcon {
-                        Section {
-                            NavigationLink {
-                                AppIconView(current: $appIcon)
-                            } label: {
-                                ValueLabel("App Icon", value: appIcon.title)
-                            }
-                            .accessibilityIdentifier("settingsAppIcon")
-                        }
-                    }
-
-                    // What Plain fills forms with: its value says what is saved.
-                    if let autoFill {
-                        Section {
-                            NavigationLink {
-                                AutoFillSettingsView(model: autoFill)
-                            } label: {
-                                ValueLabel(AutoFillRules.settingsTitle, value: autoFill.summary)
-                            }
-                            .accessibilityIdentifier("settings.autoFill")
-                        }
-                    }
-
-                    // Above Clear History and Data: what comes in, then what goes.
-                    Section {
-                        NavigationLink {
-                            if let importModel { ImportView(model: importModel) }
-                        } label: {
-                            Text("Import from Another Browser")
-                        }
-                        .disabled(importModel == nil)
-                        .accessibilityIdentifier("settings.import")
-                    }
-
-                    // What blocking did, above the button that erases it.
-                    if let privacyReport {
-                        Section {
-                            NavigationLink {
-                                PrivacyReportView(model: privacyReport)
-                            } label: {
-                                ValueLabel("Privacy Report", value: privacyReport.summary.map { Wording.trackers($0.trackerCount) } ?? "")
-                            }
-                            .accessibilityIdentifier("settings.privacyReport")
-                        }
-                    }
-
-                    Section {
-                        Button(role: .destructive) {
-                            confirmingClear = true
-                        } label: {
-                            HStack {
-                                // Its own red: the sheet's ink would otherwise override the role's color.
-                            Text("Clear History and Data").foregroundStyle(Color(uiColor: .systemRed))
-                                Spacer()
-                                if model.isClearing { ProgressView() }
-                            }
-                        }
-                        .disabled(model.isClearing)
-                        .confirmationDialog(Wording.clearConfirmTitle, isPresented: $confirmingClear, titleVisibility: .visible) {
-                            Button("Clear History and Data", role: .destructive) {
-                                Task { await model.clearHistoryAndData() }
-                            }
-                        } message: {
-                            Text(CloudSyncStatus.isOn
-                                ? Wording.clearConfirmMessage + " " + CloudSyncStatus.clearsOtherDevices
-                                : Wording.clearConfirmMessage)
-                        }
-                    }
-
+                    browsingSection
+                    lookSection
+                    dataSection
                     Section {
                         NavigationLink {
                             AboutView(info: model.about)
                         } label: {
-                            ValueLabel("About", value: model.about.version)
+                            ValueLabel("About", value: model.about.version, glyph: "info.circle")
                         }
+                        .accessibilityIdentifier("settings.about")
                     }
+                    clearSection
                 }
                 .paperRows()
             }
@@ -192,6 +82,146 @@ public struct SettingsView: View {
         // Clear History and Data empties the report too.
         .onChange(of: model.isClearing) { _, clearing in
             if !clearing { Task { await privacyReport?.load() } }
+        }
+    }
+
+    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, so the line
+    /// that says why it is dimmed sits right under it.
+    private var browsingSection: some View {
+        Section {
+            NavigationLink {
+                SearchEngineView(model: model)
+            } label: {
+                ValueLabel("Search Engine", value: model.isLoaded ? model.settings.searchEngine.name : "", glyph: Glyph.search.rawValue)
+            }
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.searchEngine")
+
+            Picker(selection: Binding(
+                get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
+            )) {
+                ForEach(ArchiveAfter.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                SettingsLabel("Archive Tabs", glyph: "archivebox")
+            }
+            .pickerStyle(.menu)
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.archiveTabs")
+
+            Picker(selection: Binding(
+                get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
+            )) {
+                ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                SettingsLabel("Tab Layout", glyph: "sidebar.left")
+            }
+            .pickerStyle(.menu)
+            .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
+            .accessibilityIdentifier("settings.tabLayout")
+        } footer: {
+            // The one line: why the row is dimmed on this screen (blocked, not a hint).
+            if !model.isTabLayoutAvailable { SettingsFooter(Wording.tabLayoutUnavailableFooter) }
+        }
+    }
+
+    /// How Plain and the pages in it look. Appearance is Plain's own colors; Page Appearance,
+    /// right under it with its own name, is websites' (docs/decisions.md, "Page appearance").
+    private var lookSection: some View {
+        Section {
+            Picker(selection: Binding(
+                get: { model.settings.appearance }, set: { model.setAppearance($0) }
+            )) {
+                ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                SettingsLabel("Appearance", glyph: "paintpalette")
+            }
+            .pickerStyle(.menu)
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.appearance")
+
+            Picker(selection: Binding(
+                get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
+            )) {
+                ForEach(PageAppearance.allCases, id: \.self) { Text($0.settingsTitle).tag($0) }
+            } label: {
+                // The Page Appearance suggestion's own symbol.
+                SettingsLabel("Page Appearance", glyph: "circle.lefthalf.filled")
+            }
+            .pickerStyle(.menu)
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.pageAppearance")
+
+            if showsAppIcon {
+                NavigationLink {
+                    AppIconView(current: $appIcon)
+                } label: {
+                    ValueLabel("App Icon", value: appIcon.title, glyph: "apps.iphone")
+                }
+                .accessibilityIdentifier("settingsAppIcon")
+            }
+        }
+    }
+
+    /// What Plain keeps for you: what it fills forms with, what blocking did, and what came in
+    /// from another browser.
+    @ViewBuilder private var dataSection: some View {
+        Section {
+            // Its value says what is saved.
+            if let autoFill {
+                NavigationLink {
+                    AutoFillSettingsView(model: autoFill)
+                } label: {
+                    ValueLabel(AutoFillRules.settingsTitle, value: autoFill.summary, glyph: "rectangle.and.pencil.and.ellipsis")
+                }
+                .accessibilityIdentifier("settings.autoFill")
+            }
+
+            if let privacyReport {
+                NavigationLink {
+                    PrivacyReportView(model: privacyReport)
+                } label: {
+                    ValueLabel(
+                        "Privacy Report", value: privacyReport.summary.map { Wording.trackers($0.trackerCount) } ?? "",
+                        glyph: Glyph.contentBlocking.rawValue
+                    )
+                }
+                .accessibilityIdentifier("settings.privacyReport")
+            }
+
+            NavigationLink {
+                if let importModel { ImportView(model: importModel) }
+            } label: {
+                SettingsLabel("Import from Another Browser", glyph: "square.and.arrow.down")
+            }
+            .disabled(importModel == nil)
+            .accessibilityIdentifier("settings.import")
+        }
+    }
+
+    /// The one destructive button, alone in the last card.
+    private var clearSection: some View {
+        Section {
+            Button(role: .destructive) {
+                confirmingClear = true
+            } label: {
+                HStack {
+                    // Its own red: the sheet's ink would otherwise override the role's color.
+                    Text("Clear History and Data").foregroundStyle(Color(uiColor: .systemRed))
+                    Spacer()
+                    if model.isClearing { ProgressView() }
+                }
+            }
+            .disabled(model.isClearing)
+            .accessibilityIdentifier("settings.clear")
+            .confirmationDialog(Wording.clearConfirmTitle, isPresented: $confirmingClear, titleVisibility: .visible) {
+                Button("Clear History and Data", role: .destructive) {
+                    Task { await model.clearHistoryAndData() }
+                }
+            } message: {
+                Text(CloudSyncStatus.isOn
+                    ? Wording.clearConfirmMessage + " " + CloudSyncStatus.clearsOtherDevices
+                    : Wording.clearConfirmMessage)
+            }
         }
     }
 }

@@ -1013,12 +1013,15 @@ struct DarkPagesTests {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/light", in: tab)
-        try await waitUntil("darkened") { tab.darkPages == .converted }
+        try await waitUntil("darkened, now \(tab.darkPages)") { tab.darkPages == .converted }
         await appColors(.light, store, harness)
-        try await waitUntil("light") { tab.darkPages == .inactive }
+        // The switch landed: the page is no longer converted. It reports `inactive` only until
+        // its check of the light page ends (then `native` or `available`); on a loaded Mac both
+        // reports can arrive before a poll sees the first, so waiting for `inactive` timed out.
+        try await waitUntil("light, now \(tab.darkPages)") { tab.darkPages != .converted }
         _ = try await harness.evaluate("document.body.style.background = '#101010'; 1", in: tab)
         await appColors(.dark, store, harness)
-        try await waitUntil("judged again") { tab.darkPages == .native }
+        try await waitUntil("judged again, now \(tab.darkPages)") { tab.darkPages == .native }
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(16, 16, 16)")
     }
 

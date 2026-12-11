@@ -21,8 +21,8 @@ nonisolated enum MessagesWording {
     static func setupTitle(_ setup: ChatSetup) -> String {
         switch setup {
         case .publishing: String(localized: "Setting up Messages")
-        case .waitingForKey: String(localized: "Getting your messages ready")
-        case .keyMissing: String(localized: "Your messages haven't come from your other device")
+        case .waitingForKey: String(localized: "Setting up Messages")
+        case .keyMissing: String(localized: "Looking for your messages")
         case .tooManyDevices: String(localized: "Messages is on too many devices")
         }
     }
@@ -30,16 +30,28 @@ nonisolated enum MessagesWording {
     static func setupDetail(_ setup: ChatSetup) -> String {
         switch setup {
         case .publishing: String(localized: "This takes a moment.")
-        case .waitingForKey:
-            String(localized: "Your key is on its way from your other device through iCloud. This can take a few minutes.")
-        case .keyMissing: String(localized: "They come through iCloud Keychain. Check that it's on in Settings on both devices, then check again.")
+        case .waitingForKey: String(localized: "This takes a moment.")
+        case .keyMissing: String(localized: "They arrive on their own from a device that shares your iCloud Keychain.")
         case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
         }
     }
 
-    /// The list's way to the setup choices (Check Again, Set Up on This iPhone, Try Again).
+    /// The list's way to the Passport's setup rows with too many devices (Try Again).
     static let setupOptions = String(localized: "Open Passport")
-    static let checkAgain = String(localized: "Check Again")
+    // Start Fresh (docs/research/new-device-keys.md §3.3): the one action of a phone without the
+    // account key, the same words wherever it is offered, and one honest line before it runs.
+    static let startFresh = String(localized: "Start Fresh")
+    static func startFreshTitle(isPad: Bool) -> String {
+        isPad ? String(localized: "Start fresh on this iPad?") : String(localized: "Start fresh on this iPhone?")
+    }
+    static func startFreshWarning(isPad: Bool) -> String {
+        isPad
+            ? String(localized: "This iPad won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
+            : String(localized: "This iPhone won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
+    }
+    static let startFreshFailed = String(localized: "Couldn't set up Messages. Try again.")
+    /// The intro's Start Fresh met a sign-in too old to prove itself there.
+    static let startFreshLater = String(localized: "Continue, then tap Start Fresh in Messages.")
     static let tryAgain = String(localized: "Try Again")
     static let addFriend = String(localized: "Add Friends")
     static let passport = String(localized: "Passport")
@@ -200,6 +212,14 @@ nonisolated enum MessagesWording {
     static let couldNot = String(localized: "That didn't go through. Try again.")
     static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
     static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
+    /// VoiceOver, when the suggestions above the composer appear: how many people they offer.
+    static func mentionPeople(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 person") : String(localized: "\(count) people")
+    }
+    /// VoiceOver: a mention's action in a message ("Open Ana Martín").
+    static func openPerson(_ name: String) -> String { String(localized: "Open \(name)") }
+    /// VoiceOver: the list row's mark for an unread mention of the user.
+    static let mentionedYou = String(localized: "Mentions you")
     static let addMessage = String(localized: "Add a message")
     /// Send in Plain's note was longer than fits with the link: the link stays whole (review M7).
     static let noteCut = String(localized: "Your note was shortened to fit.")

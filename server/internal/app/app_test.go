@@ -14,16 +14,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 func testConfig(t *testing.T) config.Config {
 	return config.Config{Env: "dev", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 8,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		AppleAudiences: []string{"dev.abrahamgonzalez.plainbrowser.dev"}, PasskeyRPID: "dev.plainbrowser.com",
-		PasskeyOrigin: "https://dev.plainbrowser.com", LogLevel: "info", ShutdownGrace: 5 * time.Second}
+		PasskeyOrigin: "https://dev.plainbrowser.com", LogLevel: "info", ShutdownGrace: 5 * time.Second,
+		BlockedWords: wordlist.Default()}
 }
 
 func start(t *testing.T, cfg config.Config, logs io.Writer) *app.App {
@@ -360,5 +364,45 @@ func TestApexPaths(t *testing.T) {
 	}
 	if got := call("healthcheck.railway.app", "/startz"); got != 200 {
 		t.Errorf("/startz for Railway's check: %d", got)
+	}
+}
+
+// A config with no word list is a start error before the database is
+// opened: the filter never runs empty (docs/research/private-tuning-design.md
+// §2). With a list, the start log names its source, count and hash, never a
+// word.
+func TestStartNeedsAWordList(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.DatabaseURL = testpg.EmptyURL(t)
+	cfg.BlockedWords = wordlist.List{}
+	if _, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(io.Discard, nil))}); err == nil ||
+		!strings.Contains(err.Error(), "word list") {
+		t.Fatalf("started without a word list: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var tables int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 0 {
+		t.Fatalf("the database was touched: %d tables", tables)
+	}
+
+	cfg = testConfig(t)
+	cfg.BlockedWords = wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"zqxv token", "frobnitz"}}
+	var logs syncBuffer
+	start(t, cfg, &logs)
+	line := `"msg":"word list","source":"env","entries":2,"sha256":"` + cfg.BlockedWords.Hash() + `"`
+	if !strings.Contains(logs.String(), line) {
+		t.Fatalf("no word list line in the start log:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "frobnitz") || strings.Contains(logs.String(), "zqxv") {
+		t.Fatal("the log names an entry")
 	}
 }

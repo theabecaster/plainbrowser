@@ -43,7 +43,38 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Fallbacks.** An app or UI-module file (`Plain/`, `ShellUI`, `FeatureUI`, `TabGalleryUI`,
   `DesignSystem`, `WidgetUI`) that no feature claims selects the Check plan. Engine and data
   modules that no feature claims run only their package tests; tier 2 runs the Check plan.
-- **Nothing.** Docs, scripts, tools and CI files select nothing.
+- **Nothing.** Docs, scripts, tools and CI files select nothing. A change to the job queue
+  (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
+  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
+
+## Waiting in the queue
+
+Jobs wait for a slot in arrival order on each host: a lane that queues its next job right after
+one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `PLAIN_PRIORITY=1`)
+go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
+Each test Mac has two slots and this Mac one more, or two with `PLAIN_LOCAL_SLOTS=2` (`local`,
+`auto:<test Mac>`).
+
+A job says what it needs. By default it is a simulator job: it may boot a simulator, so it takes
+one of the host's simulator slots. A job that runs no simulator (a build, macOS package tests,
+`scripts/check.sh --lint`, a script) says `PLAIN_REMOTE_KIND=build` in its environment:
+
+```sh
+PLAIN_REMOTE_KIND=build ~/.claude/scripts/plain-remote.zsh mac2 <lane> 'scripts/check.sh --lint'
+```
+
+`scripts/check.sh` sets it itself when every run of its job is macOS package tests (tier 1 with no
+UI or iOS package tests). A host may cap its simulator jobs: `PLAIN_SIM_SLOTS="mac2=1"` in the main
+checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with two simulators) one simulator
+slot and one slot for build jobs only. A build job takes the build-only slot first and goes past an
+older simulator job that waits for the simulator slot. When unsure, leave the default: a simulator
+job marked build would put a second simulator on test Mac 2.
+
+The time limit a
+caller puts on a queued job counts its wait: give it at least 6 hours. Exit 142 is the caller's
+alarm, not a test result. A job stopped while it waited never ran; one that had started may still
+be running on the host (the host's queue log gets its line when it ends). How it works: `docs/development.md`, "Test
+Macs".
 
 ## The plans
 
@@ -80,9 +111,49 @@ does not exist.
 
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it
   goes into `build/flaky.log` (time, lane, commit, test). The run counts as passed, never silently.
+  The macOS `swift test` run and the simulator runs do the same: every failure of a run that
+  reached all its tests is collected first, then the failed ones run once more, together. Only a
+  run cut short (a crash) fails without the second try.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.
+
+## Writing tests that survive load
+
+The test Macs run several lanes at once: load averages of 50 to 400 are normal (2026-12-09). A
+test that passes on a quiet Mac and fails there is broken, not unlucky. The patterns that broke,
+and what replaced them (lane flaky-load):
+
+- **Never sleep, then check.** A sleep is a guess about how long something takes. Wait for the
+  thing the check reads: the model's own task (`HistoryModel.searchSettled()`), the text the page
+  shows (`waitUntilAsync` in WebEngineTests, not "the translator was asked, sleep 100 ms"), the
+  end of an actor's queue (`SystemSync.settled()`).
+- **Wait for the whole operation, not its first sign.** SystemSync writes the shared file, then
+  Spotlight, then Spotlight's record: a test that saw the file and read the record raced the rest.
+- **Stop what the test does not test.** Messages' sign-up starts the loops, and their connect syncs
+  the account's data on a task of its own; a test that makes the server fail once must close Plain
+  first (`closeForTest()`), or that sync takes the failure.
+- **A pause orders nothing.** "The old read lands during the search pause" holds on a quiet Mac
+  only. Check what must hold in every order (never the old query's rows), then wait for the end.
+- **A deadline is a guard against a hang, never a measurement.** Every wait returns as soon as its
+  condition holds, so its deadline costs nothing on a pass: 30 s for our own pipelines (Messages'
+  `eventually`, SystemSyncTests), 60 s for a wait on WebKit's processes (WebEngineTests'
+  `webKitWait`: a page's request took over 15 s to reach the test server) or on TipKit's answer
+  (FeatureTipsTests: it came 17.5 s into a 5 s wait while other suites held the main actor). A
+  two-second poll was what failed. Raise a deadline only for a wait on something outside Plain, and say why.
+- **A product's own time limit is a deadline too.** Where the code under test gives up after a
+  short window (the address bar holds the old engine rows 120 ms for an answer), a test whose
+  answer is meant to come in time passes a long window (`LiveAddressBarData(holdWindow:)`): a
+  loaded Mac delivered even a fake's instant answer past 120 ms (AddressBarDataTests, twice,
+  2026-12-10). A test of the late case keeps the real window and a delay well past it.
+- **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
+  short while first: a slow Mac makes it pass, never fail. Say so in a comment.
+- **Polls stay bounded and say what they waited for**, so a failure names the step.
+
+`scripts/check.sh --lint` counts the sleeps in each test file against
+`scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep
+that must stay (a poll's interval, a "nothing happens" pause) goes into that file on purpose, with
+a comment at the sleep (`python3 scripts/lib/test_sleeps.py --update` after removing some).
 
 ## Slow tests
 
@@ -110,21 +181,18 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 
 ## CI
 
-`.github/workflows/ci.yml`, on GitHub's free hosted runners (never a larger runner label):
+No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every
+build, test and matrix job runs on the test Macs through the job queue ("Waiting in the queue").
 
-- **Push to `dev`:** `swift test`, the package tests on an iPhone 17 simulator, and the Check
-  plan on the iPhone 17. This is the record `scripts/testflight.sh` reads.
-- **Nightly, 09:17 UTC, on `dev`:** tier 3. `swift test` with the slow tests, the package tests on
-  iOS, Smoke in 3 shards each on the iPhone Duo and iPhone 17, and Wide in 2 shards on an iPad.
-  GitHub runs schedules only from the default branch (`main`), so the nightly starts once this
-  `ci.yml` reaches `main`. Until then, start it by hand: Actions, CI, Run workflow.
-- **The server (Go, `server/`), on every push to `dev` and nightly:** `go vet ./...`, then
-  `server/scripts/test.sh -race ./...` on an Ubuntu runner, against a throwaway Postgres from the
-  runner's own install (the flow tests need it). A `ci/**` request runs it with `"server": true`.
-- **`ci/**` branches:** `scripts/ci.sh`, as before.
-- A hosted failure is a filter, not a verdict (`docs/research/build-test-speed.md`, 2.2). The
-  3-core runners time out tests that pass on a test Mac. Each UI job prints `rerun:` lines; rerun
-  those on a test Mac before you call them failures.
+- `.github/workflows/ci.yml` starts by hand only (`workflow_dispatch`). Do not start it. Nothing
+  starts on a push to `dev`, on a schedule, or on a `ci/**` branch.
+- `scripts/ci.sh` pushed a `ci/**` branch to start a hosted run. That push starts nothing now: do
+  not use it.
+- The record for a commit is a passing `check.sh --merge` or `--all` of the same tree
+  ("Where results go"). The server (Go, `server/`) is tested the same way, on a test Mac:
+  `go vet ./...`, then `server/scripts/test.sh -race ./...`.
+- `.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
+  from `main` (`docs/messages-prod-deploy.md`, section 1).
 
 ## Where results go
 
@@ -134,7 +202,7 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - A tier-2 or tier-3 result for a committed, clean tree goes into `plain-check.log` in the
   repository's shared git folder, so every worktree on this Mac sees it.
 - `scripts/check.sh --status [rev]` says whether a commit has a green tier-2 result: a passing
-  `check.sh --merge` or `--all` of the same tree, or the CI run for the push to `dev`.
+  `check.sh --merge` or `--all` of the same tree.
   `scripts/testflight.sh` runs it and warns when there is none. It never blocks a release.
 
 ## Other runners
@@ -145,4 +213,3 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).
-- `scripts/ci.sh`: any of the above on hosted runners, for a lane.

@@ -45,11 +45,19 @@ extension FixedChoices {
         }
     }
 
-    /// How long a new phone waits for the account key to arrive through iCloud Keychain before
-    /// it asks the person what to do (review B3). iCloud Keychain usually brings it within
-    /// seconds of signing in; a minute covers a slow first sync without leaving a first-time
-    /// user staring at a spinner, and Keep Waiting waits again.
-    public static let messagesAccountKeyWait: TimeInterval = 60
+    /// How long a new phone shows only a spinner before it offers Start Fresh, when the account
+    /// key is not on it (docs/research/new-device-keys.md §3.1; was 60 s, review B3). A key that
+    /// iCloud Keychain already brought is read at once, before anything shows. One still on its
+    /// way can take minutes and nothing tells the phone it is coming, so a long spinner only
+    /// hides the way forward: the owner read a minute of it as stuck. Ten seconds cover a key
+    /// that lands just after sign-in (a new item usually syncs in that time), so a person on
+    /// the same Apple ID is rarely offered Start Fresh at all; the phone goes on looking for the
+    /// key while it asks, so the short wait costs nothing.
+    public static let messagesAccountKeyWait: TimeInterval = 10
+    /// How long setup rests after the server could not be reached before it tries again by
+    /// itself. Short enough that a network that just came back is used within a breath of the
+    /// person noticing the spinner; long enough not to hammer a server that is down.
+    public static let messagesEnrollRetryDelay: TimeInterval = 10
     /// How often the wait above looks for the key: a Keychain read is cheap and off the main
     /// thread, and two seconds is quicker than a person notices.
     public static let messagesAccountKeyPoll: TimeInterval = 2

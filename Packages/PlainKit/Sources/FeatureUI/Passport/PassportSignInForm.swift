@@ -114,6 +114,8 @@ struct PassportSignInForm: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
+    @State private var confirmsStartFresh = false
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var fit = PassportFormFit()
     /// Room under the form so the open field can sit at the top of the room (`keepInView`).
     @State private var slack: CGFloat = 0
@@ -149,6 +151,9 @@ struct PassportSignInForm: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("form")
+        #endif
         VStack(spacing: Spacing.m) {
             switch stage {
             case .handle:
@@ -175,9 +180,38 @@ struct PassportSignInForm: View {
                             .padding(.bottom, Spacing.s)
                             .transition(arrival)
                             .accessibilityIdentifier("introMessagesSetup")
-                        if !setup.waits {
+                        if setup == .keyMissing {
+                            // The same action as everywhere (docs/research/new-device-keys.md
+                            // §3.2); Continue stays the step's main button.
+                            Button { confirmsStartFresh = true } label: {
+                                HStack(spacing: Spacing.s) {
+                                    if flow.isStartingFresh { ProgressView().controlSize(.small) }
+                                    Text(MessagesWording.startFresh)
+                                }
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Style.accent)
+                                .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                .contentShape(.rect)
+                            }
+                            .disabled(flow.isStartingFresh)
+                            .accessibilityIdentifier("introMessagesStartFresh")
+                            .transition(arrival)
+                            .confirmationDialog(MessagesWording.startFreshTitle(isPad: isPad), isPresented: $confirmsStartFresh, titleVisibility: .visible) {
+                                Button(MessagesWording.startFresh, role: .destructive) { Task { await flow.startFresh() } }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(MessagesWording.startFreshWarning(isPad: isPad))
+                            }
+                            if flow.startFreshFailed {
+                                Text(flow.startFreshNeedsPassport ? MessagesWording.startFreshLater : MessagesWording.startFreshFailed)
+                                    .font(.footnote)
+                                    .foregroundStyle(Style.inkSecondary)
+                                    .multilineTextAlignment(.center)
+                                    .accessibilityIdentifier("introMessagesStartFreshFailed")
+                            }
+                        } else if !setup.waits {
                             Button { flow.checkSetupAgain() } label: {
-                                Text(setup == .keyMissing ? MessagesWording.checkAgain : MessagesWording.tryAgain)
+                                Text(MessagesWording.tryAgain)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(Style.accent)
                                     .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
@@ -257,10 +291,11 @@ struct PassportSignInForm: View {
             if let line = failure?.line { UIAccessibility.post(notification: .announcement, argument: line) }
         }
         // "Sign in again" reached another account (review M10): nothing is erased unless asked.
-        .confirmationDialog(
+        // An alert, centered: the sign-in raised it, not a control (a dialog on the whole form
+        // pointed at the screen's top on a wide screen).
+        .alert(
             "This is a different account",
-            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } })
         ) {
             Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
             Button("Cancel", role: .cancel) { Task { await flow.cancelAccountSwitch() } }
@@ -684,6 +719,9 @@ struct PassportSignInForm: View {
     /// Keeps the open field in view: the whole form when it fits over the keyboard (the intro's Not
     /// Now with it), else the field with its line and the controls under it.
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
+        #if DEBUG
+        SheetDragTrace.body("keep")
+        #endif
         fit.pending?.cancel()
         guard let field, let scroll else {
             if slack != 0 { withAnimation(reveal) { slack = 0 } }

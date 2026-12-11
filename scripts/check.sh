@@ -16,7 +16,9 @@
 #   --host <name>   the test Mac: an alias from PLAIN_BUILD_HOSTS in scripts/local.env (mac1, mac2)
 #                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
-#   --lint          check PlainUITests/features.json, the Check and Wide plans and quarantine.txt
+#   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt and
+#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), and run the job
+#                   queue's own tests (scripts/lib/plain-remote-test.zsh: fake hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
@@ -76,6 +78,8 @@ if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
   exit 2
 fi
+# Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
+python3 scripts/lib/test_sleeps.py || exit 2
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
 # loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,
@@ -96,7 +100,11 @@ for framework in $lazy_frameworks; do
     exit 2
   fi
 done
-(( lint )) && { print "check lint: ok"; exit 0; }
+if (( lint )); then
+  # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
+  zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
+  print "check lint: ok"; exit 0
+fi
 
 # host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.
 if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi
@@ -132,6 +140,12 @@ for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
+# The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
+# so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
+jobkind=build
+for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
+  jq -e 'index("--no-ui") != null and index("--package-ios") == null' <<<$r >/dev/null || jobkind=sim
+done
 
 # Tier 3 only: the countdown model at its full cap (about an hour, docs/testing.md, "The countdown
 # model") as its own build job pinned to test Mac 2, so it never holds a simulator slot or this Mac.
@@ -141,7 +155,7 @@ cd_cmd='cd Packages/PlainKit && PLAIN_COUNTDOWN_MODEL=full swift test --filter C
 if (( dry )); then
   print "why:"
   jq -r '.reasons[] | "  " + .' <<<$plan
-  print "job on $host, lane $lane:"
+  print "job on $host, lane $lane, kind ${PLAIN_REMOTE_KIND:-$jobkind}:"
   print -r -- "  $cmd"
   (( tier == 3 )) && print "countdown model, full cap: a build job on $cd_host, lane $lane-countdown"
   exit 0
@@ -152,9 +166,11 @@ if [[ $(jq '.runs | length' <<<$plan) == 0 ]]; then
 fi
 (( tier == 3 )) && print "check: tier 3 takes hours; it holds one job slot on $host until it ends"
 
-# The repo copy of the queue (the installed ~/.claude/scripts/plain-remote.zsh is a copy of it;
-# both take the same slot locks), so its messages name the alias even before it is installed.
-queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
+# The installed queue, ~/.claude/scripts/plain-remote.zsh (a copy of scripts/lib/plain-remote.zsh),
+# the one every lane runs whatever its checkout holds, so a new queue holds for every lane as soon
+# as it is installed; the repo copy only where none is installed.
+queue=(zsh $HOME/.claude/scripts/plain-remote.zsh)
+[[ -f $queue[2] ]] || queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
 start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)
@@ -167,7 +183,7 @@ if (( tier == 3 )); then
   cd_pid=$!
 fi
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
-$queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+PLAIN_REMOTE_KIND=${PLAIN_REMOTE_KIND:-$jobkind} $queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
 if [[ -n $cd_pid ]]; then
   cd_rc=0
   wait $cd_pid || cd_rc=$?

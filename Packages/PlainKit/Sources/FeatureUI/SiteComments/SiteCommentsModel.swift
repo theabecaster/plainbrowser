@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import Foundation
 import Observation
+import os
 import PerfSignposts
 import SwiftUI
 import UIKit
@@ -87,6 +88,34 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     case reply(UUID)
     case like(UUID)
     case report(UUID)
+    /// A commenter's username: their card, once signed in.
+    case person(UUID)
+}
+
+/// Where a tap on a commenter's username goes (docs/decisions.md, "Site Comments: a tap on a
+/// person"), by who is looking and whose comment it is. One predicate: the row, VoiceOver and the
+/// tests read it.
+nonisolated public enum SiteCommentAuthorTap: Equatable, Sendable {
+    /// Not a button: a deleted comment, one still posting, a banned reader, or a window without
+    /// Messages' Passport.
+    case none
+    /// Signed out: the Passport's sign-in, then the card.
+    case signIn
+    /// Signed in, this phone still setting up Messages: the Passport, which says where it stands.
+    case setup
+    /// One's own comment: one's own Passport.
+    case own
+    /// Someone else's: their person card over the thread.
+    case person
+}
+
+/// A commenter's card over the thread: the comment it was opened from, and the card's model.
+public struct SiteCommentPerson: Identifiable {
+    public let id = UUID()
+    public let comment: SiteComment
+    let card: PassportFoundModel
+    /// `comments.person`, ended at the card's first frame.
+    let interval: OSSignpostIntervalState
 }
 
 /// The Site Comments sheet's state: one host's thread, the composer and what each action may do.
@@ -131,6 +160,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// sizes), the list goes to the reply itself.
     public private(set) var scrollTarget: (id: UUID, atTop: Bool, request: Int, reply: UUID?)?
     public var reporting: SiteComment?
+    /// The commenter's card on screen over the thread.
+    public var person: SiteCommentPerson?
 
     @ObservationIgnored public var onDone: () -> Void = {}
     /// A link in a comment was tapped: the shell opens it in a new tab and closes the sheet. The
@@ -150,6 +181,12 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// Block @ana: the Messages block of the comment's author. True once the server has it; on
     /// false the shell has said why, and the author's comments stay.
     @ObservationIgnored public var onBlock: (SiteComment) async -> Bool = { _ in true }
+    /// A commenter's card (the person card, as a scan or a link opens it): built from the
+    /// comment's author id and username alone. Nil: usernames are not buttons.
+    @ObservationIgnored public var makePerson: ((SiteComment) -> PassportFoundModel?)?
+    /// One's own Passport, over the sheet: one's own username, and the tap while this phone sets
+    /// up Messages.
+    @ObservationIgnored public var onOpenPassport: (() -> Void)?
     /// The first answer is on screen: rows, the empty state, a failure or an off state.
     @ObservationIgnored public var onFirstShown: (() -> Void)?
     /// The sheet is gone.
@@ -182,6 +219,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     @ObservationIgnored private var failedPost: (id: UUID, text: String, thread: UUID?, replyTo: String?)?
     /// The post on its way: its words go back to the draft if the sheet closes before the answer.
     @ObservationIgnored private var pendingText: String?
+    /// Report… on a commenter's card: the comment's report sheet opens once the card has gone.
+    @ObservationIgnored private var reportAfterCard: SiteComment?
 
     /// - Parameters:
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
@@ -276,7 +315,81 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
 
     /// Add or Message the author: signed in, someone else's visible comment with a username.
     public func canAddFriend(_ comment: SiteComment) -> Bool {
-        isSignedIn && !comment.isOwn && comment.state == .visible && comment.handle != nil && onAddFriend != nil
+        isSignedIn && !comment.isOwn && comment.state == .visible && comment.handle != nil
+            && (onAddFriend != nil || authorTap(comment) == .person)
+    }
+
+    /// Where a tap on `comment`'s username goes.
+    public func authorTap(_ comment: SiteComment) -> SiteCommentAuthorTap {
+        guard comment.state == .visible, !comment.isPending, comment.handle != nil, makePerson != nil else { return .none }
+        switch account {
+        case .banned: return .none
+        case .signedOut: return comment.authorID == nil ? .none : .signIn
+        case .settingUp: return onOpenPassport == nil ? .none : .setup
+        case .signedIn:
+            if comment.isOwn { return onOpenPassport == nil ? .none : .own }
+            return comment.authorID == nil ? .none : .person
+        }
+    }
+
+    /// The username was tapped (or the menu's Add @ana): the person, the way the rest of Plain
+    /// opens a person. Nothing is sent: the card shows from this phone's own lists.
+    public func openAuthor(_ comment: SiteComment) {
+        let tap = authorTap(comment)
+        guard tap != .none, person == nil, reporting == nil else { return }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.commentsPerson, id: signposter.makeSignpostID())
+        switch tap {
+        case .none: return
+        case .signIn:
+            signposter.endInterval(Signposts.commentsPerson, interval, "signIn")
+            onNeedsPassport(.person(comment.id))
+        case .setup, .own:
+            signposter.endInterval(Signposts.commentsPerson, interval, "\(tap == .own ? "own" : "setup", privacy: .public)")
+            onOpenPassport?()
+        case .person:
+            guard let card = makePerson?(comment) else {
+                signposter.endInterval(Signposts.commentsPerson, interval, "none")
+                return
+            }
+            person = SiteCommentPerson(comment: comment, card: card, interval: interval)
+        }
+    }
+
+    /// The card's first frame.
+    func personShown(_ shown: SiteCommentPerson) {
+        Signposts.signposter.endInterval(Signposts.commentsPerson, shown.interval, "card")
+    }
+
+    /// Report… on the card: it reports the comment the person was met through (Plain reports
+    /// content, never a profile), on the comment's own report sheet, once the card is gone.
+    func reportFromCard(_ shown: SiteCommentPerson) {
+        reportAfterCard = shown.comment
+        person = nil
+    }
+
+    /// Block on the card: the comment menu's Block, the same block. The card stays and turns to
+    /// Unblock once Messages has it; the author's comments leave the thread under it. A block that
+    /// did not go through says so on the card, where the person is looking.
+    func blockFromCard(_ shown: SiteCommentPerson) {
+        let comment = shown.comment
+        guard let handle = comment.handle else { return }
+        Task {
+            guard await onBlock(comment) else {
+                shown.card.say(String(localized: "Couldn't block @\(handle)."))
+                return
+            }
+            guard !isClosed else { return }
+            hideAuthor(of: comment)
+        }
+    }
+
+    /// The card has gone (Done, a swipe, Report…): a report it asked for opens now.
+    func personClosed() {
+        person = nil
+        guard let comment = reportAfterCard else { return }
+        reportAfterCard = nil
+        if canReport(comment) { report(comment) }
     }
 
     /// The author's conversation when they are a friend: the menu says Message instead of Add.
@@ -356,6 +469,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         case .like(let id): if let comment = comment(id), !comment.isLiked { toggleLike(comment) }
         // One's own comment, now known as such, is not reported.
         case .report(let id): if let comment = comment(id), canReport(comment) { report(comment) }
+        // One's own username, now known as such, opens one's own Passport.
+        case .person(let id): if let comment = comment(id) { openAuthor(comment) }
         }
     }
 

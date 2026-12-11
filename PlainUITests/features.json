@@ -91,6 +91,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/ButtonBar.swift",
         "Packages/PlainKit/Sources/ShellUI/ChromeModel.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+ChromeProbe.swift",
         "Packages/PlainKit/Sources/ShellUI/TopBand.swift",
         "Packages/PlainKit/Sources/ShellUI/TopChrome.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopBar.swift",
@@ -114,7 +115,8 @@
         "WindowControlsTests",
         "TopBarOrderTests",
         "StickyHeaderTests",
-        "LargeContentViewerTests"
+        "LargeContentViewerTests",
+        "BarScrollMotionTests"
       ]
     },
     "tabs": {
@@ -661,6 +663,8 @@
         "Packages/PlainKit/Sources/FeatureUI/MessagesSafety/**",
         "Packages/PlainKit/Sources/FeatureUI/Nearby/**",
         "Packages/PlainKit/Sources/FeatureUI/Passport/**",
+        "Packages/PlainKit/Sources/FeatureUI/KeyboardReveal.swift",
+        "Packages/PlainKit/Sources/FeatureUI/SheetDragTrace.swift",
         "Packages/PlainKit/Sources/FeatureUI/SiteComments/**",
         "Packages/PlainKit/Sources/ShellUI/Messages/**",
         "Packages/PlainKit/Sources/ShellUI/Passport/**",
@@ -669,24 +673,34 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Messages*.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
-        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift"
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift"
       ],
       "classes": [
+        "MentionsTests",
+        "MentionsPerfTests",
         "GroupPhotoTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
+        "SheetDragTests",
         "PassportDeleteAccountTests",
+        "NewPhoneStartFreshTests",
+        "PassportDialogAnchorTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
+        "MessageHoldTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",
-        "PostPreviewCaptureTests"
+        "PostPreviewCaptureTests",
+        "CommentPersonTests",
+        "CommentPersonCaptureTests",
+        "MessagesListOrderTests"
       ]
     },
     "autofill": {

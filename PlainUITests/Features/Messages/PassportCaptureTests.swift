@@ -99,7 +99,7 @@ final class PassportCaptureTests: XCTestCase {
             app.launch()
             pause(4)
             if scene == "setup-confirm" {
-                let button = app.buttons["passportSetupAgain"]
+                let button = app.buttons["passportStartFresh"]
                 if button.waitFor(timeout: 5) { button.tap() }
                 pause(1.5)
             }

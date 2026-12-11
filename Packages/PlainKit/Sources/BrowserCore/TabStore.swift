@@ -35,14 +35,27 @@ public final class TabStore {
     /// trace. It stops being one once something loads in it. Memory only: at launch an empty tab
     /// in a split on screen is one again, since it stands where the empty pane stood.
     public private(set) var emptyHalfTabIDs: Set<TabID> = []
+    /// Profiles this store named (made, renamed, or named by iCloud sync) and deleted: a store
+    /// that takes over from it (`AppTabs`, a session read late) keeps those changes over its own.
+    /// Memory only.
+    @ObservationIgnored public private(set) var namedProfileIDs: Set<ProfileID> = []
+    @ObservationIgnored public private(set) var deletedProfileIDs: Set<ProfileID> = []
 
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
     @ObservationIgnored public var isTabInUse: ((TabID) -> Bool)?
+    /// Whether a load asked for in the tab still waits to start (the saved cookies, a restore),
+    /// from the engine (`Tab.askedURL`). Such a tab is no untouched empty half: another tab
+    /// chosen does not take its pane. Its fallback and empty-half marks stay, so a Stop before the
+    /// load went out leaves it as it was.
+    @ObservationIgnored public var isLoadWaiting: (TabID) -> Bool = { _ in false }
 
     /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
     /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
     /// count clears (`takeArchiveNotice(for:)`). In memory only: a relaunch never repeats it.
+    /// True while a window's archive pass runs: the archive's room is counted once per pass, so a
+    /// second window's pass waits for the next (it covers every window's tabs anyway).
+    @ObservationIgnored public var isArchivePassRunning = false
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
     @ObservationIgnored private let persistence: (any TabPersistence)?
@@ -536,6 +549,7 @@ public final class TabStore {
         guard canAddProfile, let clean = Profile.cleanName(name), !isProfileNameTaken(clean) else { return nil }
         let profile = Profile(name: clean)
         profiles.append(profile)
+        namedProfileIDs.insert(profile.id)
         saveSession()
         return profile.id
     }
@@ -545,6 +559,7 @@ public final class TabStore {
     public func renameProfile(_ id: ProfileID, to name: String) -> Bool {
         guard let index = profiles.firstIndex(where: { $0.id == id }), let clean = Profile.cleanName(name),
               !isProfileNameTaken(clean, besides: id) else { return false }
+        namedProfileIDs.insert(id)
         guard profiles[index].name != clean else { return true }
         profiles[index].name = clean
         saveSession()
@@ -561,6 +576,8 @@ public final class TabStore {
         var changed = false
         for incoming in remote {
             guard let name = Profile.cleanName(incoming.name) else { continue }
+            namedProfileIDs.insert(incoming.id)
+            deletedProfileIDs.remove(incoming.id)
             if let index = profiles.firstIndex(where: { $0.id == incoming.id }) {
                 if profiles[index].name != name {
                     profiles[index].name = name
@@ -635,6 +652,8 @@ public final class TabStore {
         clearOpeners(of: Set(removed))
         recentlyClosed = Self.batches(recentlyClosed, keeping: Set(profiles.map(\.id)).subtracting([id]))
         profiles.removeAll { $0.id == id }
+        namedProfileIDs.remove(id)
+        deletedProfileIDs.insert(id)
         persistence?.enqueue(.deleteProfile(id))
         saveSession()
         return removed
@@ -788,8 +807,12 @@ public final class TabStore {
     /// (rule 3 of `settleSplits` still brings it when one of them is on screen). Refused (false)
     /// when the two can't be a split (one tab, another window, another mode or profile: D9), one
     /// of them is in a split already, or they are another profile's than the window's (F14).
+    /// `id`: the split's identity, kept when a split moves to another store (`adoptPrivateTabs`),
+    /// so a menu opened on it still acts on it.
     @discardableResult
-    public func pair(_ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool) -> Bool {
+    public func pair(
+        _ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool, id: UUID = UUID()
+    ) -> Bool {
         guard let index = windowIndex(window), canPair(left, right, in: window), let entry = tabs[left], let other = tabs[right],
               windows[index].split(of: left) == nil, windows[index].split(of: right) == nil,
               entry.isPrivate || entry.profileID == windows[index].profileID else { return false }
@@ -809,7 +832,7 @@ public final class TabStore {
         fallbackTabIDs.remove(left)
         fallbackTabIDs.remove(right)
         let half = focused == 1 ? 1 : 0
-        let split = TabSplit(tabs: [left, right], focused: half)
+        let split = TabSplit(id: id, tabs: [left, right], focused: half)
         windows[index].splits.append(split)
         if show {
             let focusedTab = half == 1 ? right : left
@@ -827,18 +850,37 @@ public final class TabStore {
 
     /// Private tabs a window had before the saved session was read, put back in `window`: the
     /// store read from disk never holds them (`early` is the store of that first moment, `source`
-    /// its window). They come back in their order with their splits whole, and the private tab
-    /// that was on screen shows again (its split with it, that half focused). Pairing waits until
-    /// every tab is in, as a split needs both of its halves.
-    public func adoptPrivateTabs(of source: WindowID, from early: TabStore, into window: WindowID) {
+    /// its window). They come back whole (opener, dates) in their order with their splits whole,
+    /// and the private tab that was on screen shows again (its split with it, that half focused).
+    /// Pairing waits until every tab is in, as a split needs both of its halves. `homes`: a tab
+    /// named there goes to that window instead, when it is in this store and the tab was neither
+    /// on screen nor in a split.
+    public func adoptPrivateTabs(
+        of source: WindowID, from early: TabStore, into window: WindowID, homes: [TabID: WindowID] = [:]
+    ) {
         guard let earlyWindow = early.window(source), windowIndex(window) != nil else { return }
-        for entry in early.tabs(in: source, private: true) where tabs[entry.id] == nil {
-            open(entry.url, title: entry.title, in: window, inBackground: true, isPrivate: true, id: entry.id)
+        let held = Set(earlyWindow.panes.compactMap { $0 } + earlyWindow.splits.flatMap(\.tabs))
+        for entry in early.tabs(in: source, private: true) {
+            let home = homes[entry.id].flatMap { held.contains(entry.id) || windowIndex($0) == nil ? nil : $0 }
+            restorePrivateTabs([entry], in: home ?? window)
         }
         for split in earlyWindow.splits where split.tabs.count == 2 && split.tabs.allSatisfy({ early.tabs[$0]?.isPrivate == true }) {
-            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false)
+            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false, id: split.id)
         }
         if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
+    }
+
+    /// Takes `early`'s empty halves for its tabs this store holds (a store that took over from it):
+    /// `init` counts every empty tab of a split on screen as one, which an empty tab the user
+    /// paired is not, and none off screen, which a split's empty half off screen still is.
+    public func keepEmptyHalves(of early: TabStore) {
+        for id in early.tabs.keys where tabs[id] != nil {
+            if early.emptyHalfTabIDs.contains(id), tabs[id]?.url == nil {
+                emptyHalfTabIDs.insert(id)
+            } else {
+                emptyHalfTabIDs.remove(id)
+            }
+        }
     }
 
     /// Private tabs a relaunch brings back (docs/decisions.md, "Private tabs come back, locked"),
@@ -1131,24 +1173,29 @@ public final class TabStore {
     /// Returns the archived ids; the shell drops their engine tabs but keeps their state files,
     /// so a restored tab comes back where it was. Run it at launch and on each return to the
     /// foreground. The due check runs off the main thread; the store changes on it.
+    /// - Parameter room: how many tabs the archive can still take (`archivedTabLimit` minus what
+    ///   it holds). Past it the archive would drop its oldest tabs, so only the longest idle
+    ///   `room` tabs move now and the rest wait for a pass with room.
     @discardableResult
-    public func archiveIdleTabs(after setting: ArchiveAfter) async -> [TabID] {
+    public func archiveIdleTabs(after setting: ArchiveAfter, room: Int = .max) async -> [TabID] {
         guard setting.interval != nil else { return [] }
         let date = now()
         let visible = visibleTabIDs
         let candidates = windows.flatMap(\.tabIDs).compactMap { id -> IdleCandidate? in
             // An empty tab stays open: archived, it would bring nothing back.
-            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !visible.contains(id) else { return nil }
+            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !entry.isPrivate, !visible.contains(id) else { return nil }
             return IdleCandidate(id: id, lastActiveAt: entry.lastActiveAt)
         }
         guard !candidates.isEmpty else { return [] }
         let due = await Self.dueTabs(candidates, setting: setting, now: date)
-        guard !due.isEmpty else { return [] }
+        guard !due.isEmpty, room > 0 else { return [] }
 
         // The store may have changed during the hop: check every rule again.
         let visibleNow = visibleTabIDs
         var archived: [TabEntry] = []
         for id in due {
+            // The room counts tabs that moved, not tabs tried: a busy one does not use a slot.
+            guard archived.count < room else { break }
             guard let entry = tabs[id], !entry.isPrivate, !entry.isPinned, !visibleNow.contains(id),
                   setting.isDue(lastActive: entry.lastActiveAt, now: date), isTabInUse?(id) != true,
                   let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
@@ -1215,6 +1262,12 @@ public final class TabStore {
 
     // MARK: Persistence
 
+    /// Writes the session as it is now, with no change behind it: after a load that took in tabs
+    /// opened before it (`AppTabs.load`), so they never wait for a later change to be written.
+    public func save() {
+        saveSession()
+    }
+
     /// Writes every change so far. Call it when the app moves to the background.
     public func flush() async {
         await persistence?.flush()
@@ -1246,7 +1299,9 @@ public final class TabStore {
 
     @concurrent
     private nonisolated static func dueTabs(_ candidates: [IdleCandidate], setting: ArchiveAfter, now: Date) async -> [TabID] {
-        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }.map(\.id)
+        // Oldest first, so a pass that has room for only some archives the longest idle.
+        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }
+            .sorted { $0.lastActiveAt < $1.lastActiveAt }.map(\.id)
     }
 
     private func saveSession() {
@@ -1292,6 +1347,7 @@ public final class TabStore {
         // split stays an entry, its other half untouched (F17).
         if pane == nil, !alone, !window.panes.contains(id), window.split(of: id) == nil, window.panes.count == 2,
            let half = window.panes[window.focusedPane], emptyHalfTabIDs.contains(half), tabs[half]?.url == nil,
+           !isLoadWaiting(half),
            let other = window.panes[1 - window.focusedPane], canPair(other, id, in: window.id) {
             let focused = window.focusedPane
             removeEmptyHalf(half, windowIndex: index)

@@ -88,19 +88,20 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 		return
 	}
 	cs := f.conv(h.ConversationID)
-	switch b.T {
-	case "profile":
+	if b.T == "profile" {
 		if b.Name != nil {
 			cs.Names[from.String()] = proto.Clean(*b.Name)
 		}
 		return
+	}
+	if f.cfg.Review != nil {
+		f.onReviewEnvelope(ctx, in) // review mode has its own words (reviewreplies.go)
+		return
+	}
+	switch b.T {
 	case "text", "card", "media":
 	default:
 		f.logf("got %s in %s", b.T, h.ConversationID)
-		return
-	}
-	if f.cfg.Review != nil && !f.isReviewer(ctx, from) {
-		f.logf("ignored a %s from %s (not @%s)", b.T, from, f.cfg.Review.Handle)
 		return
 	}
 	cs.Seen++
@@ -175,11 +176,6 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 func (f *Friend) reply(ctx context.Context, conv, person proto.ID, text string, link bool, quote *proto.Reply) error {
 	cs := f.conv(conv)
 	answer := replyTo(f.st.Name, text, link)
-	if f.cfg.Review != nil {
-		// Review mode: a plain answer, nothing that could read as a glitch.
-		cs.Replies++
-		return f.say(ctx, conv, answer, quote)
-	}
 	switch {
 	case !cs.Edited && cs.Replies >= 1:
 		cs.Edited = true

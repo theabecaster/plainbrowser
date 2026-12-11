@@ -322,7 +322,7 @@ import UniformTypeIdentifiers
         defer { Self.remove(made.drafts) }
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 60))
         var sent: [(String, Int)] = []
-        composer.onSendAttachments = { text, drafts in sent.append((text, drafts.count)) }
+        composer.onSendAttachments = { message, drafts in sent.append((message.text, drafts.count)) }
         composer.addAttachments(made.drafts)
         #expect(composer.attachments.count == 1)
         #expect(composer.mediaSlotsLeft == FixedChoices.messagesMaxMediaItems - 1)

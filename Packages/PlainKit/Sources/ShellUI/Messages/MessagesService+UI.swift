@@ -35,6 +35,7 @@ final class MessagesServiceModel: MessagesUIModel {
     private var countdownCounts: [UUID: (hour: Int, day: Int)] = [:]
     /// When the store was last asked for a chat's caps from the composer (at most once a minute).
     @ObservationIgnored private var countdownCountsAsked: [UUID: Date] = [:]
+    @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
 
     /// Where pins lived before they belonged to the account: moved to the account once.
@@ -97,6 +98,7 @@ final class MessagesServiceModel: MessagesUIModel {
             case nil: summary.isReadOnly ? .removed : nil
             }
             row.keyChanged = summary.keyChanged.map(Self.person)
+            row.hasUnreadMention = summary.kind == .group && summary.unreadMentions > 0
             // Live, from the engine: nobody shows as typing in a chat nothing can be sent in.
             if !summary.isReadOnly, let typing = service.typing[summary.id] { row.typing = typing.map(Self.person) }
             return row
@@ -285,7 +287,9 @@ final class MessagesServiceModel: MessagesUIModel {
         Task { [weak self] in
             guard let self else { return }
             let members = await self.service.members(of: Self.string(conversation)).map {
-                ChatMember(person: Self.person($0.friend), isAdmin: $0.isAdmin, isMe: $0.isMe)
+                var member = ChatMember(person: Self.person($0.friend), isAdmin: $0.isAdmin, isMe: $0.isMe)
+                member.isBlocked = $0.friend.isBlocked
+                return member
             }
             self.memberLoads.remove(conversation)
             if self.memberLists[conversation] != members { self.memberLists[conversation] = members }
@@ -303,15 +307,26 @@ final class MessagesServiceModel: MessagesUIModel {
         return service.conversations.first { $0.id == Self.string(conversation) }?.draft ?? ""
     }
 
-    func setDraft(_ text: String, in conversation: UUID) {
+    func draftMentions(in conversation: UUID) -> [ChatComposerMention] {
+        if let mine = draftMentionList[conversation] { return mine }
+        let published = service.conversations.first { $0.id == Self.string(conversation) }?.draftMentions ?? []
+        return published.compactMap { m in UUID(uuidString: m.accountID).map { ChatComposerMention(person: $0, range: m.range) } }
+    }
+
+    func setDraft(_ text: String, mentions: [ChatComposerMention], in conversation: UUID) {
         drafts[conversation] = text
-        service.setDraft(text, for: Self.string(conversation))
+        draftMentionList[conversation] = mentions
+        service.setDraft(text, mentions: mentions.map(Self.outgoing), for: Self.string(conversation))
+    }
+
+    nonisolated static func outgoing(_ mention: ChatComposerMention) -> OutgoingMention {
+        OutgoingMention(accountID: string(mention.person), range: mention.range)
     }
 
     // MARK: Messages
 
     @discardableResult
-    func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
         // The thread exists before the send, so the bubble is in it at once.
         _ = thread(conversation)
         let outgoing = OutgoingMessage(
@@ -322,13 +337,13 @@ final class MessagesServiceModel: MessagesUIModel {
                     isVideo: $0.isVideo, durationSeconds: $0.durationSeconds, imageAspect: $0.imageAspect
                 )
             },
-            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string)
+            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string), mentions: mentions.map(Self.outgoing)
         )
         let id = service.send(outgoing, in: Self.string(conversation))
         return UUID(uuidString: id) ?? UUID()
     }
 
-    func send(text: String, card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         _ = thread(conversation)
         Signposts.signposter.emitEvent(Signposts.messagesCountdownSend, "\(countdown / 60)")
         let outgoing = OutgoingMessage(
@@ -339,7 +354,7 @@ final class MessagesServiceModel: MessagesUIModel {
                     isVideo: $0.isVideo, durationSeconds: $0.durationSeconds, imageAspect: $0.imageAspect
                 )
             },
-            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string),
+            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string), mentions: mentions.map(Self.outgoing),
             countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
         )
         let id = service.send(outgoing, in: Self.string(conversation))
@@ -386,7 +401,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Photos and videos go as one message (the text its caption); each document as its own
     /// message, the text with the first one when there are no photos.
     @discardableResult
-    func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+    func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
         _ = thread(conversation)
         func outgoing(_ draft: ChatAttachmentDraft) -> OutgoingAttachment {
             let w = draft.aspect.map { _ in 1000 }
@@ -404,7 +419,9 @@ final class MessagesServiceModel: MessagesUIModel {
         var reply = replyingTo
         if !media.isEmpty {
             let id = service.send(
-                OutgoingMessage(text: text, replyTo: reply.map(Self.string), attachments: media.map(outgoing)), in: Self.string(conversation)
+                OutgoingMessage(
+                    text: text, replyTo: reply.map(Self.string), attachments: media.map(outgoing), mentions: mentions.map(Self.outgoing)
+                ), in: Self.string(conversation)
             )
             ids.append(UUID(uuidString: id) ?? UUID())
             caption = nil
@@ -412,7 +429,10 @@ final class MessagesServiceModel: MessagesUIModel {
         }
         for file in files {
             let id = service.send(
-                OutgoingMessage(text: caption ?? "", replyTo: reply.map(Self.string), attachments: [outgoing(file)]), in: Self.string(conversation)
+                OutgoingMessage(
+                    text: caption ?? "", replyTo: reply.map(Self.string), attachments: [outgoing(file)],
+                    mentions: caption == nil ? [] : mentions.map(Self.outgoing)
+                ), in: Self.string(conversation)
             )
             ids.append(UUID(uuidString: id) ?? UUID())
             caption = nil
@@ -445,10 +465,10 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.react(mine == emoji ? nil : emoji, to: item) }
     }
 
-    func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool {
+    func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool {
         guard let item = item(message, in: conversation) else { return false }
         do {
-            try await service.edit(item, text: text)
+            try await service.edit(item, text: text, mentions: mentions.map(Self.outgoing))
             return true
         } catch {
             failure = Self.failure(error)
@@ -653,6 +673,13 @@ final class MessagesServiceModel: MessagesUIModel {
             let who = item.sender.isMe ? String(localized: "You") : sender.name
             message.text = change == .extend ? String(localized: "\(who) added 5 min") : String(localized: "\(who) cancelled the countdown")
             return message
+        }
+        message.mentions = item.mentions.compactMap { m in
+            UUID(uuidString: m.accountID).map {
+                ChatMention(
+                    person: $0, handle: m.handle ?? "", range: NSRange(location: m.start, length: m.length), name: m.currentName, isMe: m.isMe
+                )
+            }
         }
         switch item.content {
         case .text(let text):

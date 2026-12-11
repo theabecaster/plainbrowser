@@ -22,6 +22,7 @@ public final class MessagesPassportService: PassportService {
     public var profile: MessagesProfile { messages.profile }
     public var requests: [FriendRequest] { messages.requests }
     public var friends: [Friend] { messages.friends }
+    public var blockedAccountIDs: Set<String> { messages.blockedAccountIDs }
     public var codeFingerprint: String? { messages.codeFingerprint }
     public var signInMethod: SignInMethod? { messages.signInMethod }
     public var unsentCount: Int { messages.unsentCount }

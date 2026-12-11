@@ -356,6 +356,30 @@ final class PerfTests: XCTestCase {
 
     /// A tap on the address pill until the keyboard rests under the focused field (`urlBar.ready`).
     /// Each iteration then loads the other page from the field, which closes the search sheet.
+    /// Settings, from the page sheet's Settings until its sheet is on screen and settled
+    /// (`settings.show`). Measured, not budgeted (not in the Perf plan): run it by name to compare
+    /// two builds on one host, as the settings-clean lane did (2026-12-09).
+    func testSettingsOpen() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = launchOnPage(server, "/a", heading: "Page A")
+        let metric = XCTOSSignpostMetric(
+            subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.settingsShow)
+        )
+        let sheet = app.otherElements["settingsSheet"]
+        measure(metrics: [metric], options: options) {
+            app.buttons["more"].tap()
+            XCTAssertTrue(app.buttons["menu.settings"].waitForExistence(timeout: 3))
+            app.buttons["menu.settings"].tap()
+            // The sheet rises; `settings.show` ends inside this wait. No query meanwhile.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "sheet up")], timeout: 1.2)
+            XCTAssertTrue(sheet.waitForExistence(timeout: 3), "Settings did not open")
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        }
+    }
+
     func testAddressBarFocus() throws {
         let server = try TestServer()
         try server.start()
@@ -616,6 +640,43 @@ final class PerfTests: XCTestCase {
         }
     }
 
+    /// The bottom bar's collapse and return while scrolling a long local page (a TestFlight
+    /// tester, 2026-12-09: the bar stuttered as it turned into the small pill): a slow drag that
+    /// collapses it 1:1 and lets go (its snap), a flick whose coast hides it, and a flick back up
+    /// that brings it out. Hitches over those motions, and the `toolbar.collapse` intervals.
+    func testBarCollapseHitches() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = launchOnPage(server, "/long", heading: "Long Read")
+        let webView = app.webViews.firstMatch
+        let start = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let end = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+
+        let options = self.options
+        options.invocationOptions = [.manuallyStop]
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.toolbarCollapse)),
+        ]
+        let pill = app.descendants(matching: .any)["addressPill"].firstMatch
+        measure(metrics: metrics, options: options) {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+            webView.swipeUp(velocity: .fast)
+            webView.swipeDown(velocity: .fast)
+            // The flick's coast and the bar's return (a 0.25 s spring) inside the measured
+            // window: nothing to wait for that would not load the app while it moves.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the bar comes back")], timeout: Self.barRevealWait)
+            stopMeasuring()
+            // Back to the top for the next iteration: the bar out, the page at rest.
+            for _ in 0..<4 { webView.swipeDown(velocity: .fast) }
+            _ = Self.restingFrame(of: pill)
+        }
+    }
+
+    /// The bar's return after a flick up: the page's coast and the 0.25 s snap, on a loaded Mac.
+    private static let barRevealWait: TimeInterval = 1.5
+
     /// The element's frame once it stops moving (a zoom or scroll can outlast a fixed wait on a
     /// loaded machine), checked every 0.15 s for up to 3 s.
     private static func restingFrame(of element: XCUIElement) -> CGRect {
@@ -755,6 +816,50 @@ final class PerfTests: XCTestCase {
         app.tapOutsideOverlay()
         XCTAssertTrue(app.buttons["menu.settings"].waitForNonExistence(timeout: 3), "a tap outside closes the page menu")
         Thread.sleep(forTimeInterval: 0.3)
+    }
+
+    /// The signed-out sign-in sheet dragged down and back with the email keyboard up (owner,
+    /// 2026-12-09: it "stutters a bunch as I drag the dialog up and down with the keyboard out").
+    /// The hitch ratio of the drags and their springs back; device only (XCTHitchMetric reports
+    /// nothing on a simulator). On a simulator `SheetDragTests` guards the cause instead: no
+    /// relayout and no body of the page while the sheet moves.
+    func testSignInSheetDragHitches() throws {
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
+        let messages = app.buttons["bar.messages"].firstMatch
+        guard messages.waitFor(timeout: 10) else { throw SetupFailed() }
+        messages.tap()
+        let email = app.descendants(matching: .any)["passportContinueWithEmail"].firstMatch
+        guard email.waitFor(timeout: 10) else { throw SetupFailed() }
+        email.tap()
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitFor(timeout: 10), keyboard.waitForStableFrame(timeout: 5) else { throw SetupFailed() }
+        let done = app.buttons["Done"].firstMatch
+        let window = app.windows.firstMatch.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: done.exists ? done.frame.midY : window.minY + 80))
+        let emailField = app.textFields["passportEmailField"].firstMatch
+        let options = self.options
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+            // A drag that springs back can end the editing: each run starts with the keyboard
+            // up, raised outside the measured span.
+            if !keyboard.exists {
+                emailField.tap()
+                XCTAssertTrue(keyboard.waitFor(timeout: 10) && keyboard.waitForStableFrame(timeout: 5), "the keyboard is up")
+            }
+            startMeasuring()
+            // Slow, held still before the finger lifts: the sheet springs back, it never closes.
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            // The second spring back, inside the measured span; the app is not queried meanwhile.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "sheet settles")], timeout: 1)
+            stopMeasuring()
+        }
     }
 
     /// Scrolling a long real page. Needs the network: it loads a Wikipedia article.

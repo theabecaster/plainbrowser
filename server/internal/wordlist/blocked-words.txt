@@ -16,7 +16,7 @@
 # distinct, 249 kept.
 #
 # One entry a line; a line starting with # is a comment. Owner-maintained.
-# Matching is by whole words (wordfilter.go): body and entries are folded
+# Matching is by whole words (filter.go): body and entries are folded
 # (NFKD, lowercase, accents dropped) and split at every character that is
 # not a letter or digit. An entry matches equal words in a row, the last one
 # maybe plural, or its words run together; never part of a word. Keep the

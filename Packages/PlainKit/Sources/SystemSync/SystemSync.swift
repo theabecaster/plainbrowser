@@ -142,6 +142,12 @@ public actor SystemSync {
     /// The list and database last applied: what an icon that arrives later is written into.
     private var latest: (favorites: [SharedFavorite], database: AppDatabase?) = ([], nil)
 
+    /// Returns once every operation queued so far has ended, the list's icons, Spotlight and its
+    /// record included (tests: a write is seen in the shared file before the rest of it is done).
+    func settled() async {
+        await last?.value
+    }
+
     private func serially(_ operation: @escaping @Sendable () async -> Void) async {
         let previous = last
         let task = Task {

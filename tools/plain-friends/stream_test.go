@@ -608,7 +608,7 @@ func TestFatalStopsEveryFriend(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.log = log.New(io.Discard, "", 0)
-	a.jobs = []job{{at: time.Now(), fn: note("a due"), do: "a due"}}
+	a.jobs = []job{{at: time.Now(), fn: note("a due"), do: "a due"}, {at: time.Now(), fn: note("hello"), do: helloJob}}
 	start := time.Now()
 	go exitOnSaveFailure(a, errors.New("disk full"))
 	select {
@@ -624,8 +624,8 @@ func TestFatalStopsEveryFriend(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !ran["a due"] || ran["later"] {
-		t.Errorf("jobs run: %v; want a's due reply, not b's later one", ran)
+	if !ran["a due"] || ran["later"] || ran["hello"] {
+		t.Errorf("jobs run: %v; want a's due reply, not b's later one nor a hello", ran)
 	}
 	// b parked: it reads no more rows, and stops with errStopping.
 	calls, _, _ := fs.snapshot()

@@ -26,6 +26,151 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
   the notification extension drops it unless this account still answered In or Late, and residual
   R1 closes.
+
+- **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
+  signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
+  view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
+  like a huge bug, needs to be addressed." Fixed on branch `signin-sheet-stutter`, for the next
+  TestFlight once merged: the sheet took the keyboard's room from `keyboardLayoutGuide`, which
+  moves every frame of a drag, and SwiftUI's own keyboard room followed the drag too, so the
+  whole sign-in page laid out again each frame. The room is now set when the keyboard moves
+  only and SwiftUI's is off; the dragged sheet moves as one picture. The same fix covers the
+  signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
+  docs/decisions.md, "The keyboard sheet holds still while it is dragged".
+
+- **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
+  tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
+  bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
+  The video showed it: once the bar reached the small pill, a short spring of its own widened the
+  pill to the row and held the pill's place on screen while it ran, so the pill froze for about
+  ten frames and then jumped (down and away as it hid, or up to full size as the bar came back,
+  after the buttons were already out). Now the pill follows the scroll on every frame, in one
+  motion: it keeps its place while the buttons drop away (by a third of the collapse), then widens
+  to the row with the finger, and back the same way; nothing runs after the finger, and the host
+  ends whole in the small pill. A spring for the widening was built and recorded beside it and
+  rejected (it moved the pill on its own, up to 54 pt a frame). docs/decisions.md, "The bar's
+  collapse follows the finger".
+
+- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
+  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
+  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
+  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
+  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
+  "Messages: group mentions".
+
+- **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
+- **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
+  someone wrote first while their request waited; the other side accepted and replied; the
+  writer's phone showed the reply above their own first message, the other phone the reverse.
+  Investigated on branch `messages-list-polish` against the real server with two phones
+  (`LiveThreadOrderTests`): both phones always show one order, the server's, and the writer's
+  messages all have their place; two different orders are not reproduced. Words written after the request's one message wait for the
+  accept and go when it reaches the writer's phone, so a reply sent before that comes first on
+  both phones. Open for the owner: whether such words should keep their place before the reply
+  (the server would have to take and number them while the request waits).
+  docs/decisions.md, "Messages: the list's order and time".
+
+- **Messages list: newest on top like iMessage; every row showed the same time after a
+  reinstall; the search bar looked square once (owner, 2026-12-09):** fixed on branch
+  `messages-list-polish`, for the next TestFlight once merged. A row's time and place come from
+  its latest message (the server's time for it), never from when the phone restored it; a
+  migration dates every existing row once, so phones heal without another reinstall. Reactions,
+  receipts, typing, drafts and group changes do not move a row; pins stay put; the list holds
+  still while you scroll or swipe. The search field is a capsule by its own shape now; it had
+  read its height before layout. docs/decisions.md, "Messages: the list's order and time".
+
+- **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
+  group members; see how iMessage does this and replicate, but fitted to our own style and
+  feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
+  members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
+  name, a tap opens you your Passport and anyone else their person card
+  (as a commenter's name does); a mention of you alerts in a muted group
+  (as `@username` already did), at most 10 times an hour per sender. Design:
+  docs/research/group-mentions-design.md; decision: "Messages: group mentions".
+- **Sign Out's and Delete Account's dialogs came up at the top of the screen (owner, 2026-12-09,
+  TestFlight, iPhone Duo):** "in the Duo at least, the dialogs for Sign Out and Delete Account
+  show way off, like in the top of the screen; they should come from the button it came from
+  respectively." Fixed on branch `passport-dialog-anchor`, for the next TestFlight once merged.
+  The same day's change had moved every Passport question onto the screen; on a wide screen a
+  confirmation is a popover pointing at the view it hangs on, so it pointed at the whole screen.
+  Each now comes from its control: Sign Out's row, Delete Account's red words, Start Fresh's
+  button (asked from the Messages list too), the banned Passport's two buttons, History's Clear
+  and a download's row. A different-account sign-in asks with a centered alert. Rule:
+  docs/ui-reference.md, "A confirmation comes from the control that asked"; decision: "A
+  confirmation hangs on its control, outside its `.disabled`".
+
+- **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
+  to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
+  them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The
+  username opens that person's card (the one a scan or a link opens): Add, Requested, Accept,
+  Message or Unblock as things stand, with Report… and Block in its •••; one's own opens one's
+  Passport; signed out, the sign-in first. Opening it sends nothing. docs/decisions.md, "Site
+  Comments: a tap on a person".
+
+- **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
+  there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
+  don't remove features, just think about it and clean it up; seems a bit complex right now."
+  Built on branch `settings-clean`, for the next TestFlight once merged: the person leads
+  Settings (their picture, name and @username; signed out, "Messages" and the sign-in page's
+  line), and a tap opens the same Passport Messages opens. The eleven one-row cards are six
+  grouped cards (how you browse, how it looks, what Plain keeps, About, then Clear History and
+  Data alone at the end), each row with its glyph; Page Appearance's "Off" reads "Original".
+  Nothing was removed and nothing takes a tap more. docs/ui-reference.md, "Settings"; decision:
+  "Settings, simplified: the person first, rows in cards".
+
+- **Holding a message in a group makes the person's profile picture disappear; review that whole
+  UI (owner, 2026-12-09, TestFlight):** fixed on branch `msg-hold-menu`, for the next TestFlight
+  once merged. The hold lifted the whole row, cut to the bubble's outline, so everything else in
+  the row went the moment the press was felt, half a second before the blur: the sender's face
+  and name, the state under the message, the faces of who read it. After the menu closed the
+  row stood for about 0.7 s with bare text (no bubble, no face) until the system gave it back.
+  Now only the message lifts; the rest of the row stays and blurs with the conversation, and is
+  there when the blur clears. What the review found (file and line on dev 0e2eb38b), all fixed
+  here:
+  1. `ConversationViewController.swift:1585`: the preview's view was the cell's whole
+     `contentView` with the bubble as its visible path. Fix: the message's own parts live in
+     `ChatMessageCell.liftView`, and that view is what lifts; the face, name, footer, seen faces
+     and earlier versions are outside it.
+  2. Same line, on the way back: the row showed text with no bubble, face or name for about
+     0.7 s after the blur cleared (the system returns the lifted view only when it reports the
+     close over). Fixed by 1: the row keeps everything but the message, and the message lands
+     on it.
+  3. `ConversationViewController.swift:1555` and `:1562`: the message came back to whatever
+     row sat at the index path the menu opened on. Fix: the row is found by the message's id.
+  4. `ConversationViewController.swift:635` and `:700`: a message that arrived (or a row that
+     went) while the menu was up reloaded the list, which hands the lifted row's cell to
+     another message under the menu. Fix: no row comes or goes from the press until the system
+     reports the menu's close over; those rows show then (`rowsAfterMenu`). Hide covers the
+     waiting rows too. Changes in place
+     (a reaction, who read it) still show at once.
+  5. `ConversationViewController.swift:1574`: text with no bubble (emoji alone) lifted as a
+     square with a shadow around it. Fix: no shadow path where there is no plate.
+  6. No signpost on the hold (AGENTS.md). Added: `messages.menu.lift`, `messages.menu.drop`.
+  Found and not fixed, each needs its own lane:
+  7. On the Duo's outer screen (simulator), a hold with the keyboard down brings the keyboard
+     up over the menu and the held message; with the keyboard up it steps aside as designed.
+     dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
+     no field reports the focus while the menu is up, so the cause is not known yet. To check
+     on a Duo first: the simulator may be alone in this.
+  8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
+     0.7 s after the blur clears: the system keeps the lifted message until it reports the
+     close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not
+     fly the message back, or a preview of Plain's own.
+  Left as it is, on purpose: the system places the lifted message beside its menu (a few points
+  to the side, more near the screen's edges, a message taller than the screen scaled to fit),
+  plays the lift's haptic and crossfades under Reduce Motion; Plain adds nothing to those. The
+  menu's items and order did not change (docs/state-rules.md). docs/decisions.md, "A held
+  message lifts by itself".
+
+- **Signing in on another phone read as stuck (owner, 2026-12-09: "I must be able to log in
+  from another device like this and the keys thing needs to fix itself… we can't release like
+  this"; later "it seemed kind of stuck; this whole experience needs to be improved"):** step 1
+  built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
+  "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
+  and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
+  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
+  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
+  device without the account key".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot
@@ -80,6 +225,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
   tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
   drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
+
+- **The share extension is bulky; sending should come first (owner, 2026-12-09):** "the share
+  extension UI can be made more elegant; the buttons are huge right now and the share in Plain
+  Messages should be the top priority". Built on branch `share-sheet-design`, pushed, not merged.
+  "Plain" in another app's share sheet is now a paper card at the screen's foot over the dimmed
+  app, as tall as what it holds: the link as one compact line, the people filling the card (56 pt
+  faces, four to a phone's row), search only past three rows of them; Read Later and Add to
+  Favorites are two quiet capsules at the card's foot, and that place becomes the note with Send
+  inside it once someone is picked. Outcomes show in place by symbol and motion. Every feature
+  kept. docs/decisions.md, "Share sheet: a card sized to its content".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

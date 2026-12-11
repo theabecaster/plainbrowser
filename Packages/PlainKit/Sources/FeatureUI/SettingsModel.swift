@@ -217,6 +217,16 @@ extension PageAppearance {
         case .light: "Light"
         }
     }
+
+    /// Settings' word for it, where it stands as a value with no page beside it: "Off" there
+    /// doesn't say what is off (polish backlog, 2026-12-09), so the choice that changes nothing
+    /// is named for what the pages show.
+    public var settingsTitle: String {
+        switch self {
+        case .off: String(localized: "Original")
+        case .dark, .light: title
+        }
+    }
 }
 
 // MARK: - Wording

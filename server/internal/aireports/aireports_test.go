@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 // fixture is docs/messages-fixtures/ai-reports.json, shared with the app.
@@ -87,7 +89,8 @@ func newEnv(t *testing.T) *env {
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
-		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
+		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com",
+		BlockedWords: wordlist.Default()}
 	a, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		Clock: e.clock, Bucket: bucket.NewMemory(e.clock.Now), ManualJobs: true})
 	if err != nil {
@@ -313,10 +316,14 @@ func TestOwnerListShowClose(t *testing.T) {
 		t.Fatalf("show:\n%s", out)
 	}
 	var env ops.Env = ops.Env{Pool: e.app.Pool, Clock: e.clock, Auth: e.app.Auth, Out: io.Discard}
-	if err := env.Run(context.Background(), []string{"reports", "close", id, "--outcome", "banned"}); err == nil {
+	if err := env.Run(context.Background(), []string{"reports", "close", id, "--outcome", "banned", "--rev", "1"}); err == nil {
 		t.Fatal("banned accepted for an AI report")
 	}
-	run("reports", "close", id, "--outcome", "no_action", "--note", "prompt change")
+	var rev int
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT rev FROM ai_reports WHERE report_id = $1`, id).Scan(&rev); err != nil {
+		t.Fatal(err)
+	}
+	run("reports", "close", id, "--outcome", "no_action", "--rev", strconv.Itoa(rev), "--note", "prompt change")
 	if e.count(`state = 'closed' AND report_id = $1`, id) != 1 {
 		t.Fatal("not closed")
 	}

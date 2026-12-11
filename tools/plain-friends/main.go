@@ -70,7 +70,9 @@ type Friend struct {
 	// devices were last looked up, and the last comment seeding try.
 	reviewID                    proto.ID
 	reviewLooked, devicesLooked time.Time
-	seedTried                   time.Time
+	// greeting is the hello under way (welcomeMark), "" for none.
+	greeting  string
+	seedTried time.Time
 	// Receiving (stream.go): the stream's state, its clock, and the
 	// heartbeat file.
 	rx            receiver

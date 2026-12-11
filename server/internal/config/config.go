@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 // Config is every setting the server reads at start.
@@ -139,6 +141,12 @@ type Config struct {
 	ReportAlertEmail string
 	// ReportAlerts are the alert mail's pace and the auto-hold rule.
 	ReportAlerts ReportAlerts
+	// ModNotices is PLAIN_MOD_NOTICES (docs/research/mod-notices-design.md
+	// §12): "off" (the default: the app's notices routes answer 404 and no
+	// push or email goes), "routes" (the four routes answer), or "all" (the
+	// routes, the account push and the ban emails). Decisions are recorded
+	// whatever it says.
+	ModNotices string
 	// Review holds App Review's sign-ins (docs/decisions.md, "App Review:
 	// the review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for
 	// the reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for
@@ -147,6 +155,13 @@ type Config struct {
 	// the code works only once `plain-server review setup` marked the
 	// address's account (auth §4A "Review sign-in"). Empty: none.
 	Review []ReviewSignIn
+	// BlockedWords is the Site Comments word list
+	// (docs/research/private-tuning-design.md §2): PLAIN_BLOCKED_WORDS,
+	// the base64 of the gzip of a list that replaces the built-in one;
+	// "builtin" for the built-in list, chosen; unset, the built-in list in
+	// dev, and prod refuses to start. A malformed value is refused in
+	// every environment. Load always fills it.
+	BlockedWords wordlist.List
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is
@@ -453,6 +468,9 @@ func Load(get Getenv) (Config, error) {
 			c.StorageBudgetBytes = n
 		}
 	}
+	if c.BlockedWords, err = wordlist.Load(get(wordlist.Var)); err != nil {
+		errs = append(errs, err.Error())
+	}
 	c.ReportAlerts = DefaultReportAlerts()
 	if v := strings.TrimSpace(get("PLAIN_REPORT_ALERT_EMAIL")); v != "" {
 		// One bare address: never echoed in the error.
@@ -470,6 +488,14 @@ func Load(get Getenv) (Config, error) {
 		} else {
 			c.ReportAlerts.HoldReporters = n
 		}
+	}
+	switch v := strings.TrimSpace(get("PLAIN_MOD_NOTICES")); v {
+	case "", "off":
+		c.ModNotices = "off"
+	case "routes", "all":
+		c.ModNotices = v
+	default:
+		errs = append(errs, "PLAIN_MOD_NOTICES must be off, routes or all")
 	}
 	review, reviewErrs := loadReview(get, c.WebHost)
 	c.Review = review
@@ -513,6 +539,7 @@ func requireProd(c Config) []string {
 	need(supportAddress(c.SupportEmail), "PLAIN_SUPPORT_EMAIL (the /support page and the ban notice)")
 	need(c.DBVolumeBytes > 0, "PLAIN_DB_VOLUME_BYTES (the disk check)")
 	need(c.HostRouting, "PLAIN_HOST_ROUTING on (the API and web hosts apart)")
+	need(c.BlockedWords.Source != wordlist.SourceDefault, "PLAIN_BLOCKED_WORDS (the Site Comments word list, or builtin for the built-in one)")
 	if len(missing) == 0 {
 		return nil
 	}

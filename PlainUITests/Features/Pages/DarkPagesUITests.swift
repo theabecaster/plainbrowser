@@ -309,7 +309,7 @@ final class DarkPagesUITests: XCTestCase {
         attachEveryScreen("pt-app-light-0-suggestion")
         app.buttons["darkPagesSuggestion.noThanks"].tap()
         // A default of Off chosen by hand, so each pick below is for its site only.
-        for choice in ["Dark", "Off"] { choosePageDefault(app, choice) }
+        for choice in ["Dark", "Original"] { choosePageDefault(app, choice) }
         for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {
             if appearance == "Dark" { chooseAppearance(app, "Dark") }
             let pages = [(server.address("/dark-only-site"), "Dark Only", "dark-site"), (otherSite("/light-site"), "Light Only", "light-site")]
@@ -407,7 +407,7 @@ final class DarkPagesUITests: XCTestCase {
             pages.insert(("https://developer.apple.com/design/human-interface-guidelines/tab-bars", "live"), at: 0)
         }
         for (address, name) in pages {
-            choosePageDefault(app, "Off")
+            choosePageDefault(app, "Original")
             let field = app.textFields["searchField"]
             if !(field.exists && field.hasKeyboardFocus) {
                 app.buttons["addressPill"].tap()
@@ -461,7 +461,7 @@ final class DarkPagesUITests: XCTestCase {
         try XCTSkipIf(app.windows.firstMatch.frame.width >= 600, "the top bar covers the status area here")
         continueAfterFailure = true
         chooseAppearance(app, "Light")
-        choosePageDefault(app, "Off")
+        choosePageDefault(app, "Original")
         app.go(to: server.address("/light-sticky-glass"), heading: "Sticky Nav", timeout: 15)
         // The page paints; brightness comes from a screenshot, with no state to wait on.
         pause(1)
@@ -493,7 +493,7 @@ final class DarkPagesUITests: XCTestCase {
         try XCTSkipIf(window.frame.width >= 600, "the top bar covers the status area here")
         continueAfterFailure = true
         chooseAppearance(app, "Light")
-        choosePageDefault(app, "Off")
+        choosePageDefault(app, "Original")
         app.go(to: server.address("/light-sticky-glass"), heading: "Sticky Nav", timeout: 15)
         // The page paints; brightness comes from a screenshot, with no state to wait on.
         pause(1)

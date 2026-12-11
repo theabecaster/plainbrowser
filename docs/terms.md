@@ -40,7 +40,7 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 ## Your content
 
 - What you write is yours. Comments you post in Site Comments are public, with your handle, and you let Plain store and show them to anyone who opens that site's comments, until you delete them.
-- Plain may remove content and suspend or end accounts that break these terms or the law. Only a person ends an account, never a machine.
+- Plain may remove content and suspend or end accounts that break these terms or the law. Only a person bans an account, never a machine. An account that never picks a handle is deleted after 30 days.
 
 ## Changes and contact
 

@@ -42,6 +42,18 @@ final class CommentMentionTapTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
     }
 
+    /// Waits until two screenshots in a row match: the thread's rows fade in after the comment
+    /// is already in the tree, so a capture taken then shows an empty sheet.
+    private func waitForStillScreen(timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = XCUIScreen.main.screenshot().pngRepresentation
+        while Date() < deadline {
+            let next = XCUIScreen.main.screenshot().pngRepresentation
+            if next == last { return }
+            last = next
+        }
+    }
+
     /// Posts the made-up row's tap to the running app.
     private func tapRow() {
         CFNotificationCenterPostNotification(
@@ -72,6 +84,7 @@ final class CommentMentionTapTests: XCTestCase {
         let app = launch(thread: "shared")
         XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
         XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        waitForStillScreen()
         attachEveryScreen("cold-found")
         // Under the sheet: the card's page, in a regular tab.
         XCTAssertNotEqual(app.buttons["addressPill"].label, "Private Address")
@@ -177,6 +190,7 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
         XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
         XCTAssertFalse(app.scrollViews["tabGallery"].exists, "the switcher gave way")
+        waitForStillScreen()
         attachEveryScreen("warm-found")
         closeSheet(app)
         expectPage(app)
@@ -205,6 +219,7 @@ final class CommentMentionTapTests: XCTestCase {
         tapRow()
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
         XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        waitForStillScreen()
         attachEveryScreen("private-found")
         closeSheet(app)
         expectPage(app)

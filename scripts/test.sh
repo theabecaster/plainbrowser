@@ -133,10 +133,13 @@ swift_complete() {
 # failure's evidence (a DarkPages bar-swipe failure, 1 of 15, lost its screenshots that way,
 # 2026-12-11). <root> is PLAIN_KEEP_DIR (check.sh gives each job its own, and brings it back), else
 # build/test-kept/loose. A capture is copied into a .part folder and named only once every copy
-# worked, so a failed one never counts. The newest PLAIN_KEEP_FAILED (default 5) in <root> are
-# kept (bundles are large), and any other job's folder older than 12 h (its check.sh died before it
-# brought it back) is removed. Best effort: nothing here can change a verdict or stop the script.
+# worked, so a failed one never counts; a .part left by an interrupted copy is removed after 1 h.
+# The newest PLAIN_KEEP_FAILED (default 5) in <root> are kept (bundles are large), and any other
+# job's folder older than 24 h is removed: its check.sh died before bringing it back (a queued job
+# ends within 6 h, so none older is still running or being fetched). Best effort: nothing here can
+# change a verdict or stop the script.
 keep_failed() {
+  setopt localoptions extendedglob
   local n=${PLAIN_KEEP_FAILED:-5} root=${PLAIN_KEEP_DIR:-build/test-kept/loose} src stamp dest ok=1
   [[ $n == <-> ]] || n=5
   stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null) || stamp=nodate
@@ -153,11 +156,12 @@ keep_failed() {
     { rm -rf $dest.part; } 2>/dev/null || true
     print -r -- "  could not keep the evidence of ${1:t} (a copy failed)"
   fi
-  local kept=($root/*~*.part(N/On))
+  local kept=($root/*~*.part(N/On)) stale=($root/*.part(N/mh+1))
   if (( ${#kept} > n )); then
     { rm -rf ${kept[$((n + 1)),-1]}; } 2>/dev/null || true
   fi
-  { find build/test-kept -mindepth 1 -maxdepth 1 -type d -mmin +720 ! -path "$root" -exec rm -rf {} + ; } 2>/dev/null || true
+  (( ${#stale} )) && { rm -rf $stale; } 2>/dev/null
+  { find build/test-kept -mindepth 1 -maxdepth 1 -type d -mmin +1440 ! -path "$root" -exec rm -rf {} + ; } 2>/dev/null || true
   return 0
 }
 
@@ -209,7 +213,7 @@ if [[ $swift != none ]]; then
       note "FAIL $label: ${#fails} failed (build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     fi
-    keep_failed build/test/swift.log build/test/swift*.xml(N) build/test/swift-rerun.log build/test/swift-rerun
+    keep_failed build/test/swift.log build/test/swift*.xml(N) build/test/swift-list.*(N) build/test/swift-rerun.log build/test/swift-rerun
   fi
 fi
 

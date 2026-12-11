@@ -363,6 +363,27 @@ import Testing
         model.close()
     }
 
+    /// Row 52b3 with row 37: a reply the sheet opens at, under a parent Messages is still
+    /// deleting that the first page did not hold. The parent shows as "Deleted comment", never its
+    /// words, and a refusal later puts it back.
+    @Test func row52b3_row37_aParentStillBeingDeletedStaysDeletedAboveTheOpenedReply() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [sam])]
+        client.oneFound = (leo, ana)
+        let model = model(client, openAt: leo.id)
+        model.isDeleting = { $0 == ana.id }
+        await model.load()
+        #expect(model.threads.first?.id == ana.id, "the reply still shows under its parent's place")
+        #expect(model.threads.first?.root.state == .deleted)
+        #expect(model.threads.first?.root.body == "")
+        #expect(model.threads.first?.root.handle == nil)
+        #expect(model.threads.first?.replies.map(\.id) == [leo.id])
+        #expect(model.openedAt == leo.id)
+        #expect(model.deleteRefused(ana.id), "the sheet kept the parent for a refusal")
+        #expect(model.threads.first { $0.id == ana.id }?.root.body == ana.body)
+        model.close()
+    }
+
     @Test func theComposerFollowsTheAccount() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana])]

@@ -803,7 +803,10 @@ public struct SiteCommentPerson: Identifiable {
                 return
             }
             if let parent = found.parent {
-                var thread = threads.first { $0.id == parent.id } ?? SiteCommentThread(root: parent)
+                // A parent Messages is still deleting shows as "Deleted comment" above the reply,
+                // as a read shows it, and is kept for a refusal.
+                var thread = threads.first { $0.id == parent.id }
+                    ?? SiteCommentThread(root: withoutDeleting([parent], keepingPlace: true)[0])
                 thread.replies = [found.comment]
                 thread.isExpanded = true
                 thread.earlierReplies = max(0, parent.replyCount - 1)
@@ -1619,14 +1622,16 @@ public struct SiteCommentPerson: Identifiable {
 
     /// The comments a read lists, without those Messages is still deleting: a top-level one with
     /// replies stays as "Deleted comment", as a Delete leaves it. Each is kept for a refusal.
-    private func withoutDeleting(_ comments: [SiteComment], parent: UUID? = nil) -> [SiteComment] {
+    /// `keepingPlace`: a top-level one keeps its place even when the read counts no replies (a
+    /// shared reply's parent, which has one).
+    private func withoutDeleting(_ comments: [SiteComment], parent: UUID? = nil, keepingPlace: Bool = false) -> [SiteComment] {
         var out: [SiteComment] = []
         for (index, comment) in comments.enumerated() {
             guard isDeleting(comment.id) else {
                 out.append(comment)
                 continue
             }
-            let keepsPlace = parent == nil && comment.replyCount > 0
+            let keepsPlace = parent == nil && (keepingPlace || comment.replyCount > 0)
             if deletingCopies[comment.id] == nil {
                 deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace)
             }

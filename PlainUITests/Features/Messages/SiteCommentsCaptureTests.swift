@@ -101,10 +101,10 @@ final class SiteCommentsCaptureTests: XCTestCase {
         XCTAssertTrue(liked.isSelected, "a liked comment's heart is selected")
         let replies = app.buttons.matching(identifier: "siteComment.replies").element(boundBy: 0)
         XCTAssertEqual(replies.label, LF("%lld Replies", 2))
-        XCTAssertEqual(replies.value as? String, "collapsed")
+        XCTAssertEqual(replies.value as? String, L("collapsed"))
         replies.tap()
         pause(1)
-        XCTAssertEqual(replies.value as? String, "expanded")
+        XCTAssertEqual(replies.value as? String, L("expanded"))
         let link = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", LF("Link, %@", "nytimes.com"))
         ).firstMatch

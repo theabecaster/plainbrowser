@@ -20,8 +20,9 @@ import WebEngine
 ///   menu has gone (`FixedChoices.switcherHintWindow` for it to go). A tab brought to the front:
 ///   once that tab's first page has loaded. The arming lasts through the field, the typing and the
 ///   go of a New Tab, and the touches of the act (typing, a suggestion, a favourite) never skip
-///   it; the load must finish within `FixedChoices.switcherHintLoadWindow` of its start. Leaving
-///   that tab, closing it or opening the switcher first skips it.
+///   it. No clock on that load (lead, 2026-12-11: a slow network must not cost the lesson; the
+///   quiet-screen check protects the person): it lasts until the load finishes or fails, and a
+///   failed load skips it. Leaving that tab, closing it or opening the switcher first skips it.
 /// - Then `FixedChoices.switcherHintSettle`, and it starts only on a quiet screen
 ///   (`SwitcherHintMoment`): no finger, no scroll or glide, no sheet, menu or keyboard, the bar
 ///   expanded and still. Otherwise it skips, never waits to start later; the next tab the person
@@ -56,8 +57,8 @@ final class SwitcherHint {
         let at: ContinuousClock.Instant
         /// A tab brought to the front: the act is over once its first page has loaded.
         let inFront: Bool
-        /// That page's load began (the go of a New Tab, a link's new tab).
-        var loadStart: ContinuousClock.Instant?
+        /// That page's load began (the go of a New Tab, a link's new tab), so its end is the act's.
+        var loadBegan: Bool
         /// The act is over: the settle runs, and a touch now skips it.
         var isOver: Bool
     }
@@ -100,7 +101,7 @@ final class SwitcherHint {
         // A link's new tab may be loading already: its load began with the act.
         armed = Act(
             tab: browser.currentTab?.id, url: browser.currentTab?.url, at: .now, inFront: inFront,
-            loadStart: inFront && browser.currentTab?.isLoading == true ? .now : nil, isOver: !inFront
+            loadBegan: inFront && browser.currentTab?.isLoading == true, isOver: !inFront
         )
         if !inFront { startCountdown() }
     }
@@ -111,16 +112,14 @@ final class SwitcherHint {
         guard var act = armed, act.inFront, !act.isOver, let browser else { return }
         guard browser.currentTab?.id == act.tab else { return skip("navigated") }
         if isLoading {
-            if act.loadStart == nil {
-                act.loadStart = .now
+            if !act.loadBegan {
+                act.loadBegan = true
                 armed = act
             }
             return
         }
-        guard let start = act.loadStart else { return }
-        if isFailed || start.duration(to: .now) > .seconds(FixedChoices.switcherHintLoadWindow) {
-            return skip(SwitcherHintMoment.Skip.loading.rawValue)
-        }
+        guard act.loadBegan else { return }
+        if isFailed { return skip(SwitcherHintMoment.Skip.loading.rawValue) }
         act.isOver = true
         armed = act
         startCountdown()

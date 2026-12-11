@@ -286,8 +286,9 @@ on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of
   their tap opens in a new tab (`target=_blank`). Tabs restored at launch, synced or opened by a
   page by itself never arm it. Its one moment is `switcherHintSettle` (0.3 s) after the act is
   over. A tab put behind: once the act's menu has gone (`switcherHintWindow`, 1.5 s, for it to
-  go). A tab brought to the front: once that tab's first page has loaded, within
-  `switcherHintLoadWindow` (5 s) of the load's start. The arming lasts through a New Tab's field,
+  go). A tab brought to the front: once that tab's first page has loaded, however long the load
+  takes (a slow network must not cost the lesson; the quiet-screen check protects the person), and
+  a failed load skips it. The arming lasts through a New Tab's field,
   typing and go, and the touches of the act (typing, a suggestion, a favourite) never skip it.
   Leaving that tab, closing it or opening the switcher first skips it. It starts then only
   on a quiet screen (`SwitcherHintMoment`): no finger anywhere on the screen, no scroll or glide,

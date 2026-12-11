@@ -1537,10 +1537,6 @@ public enum FixedChoices {
     /// The longest the act's menu may take to go before the moment is lost (its dismissal takes
     /// about 0.4 s): later than this the motion would come from nowhere, so it skips.
     public static let switcherHintWindow: Double = 1.5
-    /// The longest the first page of a tab brought to the front (New Tab after its go, a link's
-    /// new tab) may take to load, from the load's start, before the moment is lost: a page slower
-    /// than this has the person reading or waiting, and a motion then would come from nowhere.
-    public static let switcherHintLoadWindow: Double = 5
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

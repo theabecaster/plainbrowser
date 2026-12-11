@@ -266,7 +266,8 @@ final class AutoFillTests: XCTestCase {
     }
 
     /// A card typed into Settings' editor: the number groups as it is typed (one wrapping field),
-    /// takes the next digits where it ends, and Save lists the card. (Each filled field's name above
+    /// takes the next digits where it ends, the expiry gains its slash without losing a key (it lost
+    /// one under load, "03/9" for "03/29", 2026-12-10), and Save lists the card. (Each filled field's name above
     /// it is hidden from VoiceOver, which reads the field's label: the matrix shots show it.)
     func testACardTypedInSettingsGroupsItsNumberAndKeepsItsFieldNames() throws {
         let app = try launch(seed: "")
@@ -283,6 +284,11 @@ final class AutoFillTests: XCTestCase {
         let expiry = app.textFields["autoFill.field.expiry"]
         expiry.tap()
         expiry.typeText("0329")
+        XCTAssertEqual(expiry.value as? String, "03/29")
+        // Deleting back over the slash takes the month's last digit with it; typed again, every key stays.
+        expiry.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        XCTAssertEqual(expiry.value as? String, "0")
+        expiry.typeText("329")
         XCTAssertEqual(expiry.value as? String, "03/29")
         let name = app.textFields["autoFill.field.name"]
         name.tap()

@@ -328,25 +328,17 @@ struct AutoFillCardEditor: View {
                     NamedField("Card Number", isEmpty: number.isEmpty) {
                         // Vertical: at the accessibility sizes the number wraps instead of scrolling
                         // its last digits out of view. The number pad has no Return to add a line.
-                        TextField("Card Number", text: $number, prompt: fieldPrompt("Card Number"), axis: .vertical)
+                        TextField("Card Number", text: shaped($number, by: Self.shapedNumber), prompt: fieldPrompt("Card Number"), axis: .vertical)
                             .textContentType(.creditCardNumber)
                             .keyboardType(.numberPad)
                             .focused($focus, equals: .number)
-                            .onChange(of: number) { _, typed in
-                                let grouped = CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
-                                if grouped != typed { number = grouped }
-                            }
                             .accessibilityIdentifier("autoFill.field.number")
                     }
                     NamedField("Expires", isEmpty: expiry.isEmpty) {
-                        TextField("Expires MM/YY", text: $expiry, prompt: fieldPrompt("Expires MM/YY"))
+                        TextField("Expires MM/YY", text: shaped($expiry, by: Self.shapedExpiry), prompt: fieldPrompt("Expires MM/YY"))
                             .textContentType(.creditCardExpiration)
                             .keyboardType(.numberPad)
                             .focused($focus, equals: .expiry)
-                            .onChange(of: expiry) { old, typed in
-                                let shaped = Self.shapedExpiry(typed, was: old)
-                                if shaped != typed { expiry = shaped }
-                            }
                             .accessibilityIdentifier("autoFill.field.expiry")
                     }
                     NamedField("Name on Card", isEmpty: name.isEmpty) {
@@ -444,8 +436,21 @@ struct AutoFillCardEditor: View {
         }
     }
 
+    /// The field's text, shaped as it is set: the text a key leaves is shaped in the same turn, so
+    /// the next key lands on the shaped text. Shaping in `onChange` came a view update later and,
+    /// when the next key came first, wrote the older text back over it (AutoFillTests saw "03/9"
+    /// for "03/29" on a loaded test Mac, 2026-12-10).
+    private func shaped(_ text: Binding<String>, by shape: @escaping (String, String) -> String) -> Binding<String> {
+        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0, text.wrappedValue) })
+    }
+
+    /// "4242424242424242" becomes "4242 4242 4242 4242" as it is typed, at most 19 digits.
+    nonisolated static func shapedNumber(_ typed: String, was _: String) -> String {
+        CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
+    }
+
     /// "0329" becomes "03/29" as it is typed; deleting back over the slash takes it too.
-    static func shapedExpiry(_ typed: String, was old: String) -> String {
+    nonisolated static func shapedExpiry(_ typed: String, was old: String) -> String {
         let digits = String(typed.filter(\.isNumber).prefix(4))
         if typed.count < old.count, old.hasSuffix("/") { return String(digits.dropLast()) }
         if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }

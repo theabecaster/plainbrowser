@@ -631,6 +631,46 @@ import Testing
         await stop(ana1b, ana2, ana3, ben)
     }
 
+    /// A receipt that reaches a new phone through its queue before the history log brought the
+    /// message it names waits for that message, as one from the log does. The new phone ends on
+    /// Delivered like the others, never on Sent for good (flaky b50: ana2's a1 in
+    /// `convergesThroughOutagesKeyChangesDeletionAndRestore`). Ordered by the fake server, no sleeps.
+    @Test func aQueueReceiptBeforeItsMessageFromTheLogWaitsForIt() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        try await eventually("ben knows the chat") { await ben.probe.conversations.contains { $0.id == chat } }
+        // Ben is away: his Delivered goes only after Ana's new phone is in her list.
+        await ben.engine.setActive(false)
+        _ = await ana1.send("a1: hi Ben", in: chat)
+        try await eventually("a1 is in the log") {
+            let left = await unsent(ana1), logged = await server.historyCount("ana")
+            return left == 0 && logged >= 1
+        }
+        // The new phone cannot read the log yet, and a1 reaches it only from there.
+        await server.hold("/v1/history/records", of: "ana")
+        let ana2 = try await phone(of: ana1, name: "ana")
+        // Ben's queue holds a1, then Ana's new list: one batch, so his receipt is sealed to ana2.
+        try await online(ben)
+        try await eventually("ana1 shows Delivered") { await ana1.item("a1: hi Ben", in: chat)?.delivery == .delivered }
+        // The precondition: ana2 took Ben's receipt from its queue while a1 was not there.
+        let benID = try #require(ID16(uuidString: await ben.accountID)).uuidString
+        let store2 = try #require(await ana2.engine.store)
+        try await eventually("ana2 took Ben's receipt") {
+            let n = (try? await store2.read { db in try db.int("SELECT count(*) FROM replay WHERE sender_account = ?", [benID]) ?? 0 }) ?? 0
+            return n > 0
+        }
+        #expect(await ana2.texts(in: chat).isEmpty)
+
+        // The log opens: a1 comes, and the log's copy of the receipt (ana1's upload) after it.
+        await server.release("/v1/history/records")
+        try await eventually("the receipt is in the log") { await unsent(ana1) == 0 }
+        await ana2.engine.readHistory()
+        #expect(await ana2.texts(in: chat) == ["a1: hi Ben"])
+        #expect(await ana2.item("a1: hi Ben", in: chat)?.delivery == .delivered)
+        await stop(ana1, ana2, ben)
+    }
+
     /// The owner's rule under the hard cases (review round 2, package 3): one of Ana's phones is
     /// offline past the queue's 30 days while Ben changes his key and Ana adds a phone; a friend
     /// deletes her account and the server drops her keys; the server is restored to an earlier

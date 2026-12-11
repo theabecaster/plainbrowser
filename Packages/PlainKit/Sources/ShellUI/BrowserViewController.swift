@@ -383,7 +383,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Back from the background: idle tabs move to the archive.
     @objc private func willEnterForeground() {
+        // A saved session whose read failed at launch is read again; the tabs opened since join it,
+        // its idle tabs get the pass this return could not run without it, and profiles deleted
+        // meanwhile lose their data. A read that came in on leaving owes the same.
+        session.retrySessionRead { [weak self] in
+            self?.archiveIdleTabs()
+            self?.finishProfileDeletions()
+        }
         archiveIdleTabs()
+        finishProfileDeletions()
         // Another app may have copied a link (checked without reading it).
         refreshCopiedLink()
         // Back from Settings after Set as Default Browser: the card goes if Plain is the default.

@@ -265,8 +265,8 @@ import Testing
         #expect(waiting == 1)
         try await world.findLinks()
         #expect(try await world.all(.links).count == 1)
-        let waiting = try await world.store.read { db in try db.int("SELECT count(*) FROM gallery_link_todo") }
-        #expect(waiting == 0)
+        let left = try await world.store.read { db in try db.int("SELECT count(*) FROM gallery_link_todo") }
+        #expect(left == 0)
     }
 
     // MARK: Pins
@@ -361,7 +361,8 @@ import Testing
         for _ in 0..<9 { MessagesEngine.apply(.pin(ID16.random().uuidString, true), to: &record) }
         let keys = AccountData.Keys(AccountKey(), account: .random())
         let data = MessagesEngine.settingsData(record)
-        #expect(throws: Never.self) { _ = try keys.sealSettings(data) }
+        // Seals, or the test throws.
+        _ = try keys.sealSettings(data)
         // The pins' share, for the design's budget (§7.2).
         let pinsOnly = MessagesEngine.settingsData(["gallery_pins": record["gallery_pins"] ?? [:]]).count
         #expect(pinsOnly < 14_000, "200 pins: \(pinsOnly) bytes")

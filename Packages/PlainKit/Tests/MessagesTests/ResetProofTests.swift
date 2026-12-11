@@ -653,6 +653,80 @@ struct ResetProofTests {
         #expect(try old.secrets.read(.endedSession) == oldToken, "the check went though the vault never took its answer")
     }
 
+    /// Ana signs out on her one phone and the server takes the sign-out, but its 204 is held on
+    /// the way back: the vault has her token to ask about meanwhile.
+    func signOutAnswerHeld(_ server: FakeServer) async throws -> TestDevice {
+        let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await phone.signUp(name: "ana", handle: "ana")
+        let signOut = "/v1/auth/sign-out"
+        await server.holdAnswers(signOut)
+        try await phone.engine.signOut()
+        try await eventually("the sign-out's answer on its way") { await server.answersWaiting(signOut) > 0 }
+        #expect(try phone.secrets.resetProofNames().count == 1)
+        return phone
+    }
+
+    /// A confirmed sign-out's answer that left before another account signed in and lands after
+    /// (review rx-code6 to rx-code8): the sign-in cleared Ana's token, and the 204 never brings
+    /// it back.
+    @Test func anotherAccountsSignInStopsALateSignOutAnswer() async throws {
+        let server = FakeServer()
+        let phone = try await signOutAnswerHeld(server)
+        try await phone.engine.signInForDevelopment(name: "ben")
+        #expect(try phone.secrets.resetProofNames().isEmpty, "Ben's sign-in kept Ana's token")
+        await server.releaseAnswers("/v1/auth/sign-out")
+        await phone.engine.leavingTask?.value
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty, "the sign-out's answer never landed")
+        #expect(try phone.secrets.resetProofNames().isEmpty, "a late answer brought Ana's token back")
+    }
+
+    /// A confirmed sign-out's answer that left before Delete Account emptied the vault and lands
+    /// after it (review rx-code7): the 204 never brings the token back.
+    @Test func aConfirmedSignOutsLateAnswerNeverRefillsAnEmptiedVault() async throws {
+        let server = FakeServer()
+        let phone = try await signOutAnswerHeld(server)
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await phone.engine.deleteAccount()
+        #expect(try phone.secrets.resetProofNames().isEmpty)
+        await server.releaseAnswers("/v1/auth/sign-out")
+        await phone.engine.leavingTask?.value
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty, "the sign-out's answer never landed")
+        #expect(try phone.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
+    }
+
+    /// Signed in again while Sign Out's flush waits on the network (review rx-adv9): Sign Out
+    /// stops, and the new session's token stays. The flush is held, not timed: the sign-in lands
+    /// while it waits. Sign Out's own 3 s bound could still end the wait first on a stalled Mac;
+    /// then it erases the old session before the sign-in, and the new session stays all the same,
+    /// so every check below holds in both orders.
+    @Test func aSignOutOvertakenByASignInKeepsTheNewSession() async throws {
+        let server = FakeServer()
+        let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await phone.signUp(name: "ana", handle: "ana")
+        try await phone.engine.closeForTest()
+        let oldToken = try #require(try phone.secrets.read(.session))
+        // A saved name the account lacks (its write failed): Sign Out's flush sends it, and the
+        // read it starts with waits.
+        let profile = "/v1/account/profile"
+        await server.fail(profile, times: 1)
+        try await phone.engine.setProfile(MessagesProfile(name: "Ana"))
+        await server.hold(profile)
+        let leaving = Task { try await phone.engine.signOut() }
+        try await eventually("the flush waits") { await server.waitingCount(profile) > 0 }
+        let epoch = await phone.engine.sessionEpoch
+        let signingIn = Task { try await phone.engine.signInForDevelopment(name: "ana") }
+        try await eventually("signed in again") { await phone.engine.sessionEpoch > epoch }
+        await server.release(profile)
+        try await signingIn.value
+        if case .failure(let error) = await leaving.result {
+            #expect((error as? MessagesError) == MessagesError.server(code: "superseded"))
+        }
+        let newToken = try #require(await phone.engine.token, "Sign Out erased the new session")
+        #expect(Base64URL.decode(newToken) != oldToken)
+        #expect(try phone.secrets.read(.session) == Base64URL.decode(newToken), "Sign Out erased the new session's token")
+        #expect(try ResetProofVault(phone.secrets).holds(oldToken), "the old token went unkept")
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

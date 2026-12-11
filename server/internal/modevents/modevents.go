@@ -470,31 +470,36 @@ func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
 // Generation is an account's generation token (account history's
 // generation, review 88-2): the revision floor (mod_floor's highest) and the
 // account's ban change count (target_changes 'b:<id>'), read in one
-// statement. The count moves with every ban and unban, by either build, and
-// goes back to none only when retention forgets it (ForgetBanCounts), once
-// the account has no ban decision left; every decision made after a read
-// starts above the floor read (nextRev), and its deletion raises the floor
-// to at least its revision (0032). So the token moves on any change of the
-// account's ban, and a count gone back to none never repeats a token read
-// before the ban: a command read before either is refused
-// (CheckGeneration). The two numbers are kept apart, never added: a
-// count forgotten to 0 while the floor rose by as much would repeat a sum.
+// statement (GenerationSQL). The count only rises (every ban and unban, by
+// either build), except when retention forgets it (ForgetBanCounts), and
+// that raises the floor in the same transaction (review 91-1); the floor
+// never falls. So a later token equals an earlier one only when nothing
+// changed the account's ban between them, and a command read before any
+// change is refused (CheckGeneration). The two numbers are kept apart,
+// never added: a sum repeats when one falls as the other rises.
 func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
 	var floor, n int64
-	err := q.QueryRow(ctx, `SELECT coalesce((SELECT max(rev) FROM mod_floor), 0),
-		coalesce((SELECT n FROM target_changes WHERE target = $1), 0)`, "b:"+account.String()).Scan(&floor, &n)
-	if err != nil {
+	if err := q.QueryRow(ctx, `SELECT `+GenerationSQL, account).Scan(&floor, &n); err != nil {
 		return "", err
 	}
-	return "g" + strconv.FormatInt(floor, 36) + "." + strconv.FormatInt(n, 36), nil
+	return FormatGeneration(floor, n), nil
+}
+
+// GenerationSQL is a generation's two columns for the account $1, for a
+// statement that reads the account's state with them (account history).
+const GenerationSQL = `coalesce((SELECT max(rev) FROM mod_floor), 0),
+	coalesce((SELECT n FROM target_changes WHERE target = 'b:' || ($1::uuid)::text), 0)`
+
+// FormatGeneration is the token of GenerationSQL's two columns.
+func FormatGeneration(floor, n int64) string {
+	return "g" + strconv.FormatInt(floor, 36) + "." + strconv.FormatInt(n, 36)
 }
 
 // CheckGeneration refuses a command given another generation than the
 // account's now; nil (no --generation) passes. The caller holds the
 // account's row lock (every ban and unban takes it before its count moves,
-// and ForgetBanCounts before it forgets one) and has read the account's
-// decisions first, so a decision retention deleted meanwhile shows here as
-// a moved floor.
+// and ForgetBanCounts before it forgets one), so the token cannot move
+// before the command commits.
 func CheckGeneration(ctx context.Context, q db.Querier, account ids.ID, gen *string) error {
 	if gen == nil {
 		return nil
@@ -1308,7 +1313,9 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 // ForgetBanCounts deletes the ban change count of each account that is not
 // banned and has no ban decision left (review 86): nothing compares with
 // it, and it would tell that the account was banned once, past the
-// retention of every record of it. Each under the account's row lock,
+// retention of every record of it. Forgetting one raises the floor by one
+// in the same transaction (a row naming nothing), so the account's
+// generation never repeats one read before (review 91-1). Each under the account's row lock,
 // which every ban and unban takes before it counts (0031), so a ban that
 // comes meanwhile either finds the count gone and starts it again, or is
 // seen by the checks here.
@@ -1335,8 +1342,9 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			}
 			// A statement after the lock: it sees a decision committed
 			// before the lock was granted.
-			_, err = tx.Exec(ctx, `DELETE FROM target_changes WHERE target = $2
-				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1)`, id, "b:"+id.String())
+			_, err = tx.Exec(ctx, `WITH gone AS (DELETE FROM target_changes WHERE target = $2
+					AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1) RETURNING 1)
+				INSERT INTO mod_floor (rev) SELECT coalesce((SELECT max(rev) FROM mod_floor), 0) + 1 FROM gone`, id, "b:"+id.String())
 			return err
 		}); err != nil {
 			return err

@@ -854,6 +854,27 @@ extension BrowserViewController {
         messagesUI.cardOfferGeneration += 1
     }
 
+    /// The window's input while a card's post waits on iOS (`BrowserWindow.sendEvent`): a
+    /// finger put down outside Messages (the bar, its menus, the page, its edge, a pull to
+    /// reload) or a key is the person's newer intent, whatever it goes on to do, so the post
+    /// does not open over it. Each door that changes the page had been found one at a time
+    /// (second round 16, Codex r52 and r53). Inside Messages (its surface, the side pane) a
+    /// touch is the chat's own.
+    func messagesNoteInput(_ event: UIEvent) {
+        guard messagesUI.isOfferingCardToApp else { return }
+        if let presses = event as? UIPressesEvent {
+            if presses.allPresses.contains(where: { $0.phase == .began }) { messagesNewerPageAsked() }
+            return
+        }
+        guard event.type == .touches, let touches = event.allTouches else { return }
+        let messagesViews = [messagesUI.surface?.view, sidePaneUI.controller?.view].compactMap { $0 }
+        for touch in touches where touch.phase == .began {
+            guard let hit = touch.view, messagesViews.contains(where: { hit.isDescendant(of: $0) }) else {
+                return messagesNewerPageAsked()
+            }
+        }
+    }
+
     /// A card's post opens in Plain: no app took its link.
     private func messagesOpenPostInPlain(_ post: MessagesPost, from controller: MessagesViewController) {
         let state = messagesUI

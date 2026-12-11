@@ -175,6 +175,7 @@ public final class BrowserWindow: UIWindow {
             if watchesLaunchInput { noteLaunchTouches(event) }
         }
         if watchesLaunchInput, event is UIPressesEvent { hasBeenPressed = true }
+        browser?.messagesNoteInput(event)
         #if DEBUG
         // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }

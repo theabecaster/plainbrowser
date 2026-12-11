@@ -178,7 +178,8 @@ public struct TeamReport: Sendable, Equatable, Codable {
     }
 }
 
-/// The person's bodies to Plain Team (§18): `team_report`, `team_q`, `team_consent`, `team_device`. Class
+/// The person's bodies to Plain Team (§18): `team_report`, `team_q`, `team_consent`, `team_log`, `team_device`,
+/// `team_forget`. Class
 /// `control`, notify `none`, sealed to Plain Team's devices only.
 public enum TeamBodies {
     static func shortString(_ o: JSONObjectReader, _ name: String, max: Int) -> String? {
@@ -248,6 +249,11 @@ public enum TeamBodies {
         json(["t": "team_device", "v": 1, "in_reply_to": inReplyTo, "declined": true])
     }
 
+    /// The person deleted this chat on this phone (`team_forget`): Plain Team deletes its copy
+    /// of it (owner, 2026-12-10, "Delete my copy too"). The body names nothing: the account is
+    /// the envelope's sender.
+    public static func forget() -> Data { json(["t": "team_forget", "v": 1]) }
+
     public enum ConsentState: String, Sendable { case yes, no, off }
 
     /// `storefront` as in `question`: Plain Team keeps no yes from a storefront on the EU gate's list.
@@ -258,6 +264,6 @@ public enum TeamBodies {
     }
 
     /// The kinds Plain Team's bodies use, for the receive path's checks.
-    public static let personKinds: Set<String> = ["team_report", "team_q", "team_consent", "team_log", "team_device"]
+    public static let personKinds: Set<String> = ["team_report", "team_q", "team_consent", "team_log", "team_device", "team_forget"]
     public static let answerKind = "team_a"
 }

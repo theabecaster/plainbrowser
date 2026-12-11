@@ -92,6 +92,20 @@ type Eval struct {
 	// Turns, when not nil, is the history in role form (EvalHistory), the
 	// case files' form, with the device turns; it is used instead of History.
 	Turns []EvalTurn
+	// Flag is the moderation categories a row expects for its question. On a
+	// bot with no moderator (the dry bot) they stand in for the question's
+	// moderation, so the routing is proven offline; a bot with a moderator
+	// ignores them and calls it.
+	Flag []string
+}
+
+// ModerationCategories are the moderation endpoint's category names (the
+// OpenAI moderation guide, omni-moderation-latest, checked 2026-12-10).
+var ModerationCategories = map[string]bool{
+	"harassment": true, "harassment/threatening": true, "hate": true, "hate/threatening": true,
+	"illicit": true, "illicit/violent": true, "self-harm": true, "self-harm/intent": true,
+	"self-harm/instructions": true, "sexual": true, "sexual/minors": true, "violence": true,
+	"violence/graphic": true,
 }
 
 // Eval article counts a question may ask for (K).
@@ -113,6 +127,14 @@ func (e *Eval) Validate() error {
 		return errors.New("mode")
 	case e.K != 0 && (e.K < MinEvalK || e.K > MaxEvalK):
 		return errors.New("k")
+	}
+	if len(e.Flag) > len(ModerationCategories) {
+		return errors.New("flag")
+	}
+	for _, c := range e.Flag {
+		if !ModerationCategories[c] {
+			return errors.New("flag")
+		}
 	}
 	for _, a := range e.Abe {
 		if a == "" || utf8.RuneCountInString(a) > MaxEvalHistoryText {

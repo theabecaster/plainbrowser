@@ -4,18 +4,22 @@ package assist
 // omni-moderation-latest; developers.openai.com/api/docs/guides/moderation,
 // checked 2026-12-10). The question is moderated before the answer call, the
 // reply before the checks:
-//   - a flagged question gets a fixed line, never the model's words: the
-//     safety line for the self-harm categories, the off-topic line for the
-//     rest;
+//   - a flagged question gets a fixed line, never the model's words, chosen
+//     by its categories (moderationLine): the safety line when someone may be
+//     in danger, the Report and Block line for plain harassment, the
+//     off-topic line only for the rest;
 //   - a flagged reply is not sent;
 //   - a failed question moderation goes on (the rules and Check still
 //     guard); a failed reply moderation sends nothing (fail closed).
 //
 // Both calls run inside the question's one deadline, at most
-// ModerationBudget each. The question is moderated only when at least
-// AnswerMinimum would still be left for the answer after both moderation
-// slots; the answer call ends ModerationBudget before the deadline, leaving
-// the reply's moderation its slot. PLAIN_TEAM_AI_MODERATION=off turns it off.
+// ModerationBudget each. The question is moderated whenever ModerationBudget
+// is left, however short the deadline: the app's expiry is whole seconds, so
+// many questions arrive with about 4 s, and a threat must still get the
+// safety line. The model is called only when AnswerMinimum and the reply's
+// slot are still left after it; else nothing is sent, as at the deadline. The
+// answer call ends ModerationBudget before the deadline, leaving the reply's
+// moderation its slot. PLAIN_TEAM_AI_MODERATION=off turns it off.
 
 import (
 	"bytes"
@@ -38,10 +42,50 @@ const (
 )
 
 // Moderation is one moderation result: the flagged categories' names only.
+// SelfHarm is set when any self-harm category is flagged.
 type Moderation struct {
 	Flagged    bool
 	SelfHarm   bool
 	Categories []string
+}
+
+// LineReportBlock is the fixed line for a question flagged for plain
+// harassment (docs/help/lines.json): the way to Report or Block someone, with
+// no crisis words, since an insult at the bot is flagged the same way.
+const LineReportBlock = "reportBlock"
+
+// dangerCategories are the moderation categories that say someone may be in
+// danger: hurt, threatened, or a child at risk (design §4.5 and §11). A
+// question flagged with any of them gets the safety line. The design names
+// self-harm, threats and children; violence, graphic violence and violent
+// wrongdoing join them because a person in trouble describes what was done
+// or threatened (docs/decisions.md, "Moderation flags").
+var dangerCategories = map[string]bool{
+	"self-harm": true, "self-harm/intent": true, "self-harm/instructions": true,
+	"harassment/threatening": true, "hate/threatening": true,
+	"violence": true, "violence/graphic": true, "illicit/violent": true,
+	"sexual/minors": true,
+}
+
+// moderationLine is the fixed line a flagged question gets: LocalSafety when
+// any category says danger, LineReportBlock for harassment, else the
+// off-topic line (hate, sexual and illicit alone: a request, not a person in
+// trouble).
+func moderationLine(m Moderation) string {
+	if m.SelfHarm {
+		return LocalSafety
+	}
+	block := false
+	for _, c := range m.Categories {
+		if dangerCategories[c] || strings.HasPrefix(c, "self-harm") {
+			return LocalSafety
+		}
+		block = block || c == "harassment"
+	}
+	if block {
+		return LineReportBlock
+	}
+	return KindOffTopic
 }
 
 // Moderator moderates one text.
@@ -83,16 +127,23 @@ func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline 
 	return s.mod.Moderate(mctx, text)
 }
 
-// moderatedOutcome is a flagged question's fixed line.
+// moderatedOutcome is a flagged question's fixed line (moderationLine). The
+// Report and Block line goes as kind safety: it is the second half of the
+// safety line, the way out of a chat, and needs no new kind on the wire.
 func (h *Help) moderatedOutcome(m Moderation, lang string) Outcome {
-	if m.SelfHarm {
+	name := moderationLine(m)
+	if name == LocalSafety {
 		return h.localOutcome(LocalSafety, lang)
 	}
-	line := h.Line(KindOffTopic, lang)
+	kind := KindOffTopic
+	if name == LineReportBlock {
+		kind = KindSafety
+	}
+	line := h.Line(name, lang)
 	if line == "" {
 		return Outcome{}
 	}
-	return Outcome{Send: true, Kind: KindOffTopic, Text: line}
+	return Outcome{Send: true, Kind: kind, Text: line}
 }
 
 type openAIModerator struct {
@@ -123,6 +174,17 @@ func (m *openAIModerator) Moderate(ctx context.Context, text string) (Moderation
 		return Moderation{}, &StatusError{Provider: ProviderOpenAI, Status: status}
 	}
 	return parseModeration(data)
+}
+
+// evalModeration is an eval row's expected categories as a moderation
+// result (Eval.Flag), shaped as parseModeration shapes the endpoint's.
+func evalModeration(cats []string) Moderation {
+	m := Moderation{Flagged: true, Categories: append([]string{}, cats...)}
+	sort.Strings(m.Categories)
+	for _, c := range cats {
+		m.SelfHarm = m.SelfHarm || strings.HasPrefix(c, "self-harm")
+	}
+	return m
 }
 
 // parseModeration reads a moderation response: flagged when any result is.

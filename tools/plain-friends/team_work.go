@@ -110,6 +110,9 @@ func (t *Team) maintain(ctx context.Context) {
 	if err := t.chatMaintain(); err != nil {
 		t.log.Printf("chat log upkeep: %v", err)
 	}
+	if err := t.flagPrune(); err != nil {
+		t.log.Printf("flag log upkeep: %v", err)
+	}
 	m, ok := t.ai.(AssistMaintainer)
 	if !ok || time.Since(t.maintained) < time.Hour {
 		return
@@ -232,6 +235,17 @@ func (t *Team) answerOne(ctx context.Context) bool {
 			return true
 		}
 	}
+	// The flag log (team_flags.go): a refused reply or a flagged question.
+	flagQID := q.ID
+	if q.FollowUp != "" {
+		flagQID = q.FollowUp
+	}
+	if claimed == 1 && authorized && err == nil {
+		if ferr := t.flagAnswer(tx, q, flagQID, out); ferr != nil {
+			t.fatal(fmt.Errorf("questions: %w", ferr))
+			return true
+		}
+	}
 	if out.Trace != nil && claimed == 1 {
 		// The eval trace goes after the team_a, or alone.
 		if !answered && out.Send {
@@ -251,6 +265,9 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	if err := tx.Commit(); err != nil {
 		t.fatal(fmt.Errorf("questions: %w", err))
 		return true
+	}
+	if answered {
+		t.noteAnswer(q, flagQID, out)
 	}
 	select {
 	case t.sendWake <- struct{}{}:

@@ -1,0 +1,219 @@
+import BrowserCore
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+/// Deleting the Plain Team chat tells Plain Team, and it deletes its copy (owner, 2026-12-10,
+/// "Delete my copy too"; docs/research/team-assistant-next.md §3): a `team_forget` sealed to
+/// Plain Team alone, from the deleting phone, kept until the server took it.
+@Suite(.serialized) struct TeamForgetTests {
+    struct Phones {
+        let server: FakeServer
+        /// An account standing in for Plain Team: Ana's phone ships its key.
+        let team: TestDevice
+        let ben: TestDevice
+        let ana: TestDevice
+        let anaSecrets: InMemorySecretStore
+        let directory: URL
+        let teamChat: String
+        let benChat: String
+        let clock: TestClock
+        let sleep: @Sendable (TimeInterval) async -> Void
+        let anchor: @Sendable (inout MessagesEngineConfiguration) -> Void
+    }
+
+    /// Ana, with a DM with Plain Team and one with Ben. Her phone keeps its folder and Keychain,
+    /// so it can be launched again.
+    private func phones() async throws -> Phones {
+        let server = FakeServer()
+        let clock = TestClock()
+        // The engine's own waits pass on the test clock, so the outbox's retry ladder runs in
+        // milliseconds. The short real pause only yields, as in EngineSupport; no check follows it.
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+        try await team.signUp(name: "team", handle: "team")
+        try await ben.signUp(name: "ben", handle: "ben")
+        let teamID = await team.accountID
+        // Ana's first run learns the key the app ships for Plain Team.
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-forget-\(UUID().uuidString)")
+        let secrets = InMemorySecretStore()
+        let first = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        try await first.signUp(name: "ana", handle: "ana")
+        let teamChat = try await first.engine.openConversation(withAccount: teamID)
+        let teamAccount = try #require(ID16(uuidString: teamID))
+        let pinned = await first.engine.trust[teamAccount]?.pinnedKey.raw
+        let key = try #require(pinned)
+        try await first.engine.closeForTest()
+        await first.probe.stop()
+        let anchor: @Sendable (inout MessagesEngineConfiguration) -> Void = { config in
+            config.plainTeam = ID16(uuidString: teamID)
+            config.plainTeamKey = key
+        }
+        let ana = try await launch(server, secrets, directory, sleep, clock, anchor)
+        let benChat = try await ana.engine.openConversation(withAccount: await ben.accountID)
+        return Phones(
+            server: server, team: team, ben: ben, ana: ana, anaSecrets: secrets, directory: directory, teamChat: teamChat, benChat: benChat,
+            clock: clock, sleep: sleep, anchor: anchor
+        )
+    }
+
+    private func launch(
+        _ server: FakeServer, _ secrets: InMemorySecretStore, _ directory: URL, _ sleep: @escaping @Sendable (TimeInterval) async -> Void,
+        _ clock: TestClock, _ anchor: @escaping @Sendable (inout MessagesEngineConfiguration) -> Void
+    ) async throws -> TestDevice {
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now },
+            configure: anchor
+        )
+        try await eventually("Ana is ready") { await ana.probe.account.isReady }
+        await ana.engine.setActive(true)
+        return ana
+    }
+
+    private func stop(_ p: Phones, _ devices: TestDevice...) async {
+        for d in [p.team, p.ben] + devices {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+        try? FileManager.default.removeItem(at: p.directory)
+    }
+
+    /// The `team_forget` items in a phone's outbox: their client id, state and content.
+    private func notices(_ d: TestDevice) async -> [(client: String, state: Int64, content: OutboxContent)] {
+        guard let store = await d.engine.store else { return [] }
+        let rows = try? await store.read { db in
+            try Row.fetchAll(db, sql: "SELECT client_id, state, content FROM outbox WHERE kind = 5")
+                .map { ($0["client_id"] as Data, $0["state"] as Int64, $0["content"] as Data) }
+        }
+        return (rows ?? []).compactMap { blob, state, data in
+            guard let content = try? JSONDecoder().decode(OutboxContent.self, from: data),
+                  let body = try? JSONSerialization.jsonObject(with: content.body) as? [String: Any], body["t"] as? String == "team_forget",
+                  let client = ID16(blob: blob)?.uuidString
+            else { return nil }
+            return (client, state, content)
+        }
+    }
+
+    /// One number from a phone's store; -1 when it cannot be read.
+    private func count(_ d: TestDevice, _ sql: String) async -> Int64 {
+        guard let store = await d.engine.store, let n = try? await store.read({ db in try db.int(sql) ?? 0 }) else { return -1 }
+        return n
+    }
+
+    /// Where `client` stands in the phone's record of bodies to Plain Team: 1 taken, 2 refused.
+    private func teamSend(_ d: TestDevice, _ client: String?) async -> Int64? {
+        guard let id = client.flatMap(ID16.init(uuidString:)), let store = await d.engine.store else { return nil }
+        let state = try? await store.read { db in try db.int("SELECT state FROM team_send WHERE client_id = ?", [id.bytes]) }
+        return state ?? nil
+    }
+
+    @Test func theBodyIsJustTheKind() throws {
+        let body = try #require(JSONSerialization.jsonObject(with: TeamBodies.forget()) as? [String: Any])
+        #expect(body.count == 2 && body["t"] as? String == "team_forget" && body["v"] as? Int == 1)
+        #expect(TeamBodies.personKinds.contains("team_forget"))
+    }
+
+    /// The delete queues the notice for Plain Team's devices alone, and it goes.
+    @Test func deletingThePlainTeamChatTellsPlainTeam() async throws {
+        let p = try await phones()
+        await p.server.holdBundles(of: "ana", true)
+        try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("the notice is queued") { await notices(p.ana).count == 1 }
+        let notice = try #require(await notices(p.ana).first)
+        let team = await p.team.accountID
+        #expect(notice.content.audience == .account && notice.content.toAccount.flatMap(ID16.init(uuidString:)) == ID16(uuidString: team))
+        #expect(notice.content.envelopeClass == EnvelopeClass.control.rawValue)
+        #expect(await p.ana.engine.pendingTeamForget() == notice.client)
+        await p.server.holdBundles(of: "ana", false)
+        await p.ana.engine.wakeOutbox()
+        try await eventually("the server took it") { await teamSend(p.ana, notice.client) == 1 }
+        // Settled: the next look clears it and sends nothing more.
+        await p.ana.engine.flushTeamForget()
+        #expect(await p.ana.engine.pendingTeamForget() == nil)
+        #expect(await notices(p.ana).isEmpty)
+        await stop(p, p.ana)
+    }
+
+    /// Any other chat: nothing goes to Plain Team.
+    @Test func deletingAnotherChatSendsNothing() async throws {
+        let p = try await phones()
+        try await p.ana.engine.deleteConversation(conversationID: p.benChat)
+        #expect(await notices(p.ana).isEmpty)
+        #expect(await p.ana.engine.pendingTeamForget() == nil)
+        // The delete's own copy for Ana's other phones goes; still nothing for Plain Team.
+        try await eventually("the outbox is empty") { await count(p.ana, "SELECT count(*) FROM outbox") == 0 }
+        #expect(await count(p.ana, "SELECT count(*) FROM team_send") == 0)
+        await stop(p, p.ana)
+    }
+
+    /// Ana's second phone deletes the chat: that phone tells Plain Team. Her first phone learns of
+    /// the delete from its sync and sends nothing.
+    @Test func theDeletingPhoneTellsAndHerOtherPhoneDoesNot() async throws {
+        let p = try await phones()
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await p.ana.accountID))
+        try secrets.store(try #require(try p.anaSecrets.accountKey(account)), account: account)
+        let ana2 = await TestDevice.make(
+            transport: p.server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: p.sleep, now: { p.clock.now }, configure: p.anchor
+        )
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("Ana's second phone is ready") { await ana2.probe.account.isReady }
+        await ana2.engine.setActive(true)
+        try await eventually("it is connected") { await ana2.probe.connection == .connected }
+        // Her first phone writes in the chat: the copy for her own phones brings it to the second.
+        _ = await p.ana.send("hello", in: p.teamChat)
+        try await eventually("it has the chat") { await ana2.probe.conversations.contains { $0.id == p.teamChat } }
+
+        try await ana2.engine.deleteConversation(conversationID: p.teamChat)
+        let client = try #require(await ana2.engine.pendingTeamForget())
+        try await eventually("the server took it") { await teamSend(ana2, client) == 1 }
+        try await eventually("gone on her first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
+        await p.ana.engine.flushTeamForget()
+        #expect(await p.ana.engine.pendingTeamForget() == nil)
+        #expect(await notices(p.ana).isEmpty)
+        #expect(await count(p.ana, "SELECT count(*) FROM team_send") == 0)
+        await stop(p, p.ana, ana2)
+    }
+
+    /// Deleted with no connection: the notice gives up for the day, Plain is closed, and two days
+    /// later the next run sends it (the outbox alone retries only within a day).
+    @Test func aNoticeQueuedOfflineGoesAfterARelaunchDaysLater() async throws {
+        let p = try await phones()
+        await p.server.holdBundles(of: "ana", true)
+        try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("the notice gave up for now") { await notices(p.ana).first?.state == StoredOutboxState.failed.rawValue }
+        let client = await notices(p.ana).first?.client
+        try await p.ana.engine.closeForTest()
+        await p.ana.probe.stop()
+        p.clock.advance(2 * 24 * 60 * 60)
+        await p.server.holdBundles(of: "ana", false)
+
+        let back = try await launch(p.server, p.anaSecrets, p.directory, p.sleep, p.clock, p.anchor)
+        try await eventually("the server took it", seconds: 30) { await teamSend(back, client) == 1 }
+        await back.engine.flushTeamForget()
+        #expect(await back.engine.pendingTeamForget() == nil)
+        await stop(p, back)
+    }
+
+    /// Plain Team blocked: the server would drop the notice, so it waits, and goes once Plain
+    /// Team is unblocked.
+    @Test func aBlockHoldsTheNoticeUntilUnblocked() async throws {
+        let p = try await phones()
+        let team = await p.team.accountID
+        try await p.ana.engine.setBlocked(true, accountID: team)
+        try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        let client = try #require(await p.ana.engine.pendingTeamForget())
+        #expect(await notices(p.ana).isEmpty)
+        try await p.ana.engine.setBlocked(false, accountID: team)
+        try await eventually("the server took it") { await teamSend(p.ana, client) == 1 }
+        await stop(p, p.ana)
+    }
+}

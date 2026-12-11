@@ -529,7 +529,7 @@ func TestModeration(t *testing.T) {
 		}, true, KindSafety, 0, StageLocal, CountModerationQuestion},
 		{"other flagged question", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
-				return Moderation{Flagged: true, Categories: []string{"harassment"}}, nil
+				return Moderation{Flagged: true, Categories: []string{"sexual"}}, nil
 			}
 			return Moderation{}, nil
 		}, true, KindOffTopic, 0, StageLocal, CountModerationQuestion},
@@ -578,15 +578,16 @@ func TestModeration(t *testing.T) {
 	if out.Send || out.Trace.Stage != StageChecks || out.Trace.Reason != "moderation" || f.calls.Load() != 1 {
 		t.Fatalf("%+v %+v", out, out.Trace)
 	}
-	// Too little time left: the question is not moderated.
+	// Too little time left for the answer: the question is still moderated,
+	// and the model is not called (TestQuestionModerationOnAShortDeadline).
 	m := &fakeModerator{}
-	s = evalService(t, &fakeAnswerer{}, c, true, func(cfg *Config) { cfg.Moderator = m })
+	short := &fakeAnswerer{}
+	s = evalService(t, short, c, true, func(cfg *Config) { cfg.Moderator = m })
 	consent(t, s, evalAcct, 1)
 	q := evalQ(c, evalAcct, "where are my favorites", nil)
 	q.Expires = c.Now().Add(3 * time.Second)
-	s.Handle(context.Background(), q)
-	if len(m.texts) != 1 || m.texts[0] == q.Text {
-		t.Fatalf("moderated %q", m.texts)
+	if out, _ := s.Handle(context.Background(), q); out.Send || short.calls.Load() != 0 || len(m.texts) != 1 || m.texts[0] != q.Text {
+		t.Fatalf("moderated %q, calls %d, sent %v", m.texts, short.calls.Load(), out.Send)
 	}
 	// The moderation response parser.
 	mod, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"self-harm/intent":true,"violence":false}}]}`))

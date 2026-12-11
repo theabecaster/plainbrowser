@@ -61,7 +61,8 @@ func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutc
 		aq.Eval, _ = decodeEval(q.Eval) // invalid: no eval, an ordinary question
 	}
 	o, err := a.s.Handle(ctx, aq)
-	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Reason: o.Reason, Deadline: o.Deadline, AI: o.AI}
+	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Reason: o.Reason, Deadline: o.Deadline, AI: o.AI,
+		Flag: o.Flag, Meta: o.Meta}
 	if o.Trace != nil {
 		b, _ := json.Marshal(o.Trace)
 		json.Unmarshal(b, &out.Trace)
@@ -114,6 +115,9 @@ func decodeEval(raw []byte) (*assist.Eval, error) {
 }
 
 func (a assistAdapter) EvalAllowed(account string) bool { return a.s.EvalAllowed(account) }
+
+// SaysWrong reports whether a message says an answer was wrong (team_flags.go).
+func (a assistAdapter) SaysWrong(build int64, text string) bool { return a.s.SaysWrong(build, text) }
 
 func (a assistAdapter) ParseEval(raw []byte) ([]byte, error) {
 	if _, err := decodeEval(raw); err != nil {
@@ -182,6 +186,12 @@ func (a assistAdapter) ChooseDevice(ctx context.Context, c DeviceChoice) (Device
 
 // DeviceInvalid counts a team_device dropped before it reached the assistant.
 func (a assistAdapter) DeviceInvalid(ctx context.Context) { a.s.CountDeviceInvalid(ctx) }
+
+// ForgetChat erases the AI thread and device details of a deleted chat
+// (team_forget.go).
+func (a assistAdapter) ForgetChat(ctx context.Context, account string) error {
+	return a.s.ForgetChat(ctx, account)
+}
 
 func (a assistAdapter) ForgetAccount(ctx context.Context, account string) error {
 	return a.s.ForgetAccount(ctx, account)

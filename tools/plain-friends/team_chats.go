@@ -13,7 +13,8 @@ package main
 //   - The reading log (chat_log): each question and the answer shown. With
 //     AI consent the bot already has the question (team_q with "log": true)
 //     and keeps it with the answer it sent; without, the app sends both as a
-//     team_log body. Kept 30 days, deleted with the account. Never read by
+//     team_log body. Kept 30 days, deleted with the account, and when the
+//     person deletes the chat (team_forget.go). Never read by
 //     the assistant: only the owner's own replies reach the model, for an
 //     account that consented, after that consent (answerOne, ownerTurns).
 //   - The operator commands (plain-team chats list | show | reply), audited

@@ -7,7 +7,7 @@ group members; see how iMessage does this and replicate, but fitted to our own s
 puts the person's name in the text as one unit, tinted. The name travels inside the encrypted
 body as a range (UTF-16 offsets) with the account id, next to the plain text, so older builds
 read the same words. Bubbles draw a mention as the person's current name, semibold, tinted on
-incoming bubbles, with a wash when it is you; a tap opens the person card. A mention of you
+incoming bubbles (no wash when it is you, owner 2026-12-10); a tap opens the person card. A mention of you
 alerts in a muted group, as today's `@username` pings already do. The server learns nothing it
 does not learn today. New: an hourly cap of 10 mention alerts per sender per chat.
 
@@ -162,8 +162,8 @@ case, after NFC:
 - **Look:** incoming bubbles: semibold in `Palette.accentOnPaper` (the link color's contrast on
   paper, AA in light and dark). Own bubbles: semibold in the own text color (Lagoon on the ink
   bubble fails contrast in light mode), as iMessage keeps white on blue.
-- **You:** a mention of you in an incoming bubble also gets a soft accent wash behind the name
-  (accent at 16% light, 26% dark), so it is found when scrolling. Own messages never highlight.
+- **You:** a mention of you looks like any other mention. It first had a soft accent wash behind
+  the name; the owner had it removed on 2026-12-10. Own messages never highlight.
 - **Tap:** asks the server nothing. Your own name opens your Passport; anyone else's the group's
   Info, where they are listed (opening a chat with them would tell the server, by its read
   position and visible signal). Since comment-person merged (2026-12-09), someone else's opens
@@ -378,7 +378,7 @@ mentioned, which the visible text says anyway.
 | `@` inside a word (an address) | Nothing |
 | A member leaves while the list is open | Their row goes (`Motion.quick`); a picked mention of them drops to plain text at send |
 | Mention of a member who left | Sent words, plain style, no tap |
-| Mention of you | Wash; Mentions row; `@` mark in the list until read |
+| Mention of you | Mentions row; `@` mark in the list until read |
 | Muted group, mention of you | Alert (§3.6), `@` mark |
 | Covered (hidden) message | The cover only |
 | Over 10 mentions an hour from one person | Plain messages, no alert in a muted group |
@@ -395,11 +395,11 @@ mentioned, which the visible text says anyway.
 - **Unit, FeatureUI:** the suggestion filter (accents, handles, order, blocked and self out); the
   composer's mention model (Backspace deletes a unit, caret snaps, an edit inside breaks it,
   typing after it, marked text untouched, trims and offsets); the measurer's shown words,
-  styles and tap ranges; own vs incoming, self wash.
+  styles and tap ranges; own vs incoming, a mention of the user has no wash.
 - **Server:** the hourly cap in `TestPingCap`.
 - **UI (fixtures, `-PlainTestMessages`):** type `@`, see the list, filter, pick, send, see the
   mention in the bubble; tap it, the card opens; Backspace removes the unit; a mention of you
-  shows the wash; a member who left shows the sent words; a hardware Return picks.
+  looks like any mention; a member who left shows the sent words; a hardware Return picks.
 - **Captures:** matrix rows se, 17, max, duo-outer, duo-inner, 17-dark, 17-ax3 (no RTL row
   exists); frame strips of the list appearing and leaving and of a mention arriving.
 - **Perf:** signposts `messages.mention.suggest` (from the `@` keystroke to the list's first
@@ -424,7 +424,7 @@ unread count until read); that is true since mentions began, not new here.
 3. Server: the hourly cap and its flow test.
 4. FeatureUI: `MentionSuggestions` filter, the suggestion card, the composer's mention model and
    field behavior, hardware keys, VoiceOver; tests.
-5. FeatureUI: measurer and cell (shown words, styles, wash, taps, actions); the list's `@` mark.
+5. FeatureUI: measurer and cell (shown words, styles, taps, actions); the list's `@` mark.
 6. ShellUI: the adapter, the tap to the person card (comment-person's seam; needs that lane
    merged first, or merged into this branch), fixtures for captures.
 7. UI tests, signposts, docs (decisions, state-rules, ui-reference, protocol §8/§9, api §15),

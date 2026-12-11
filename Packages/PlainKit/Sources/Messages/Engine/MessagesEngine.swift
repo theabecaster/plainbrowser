@@ -335,6 +335,16 @@ actor MessagesEngine: MessagesBackend {
     var blockChanges = 0
     /// Block or Unblock calls under way: a list read during one may be older than its change.
     var blocksInFlight = 0
+    /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
+    /// after a newer sync saved the restore mark would delete a block that went back up. A sync
+    /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
+    var blocksSync: Task<Void, Never>?
+    var blocksSyncAgain = false
+    /// A block list sync that could not finish (the network, a failed read or write): it goes
+    /// again at the next connect, and after a rest when this phone's storage failed
+    /// (`blocksRetry`, one at a time), until one finishes.
+    var blocksSyncOwed = false
+    var blocksRetry: Task<Void, Never>?
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).
     var signOutTask: Task<Void, Never>?

@@ -1061,10 +1061,37 @@ import Testing
         #expect(await server.count("GET /v1/blocks") > reads, "the list was read")
         #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
 
-        // Reads work again; the next sync puts the block back up and keeps it here.
+        // Reads work again; the sync's own retry puts the block back up and keeps it here.
         try await ana.healReads(of: "block")
-        let token = try #require(await ana.engine.token)
-        await ana.engine.syncBlocks(token: token)
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        #expect(await ana.probe.blocked == [cyID], "the block holds on the phone")
+        await stop(ana, cy)
+    }
+
+    /// A block sync that could not finish, and whose retry then found no network, goes again at
+    /// the next connect: a restore's lost block does not wait for the next sign-in to go back up.
+    @Test func anOwedBlocksSyncGoesAgainOnReconnect() async throws {
+        let ana = try await signUp("ana")
+        let cy = try await signUp("cy")
+        let cyID = await cy.accountID
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await ana.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
+
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
+        try await ana.failReads(of: "block")
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana.probe.account.isReady }
+        try await online(ana)
+        // The retry after the failed read meets no network, which stops it.
+        await server.fail("/v1/blocks", times: 1, of: "ana")
+        try await eventually("a retry met no network") { await server.accountFailures["ana"]?["/v1/blocks"] == 0 }
+        try await ana.healReads(of: "block")
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed yet")
+
+        // The connection drops and comes back: the owed sync goes again.
+        await server.dropStreams()
         try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
         #expect(await ana.probe.blocked == [cyID], "the block holds on the phone")
         await stop(ana, cy)

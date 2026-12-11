@@ -217,6 +217,7 @@ extension MessagesEngine {
         try? config.secrets.delete(.endedSession)
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
+        forgetOwedBlocksSync()
         endSetupWatches()
         endNotice = nil
         setSetupStep(.publishing)
@@ -761,12 +762,62 @@ extension MessagesEngine {
     /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
     /// server (no `restores`) the union stays, as before.
     func syncBlocks(token: String) async {
-        // A block or unblock made here, or a `block` row, while the list was on its way would
-        // be undone by that older list: the list is read again (at most three times).
-        for _ in 0..<3 {
-            let changes = blockChanges
-            guard await syncBlocksOnce(token: token, unless: changes) else { return }
+        // One at a time. A caller while one runs waits for it, and for the pass it runs again
+        // for that caller, so an enrollment still goes online only once the list was taken.
+        if let running = blocksSync {
+            blocksSyncAgain = true
+            await running.value
+            return
         }
+        let sync = Task { await self.runBlocksSyncs(token: token) }
+        blocksSync = sync
+        await sync.value
+    }
+
+    private func runBlocksSyncs(token: String) async {
+        var token = token
+        while true {
+            blocksSyncAgain = false
+            // A block or unblock made here, or a `block` row, while the list was on its way would
+            // be undone by that older list: the list is read again (at most three times).
+            for _ in 0..<3 {
+                let changes = blockChanges
+                guard await syncBlocksOnce(token: token, unless: changes) else { break }
+            }
+            // Asked for while this one ran: again, under the session there is now. Ended with no
+            // suspension after the check, so no caller is left waiting on a sync that is over.
+            guard blocksSyncAgain, let current = self.token else {
+                blocksSync = nil
+                return
+            }
+            token = current
+        }
+    }
+
+    /// This phone's storage failed under a block sync: it goes again after a rest.
+    private func retryBlocksSyncLater() {
+        blocksSyncOwed = true
+        guard blocksRetry == nil else { return }
+        let epoch = sessionEpoch, sleep = config.sleep
+        blocksRetry = Task { [weak self] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.retryBlocksSync(epoch: epoch)
+        }
+    }
+
+    private func retryBlocksSync(epoch: Int) async {
+        // Another session's retry: it ends, and leaves the current one's alone.
+        guard sessionEpoch == epoch else { return }
+        blocksRetry = nil
+        guard blocksSyncOwed, let token else { return }
+        await syncBlocks(token: token)
+    }
+
+    /// The block sync owed and its retry belong to the session that ends.
+    func forgetOwedBlocksSync() {
+        blocksSyncOwed = false
+        blocksRetry?.cancel()
+        blocksRetry = nil
     }
 
     /// No Block or Unblock of this phone is under way, and none finished since `changes`.
@@ -780,6 +831,7 @@ extension MessagesEngine {
         let answer: Wire.BlocksResponse
         do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
             handleSessionError(error, token: token)
+            if self.token == token { blocksSyncOwed = true }
             return false
         }
         guard self.token == token else { return false }
@@ -798,10 +850,7 @@ extension MessagesEngine {
             }
         } catch {
             Self.logFailure("messages.syncBlocksRead", error)
-            Task { [weak self, sleep = config.sleep] in
-                await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.syncBlocks(token: token)
-            }
+            retryBlocksSyncLater()
             return false
         }
         let local = held.local, seen = held.seen
@@ -817,7 +866,10 @@ extension MessagesEngine {
                 } catch {
                     handleSessionError(error, token: token)
                     // Kept here: the next read of the list tries again.
-                    if error.isUnknownOutcome { return false }
+                    if error.isUnknownOutcome {
+                        blocksSyncOwed = true
+                        return false
+                    }
                 }
             }
         }
@@ -835,12 +887,10 @@ extension MessagesEngine {
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }) != nil else {
-            Task { [weak self, sleep = config.sleep] in
-                await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.syncBlocks(token: token)
-            }
+            retryBlocksSyncLater()
             return false
         }
+        blocksSyncOwed = false
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         return false
@@ -1439,6 +1489,7 @@ extension MessagesEngine {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
+        forgetOwedBlocksSync()
         endSetupWatches()
         groupChangesRefused = []
         groupChangesWaiting = []

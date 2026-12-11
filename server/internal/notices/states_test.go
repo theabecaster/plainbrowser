@@ -509,8 +509,9 @@ func TestAppealAnswers(t *testing.T) {
 	e.refused("--answer is kept", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1", "--answer", "nope")
 	e.refused("another account", "appeals", "uphold", ev.ID, "--account", e.user("ben").id.String(), "--rev", "1")
 	e.refused("revision 1, not 3", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "3")
+	e.warned.Reset()
 	out := e.mustOps("appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1", "--answer", "rule", "--note", "@ana: the messages‮ broke rule 3.")
-	if !strings.HasPrefix(out, "Shown to the person.") || !strings.Contains(out, "upheld (rule)") {
+	if !strings.HasPrefix(e.warned.String(), "Shown to the person.") || strings.Contains(out, "Shown to the person.") || !strings.Contains(out, "upheld (rule)") {
 		t.Fatalf("A2: %s", out)
 	}
 	if e.str(`SELECT answer_note FROM mod_appeals WHERE event_id::text = $1`, ev.ID) != "@ana: the messages broke rule 3." {

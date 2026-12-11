@@ -74,8 +74,9 @@ final class HiddenMessagesTests: XCTestCase {
             return false
         }
         if inWindow {
-            let frame = cover.frame
-            windowPoint(app, CGPoint(x: frame.midX, y: frame.midY)).tap()
+            // On the bubble, not the row's middle, which is empty space beside it (17, cc77880f0).
+            let frame = cover.frame, own = cover.label.hasPrefix("Hidden message, You")
+            windowPoint(app, CGPoint(x: own ? frame.maxX - 46 : frame.minX + 46, y: frame.midY)).tap()
         } else {
             cover.tap()
         }

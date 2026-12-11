@@ -619,6 +619,17 @@ public final class MessagesThread {
     /// Where the last read's newest page begins (the engine's `newestPage`): the cut back to one page.
     @ObservationIgnored private var newestPage: String?
     @ObservationIgnored private var unsaved: [String: (message: OutgoingMessage, sentAt: Date)] = [:]
+    /// What the screen makes of a window (the adapter's bubbles' messages), worked out off the
+    /// main actor with each read, from the last one's: a message that comes in costs the main
+    /// actor what it changed, not the 3,000 messages read (chat-send-scroll lane).
+    @ObservationIgnored public var derive: (@Sendable (_ items: [MessageItem], _ last: Derived?) -> any Sendable)?
+    /// The last read's window and what `derive` made of it. `messages` holds the same array
+    /// (its storage) until something changes it on the main actor (a send, a cut).
+    @ObservationIgnored public private(set) var derived: Derived?
+    public struct Derived: Sendable {
+        public let items: [MessageItem]
+        public let output: any Sendable
+    }
 
     init(conversationID: String, backend: any MessagesBackend) {
         self.conversationID = conversationID
@@ -710,7 +721,31 @@ public final class MessagesThread {
             optimistic.removeAll { stored.contains($0.id) }
         }
         let merged = optimistic.isEmpty ? page.items : page.items + optimistic
-        if messages != merged { messages = merged }
+        if let derive {
+            // Off the main actor: whether the window changed (a compare that walks it when an
+            // edit is near the end), and what the screen makes of it.
+            let previous = messages, last = derived, optimisticBefore = optimistic
+            let (changed, output) = await Task.detached(priority: .userInitiated) {
+                let changed = previous != merged
+                let stale = last.map { $0.items != merged } ?? true
+                return (changed, stale ? derive(merged, last) : nil)
+            }.value
+            guard mine == generation else { return false }
+            if optimistic != optimisticBefore {
+                // A send (or its failure) during the work: the window shows it too, and the
+                // screen makes that one on the main actor (`derived` is for the window without).
+                messages = page.items + optimistic
+                if let output { derived = Derived(items: merged, output: output) }
+            } else if changed {
+                // The same array in both: the screen finds its messages made, in a step.
+                messages = merged
+                if let output { derived = Derived(items: merged, output: output) }
+            } else if let output {
+                derived = Derived(items: previous, output: output)
+            }
+        } else if messages != merged {
+            messages = merged
+        }
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }
         newestPage = page.newestPage

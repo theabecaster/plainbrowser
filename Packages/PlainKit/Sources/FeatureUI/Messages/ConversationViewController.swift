@@ -147,8 +147,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Each newer wish of the person's (a drag, a send, Jump to Latest, another jump): a quote
     /// looked for further back does not jump once one came after its tap.
     private var intents = 0
-    /// The quote (or key change) looked for further back, page by page.
+    /// The quote (or key change) looked for further back, page by page, and whether one is under
+    /// way: the pages it reads stay (`arrivedAtNewest`).
     private var search: Task<Void, Never>?
+    private var searching = 0
     /// Times the rule was found broken after a change (`messages.followBroken`), for tests.
     private(set) var followBreaks = 0
     /// Where the newest message last stood under the view's bottom, from the last scroll or
@@ -1405,8 +1407,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// there, Jump to Latest arrived, a send): the pages read on the way up are let go, so a long
     /// chat's next change costs one page, not the whole way up. The rows above leave out of sight.
     private func arrivedAtNewest() {
-        // Not while a quoted message is being looked for further up.
-        guard followsNewest, hasShownFirstRows, case .none = mover, pending == nil else { return }
+        // Not while a quoted message is being looked for further up, or waits for its rows.
+        guard followsNewest, hasShownFirstRows, case .none = mover, pending == nil, searching == 0 else { return }
         model.dropEarlier(in: conversationID)
     }
 
@@ -1614,9 +1616,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         pending = nil
         let intentsAtTap = intents
         let previous = search
+        searching += 1
         search = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            defer { self.searching -= 1 }
             // The person scrolled, sent or jumped since the tap (or tapped another quote): that is
             // where they are now. The search stops reading pages then, and neither jumps nor says
             // it found nothing.

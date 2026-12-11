@@ -15451,13 +15451,17 @@ and performant bad message scrolling shows bad quality right off the bat."
   tops, the rows found again by the index. Replaced histories are freed on a background thread.
   The model's change walks no history either: sends under way are found from the newest back,
   the @ suggestions' recent writers are looked for in the newest 120 messages
-  (`FixedChoices.messagesMentionRecentMessages`), and the adapter converts only the items that
-  are new or changed, matching the rest by place with the last window's (no hashing). The store
-  hashes the page's ids only while a send waits to be stored. `ConversationCostTests` asserts the
-  shape: a message coming in at 3,000 messages costs the main thread within twice what it costs
-  at 60 (or 2 ms over it). What stays proportional, and is not a frame: the adapter compares each
-  item with the last window's (a value compare, no conversion), the hidden check looks at each
-  message's flags, and the uploads' look reads each message's media. The device's Release
+  (`FixedChoices.messagesMentionRecentMessages`). The store's read makes the screen's messages
+  off the main actor (`MessagesThread.derive`, the adapter's conversion, reusing the last read's
+  for every item the same in the same place) and compares the window with the last there too;
+  the adapter then finds them in a step (the same array). On the main actor only what changes
+  the window there makes them again: a send's bubble before the store has it, the cut back to one
+  page. The store hashes the page's ids only while a send waits to be stored.
+  `ConversationCostTests` asserts the shape: a message coming in at 3,000 messages costs the main
+  thread within twice what it costs at 60 (or 2 ms over it); `ThreadDropEarlierTests` that each
+  read is made off the main actor from the last. What stays proportional, and is not a frame:
+  the hidden check looks at each message's flags, and the uploads' look reads each message's
+  media (about 2 ms at 3,000 in Debug together). The device's Release
   number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
   (budget `chatScrollHitchMsPerS`, device only) in the device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade

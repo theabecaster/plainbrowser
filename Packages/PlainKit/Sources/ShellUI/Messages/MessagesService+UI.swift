@@ -176,6 +176,8 @@ final class MessagesServiceModel: MessagesUIModel {
     private func thread(_ conversation: UUID) -> MessagesThread {
         if let thread = threads[conversation] { return thread }
         let thread = service.thread(for: Self.string(conversation))
+        // Each read's bubbles' messages are made off the main actor, from the last read's.
+        thread.derive = { items, last in Self.derive(items, last: last) }
         // A few are kept: the one on screen, and the ones a post tab's Back returns to. One a
         // send is being watched in stays (`holdThreads`).
         if threads.count >= 4, let other = threads.keys.first(where: { held[$0] == nil }) { threads[other] = nil }
@@ -212,6 +214,11 @@ final class MessagesServiceModel: MessagesUIModel {
         // The same array (its storage, checked first) when nothing changed: no compare of items.
         if let last = converted[conversation], last.items == items {
             messages = last.messages
+        } else if let derived = thread(conversation).derived, derived.items == items, let made = derived.output as? Converted {
+            // Made with the read, off the main actor (the same array: found in a step).
+            messages = made.messages
+            converted = converted.filter { threads[$0.key] != nil }
+            converted[conversation] = (items, made.messages, made.each)
         } else {
             let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
             messages = each.compactMap(\.self)
@@ -237,6 +244,19 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+
+    /// A window's bubbles' messages, and each item's (nil: not a bubble), made off the main actor
+    /// with the thread's read (`MessagesThread.derive`).
+    nonisolated struct Converted: Sendable {
+        let messages: [ChatMessage]
+        let each: [ChatMessage?]
+    }
+
+    nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
+        let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
+        let each = convert(items, reusing: previous)
+        return Converted(messages: each.compactMap(\.self), each: each)
+    }
 
     /// Each item's message, the last window's reused where its item is the same in the same place
     /// (the window slid by however many left at the top, or grew above or below).

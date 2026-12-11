@@ -933,12 +933,29 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
-    /// The perf test's worst case holds what it claims: all 3,000 messages read (Codex review,
-    /// round 9: the gate never showed it reached the expensive window).
-    @Test func theDeepScrollScenarioHoldsTheWholeHistory() {
-        let model = MessagesFixtureModel(.scrollDeep)
-        #expect(model.messages(in: MessagesFixtureModel.Conversation.longGroup).count == 3000)
-        #expect(!model.hasEarlier(in: MessagesFixtureModel.Conversation.longGroup))
+    /// The perf test's worst case holds what it claims: the screen opened on `scrollDeep` shows
+    /// all 3,000 messages, and still does after a scroll comes to rest at the newest (Codex
+    /// review, round 9 and the round on 2f6b19b98: the open let the pages go before the first
+    /// swipe).
+    @Test func theDeepScrollScenarioHoldsTheWholeHistory() async throws {
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        let model = MessagesFixtureModel(.scrollDeep, sendDelay: .seconds(600))
+        #expect(model.messages(in: conversation).count == 3000)
+        #expect(!model.hasEarlier(in: conversation))
+        let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - Self.keyboard))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        defer { model.setVisible(false, conversation: conversation) }
+        let oldest = MessagesFixtureModel.id(200_000)
+        try await settle(screen) { $0.controller.indexByMessage[oldest] != nil }
+        scroll(screen, toDistanceFromEnd: 0)
+        try await settle(screen) { _ in true }
+        #expect(screen.controller.indexByMessage[oldest] != nil, "the open or a rest at the newest let the pages go")
+        #expect(screen.model.messages(in: conversation).count >= 3000)
     }
 
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.

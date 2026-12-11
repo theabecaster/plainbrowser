@@ -86,6 +86,42 @@ import Testing
         #expect(read.count == MessagesThread.pageSize - 3, "one page: 60 stored rows, four photo changes as one line")
     }
 
+    /// What the screen makes of the window is made off the main actor with each read, from the
+    /// last read's, and holds the window's own array: the adapter finds it in a step, so a message
+    /// that comes in into a long window costs the main actor what it changed (chat-send-scroll
+    /// lane, lead 2026-12-10).
+    @Test func eachReadDerivesOffTheMainActorFromTheLastOne() async throws {
+        let pair = try await Pair.make()
+        try await store(120, in: pair)
+        let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
+        final class Calls: @unchecked Sendable {
+            let lock = NSLock()
+            var onMain: [Bool] = []
+            var hadLast: [Bool] = []
+        }
+        let calls = Calls()
+        thread.derive = { items, last in
+            calls.lock.withLock {
+                calls.onMain.append(Thread.isMainThread)
+                calls.hadLast.append(last != nil)
+            }
+            return items.count
+        }
+        #expect(await thread.refresh())
+        let first = try #require(thread.derived)
+        #expect(first.items == thread.messages && first.output as? Int == thread.messages.count)
+        try await store(1, in: pair)
+        #expect(await thread.refresh())
+        let second = try #require(thread.derived)
+        #expect(second.items == thread.messages && second.output as? Int == thread.messages.count)
+        // Nothing changed: no new work.
+        #expect(await thread.refresh())
+        calls.lock.withLock {
+            #expect(calls.onMain == [false, false], "made on the main actor: \(calls.onMain)")
+            #expect(calls.hadLast == [false, true], "the second read starts from the first's")
+        }
+    }
+
     @Test func theEarlierPagesGoAtOnceAndStayGone() async throws {
         let pair = try await Pair.make()
         try await store(300, in: pair)

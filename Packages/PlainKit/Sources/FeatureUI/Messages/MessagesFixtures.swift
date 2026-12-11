@@ -136,6 +136,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             return
         }
         if scenario == .scroll || scenario == .scrollDeep {
+            keepsWholeHistory = scenario == .scrollDeep
             buildScroll(deep: scenario == .scrollDeep)
             return
         }
@@ -389,6 +390,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func dropEarlier(in conversation: UUID) {
+        // `scrollDeep` stands for a person who read the whole history and reads on: the perf test
+        // measures that window, so it is not let go at the open (the screen opens at the newest).
+        guard !keepsWholeHistory else { return }
         if let limit = windows[conversation], limit > Self.windowPage { windows[conversation] = Self.windowPage }
     }
 
@@ -788,6 +792,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     // MARK: Scroll (the `scroll` scenario)
 
     @ObservationIgnored private var scrollPlay: Task<Void, Never>?
+    /// The `scrollDeep` scenario: the earlier pages are never let go (`dropEarlier`).
+    @ObservationIgnored private var keepsWholeHistory = false
 
     /// A busy group: while it shows, someone writes every 1.5 s (up to 400 messages), so scrolls
     /// and sends meet messages coming in, and the window slides under them as the store's does.

@@ -1241,3 +1241,132 @@ func TestModNoticesMigrationWaitsForABanUnderWay(t *testing.T) {
 		t.Fatalf("a lifted ban got %d decisions: %v", stale, err)
 	}
 }
+
+// 0032's ban insert locks the accounts it reads, not only its first scan
+// (review 63-6): an account not banned at that scan (here while the scan
+// waits on another banned account's row), banned right after, then given
+// another ban by the previous build in a transaction still open when the
+// decisions are made, is waited for and read again. Its decision is the ban
+// in force (rule, time) with that ban's change count.
+func TestModNoticesMigrationLocksEachBanItReads(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	first, late := [16]byte{0xAE, 6}, [16]byte{0xAE, 7}
+	banA := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond)
+	banB := banA.Add(time.Hour)
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id, banned_at, ban_rule)
+		VALUES ($1, now(), 'pending_handle', $2, $3, 2)`, first, first[:], banA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		late, late[:]); err != nil {
+		t.Fatal(err)
+	}
+	// waitBlockedBy waits until the migration waits on the given backend,
+	// and says false if the migration ended first.
+	migrated := make(chan error, 1)
+	done := false
+	var migrateErr error
+	waitBlockedBy := func(pid uint32, what string) bool {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); ; {
+			select {
+			case migrateErr = <-migrated:
+				done = true
+				return false
+			default:
+			}
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, int(pid)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				return true
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the migration never waited on %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	// The first scan waits on the banned account, open in another transaction.
+	scanWait, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scanWait.Rollback(ctx)
+	if _, err := scanWait.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, first); err != nil {
+		t.Fatal(err)
+	}
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	if !waitBlockedBy(scanWait.Conn().PgConn().PID(), "the banned account") {
+		t.Fatalf("the migration ended before its first scan waited: %v", migrateErr)
+	}
+	// The other account is banned now (ban A), after the scan's snapshot.
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE accounts SET banned_at = $2, ban_rule = 2 WHERE id = $1`, []any{late, banA}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 2, $2)`, []any{late, banA}},
+	} {
+		if _, err := pool.Exec(ctx, step.sql, step.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The previous build lifts ban A and bans again (B, rule 3), still open.
+	prev, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prev.Rollback(ctx)
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, []any{late}},
+		{`INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, []any{late, banB}},
+		{`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, []any{late, banB}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, []any{late, banB}},
+	} {
+		if _, err := prev.Exec(ctx, step.sql, step.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := scanWait.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The ban insert waits on the replacement (well inside 0032's 3-second
+	// cap: no retry). Without its lock it does not wait and reads ban A.
+	waitBlockedBy(prev.Conn().PgConn().PID(), "the ban under way")
+	if err := prev.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !done {
+		migrateErr = <-migrated
+	}
+	if migrateErr != nil {
+		t.Fatal(migrateErr)
+	}
+	var rule, seen, changes int
+	var at time.Time
+	if err := pool.QueryRow(ctx, `SELECT e.rule, e.at, e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'b:' || e.account_id
+		WHERE e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active'`, late).Scan(&rule, &at, &seen, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if rule != 3 || !at.Equal(banB) || seen != changes {
+		t.Fatalf("the decision is rule %d at %v noting %d changes of %d: not ban B (rule 3 at %v)", rule, at, seen, changes, banB)
+	}
+}

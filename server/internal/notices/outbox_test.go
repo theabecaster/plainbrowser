@@ -37,7 +37,7 @@ func TestOutboxSends(t *testing.T) {
 	}
 	var payload map[string]any
 	_ = json.Unmarshal(pushes[0].N.Payload, &payload)
-	if string(pushes[0].N.Payload) != `{"aps":{"alert":{"body":"An update about your account"}}}` || pushes[0].N.CollapseID != "plain.account" {
+	if string(pushes[0].N.Payload) != `{"aps":{"alert":{"loc-key":"An update about your account"}}}` || pushes[0].N.CollapseID != "plain.account" {
 		t.Fatalf("push: %s", pushes[0].N.Payload)
 	}
 	m := mails[0]

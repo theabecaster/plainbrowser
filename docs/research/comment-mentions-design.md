@@ -506,7 +506,9 @@ chat.
    has no deadline. Each source must finish a full pass that began after the tap; a failure, a
    list that kept changing, or a settings record left unread (a newer Plain's, or unreadable)
    counts as a failure. The route is cancelled if Plain goes to the background or the person starts
-   something else first. It goes to the front window when it runs.
+   something else first: anything started after the tap counts, while the saved tabs load too, and
+   what the window shows is taken in the turn it becomes ready, never later. It goes to the front
+   window when it runs.
 3. **Revalidate before touching the screen, and again in the opening turn.** The route looks the
    message up in the store: the same account; the message exists, is not unsent, hidden or covered
    by Hide Media; it is a mention card by 2.1's rules with this `plain.cm`; the DM is still
@@ -514,7 +516,9 @@ chat.
    check runs again synchronously in the turn that opens the tab. All true → the tab with the
    **stored** card's host, comment and page. Missing after the catch-up, anything false, or
    "unknown" → the chat path at once (the chat, else Messages, or the Passport), without leaving the
-   private side. The card is looked up at a known count of its chat's message changes. If the chat
+   private side. The chat path is the route's own: it waits (`openWait`) for the window and for the
+   chat to arrive, under the same cancellation, and checks again in the turn that opens the chat,
+   after a sheet gave way. The card is looked up at a known count of its chat's message changes. If the chat
    changes before the opening turn (an unsend, a delete), the card is looked up again, at most
    `FixedChoices.commentMentionRelookups` (3) times, then the chat path. The opening turn also needs
    the count unchanged. A route cancelled before its opening turn (a newer tap, the background)

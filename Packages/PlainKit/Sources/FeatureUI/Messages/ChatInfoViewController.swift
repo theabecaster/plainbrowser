@@ -88,7 +88,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var selectedTab: ChatGalleryTab = .media
     private var tabs: [ChatGalleryTab: TabData] = [:] {
         didSet {
-            resumeIfSettled()
             #if DEBUG
             changedForTest()
             #endif
@@ -212,8 +211,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         } else if tabs[selectedTab]?.loading != true, revisionChanged || tabs[selectedTab]?.stale == true {
             refresh(selectedTab)
         }
-        // The revision taken in: a wait that only that held ends here.
-        resumeIfSettled()
     }
 
     /// What `tab` shows now: the loaded items the visit does not cover, and whether Show All
@@ -348,6 +345,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 cursor = page.next
             } while cursor != nil && items.count < wanted
             guard self.tabs[tab]?.generation == generation else { return }
+            let landing = Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply)
+            let landed = ContinuousClock.now
+            defer {
+                Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                #if DEBUG
+                self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
+                #endif
+            }
             // A change while this read ran (review round 3): read again, now or when it shows.
             let changedMeanwhile = self.tabs[tab]?.stale == true
             var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
@@ -411,7 +416,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         while let current = ancestor {
             if current.isBeingDismissed || current.isMovingFromParent {
                 closed = true
-                resumeIfSettled()
+                refuseHeld()
                 if !handingOff { host?.galleryNote([]) }
                 return
             }
@@ -445,7 +450,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // A new generation for every tab: a page that lands now is dropped.
         for (tab, data) in tabs { tabs[tab] = TabData(generation: data.generation + 1) }
         byID = [:]
-        resumeIfSettled()
+        refuseHeld()
         if !handingOff { host?.galleryNote([]) }
     }
 
@@ -469,32 +474,52 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return data.refreshing || data.stale
     }
 
-    /// An action held at the gate until the read under way lands.
+    /// An action held at the gate while its item is read.
     private struct Held {
         var id: String
         var act: @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void
         var refused: (@MainActor () -> Void)?
+        /// From when it was held (`messages.gallery.gateHold`), nil when it ran at once.
+        var hold: OSSignpostIntervalState?
+        var since = ContinuousClock.now
     }
 
-    /// The actions held at the gate, in the order they came.
-    private var held: [Held] = []
+    /// The actions held at the gate, by their turn, while their item is read.
+    private var held: [Int: Held] = [:]
+    private var heldTurn = 0
 
     /// The one gate every action on an item goes through: a tap, each menu action (Pin, Unpin,
     /// Show in Chat, Save, Copy Link, Share, Undo Send), Save's permission and the viewer's Save
-    /// and Share (lead, review code-10). It checks the item against the model as it is now: while
-    /// a change the model published is not taken in yet, or a read again is under way, the action
-    /// waits for the read to land, as a listed item may already be unsent or deleted (code-9). It
-    /// then runs on the item as listed then and not covered by the visit then, or is refused
-    /// (`refused`) when the item went, is covered, or Info closed.
+    /// and Share (lead, review code-10). When Info has the chat as it is (no change it has not
+    /// taken in, no read again due), the action runs at once on the item as listed. Otherwise the
+    /// listed item may already be unsent or deleted (code-9): the gate reads that one item from
+    /// the model (its message alone, off the main thread, so the wait never grows with what is
+    /// loaded) and runs the action on it as it is now, or refuses it (`refused`) when it went, is
+    /// covered by the visit, or Info closed meanwhile. The list's own read again goes on apart.
     private func gate(
         _ id: String, refused: (@MainActor () -> Void)? = nil, _ act: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void
     ) {
-        let action = Held(id: id, act: act, refused: refused)
-        guard reading, !closed else { return run(action) }
-        held.append(action)
+        var action = Held(id: id, act: act, refused: refused)
+        guard !closed, byID[id] != nil else { return finish(action, nil) }
+        guard reading else { return finish(action, listedNow(id)) }
+        action.hold = Signposts.signposter.beginInterval(Signposts.messagesGalleryGateHold)
+        action.since = ContinuousClock.now
+        heldTurn += 1
+        let turn = heldTurn
+        held[turn] = action
         #if DEBUG
         changedForTest()
         #endif
+        let model = model, conversation = conversation
+        Task { [weak self] in
+            let now = await model.galleryItem(id, in: conversation)
+            // Ended meanwhile (Info closed, the chat gone): already refused.
+            guard let self, let action = self.held.removeValue(forKey: turn) else { return }
+            self.finish(action, now.flatMap(self.uncovered))
+            #if DEBUG
+            self.changedForTest()
+            #endif
+        }
     }
 
     /// The gate for a caller that waits (Save's permission, the viewer): the item once the gate
@@ -507,34 +532,34 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    private func run(_ action: Held) {
-        let now = listedNow(action.id)
-        #if DEBUG
-        gateTraceForTest.append((action.id, now != nil))
-        #endif
-        if let now { action.act(self, now) } else { action.refused?() }
+    /// The item when Info is open and the visit does not cover it now.
+    private func uncovered(_ item: ChatGalleryItem) -> ChatGalleryItem? {
+        guard !closed, !(host?.galleryIsCovered(liveQuery(item)) ?? false) else { return nil }
+        return item
     }
 
-    /// The held actions run once nothing is read any more, on a later turn: the read's own update
-    /// (the list applied, `byID` set) comes first.
-    private func resumeIfSettled() {
-        guard !held.isEmpty, !reading || closed, !releaseScheduled else { return }
-        releaseScheduled = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.releaseScheduled = false
-            // Read again meanwhile: they wait for that one too.
-            guard !self.reading || self.closed else { return }
-            let actions = self.held
-            self.held = []
-            for action in actions { self.run(action) }
+    private func finish(_ action: Held, _ item: ChatGalleryItem?) {
+        if let hold = action.hold {
+            Signposts.signposter.endInterval(Signposts.messagesGalleryGateHold, hold)
             #if DEBUG
-            self.changedForTest()
+            holdsForTest.append(ContinuousClock.now - action.since)
             #endif
         }
+        #if DEBUG
+        gateTraceForTest.append((action.id, item != nil))
+        #endif
+        if let item { action.act(self, item) } else { action.refused?() }
     }
 
-    private var releaseScheduled = false
+    /// Info closed or the chat went: every held action is refused at once, in the order it came.
+    private func refuseHeld() {
+        let actions = held.sorted { $0.key < $1.key }.map(\.value)
+        held = [:]
+        for action in actions { finish(action, nil) }
+        #if DEBUG
+        if !actions.isEmpty { changedForTest() }
+        #endif
+    }
 
     /// The item listed now and not covered by the visit now.
     private func listedNow(_ id: String) -> ChatGalleryItem? {
@@ -1679,6 +1704,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// Actions held at the gate now.
     var heldForTest: Int { held.count }
+    /// How long each held action waited at the gate, in order.
+    private(set) var holdsForTest: [Duration] = []
+    /// How long each read again's landing held the main thread, in order.
+    private(set) var readAgainAppliesForTest: [Duration] = []
     /// What the gate did, in order: each action's item and whether it ran (false: refused).
     private(set) var gateTraceForTest: [(id: String, ran: Bool)] = []
     /// A change the model published that Info has not taken in yet.

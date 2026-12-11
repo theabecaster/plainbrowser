@@ -87,6 +87,14 @@ import Testing
             }
         }
 
+        /// One item as the store has it now (the gallery's gate).
+        func item(_ key: String) async throws -> GalleryItem? {
+            let chat = chat, me = me
+            return try await store.read { db in
+                try MessagesEngine.galleryItem(key: key, conversation: chat, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db)
+            }
+        }
+
         /// Every page of a tab, in order.
         func all(_ tab: GalleryTab, includeHidden: Bool = false) async throws -> [GalleryItem] {
             var items = [GalleryItem]()
@@ -574,6 +582,41 @@ import Testing
     // MARK: A large chat
 
     /// The 3,000-item chat (design §9): each page reads in a few milliseconds wherever it starts.
+    /// The gate's one-item read answers the item as the store has it now: each tab's kind, and
+    /// nothing for an unsent or deleted message or a key it never had.
+    @Test func oneItemReadsAsTheStoreHasIt() async throws {
+        var world = try World()
+        try await world.setUp()
+        let photo = try await world.message(kind: .media)
+        try await world.attach(photo.row, kind: .photo, position: 0)
+        let file = try await world.message(kind: .file)
+        try await world.attach(file.row, kind: .file, position: 0, name: "plan.pdf")
+        try await world.message(kind: .text, body: "see https://example.com/a")
+        let gone = try await world.message(kind: .media)
+        try await world.attach(gone.row, kind: .photo, position: 0)
+        let deleted = try await world.message(kind: .media)
+        try await world.attach(deleted.row, kind: .photo, position: 0)
+        try await world.findLinks()
+        let media = try await world.all(.media)
+        let link = try #require(try await world.all(.links).first)
+        let fileItem = try #require(try await world.all(.files).first)
+        let photoKey = MessagesEngine.galleryKey(message: photo.client, attachment: 0)
+        #expect(try await world.item(photoKey)?.key == photoKey)
+        #expect(try await world.item(fileItem.key)?.key == fileItem.key)
+        #expect(try await world.item(link.key)?.key == link.key)
+        #expect(media.count == 3)
+        // Unsent, deleted, and a position the message never had.
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET state = ? WHERE id = ?", arguments: [StoredMessageState.unsent.rawValue, gone.row])
+            try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [deleted.row])
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row])
+        }
+        #expect(try await world.item(MessagesEngine.galleryKey(message: gone.client, attachment: 0)) == nil)
+        #expect(try await world.item(MessagesEngine.galleryKey(message: deleted.client, attachment: 0)) == nil)
+        #expect(try await world.item(MessagesEngine.galleryKey(message: photo.client, attachment: 5)) == nil)
+        #expect(try await world.item("not a key") == nil)
+    }
+
     @Test func aLargeChatPagesQuickly() async throws {
         var world = try World()
         try await world.setUp()
@@ -606,6 +649,20 @@ import Testing
         let slowest = times.max() ?? .zero
         print("gallery 3000: \(times.count) media pages, slowest \(slowest), link finder first pass over 7,400 messages \(linkPass)")
         #expect(slowest < .milliseconds(150), "a page: \(slowest)")
+        // The gate reads one item, whatever is loaded: each tab's, from the newest to the oldest.
+        var itemTimes = [Duration]()
+        for tab in [GalleryTab.media, .links, .files] {
+            let items = try await world.all(tab)
+            for item in stride(from: 0, to: items.count, by: max(1, items.count / 20)).map({ items[$0] }) {
+                let t0 = clock.now
+                let read = try await world.item(item.key)
+                itemTimes.append(clock.now - t0)
+                #expect(read?.key == item.key)
+            }
+        }
+        let slowestItem = itemTimes.max() ?? .zero
+        print("gallery 3000 gate: \(itemTimes.count) single-item reads, slowest \(slowestItem)")
+        #expect(slowestItem < .milliseconds(8), "one item: \(slowestItem)")
         #expect(try await world.all(.links).count == 400)
         #expect(try await world.all(.files).count == 200)
     }

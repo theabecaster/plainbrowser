@@ -24,6 +24,11 @@ extension MessagesServiceModel {
         return shownAhead(items.compactMap(Self.item), includeHidden: includeHidden)
     }
 
+    func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
+        guard let found = await service.galleryItem(key: id, conversationID: Self.string(conversation)), let item = Self.item(found) else { return nil }
+        return shownAhead([item], includeHidden: true).first
+    }
+
     func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {
         let chat = Self.string(conversation)
         Task { _ = await service.setGalleryPinned(pinned, key: item.id, conversationID: chat) }

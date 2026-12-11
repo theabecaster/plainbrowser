@@ -140,6 +140,9 @@ public protocol ChatGalleryModel: AnyObject {
     func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage
     /// The tab's pinned items, newest pin first.
     func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem]
+    /// One item as the model has it now (its message read alone, off the main thread), nil when
+    /// it is gone: what the gallery's gate checks an action against.
+    func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem?
     /// Pins or unpins an item for the user, on every device of the account.
     func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID)
     /// Changes whenever the chat's messages or pins change: an open gallery reads again.

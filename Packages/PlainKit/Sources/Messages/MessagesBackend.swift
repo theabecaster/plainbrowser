@@ -190,5 +190,7 @@ protocol MessagesBackend: Sendable {
     /// the tab's pinned items; a pin for the user on every device of the account.
     func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage
     func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem]
+    /// One item as the store has it now (its message read alone), nil when it is gone.
+    func galleryItem(key: String, conversationID: String) async -> GalleryItem?
     @discardableResult func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool
 }

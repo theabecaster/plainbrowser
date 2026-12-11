@@ -724,6 +724,8 @@ actor PreviewBackend: MessagesBackend {
 
     func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) -> [GalleryItem] { [] }
 
+    func galleryItem(key: String, conversationID: String) -> GalleryItem? { nil }
+
     func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) -> Bool { false }
 
     func deleteConversation(conversationID: String) throws {

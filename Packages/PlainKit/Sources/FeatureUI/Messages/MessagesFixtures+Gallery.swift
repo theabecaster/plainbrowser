@@ -33,6 +33,19 @@ extension MessagesFixtureModel {
         return pins.reversed().compactMap { byID[$0] }.filter { includeHidden || !$0.isHidden }
     }
 
+    public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
+        if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
+        // Trail Crew's own first (its 3,000), found by id alone, as the store reads one message.
+        if var item = galleryOnly[conversation]?.first(where: { $0.id == id }) {
+            item.isPinned = (galleryPins[conversation] ?? []).contains(id)
+            return item
+        }
+        for tab in ChatGalleryTab.allCases {
+            if let item = galleryItems(tab, in: conversation).first(where: { $0.id == id }) { return item }
+        }
+        return nil
+    }
+
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {
         var pins = galleryPins[conversation] ?? []
         pins.removeAll { $0 == item.id }

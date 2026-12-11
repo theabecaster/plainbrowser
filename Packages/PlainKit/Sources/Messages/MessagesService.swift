@@ -412,6 +412,12 @@ public final class MessagesService {
         await backend.galleryPinned(tab, conversationID: conversationID, includeHidden: includeHidden)
     }
 
+    /// One item as the store has it now, nil when it is gone: the gallery's gate asks this for
+    /// the item an action names, one message read whatever the gallery has loaded.
+    public func galleryItem(key: String, conversationID: String) async -> GalleryItem? {
+        await backend.galleryItem(key: key, conversationID: conversationID)
+    }
+
     /// Pins or unpins an item for the user, on every device of the account. The gallery reads
     /// again once the store has it.
     public func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {

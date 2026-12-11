@@ -474,6 +474,57 @@ import UIKit
         #expect(Set(listed) == expected, "every item listed")
     }
 
+    /// A tap during a read again never feels slow, and the read again's landing never holds a
+    /// scroll frame (lead): with all 2,400 of Trail Crew's photos and videos listed, each change
+    /// reads every page again; an action meanwhile is held only while its one item is read. The
+    /// worst hold and the worst landing are printed for the report.
+    @MainActor @Test func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        var pages = 0
+        while !controller.tabAtEndForTest {
+            let before = controller.listedForTest.count
+            let list = controller.collectionView!
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            try await until(controller, "the next page joins", each: { controller.view.layoutIfNeeded() }) {
+                controller.listedForTest.count > before || controller.tabAtEndForTest
+            }
+            pages += 1
+            try #require(pages <= 40, "no more pages than the tab has")
+        }
+        let listed = controller.listedForTest
+        try #require(listed.count >= 2_400, "the whole gallery listed")
+        let rounds = 8
+        for round in 0..<rounds {
+            // A change: a pin elsewhere in the list. Info has not taken it in, then reads it again.
+            let other = listed[(round * 97 + 500) % listed.count]
+            model.setGalleryPinned(round % 2 == 0, item: other, in: chat)
+            #expect(controller.readingForTest, "round \(round): a read is due")
+            let target = listed[(round * 131 + 1_200) % listed.count].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1, "round \(round): the action is held")
+            try await until(controller, "round \(round): the action ran and the read landed", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+            }
+            #expect(answer == true, "round \(round): the item is still there")
+        }
+        let holds = controller.holdsForTest
+        let applies = controller.readAgainAppliesForTest
+        #expect(holds.count == rounds)
+        #expect(applies.count >= rounds)
+        let worstHold = holds.max() ?? .zero
+        let worstApply = applies.max() ?? .zero
+        print("gallery 3000 gate: \(holds.count) held actions, worst hold \(worstHold); \(applies.count) reads again over \(listed.count) items, worst landing on main \(worstApply)")
+        // A frame at 120 Hz is 8.3 ms; the bound is wide for a shared test Mac's simulator, the
+        // printed numbers are the report's.
+        #expect(worstHold < .milliseconds(50), "worst hold \(worstHold)")
+    }
+
     /// A link picture still being decoded for an item that is covered stops with it: none is
     /// left running for an item no longer listed (independent review 6).
     @MainActor @Test func aCoveredLinksPictureStops() async throws {

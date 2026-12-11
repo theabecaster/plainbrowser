@@ -624,6 +624,7 @@ extension ChatGalleryModel {
     }
 
     public func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] { [] }
+    public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? { nil }
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {}
     public func galleryRevision(of conversation: UUID) -> Int { 0 }
     public func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {}

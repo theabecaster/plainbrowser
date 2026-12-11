@@ -281,6 +281,57 @@ extension MessagesEngine {
         return page ?? GalleryPage(items: [], next: nil)
     }
 
+    /// One item as the store has it now, its message read alone: nil when the message is gone
+    /// (unsent, deleted, cleared) or no longer holds it (an address an edit took out). The
+    /// gallery's gate asks this for the item an action names (lead, review code-10): its cost does
+    /// not grow with what the gallery has loaded.
+    func galleryItem(key: String, conversationID: String) async -> GalleryItem? {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID), Self.galleryMessage(ofKey: key) != nil else { return nil }
+        // An address waits for its message's own read (an edit since).
+        if Self.isLinkKey(key) { await findGalleryLinks(conversationID: conversationID) }
+        let directory = attachmentsFolder()
+        let me = own.account.uuidString
+        let now = nowMs
+        let item = try? await store.read { db in
+            try Self.galleryItem(key: key, conversation: conversation, me: me, nowMs: now, directory: directory, in: db)
+        }
+        return item ?? nil
+    }
+
+    nonisolated static func isLinkKey(_ key: String) -> Bool {
+        key.drop { $0 != "/" }.dropFirst().hasPrefix("l")
+    }
+
+    nonisolated static func galleryItem(
+        key: String, conversation: ID16, me: String, nowMs: UInt64, directory: URL?, in db: Database
+    ) throws -> GalleryItem? {
+        guard let message = galleryMessage(ofKey: key), let conversationRow = try db.conversationRowID(conversation) else { return nil }
+        guard let found = try Row.fetchOne(
+            db, sql: "SELECT id, state, kind FROM message WHERE conversation_id = ? AND client_id = ? ORDER BY id LIMIT 1",
+            arguments: [conversationRow, message.bytes]
+        ) else { return nil }
+        guard (found["state"] as Int64) != StoredMessageState.unsent.rawValue else { return nil }
+        let kind: Int64 = found["kind"]
+        let tab: GalleryTab
+        if isLinkKey(key) {
+            tab = .links
+        } else if kind == StoredMessageKind.media.rawValue {
+            tab = .media
+        } else if kind == StoredMessageKind.file.rawValue {
+            tab = .files
+        } else {
+            return nil
+        }
+        let chat = conversation.uuidString
+        let marks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [chat])
+        let pins = try String.fetchSet(db, sql: "SELECT item FROM gallery_pin WHERE conversation = ?", arguments: [chat])
+        let units = try galleryBatch(
+            tab, conversationRow: conversationRow, chat: chat, after: nil, onlyMessage: found["id"] as Int64, marks: marks, pins: pins, me: me,
+            nowMs: nowMs, directory: directory, in: db
+        ).units
+        return units.joined().first { $0.key == key }
+    }
+
     nonisolated static func galleryPage(
         _ tab: GalleryTab, conversation: ID16, after cursor: GalleryCursor?, includeHidden: Bool, me: String, nowMs: UInt64, directory: URL?,
         in db: Database

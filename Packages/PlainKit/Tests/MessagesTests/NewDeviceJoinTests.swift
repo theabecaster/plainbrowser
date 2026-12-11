@@ -93,6 +93,8 @@ struct NewDeviceJoinTests {
     @Test func noWordBeforeTheWaitEndsIsUnconfirmed() async throws {
         let server = FakeServer()
         let clock = TestClock()
+        // The engine's pauses move the test clock; the real 2 ms only lets the other phone run
+        // between polls. No check follows it: each check below waits for its event.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(2))
@@ -1386,7 +1388,10 @@ struct NewDeviceJoinTests {
         try await eventually("the enrollment taken, its answer on its way") { await server.answersWaiting(enroll) > 0 }
         let enrolled = try #require(try new.secrets.deviceKey()).publicKey
         await new.engine.startJoinCode(isPad: false)
-        // The registration starts and waits for the enrollment.
+        // The registration starts and waits for the enrollment. Nothing reports that wait, so
+        // the test leaves it a pause. On a slow Mac the release may come first: the code then
+        // starts on an enrolled phone, which is the same rule (no key over the enrolled one, no
+        // code), so the checks below hold either way and the pause never fails the test.
         try await Task.sleep(for: .milliseconds(300))
         await server.releaseAnswers(enroll)
         try await eventually("ready") { await new.probe.account.isReady }

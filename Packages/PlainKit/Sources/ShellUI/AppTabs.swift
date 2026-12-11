@@ -2,6 +2,7 @@
 import BrowserCore
 import Foundation
 import Storage
+import Synchronization
 
 /// The app's tabs across all its windows (per-window browser state, docs/plan.md, section 6): one
 /// `TabStore` for every scene, so two windows never save over each other's tabs. Each scene's
@@ -23,6 +24,15 @@ public final class AppTabs {
     public private(set) var store: TabStore
     private let database: DatabaseProvider
     private var loading: Task<Void, Never>?
+    /// `loading` has ended (with the session in, or without: no database, or a read that failed).
+    private var isLoadDone = false
+    /// The write that follows `loading`, which every save on leaving before it ends waits for
+    /// (`flush`).
+    private(set) var flushAfterLoad: Task<Void, Never>?
+    /// The saves waiting for `flushAfterLoad`, resumed when it ends (`flush`).
+    private var writeWaiters: [WaitOnce] = []
+    /// How many saves are waiting for `flushAfterLoad` (AppTabsLoadTests).
+    var flushWaiters: Int { writeWaiters.count }
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -151,20 +161,61 @@ public final class AppTabs {
 
     // MARK: Loading
 
+    /// Writes what is waiting, once the saved session is in: until then the store has no writer,
+    /// and tabs opened before it are written by the load. Call when the app moves to the
+    /// background. The read starts here when nothing has started it yet (the app left before the
+    /// session's start). Before it is in, every call waits for one shared write that follows it
+    /// (each caller in its own background task), so leaving again adds no second write. A caller
+    /// whose task is cancelled (its background time ran out: `BrowserSession.saveTabs`) stops
+    /// waiting at once; the write still goes once the read is in.
+    func flush() async {
+        guard isLoadDone else {
+            if flushAfterLoad == nil {
+                flushAfterLoad = Task {
+                    await load()
+                    await store.flush()
+                    flushAfterLoad = nil
+                    let waiting = writeWaiters
+                    writeWaiters = []
+                    for waiter in waiting { waiter.resume() }
+                }
+            }
+            let waiter = WaitOnce()
+            writeWaiters.append(waiter)
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter.set($0) }
+            } onCancel: {
+                waiter.resume()
+            }
+            writeWaiters.removeAll { $0 === waiter }
+            return
+        }
+        await store.flush()
+    }
+
     /// Reads the saved session once, off the main thread, and puts it in the store with every tab
     /// opened meanwhile. Later calls wait for the first.
     func load() async {
         if let loading { return await loading.value }
-        let task = Task { await performLoad() }
+        let task = Task {
+            await performLoad()
+            isLoadDone = true
+        }
         loading = task
         await task.value
     }
 
     private func performLoad() async {
         guard let database = await database() else { return }
-        let read = try? await database.loadTabSession()
-        let saved = read ?? .empty
-        areProfilesKnown = read != nil
+        // A read that failed leaves the saved session alone: a write would replace it with what
+        // the store holds, losing every saved tab it never got. The store then keeps this
+        // launch's tabs in memory only, as when the database can't open, and the next launch
+        // reads the session again. Private tabs are kept apart and still come back.
+        guard let saved = try? await database.loadTabSession() else {
+            if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+            return
+        }
+        areProfilesKnown = true
         let current = store
         var session = saved
         var remapped: [WindowID: WindowID] = [:]
@@ -221,6 +272,9 @@ public final class AppTabs {
             closeDiscarded(discarded)
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
+        // Tabs opened before the load are in the store now; written at once, since no change may
+        // follow (the app left, or ended, right after them).
+        if !openedBeforeLoad.isEmpty { store.save() }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
     }
@@ -360,6 +414,27 @@ public final class AppTabs {
 
     private struct WeakEngine {
         weak var engine: EngineTabs?
+    }
+}
+/// Resumes a wait once: the first of the write ending and the waiter's cancellation (`flush`).
+nonisolated final class WaitOnce: Sendable {
+    private let state = Mutex<(continuation: CheckedContinuation<Void, Never>?, isDone: Bool)>((nil, false))
+
+    /// The waiter's continuation; resumed at once when `resume` came first.
+    func set(_ continuation: CheckedContinuation<Void, Never>) {
+        let isDone = state.withLock { state -> Bool in
+            if !state.isDone { state.continuation = continuation }
+            return state.isDone
+        }
+        if isDone { continuation.resume() }
+    }
+
+    func resume() {
+        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            defer { state = (nil, true) }
+            return state.continuation
+        }
+        continuation?.resume()
     }
 }
 #endif

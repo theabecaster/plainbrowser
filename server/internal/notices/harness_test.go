@@ -66,6 +66,8 @@ type env struct {
 	mode   string
 	// warned holds what the operator commands wrote to stderr.
 	warned bytes.Buffer
+	// afterRead, when set, runs between a show command's reads (ops.Env.AfterRead).
+	afterRead func(step string)
 }
 
 func newEnv(t *testing.T) *env { return newEnvMode(t, "all") }
@@ -260,7 +262,7 @@ func (e *env) ops(args ...string) (string, error) {
 	e.t.Helper()
 	e.clock.Advance(time.Second) // each command a second later, so stored times order
 	var out bytes.Buffer
-	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &e.warned, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &e.warned, AfterRead: e.afterRead, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
 	err := env.Run(context.Background(), args)
 	return out.String(), err
 }

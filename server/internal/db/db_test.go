@@ -772,6 +772,53 @@ func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
 	}
 }
 
+// Review 91-3: a ban the previous build makes after 0031, while 0032 has
+// not committed (its report_keeps not visible yet to other transactions),
+// keeps its report at once all the same: report_keeps comes with 0031, so
+// 0031's sanctions_kept works from 0031's commit on. 0032 then takes that
+// keep as its own.
+func TestABanBetweenTheMigrationsKeepsItsReport(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	banned, reporter, report := [16]byte{0xAF, 1}, [16]byte{0xAF, 2}, [16]byte{0x5E, 9}
+	for _, a := range [][16]byte{banned, reporter} {
+		exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, a, a[:])
+	}
+	exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, now() - interval '100 days')`, reporter, report, reporter, banned)
+	exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3 WHERE id = $1`, banned)
+	exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, now())`, banned, report)
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM reports r JOIN report_keeps k ON k.kind = 'message' AND k.report_id = r.report_id
+		WHERE r.report_id = $1 AND r.hold_released_at = k.kept_until AND r.hold_released_at > now()`, report).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("the ban's report is not kept before 0032: %d %v", kept, err)
+	}
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatal(err)
+	}
+	var held int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM report_holds WHERE kind = 'message' AND report_id = $1`, report).Scan(&held); err != nil || held != 1 {
+		t.Fatalf("0032 holds the ban's report %d times: %v", held, err)
+	}
+}
+
 // 0032 and bans the previous build made on report ids alone (a client picks
 // report ids): a report about someone else, or one received after the ban,
 // is not held as its evidence; the ban's own report is.

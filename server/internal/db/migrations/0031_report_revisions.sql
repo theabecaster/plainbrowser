@@ -105,6 +105,45 @@ BEGIN
     RETURN NULL;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER comments_changed AFTER INSERT OR DELETE ON comments FOR EACH ROW EXECUTE FUNCTION target_changed();
+-- A target's stamp (the lead's ruling, 2026-12-11, after reviews 97 and
+-- 99): what the operator's token of a comment or an account names. Every
+-- write that changes the target or one of its decisions, by either build,
+-- sets it to the next value of one sequence, in the writing transaction:
+-- each move of the change count here (target_changes_stamped), and each
+-- decision made, changed or deleted (0032's mod_events_stamped). A sequence
+-- never gives a value twice, so a token read before a change never matches
+-- one read after it, whatever the change was. A row goes only when
+-- retention lets its target go: a comment's once the comment and every
+-- decision naming it are gone (a comment's token also names its
+-- incarnation, which no later comment has), an account's when its ban
+-- count is forgotten or the account is gone. Then the stamp floor takes a
+-- fresh value of the sequence, under the floor's lock (modevents.LockFloor),
+-- and an account with no stamp reads the floor: its token never comes
+-- back either. Rows are only added to the floor, never updated; retention
+-- deletes every row under the highest.
+CREATE SEQUENCE target_stamp;
+CREATE TABLE target_stamps (
+    target text PRIMARY KEY,
+    stamp  bigint NOT NULL
+);
+CREATE TABLE stamp_floor (
+    stamp bigint NOT NULL
+);
+CREATE INDEX stamp_floor_stamp ON stamp_floor (stamp);
+-- stamp_target sets the target's stamp. The value is drawn before the row's
+-- lock is granted, so two writers of one target may store theirs out of
+-- order; each value is still stored once only, which is all a token needs.
+CREATE FUNCTION stamp_target(k text) RETURNS void AS $$
+    INSERT INTO target_stamps (target, stamp) VALUES (k, nextval('target_stamp'))
+    ON CONFLICT (target) DO UPDATE SET stamp = EXCLUDED.stamp;
+$$ LANGUAGE sql;
+CREATE FUNCTION target_stamped() RETURNS trigger AS $$
+BEGIN
+    PERFORM stamp_target(NEW.target);
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER target_changes_stamped AFTER INSERT OR UPDATE OF n ON target_changes FOR EACH ROW
+    EXECUTE FUNCTION target_stamped();
 -- A comment's incarnation (lead 2026-12-11, review 89): a number the
 -- database gives every comment it inserts, from either build, that no other
 -- comment under any id ever has, so an operator's command names the comment

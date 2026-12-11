@@ -101,7 +101,7 @@ func TestARevisionIsNeverUsedAgain(t *testing.T) {
 	e.exec(`DELETE FROM comments WHERE id = $1`, c) // the thread expired
 	e.clock.Advance(366 * day)
 	e.runJob("expire_mod_events")
-	if e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c)+e.count(`SELECT count(*) FROM target_changes WHERE target = 'c:' || $1::text`, c) != 0 {
+	if e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c)+e.count(`SELECT count(*) FROM (SELECT target FROM target_changes UNION ALL SELECT target FROM target_stamps) t WHERE target = 'c:' || $1::text`, c) != 0 {
 		t.Fatal("retention kept the decision")
 	}
 	// The same author, the same id.

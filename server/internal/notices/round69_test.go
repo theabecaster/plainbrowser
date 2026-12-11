@@ -75,8 +75,8 @@ func TestNoRowNamesADeletedComment(t *testing.T) {
 	e.clock.Advance(366 * day)
 	e.runJob("expire_mod_events")
 	// The revision floor (mod_floor) is one number and names nothing; the
-	// comment's change count went with it (reviews 69, 86).
-	if n := e.count(`SELECT count(*) FROM target_changes WHERE target = 'c:' || $1::text`, c); n != 0 {
+	// comment's change count and stamp went with it (reviews 69, 86).
+	if n := e.count(`SELECT count(*) FROM (SELECT target FROM target_changes UNION ALL SELECT target FROM target_stamps) t WHERE target = 'c:' || $1::text`, c); n != 0 {
 		t.Fatal("the comment's change count outlived it")
 	}
 	if e.str(`SELECT coalesce(to_regclass('mod_targets')::text, '')`) != "" {

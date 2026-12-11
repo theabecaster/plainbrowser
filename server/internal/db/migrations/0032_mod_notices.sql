@@ -67,8 +67,8 @@ CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS N
 -- is gone and the target's id is used again (a client picks a comment's
 -- id). One number for all targets (reviews 68, 69, 86): it names no
 -- comment, account or date (docs/privacy.md promises none is kept past
--- retention). It also rises by one each time retention forgets an account's
--- ban count (review 91-1), so an account's generation never repeats.
+-- retention). (An account's generation never repeats through 0031's stamp
+-- floor, not this one.)
 -- Rows are only added, never updated, so no deletion waits for
 -- another's lock (review 71); one is added only above the highest so far,
 -- and the retention job deletes every row under the highest (review 73),
@@ -111,6 +111,28 @@ BEGIN
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER mod_events_changes_seen BEFORE INSERT OR UPDATE OF rev ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_changes_seen();
+
+-- A decision made, changed or deleted is a change of its target: its stamp
+-- moves (0031's target_stamps), whichever path writes the row, retention
+-- included. A change is any write of what the decision is (its state,
+-- revision, phase, rule, silence or target); the person's own reads of it
+-- (seen, shown, the appeal window, told) are not.
+CREATE FUNCTION mod_events_stamped() RETURNS trigger AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.kind IN ('comment', 'ban') THEN
+        PERFORM stamp_target(CASE WHEN OLD.kind = 'comment' THEN 'c:' || OLD.comment_id ELSE 'b:' || OLD.account_id END);
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.kind IN ('comment', 'ban') THEN
+        PERFORM stamp_target(CASE WHEN NEW.kind = 'comment' THEN 'c:' || NEW.comment_id ELSE 'b:' || NEW.account_id END);
+    END IF;
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER mod_events_stamped AFTER INSERT OR DELETE ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_stamped();
+CREATE TRIGGER mod_events_restamped AFTER UPDATE ON mod_events FOR EACH ROW
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.rev IS DISTINCT FROM NEW.rev OR OLD.phase IS DISTINCT FROM NEW.phase
+          OR OLD.rule IS DISTINCT FROM NEW.rule OR OLD.silent IS DISTINCT FROM NEW.silent OR OLD.kind IS DISTINCT FROM NEW.kind
+          OR OLD.comment_id IS DISTINCT FROM NEW.comment_id OR OLD.account_id IS DISTINCT FROM NEW.account_id)
+    EXECUTE FUNCTION mod_events_stamped();
 
 -- One appeal per decision: a hold and the removal after it are two.
 CREATE TABLE mod_appeals (

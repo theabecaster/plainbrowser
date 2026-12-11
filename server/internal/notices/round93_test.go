@@ -32,8 +32,8 @@ func TestAGenerationNeverRepeatsForADeletedAccount(t *testing.T) {
 	}
 }
 
-// 93-2: a retention run leaves one floor row, even when it forgets ban
-// counts after compacting.
+// 93-2: a retention run leaves one stamp floor row, even when it forgets
+// ban counts after compacting.
 func TestRetentionLeavesOneFloorRow(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -42,8 +42,8 @@ func TestRetentionLeavesOneFloorRow(t *testing.T) {
 		e.oldUnban(u)
 	}
 	e.runJob("expire_mod_events")
-	if n := e.count(`SELECT count(*) FROM mod_floor`); n != 1 {
-		t.Fatalf("retention left %d floor rows", n)
+	if n := e.count(`SELECT count(*) FROM stamp_floor`); n != 1 {
+		t.Fatalf("retention left %d stamp floor rows", n)
 	}
 }
 

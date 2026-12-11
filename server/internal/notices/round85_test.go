@@ -44,7 +44,7 @@ func TestNothingNamesALiftedBanAfterRetention(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1`, ana.id); n != 0 {
 		t.Fatalf("retention kept %d decisions", n)
 	}
-	if n := e.count(`SELECT count(*) FROM target_changes WHERE target = 'b:' || $1::text`, ana.id); n != 0 {
+	if n := e.count(`SELECT count(*) FROM (SELECT target FROM target_changes UNION ALL SELECT target FROM target_stamps) t WHERE target = 'b:' || $1::text`, ana.id); n != 0 {
 		t.Fatal("the account's ban change count outlived its decisions")
 	}
 	if e.str(`SELECT coalesce(to_regclass('mod_targets')::text, '')`) != "" {

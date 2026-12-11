@@ -33,7 +33,7 @@ func TestAGenerationNeverRepeatsOnceItsCountIsForgotten(t *testing.T) {
 	e.oldBan(ana)
 	e.oldUnban(ana)
 	e.runJob("expire_mod_events")
-	if e.count(`SELECT count(*) FROM target_changes WHERE target = 'b:' || $1::text`, ana.id) != 0 {
+	if e.count(`SELECT count(*) FROM (SELECT target FROM target_changes UNION ALL SELECT target FROM target_stamps) t WHERE target = 'b:' || $1::text`, ana.id) != 0 {
 		t.Fatal("the ban count was not forgotten")
 	}
 	if g := e.generation(ana); g == read {

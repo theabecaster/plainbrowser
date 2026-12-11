@@ -14954,6 +14954,15 @@ rounds; §15 lists where the build differs).
   a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
   retention, after the previous build's change, after a repost) that the next review found; one
   property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
+- **A token is a stamp from one sequence** (lead, 2026-12-11, after reviews 97 and 99). A
+  comment's and an account's token name the target's stamp (`target_stamps`), which triggers
+  set to the next value of one database sequence on every change of the target and on every
+  decision made, changed or deleted, by either build. An account with no stamp reads the stamp
+  floor, which takes a fresh value whenever retention forgets a stamp; a comment's stamp stays
+  while the comment does. Why: the token had been a tuple of counts, revisions and a floor;
+  each could be reset or left unmoved by some path, and rounds 91 to 99 each found one more. A
+  sequence gives no value twice, so no path needs its own argument
+  (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it.
 - **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
   2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
   the value they name. They refuse the flag rather than ignore it.

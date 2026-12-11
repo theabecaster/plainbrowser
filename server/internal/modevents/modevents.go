@@ -18,9 +18,9 @@
 //     its reporters' rows here, before anything below; comments' moves
 //     check, once the comment is locked, that no reporter joined since, and
 //     start over when one did.
-//     Then the revision floor's lock (LockFloor), on every path that adds
-//     a floor row (a decision deleted, a ban count forgotten), before
-//     anything below (review 95-1).
+//     Then the floors' lock (LockFloor), on every path that adds a row to
+//     the revision floor (a decision deleted) or the stamp floor (a stamp
+//     forgotten), before anything below (review 95-1).
 //  3. pending_cases, then account_guard (the author's guard for comment
 //     writes and moves).
 //  4. The comment's root, then the comment.
@@ -473,56 +473,53 @@ func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
 
 // Generation is an account's generation token (account history's
 // generation, reviews 88-2 and 96, opaque to the operator: "this account in
-// this state"): the revision floor (mod_floor's highest), the account's ban
-// change count (target_changes 'b:<id>') and its last ban decision's
-// revision, read in one statement (GenerationSQL). The count only rises
-// (every ban and unban, by either build, a deleted account's sanctions
-// included), except when retention forgets it, and that raises the floor
-// in the same transaction under the floor's lock (reviews 91-1, 93-1,
-// 95-1); the floor never falls; the revision moves with every ban decision
-// and falls when retention deletes one. So a later token equals an earlier
-// one only when nothing changed the account's ban or its decisions between
-// them, and a command read before any change is refused (CheckGeneration).
-// The token also names the account (another account's never matches) and
-// whether its row exists (Delete Account changes it, review 97-2). The
-// parts are kept apart, never added: a sum repeats when one falls as
-// another rises.
+// this state"): the account's whole id (review 99-1), whether its row
+// exists (Delete Account changes it, review 97-2), and its stamp (0031's
+// target_stamps 'b:<id>'), read in one statement (GenerationSQL). Every
+// change of the account's ban (by either build, a deleted account's
+// sanctions included) and of its ban decisions (retention included) sets
+// the stamp to a new value of one sequence, in the changing transaction.
+// When retention forgets the stamp (ForgetBanCounts, a gone account), the
+// stamp floor takes a fresh value of the same sequence under the floor's
+// lock, and an account with no stamp reads the floor. No value is ever
+// given twice, so a later token equals an earlier one only when nothing
+// changed the account's ban or its decisions between them, and a command
+// read before any change is refused (CheckGeneration). This replaces the
+// counts, revisions and floor the token was made of (reviews 91-1, 93-1,
+// 95-1, 97-2, 99-4): a sequence needs no argument per path.
 func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
-	var floor, n, rev, decisions int64
+	var stamp string
 	var exists bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid), `+GenerationSQL, account).Scan(&exists, &floor, &n, &rev, &decisions); err != nil {
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid), `+GenerationSQL, account).Scan(&exists, &stamp); err != nil {
 		return "", err
 	}
-	return FormatGeneration(account, exists, floor, n, rev, decisions), nil
+	return FormatGeneration(account, exists, stamp), nil
 }
 
-// GenerationSQL is a generation's columns for the account $1 (the floor,
-// the ban change count, the last ban decision's revision, the number of its
-// ban decisions), for a statement that reads the account's state with them
-// (account history). The number falls when retention deletes any of them,
-// an older one included (review 99-4); with the last revision and the floor
-// it never repeats: a decision added starts past both.
-const GenerationSQL = `coalesce((SELECT max(rev) FROM mod_floor), 0),
-	coalesce((SELECT n FROM target_changes WHERE target = 'b:' || ($1::uuid)::text), 0),
-	coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1::uuid AND kind = 'ban'), 0),
-	(SELECT count(*) FROM mod_events WHERE account_id = $1::uuid AND kind = 'ban')`
+// GenerationSQL is a generation's column for the account $1, for a
+// statement that reads the account's state with it (account history): the
+// account's stamp ("s" and the value) or, with none, the stamp floor ("f"
+// and the value). The two never share a value.
+const GenerationSQL = `coalesce((SELECT 's' || stamp FROM target_stamps WHERE target = 'b:' || ($1::uuid)::text),
+	'f' || coalesce((SELECT max(stamp) FROM stamp_floor), 0))`
 
-// FormatGeneration is the opaque token of an account (its whole id, review
-// 99-1), whether its row exists, and GenerationSQL's columns.
-func FormatGeneration(account ids.ID, exists bool, floor, n, rev, decisions int64) string {
+// FormatGeneration is the opaque token of an account: its whole id, whether
+// its row exists, and GenerationSQL's column.
+func FormatGeneration(account ids.ID, exists bool, stamp string) string {
 	state := "a"
 	if !exists {
 		state = "d"
 	}
-	return "g" + hex.EncodeToString(account[:]) + state + "." + strconv.FormatInt(floor, 36) + "." +
-		strconv.FormatInt(n, 36) + "." + strconv.FormatInt(rev, 36) + "." + strconv.FormatInt(decisions, 36)
+	return "g" + hex.EncodeToString(account[:]) + state + "." + stamp
 }
 
 // CheckGeneration refuses a command given another generation than the
 // account's now; nil (no --generation) passes. The caller holds the
-// account's row lock (every ban and unban takes it before its count moves,
-// and ForgetBanCounts before it forgets one), so the token cannot move
-// before the command commits.
+// account's row lock (every ban and unban takes it before its stamp moves,
+// and ForgetBanCounts before it forgets one), so no change of the ban moves
+// the token before the command commits. Retention's deletion of an ended
+// ban decision takes no account lock: it may commit meanwhile, and is then
+// ordered after the command, which never reads an ended decision to act.
 func CheckGeneration(ctx context.Context, q db.Querier, account ids.ID, gen *string) error {
 	if gen == nil {
 		return nil
@@ -1333,10 +1330,11 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 	return missing, stale, err
 }
 
-// floorLock is the revision floor's advisory lock (LockFloor).
+// floorLock is the floors' advisory lock (LockFloor): the revision floor
+// (mod_floor) and the stamp floor (stamp_floor), one lock for both.
 const floorLock = 31032
 
-// LockFloor takes the revision floor's lock for the transaction. Every
+// LockFloor takes the floors' lock for the transaction. Every
 // write that adds a floor row takes it first (compaction only deletes rows
 // under the highest, which never moves the floor, and takes none; review
 // 97-5) (after its accounts rows, before any
@@ -1371,24 +1369,38 @@ func floorTx(ctx context.Context, q db.Querier, fn func(q db.Querier) error) err
 }
 
 // compactFloor keeps only the floor's highest row (it names no target);
-// rows under it say nothing more. Expire and ForgetBanCounts run it last.
+// rows under it say nothing more. Expire runs it last.
 const compactFloor = `DELETE FROM mod_floor WHERE rev < (SELECT max(rev) FROM mod_floor)`
 
-// ForgetBanCounts deletes the ban change count of each account that is not
-// banned and has no ban decision left (review 86): nothing compares with
-// it, and it would tell that the account was banned once, past the
-// retention of every record of it. Forgetting one raises the floor by one
-// in the same transaction (a row naming nothing), so the account's
-// generation never repeats one read before (review 91-1). Each under the account's row lock,
-// which every ban and unban takes before it counts (0031), so a ban that
-// comes meanwhile either finds the count gone and starts it again, or is
-// seen by the checks here.
+// compactStampFloor is compactFloor for the stamp floor (0031's
+// stamp_floor). Expire and ForgetBanCounts run it last.
+const compactStampFloor = `DELETE FROM stamp_floor WHERE stamp < (SELECT max(stamp) FROM stamp_floor)`
+
+// forgetStamps deletes the stamps the CTE "gone" names (a target per row)
+// and, when it deleted any, gives the stamp floor a fresh value of the
+// sequence: an account with no stamp reads the floor, so its token never
+// comes back. The caller holds the floor's lock, so the value is drawn
+// after every floor write before it committed, and the floor only rises.
+const forgetStamps = ` s AS (DELETE FROM target_stamps WHERE target IN (SELECT target FROM gone) RETURNING 1)
+	INSERT INTO stamp_floor (stamp) SELECT nextval('target_stamp') WHERE EXISTS (SELECT 1 FROM s)`
+
+// ForgetBanCounts deletes the ban change count and the stamp of each
+// account that is not banned and has no ban decision left (review 86):
+// nothing compares with them, and they would tell that the account was
+// banned once, past the retention of every record of it. Forgetting a
+// stamp raises the stamp floor in the same transaction (a row naming
+// nothing), so the account's generation never repeats one read before
+// (review 91-1). Each under the account's row lock, which every ban and
+// unban takes before it counts (0031), so a ban that comes meanwhile either
+// finds the count gone and starts it again, or is seen by the checks here.
 func ForgetBanCounts(ctx context.Context, pool interface {
 	db.Beginner
 	db.Querier
 }) error {
-	rows, err := pool.Query(ctx, `SELECT a.id FROM target_changes t JOIN accounts a ON t.target = 'b:' || a.id
+	rows, err := pool.Query(ctx, `SELECT a.id FROM accounts a
 		WHERE a.banned_at IS NULL AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = a.id)
+			AND (EXISTS (SELECT 1 FROM target_changes t WHERE t.target = 'b:' || a.id)
+				OR EXISTS (SELECT 1 FROM target_stamps s WHERE s.target = 'b:' || a.id))
 		ORDER BY a.id LIMIT 1000`)
 	accounts, err := collectIDs(rows, err)
 	if err != nil {
@@ -1409,20 +1421,20 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			}
 			// A statement after the locks: it sees a decision committed
 			// before the lock was granted, and every floor row.
-			_, err = tx.Exec(ctx, `WITH gone AS (DELETE FROM target_changes WHERE target = $2
-					AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1) RETURNING 1)
-				INSERT INTO mod_floor (rev) SELECT coalesce((SELECT max(rev) FROM mod_floor), 0) + 1 FROM gone`, id, "b:"+id.String())
+			_, err = tx.Exec(ctx, `WITH gone AS (SELECT $2::text AS target
+					WHERE NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1)),
+				c AS (DELETE FROM target_changes WHERE target IN (SELECT target FROM gone) RETURNING 1),`+forgetStamps, id, "b:"+id.String())
 			return err
 		}); err != nil {
 			return err
 		}
 	}
-	// Each forgotten count added a floor row: the floor keeps its highest
+	// Each forgotten stamp added a floor row: the floor keeps its highest
 	// (review 93-2).
 	if len(accounts) == 0 {
 		return nil
 	}
-	_, err = pool.Exec(ctx, compactFloor)
+	_, err = pool.Exec(ctx, compactStampFloor)
 	return err
 }
 
@@ -1877,18 +1889,24 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')
 			AND (e.appeal_until IS NULL OR e.appeal_until < $1)
 			AND ((e.seen_rev >= e.rev AND e.changed_at < $1::timestamptz - interval '90 days') OR e.changed_at < $1::timestamptz - interval '365 days')`,
-		// A target's count goes once nothing can compare with it: its comment
-		// is gone and no decision names it, or its account is gone (with its
-		// decisions). A comment's count stays while its row does.
-		`DELETE FROM target_changes t WHERE t.target LIKE 'c:%'
+		// A target's count and stamp go once nothing can compare with them:
+		// its comment is gone and no decision names it, or its account is
+		// gone (with its decisions). A comment's stay while its row does, so
+		// its token (which also names the comment's incarnation) needs no
+		// floor.
+		`WITH gone AS (SELECT t.target FROM (SELECT target FROM target_changes UNION SELECT target FROM target_stamps) t
+				WHERE t.target LIKE 'c:%'
 				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
-				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid)`,
-		// A gone account's ban count raises the floor as it goes, as
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid)),
+			c AS (DELETE FROM target_changes WHERE target IN (SELECT target FROM gone) RETURNING 1)
+			DELETE FROM target_stamps WHERE target IN (SELECT target FROM gone)`,
+		// A gone account's stamp raises the stamp floor as it goes, as
 		// ForgetBanCounts does: its generation never repeats (review 93-1).
-		`WITH gone AS (DELETE FROM target_changes t WHERE t.target LIKE 'b:%'
-				AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid) RETURNING 1)
-			INSERT INTO mod_floor (rev) SELECT coalesce((SELECT max(rev) FROM mod_floor), 0) + 1 WHERE EXISTS (SELECT 1 FROM gone)`,
+		`WITH gone AS (SELECT t.target FROM (SELECT target FROM target_changes UNION SELECT target FROM target_stamps) t
+				WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid)),
+			c AS (DELETE FROM target_changes WHERE target IN (SELECT target FROM gone) RETURNING 1),` + forgetStamps,
 		compactFloor,
+		compactStampFloor,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
 		// A statement that deletes decisions or forgets a ban count writes
@@ -1898,7 +1916,7 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			return err
 		}
 		var err error
-		if strings.Contains(s, "DELETE FROM mod_events") || strings.Contains(s, "INSERT INTO mod_floor") {
+		if strings.Contains(s, "DELETE FROM mod_events") || strings.Contains(s, "INSERT INTO stamp_floor") {
 			err = floorTx(ctx, q, run)
 		} else {
 			err = run(q)

@@ -224,7 +224,9 @@ reads and row locks go on, writes to that table wait). Those count every change 
 held or removed, even one that leaves it: the previous build's removal of a removed comment
 under another rule) and whether it has text; the previous build's log row of a comment hold,
 remove or restore, which it commits after the state (this build's rows, written with their
-decision, mark their transaction and are not counted); an account's ban. It also adds an insert trigger on `comments`, `comment_reports` and
+decision, mark their transaction and are not counted); an account's ban. Each counted change also
+sets the target's stamp (`target_stamps`, a new table: no lock on an existing one), which the
+operator's tokens name. It also adds an insert trigger on `comments`, `comment_reports` and
 `reports`, on the same locks: an id a decision, hold or keep still names is refused to a new row
 from either build, as the unique violation the old handlers already answer as a reused id (409),
 so the old build cannot give an expired comment's or a purged report's id to someone else's new

@@ -968,6 +968,17 @@ Where the build differs from the text above, and why:
   account id; both tokens add the number of the target's decisions (retention deleting an older
   one makes them stale); a comment's wait is bounded by its own restriction's 180 days; 0032
   locks the restricted comments' reports before their decisions.
+- After round 99 (the lead's ruling, 2026-12-11): the token class had come back in rounds 97
+  and 99, each time a path that left a count, revision or floor unmoved. Both tokens now name a
+  stamp instead (0031's `target_stamps`): triggers set it to the next value of one sequence on
+  every change of the target and on every decision made, changed or deleted, by either build.
+  A comment's token is its incarnation and stamp (the stamp stays while the comment does); an
+  account's is its id, whether its row exists, and its stamp or, with none, the stamp floor,
+  which takes a fresh value under the floors' lock whenever retention forgets a stamp. The
+  counts, the last revision and the decision count are gone from both. The class tests:
+  `TestATokenMovesWithEveryWrite` (every kind of write, the token never repeats) and
+  `TestAReportIsKeptOnlyForItsOwnRestrictions` (each restriction keeps the report only within
+  its own bound).
 
 ## 16. Sources
 

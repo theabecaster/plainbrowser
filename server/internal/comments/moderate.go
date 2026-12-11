@@ -59,14 +59,13 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 // the number the database gave the comment when it was inserted (0031's
 // comment_incarnations, by either build; no other comment under any id has
 // it; for a comment from before that migration, its time of posting, which
-// no numbered comment shares), the comment's change count (target_changes,
-// every change of its state or text by either build; it never falls while
-// the row exists), its last decision's revision (it moves with every
-// decision, and falls when retention deletes one) and the revision floor
-// (it never falls, and a decision deleted after a read leaves it above
-// what was read: every decision starts past the floor). So any change of
-// the comment or of its decisions, retention included, makes a token read
-// before it stale, and no token comes back (reviews 89, 96-1, 97-1).
+// no numbered comment shares) and the comment's stamp (0031's
+// target_stamps: every change of the comment or of one of its decisions,
+// by either build, retention included, sets it to a new value of one
+// sequence, in the changing transaction; 0 before the first). The stamp's
+// row stays while the comment does, so a token read before any change
+// never matches one read after it, whatever the change was (the lead's
+// ruling after reviews 97 and 99; reviews 89, 96-1, 97-1, 99-4).
 func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 	var t IncarnationParts
 	var created time.Time
@@ -82,23 +81,18 @@ func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 // show prints the token of the very comment, in the very state, it prints
 // (review 92-1).
 const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id),
-	coalesce((SELECT t.n FROM target_changes t WHERE t.target = 'c:' || c.id), 0),
-	coalesce((SELECT max(e.rev) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment'), 0),
-	coalesce((SELECT max(f.rev) FROM mod_floor f), 0),
-	(SELECT count(*) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment')`
+	coalesce((SELECT s.stamp FROM target_stamps s WHERE s.target = 'c:' || c.id), 0)`
 
 // IncarnationParts are IncarnationSQL's columns: the incarnation number
-// (nil: a comment from before 0031), the change count, the last revision,
-// the floor, and the number of the comment's decisions (it falls when
-// retention deletes any, an older one included: review 99-4).
+// (nil: a comment from before 0031) and the stamp.
 type IncarnationParts struct {
-	N                              *int64
-	Changes, Rev, Floor, Decisions int64
+	N     *int64
+	Stamp int64
 }
 
 // Dest is the parts' scan destinations, in IncarnationSQL's order.
 func (p *IncarnationParts) Dest() []any {
-	return []any{&p.N, &p.Changes, &p.Rev, &p.Floor, &p.Decisions}
+	return []any{&p.N, &p.Stamp}
 }
 
 // Token is the parts' opaque token, with the comment's time of posting.
@@ -107,7 +101,7 @@ func (p IncarnationParts) Token(created time.Time) string {
 	if p.N != nil {
 		head = "n" + strconv.FormatInt(*p.N, 36)
 	}
-	return head + "." + strconv.FormatInt(p.Changes, 36) + "." + strconv.FormatInt(p.Rev, 36) + "." + strconv.FormatInt(p.Floor, 36) + "." + strconv.FormatInt(p.Decisions, 36)
+	return head + "." + strconv.FormatInt(p.Stamp, 36)
 }
 
 // checkIncarnation refuses a move given the token of another comment than

@@ -188,7 +188,7 @@ func TestABanIsNeverReplayedAfterRetention(t *testing.T) {
 	e.clock.Advance(400 * day)
 	e.runJob("expire_mod_events")
 	if e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1`, ana.id)+
-		e.count(`SELECT count(*) FROM target_changes WHERE target = 'b:' || $1::text`, ana.id) != 0 {
+		e.count(`SELECT count(*) FROM (SELECT target FROM target_changes UNION ALL SELECT target FROM target_stamps) t WHERE target = 'b:' || $1::text`, ana.id) != 0 {
 		t.Fatal("retention kept the ban's decision or count")
 	}
 	// The first ban, replayed with what was read before it: refused.

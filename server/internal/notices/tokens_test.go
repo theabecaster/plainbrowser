@@ -410,8 +410,8 @@ func TestGenerationIsForBanAndUnbanOnly(t *testing.T) {
 	}
 }
 
-// Review 95-1: every write of the revision floor takes one lock first, so
-// a floor raised while another write is under way lands above it: a
+// Review 95-1: every write of a floor (here the stamp floor) takes one lock
+// first, so a floor raised while another write is under way lands above it: a
 // generation read while the other was uncommitted never comes back. The
 // forget waits for a floor write that holds the lock, then lands above it.
 func TestFloorWritesWaitForEachOther(t *testing.T) {
@@ -428,7 +428,8 @@ func TestFloorWritesWaitForEachOther(t *testing.T) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(31032, 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO mod_floor (rev) VALUES (10)`); err != nil {
+	var held int
+	if err := tx.QueryRow(ctx, `INSERT INTO stamp_floor (stamp) SELECT nextval('target_stamp') RETURNING stamp`).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -454,7 +455,7 @@ func TestFloorWritesWaitForEachOther(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if n := e.count(`SELECT max(rev) FROM mod_floor`); n != 11 {
-		t.Fatalf("the forget raised the floor to %d, want 11 (above the write it waited for)", n)
+	if n := e.count(`SELECT max(stamp) FROM stamp_floor`); n <= held {
+		t.Fatalf("the forget left the stamp floor at %d, want above %d (the write it waited for)", n, held)
 	}
 }

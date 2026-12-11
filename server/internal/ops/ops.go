@@ -75,6 +75,9 @@ type Env struct {
 	// (PLAIN_BUCKET_* unset); Bucket is then a memory stand-in, and a
 	// command that changes a ban's banned/ object is refused.
 	NoBucket bool
+	// op is the write run with --json --op (writejson.go), on the copy of
+	// Env that command runs on; nil otherwise.
+	op *opRun
 }
 
 // NeedsBucket reports whether a command always changes a banned/ object
@@ -123,9 +126,14 @@ plain-server appeals reverse <event_id> --account <a> --rev <n> [--note <text>]
     (--note: shown to the person; at most 280 characters, no links, no other handles)
 plain-server notices backfill   (gives standing holds, removals and bans their decision; safe to repeat)
 plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
+plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: done, cancelled or unknown)
+plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran is said, not changed)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
 Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8>.
+reports close, comments hold|remove|restore, ban, unban and appeals uphold|reverse take
+    --json --op <token> [--expect-env <env>] [--expect-tells <app,push,email|none>]: one JSON object on stdout,
+    errors included; the token (16-64 of a-z, 0-9, -) is recorded with the write, and used once.
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -199,6 +207,11 @@ func parse(args []string) (pos []string, flags map[string]string, err error) {
 func (e *Env) Run(ctx context.Context, args []string) error {
 	own := *e
 	e = &own
+	// A write with --json answers in JSON whatever fails, a flag that does
+	// not parse included.
+	if JSONWrite(args) {
+		return e.runJSON(ctx, args)
+	}
 	pos, flags, err := parse(args)
 	if err != nil {
 		return err
@@ -209,10 +222,26 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
 		return errors.New("--database is for the commands that only read (status, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log)")
 	}
+	if _, ok := flags["op"]; ok && pos[0] != "log" && writeCommand(pos) != "ops cancel" {
+		return errors.New("--op is for a write with --json (" + jsonWrites + "), log and ops cancel")
+	}
+	for _, f := range []string{"expect-env", "expect-tells"} {
+		if _, ok := flags[f]; ok {
+			return errors.New("--" + f + " is only with --json --op on " + jsonWrites)
+		}
+	}
 	e.JSON = flags["json"] == "1"
 	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
-		return errors.New("--json is for capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history and log only")
+		return errors.New("--json is for capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log, ops cancel and the writes " + jsonWrites)
 	}
+	return e.dispatch(ctx, pos, flags)
+}
+
+// jsonWrites names the writes that take --json --op.
+const jsonWrites = "reports close, comments hold|remove|restore, ban, unban, appeals uphold|reverse"
+
+// dispatch runs the command pos names.
+func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]string) error {
 	arg := func(i int) string {
 		if i < len(pos) {
 			return pos[i]
@@ -271,7 +300,20 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	case "comments":
 		return e.commentsRun(ctx, pos, flags)
 	case "log":
+		if _, ok := flags["op"]; ok {
+			return e.logOp(ctx, flags)
+		}
 		return e.modLog(ctx, flags)
+	case "ops":
+		if arg(1) == "cancel" && len(pos) == 2 {
+			res, err := e.opsCancel(ctx, flags)
+			if err != nil {
+				return err
+			}
+			row := res["row"].(*opEntry)
+			e.printf("op %s: %s  %s\n", flags["op"], res["status"], strings.TrimLeft(row.line(), " "))
+			return nil
+		}
 	case "ban":
 		return e.ban(ctx, arg(1), flags)
 	case "unban":
@@ -599,7 +641,8 @@ func (e *Env) logRow(ctx context.Context, command string, account, report *ids.I
 	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error { return e.logRowIn(ctx, tx, command, account, report, rule, note) })
 }
 
-// logRowIn is logRow in a transaction (or the pool).
+// logRowIn is logRow in a transaction (or the pool). The row of the
+// command a --json write runs carries its op token (writejson.go).
 func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, account, report *ids.ID, rule *int, note string) error {
 	if e.kindTag != "" && strings.HasPrefix(command, "reports ") {
 		command += e.kindTag
@@ -616,14 +659,14 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 		if err := modevents.LockLogShared(ctx, q, *account); err != nil {
 			return err
 		}
-		_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
-			SELECT $1::timestamptz, $2::text, (SELECT a.id FROM accounts a WHERE a.id = $3::uuid), $4::uuid, $5::integer, $6::text FROM own`,
-			e.Clock.Now(), command, account, report, rule, n)
+		_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
+			SELECT $1::timestamptz, $2::text, (SELECT a.id FROM accounts a WHERE a.id = $3::uuid), $4::uuid, $5::integer, $6::text, $7::text FROM own`,
+			e.Clock.Now(), command, account, report, rule, n, e.opOf(command))
 		return err
 	}
-	_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
-		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text FROM own`,
-		e.Clock.Now(), command, account, report, rule, n)
+	_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
+		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text, $7::text FROM own`,
+		e.Clock.Now(), command, account, report, rule, n, e.opOf(command))
 	return err
 }
 
@@ -685,6 +728,17 @@ type closing struct {
 	host     *string
 	// note: the table keeps the operator's note (Messages reports).
 	note bool
+}
+
+// reportKind is the report's kind as reports show names it.
+func (c closing) reportKind() string {
+	switch c.table {
+	case "comment_reports":
+		return "comment"
+	case "ai_reports":
+		return "ai"
+	}
+	return "message"
 }
 
 // kind is the reporter's entry's report kind: a Messages report or a
@@ -769,10 +823,15 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, report_id, note) VALUES ($1, $2, $3, $4)`, now, "reports close "+outcome+e.kindTag, c.id, n)
-		return err
+		return e.logRowIn(ctx, tx, "reports close "+outcome, nil, &c.id, nil, note)
 	}); err != nil {
 		return err
+	}
+	if e.op != nil {
+		e.set(map[string]any{"report": map[string]any{"id": c.id, "kind": c.reportKind(), "state": "closed", "outcome": outcome, "rev": after}})
+		if same {
+			e.noop("reports close "+outcome, nil, &c.id)
+		}
 	}
 	if same {
 		e.printf("closed: %s  rev %d (already; nothing changed)\n", outcome, after)
@@ -962,9 +1021,25 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	audit := func(ctx context.Context, tx pgx.Tx) error {
 		return e.logRowIn(ctx, tx, "ban", &id, logged, &rule, reason)
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), audit)
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), e.claimOp, audit)
 	if err != nil {
 		return err
+	}
+	if e.op != nil {
+		result, ev := "banned", res.Event
+		if res.Result == "already banned" {
+			result, ev = "already_banned", e.standingBan(ctx, id)
+			e.noop("ban", &id, nil)
+		}
+		var rep any
+		switch {
+		case report != "":
+			rep = map[string]any{"id": reportID.ID, "kind": "message"}
+		case commentReport != "":
+			rep = map[string]any{"id": reportID.ID, "kind": "comment"}
+		}
+		e.set(map[string]any{"account": e.acct(ctx, id), "result": result, "rule": res.Rule, "report": rep,
+			"decision": e.decisionOf(ctx, ev, false), "generation": e.generationOf(ctx, id)})
 	}
 	line := fmt.Sprintf("%s: %s (rule %d)  %s", id, res.Result, res.Rule, e.handleOf(ctx, id))
 	if res.Event != nil {
@@ -997,9 +1072,21 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
 		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
 	}
-	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit})
+	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Claim: e.claimOp, Log: audit})
 	if err != nil {
 		return err
+	}
+	if e.op != nil {
+		result := unbanResult(res.Result)
+		if result != "unbanned" {
+			e.noop("unban", &id, nil)
+		}
+		var note any
+		if res.Note != "" {
+			note = res.Note
+		}
+		e.set(map[string]any{"account": e.acct(ctx, id), "result": result, "decision": e.decisionOf(ctx, res.Event, false),
+			"note": note, "generation": e.generationOf(ctx, id)})
 	}
 	line := fmt.Sprintf("%s: %s  %s", id, res.Result, e.handleOf(ctx, id))
 	if res.Event != nil {
@@ -1013,6 +1100,17 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	}
 	e.printf("%s\n", line)
 	return nil
+}
+
+// unbanResult is an unban's result as the --json contract names it.
+func unbanResult(r string) string {
+	switch {
+	case r == "unbanned":
+		return "unbanned"
+	case strings.Contains(r, "leftover"):
+		return "not_banned_leftover_removed"
+	}
+	return "not_banned"
 }
 
 // inviteMint mints codes with no inviter, for the first account and for

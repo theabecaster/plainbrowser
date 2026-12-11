@@ -208,6 +208,19 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 	if err != nil {
 		return err
 	}
+	if e.op != nil {
+		if verb == "hold" && strings.HasPrefix(res.Note, "already held") {
+			// A hold that changed nothing writes no row of its own (Moved).
+			e.noop("comments hold", nil, nil)
+		}
+		var resNote any
+		if res.Note != "" {
+			resNote = res.Note
+		}
+		e.set(map[string]any{
+			"comment":  map[string]any{"id": id, "state": res.State, "rule": rule, "silent": silentFlag, "author": res.Author},
+			"decision": e.decisionOf(ctx, res.Event, false), "note": resNote})
+	}
 	author := "deleted account"
 	if res.Author != nil {
 		author = e.handleOf(ctx, *res.Author)

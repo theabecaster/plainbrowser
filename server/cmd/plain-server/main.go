@@ -124,16 +124,8 @@ func words(args []string, in io.Reader, out, errOut io.Writer) int {
 // own database and bucket, or, for a read-only one, against the database
 // that --database names.
 func command(args []string) int {
-	fail := func(err error) int {
-		fmt.Fprintln(os.Stderr, "plain-server:", err)
-		return 1
-	}
-	cfg, err := config.Load(os.Getenv)
-	if err != nil {
-		return fail(err)
-	}
 	// --database <url>: another database, read only.
-	url, readOnly := cfg.DatabaseURL, false
+	url, readOnly := "", false
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--database" && i+1 < len(args) {
@@ -142,6 +134,23 @@ func command(args []string) int {
 			continue
 		}
 		rest = append(rest, args[i])
+	}
+	// A write with --json: every failure is one JSON object on stdout.
+	jsonWrite := ops.JSONWrite(rest)
+	fail := func(err error) int {
+		if jsonWrite {
+			ops.PrintJSONError(os.Stdout, rest, err)
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "plain-server:", err)
+		return 1
+	}
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return fail(err)
+	}
+	if !readOnly {
+		url = cfg.DatabaseURL
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -188,6 +197,9 @@ func command(args []string) int {
 			return ops.ReadyFrom(body), nil
 		}}
 	if err := env.Run(ctx, rest); err != nil {
+		if errors.Is(err, ops.ErrReported) {
+			return 1 // printed already, as JSON on stdout
+		}
 		return fail(err)
 	}
 	return 0

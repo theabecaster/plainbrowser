@@ -596,12 +596,16 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	}
 	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: e.Clock.Now(), Log: audit}
 	line := ""
+	// What the --json object says beside the decision: the comment's state
+	// after, and a ban's result.
+	var commentState, banResult *string
 	switch {
 	case verb == "uphold" && ev.Kind == modevents.KindComment:
 		res, err := comments.UpholdAppeal(ctx, e.Pool, id, t, rule, code, note)
 		if err != nil {
 			return err
 		}
+		commentState = statep(res.State)
 		phase := ""
 		if res.Event.Phase != nil {
 			phase = *res.Event.Phase
@@ -615,6 +619,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if err != nil {
 			return err
 		}
+		kept := "kept"
+		banResult = &kept
 		line = fmt.Sprintf("%s: upheld (%s)  %s  ban  rev %d", id, code, e.handleOf(ctx, *account), upheld.Rev)
 	case ev.Kind == modevents.KindComment:
 		if rule != nil || code != "" {
@@ -624,6 +630,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if err != nil {
 			return err
 		}
+		commentState = statep(res.State)
 		line = fmt.Sprintf("%s: reversed  %s  comment now %s  %q  rev %d", id, e.handleOf(ctx, *account), res.State, clip(res.Event.Body, 80), res.Event.Rev)
 		if res.Note != "" {
 			line += "  (" + res.Note + ")"
@@ -636,19 +643,51 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 			return errors.New("appeals reverse of a ban lifts it, which needs the bucket (PLAIN_BUCKET_*). Nothing changed")
 		}
 		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true,
-			Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
+			Claim: e.claimOp, Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
 		if err != nil {
 			return err
 		}
+		r := unbanResult(res.Result)
+		banResult = &r
 		line = fmt.Sprintf("%s: reversed  %s  ban lifted (%s)", id, e.handleOf(ctx, *account), res.Result)
 		if res.Event != nil {
 			line += fmt.Sprintf("  rev %d", res.Event.Rev)
 		}
 	}
+	if e.op != nil {
+		e.set(e.answerFields(ctx, ev, verb, logRule, commentState, banResult))
+	}
 	// Printed only once the answer went through: a refused command leaves
 	// stdout empty (docs/moderation-cli.md).
 	e.printf("%s\n", line)
 	return nil
+}
+
+func statep(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// answerFields are an appeal answer's members of its --json object: the
+// decision as it stands after, the answer's code as stored, the rule, the
+// comment and a ban's result. An answer always changes its decision: there
+// is no answer that changes nothing (a repeat is refused at the revision).
+func (e *Env) answerFields(ctx context.Context, ev *modevents.Event, verb string, rule *int, commentState, banResult *string) map[string]any {
+	var answer *string
+	if ap, err := modevents.AppealOf(ctx, e.Pool, ev.ID, ev.AppealPhase(), false); err == nil && ap != nil {
+		answer = ap.Code
+	}
+	var comment, ban any
+	if ev.Comment != nil {
+		comment = map[string]any{"id": *ev.Comment, "state": commentState}
+	}
+	if banResult != nil {
+		ban = map[string]any{"result": *banResult}
+	}
+	return map[string]any{"decision": e.decisionOf(ctx, ev, true), "verb": map[string]string{"uphold": "upheld", "reverse": "reversed"}[verb],
+		"answer": answer, "rule": rule, "comment": comment, "ban": ban}
 }
 
 // accountHistory is `account history <account_id|@handle> [--json]`

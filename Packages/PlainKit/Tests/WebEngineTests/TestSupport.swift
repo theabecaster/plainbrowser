@@ -357,8 +357,8 @@ final class Harness {
         // The image is in the menu once the page answers; no test here checks the cap itself.
         pool.pressedElementTimeout = .seconds(10)
         // A menu is for its test's last press however long a loaded simulator takes between the
-        // two (8 s on a busy test Mac, 2026-12-10: imageInAnIframeAddsImageItems lost its press
-        // to the 2 s window). `pressesOlderThanTheWindowDoNotCount` checks the window itself.
+        // two (2026-12-10: imageInAnIframeAddsImageItems took 8.6 s instead of 3.3 s on a busy
+        // test Mac and lost its press to the 2 s window). `pressesOlderThanTheWindowDoNotCount` checks the window itself.
         pool.pressRecency = .seconds(60)
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         window.isHidden = false

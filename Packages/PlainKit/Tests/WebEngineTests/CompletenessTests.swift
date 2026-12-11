@@ -118,9 +118,10 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
     }
 
-    /// A loaded simulator can take seconds from a test's press to its menu (8 s on a test Mac,
-    /// 2026-12-10). The harness's window covers that: a menu built 2.1 s after the iframe's press,
-    /// past the app's 2 s, still has the press's image.
+    /// A loaded simulator can take seconds from a test's press to its menu (imageInAnIframeAddsImageItems
+    /// took 8.6 s instead of 3.3 s on a test Mac, 2026-12-10, and lost its press). The harness's
+    /// window covers that: a menu built 2.1 s after the iframe's press, past the app's 2 s, still
+    /// has the press's image.
     @Test func aMenuBuiltLateStillHasTheTestsPress() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }

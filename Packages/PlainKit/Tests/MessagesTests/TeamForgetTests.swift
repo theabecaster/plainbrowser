@@ -502,10 +502,27 @@ extension TeamForgetTests {
         await p.ana.engine.teamHelpErased(first)
         #expect(await p.ana.engine.teamHelpEraseOwed() == nil)
         #expect(await p.ana.engine.teamHelpEraseState() == .none)
+        // The cutoff a second delete carries may be the one already cleared (help entries take no
+        // seq): a delete's sync message owes the erase anyway; the settings record does not.
+        let team = try #require(ID16(uuidString: await p.team.accountID))
+        let store = try #require(await p.ana.engine.store)
+        let chat = p.teamChat
+        let owes: (sync: Bool, record: Bool) = try await store.write { db in
+            guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ?", [chat]),
+                  let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [row])
+            else { return (false, true) }
+            let record = try MessagesEngine.oweTeamHelpErase(row, through: UInt64(max(0, cleared)), team: team, nowMs: 1, in: db)
+            let sync = try MessagesEngine.oweTeamHelpErase(row, through: UInt64(max(0, cleared)), team: team, nowMs: 2, repeated: true, in: db)
+            return (sync, record)
+        }
+        #expect(owes.sync, "a delete with the cutoff already cleared owes no erase")
+        #expect(!owes.record, "the settings record owes an erase for nothing new")
+        let owedBySync = try #require(await p.ana.engine.teamHelpEraseOwed())
+        await p.ana.engine.teamHelpErased(owedBySync)
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)
         try await eventually("the first phone owes the erase again") {
             guard let again = await p.ana.engine.teamHelpEraseOwed() else { return false }
-            return again != first
+            return again != first && again != owedBySync
         }
         await stop(p, p.ana, ana2)
     }

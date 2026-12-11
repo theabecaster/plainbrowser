@@ -128,9 +128,9 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertFalse((field.value as? String ?? "").contains("/launch"), "the fresh search starts empty")
 
-        // A swipe down goes back to the tab, as it was. A half-second drag past the collapse point,
-        // not `swipeDown()`: a drag whose moves never reach the app is a touch down and a lift,
-        // which no pan sees, and 0.2 s of moves are the easiest to lose on a loaded host.
+        // A swipe down goes back to the tab, as it was: a half-second drag past the collapse point.
+        // A drag whose moves never reach the app is only a touch down and a lift, which no pan
+        // sees; a longer drag than `swipeDown()`'s 0.2 s gives the simulator more moves to deliver.
         let card = app.otherElements["searchCard"]
         card.waitForStableFrame()
         let start = app.coordinate(withNormalizedOffset: .zero)

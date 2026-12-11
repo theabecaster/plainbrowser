@@ -129,7 +129,9 @@ func (hung) Send(ctx context.Context, _ apns.Environment, _ apns.Notification) (
 
 // Review 68-2: a provider that never answers holds the job run only for
 // its time budget: the rows it did not reach stay pending, untried, for
-// the next run.
+// the next run. Counted, not timed (review 69-4): each hung send takes at
+// least its 100 ms limit, so a 350 ms budget starts at most 4 of the 12,
+// however slow the machine (a slower one starts fewer).
 func TestAHungProviderHoldsTheJobOnlyItsBudget(t *testing.T) {
 	e := newEnv(t)
 	e.app.Notes.Push = hung{}
@@ -139,12 +141,10 @@ func TestAHungProviderHoldsTheJobOnlyItsBudget(t *testing.T) {
 		e.mustOps("ban", u.id.String(), "--rule", "6", "--reason", "spam")
 	}
 	e.clock.Advance(10 * time.Minute)
-	start := time.Now()
 	e.runJob("mod_notices")
-	if took := time.Since(start); took > 900*time.Millisecond {
-		t.Fatalf("the run took %v", took)
-	}
-	if n := e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND state = 'pending' AND tries = 0`); n == 0 {
-		t.Fatal("every row was tried in one run")
+	tried := e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND (tries > 0 OR state <> 'pending')`)
+	untried := e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND state = 'pending' AND tries = 0`)
+	if tried < 1 || tried > 4 || tried+untried != 12 {
+		t.Fatalf("one run tried %d push rows and left %d untried, of 12", tried, untried)
 	}
 }

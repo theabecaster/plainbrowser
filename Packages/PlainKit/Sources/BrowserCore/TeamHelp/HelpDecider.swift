@@ -11,7 +11,7 @@ public enum HelpDecision: Sendable, Equatable {
     case safety
     /// The person asked for Abe: the report card at once.
     case passOn
-    /// A fixed small-talk line (`thanks`, `hello`, `who`, `person`, `bot`, `rough`).
+    /// A fixed small-talk line (`thanks`, `hello`, `who`, `person`, `bot`, `privacy`, `rough`).
     case smalltalk(HelpLine)
     /// A clear match: the article's answer and its place.
     case answer(article: Int)
@@ -62,7 +62,7 @@ public struct HelpDecider: Sendable {
     private let phrases: [String: [[String]]]
 
     /// The small-talk groups, in the order they are tried. Mirrors `SMALLTALK_ORDER`.
-    public static let smalltalkOrder: [HelpLine] = [.person, .bot, .who, .rough, .thanks, .hello]
+    public static let smalltalkOrder: [HelpLine] = [.person, .bot, .privacy, .who, .rough, .thanks, .hello]
 
     public init(_ bundle: HelpBundle) {
         // Articles this build does not have (`since` above it) never answer; the builder already

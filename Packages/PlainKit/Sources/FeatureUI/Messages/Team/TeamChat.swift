@@ -462,6 +462,14 @@ public final class TeamChat {
         return await Task.detached(priority: .userInitiated) { decider.decide(text) }.value
     }
 
+    /// AI answers run for this person now: the same test `ask` makes before a question goes to the
+    /// cloud (trusted, a provider, and a yes to this provider on this card). Read live, so Off in
+    /// Info, No Thanks or a provider the person has not agreed to count at once.
+    var aiAnswersOn: Bool {
+        guard isTrusted, let provider, let consent else { return false }
+        return consent.yes && consent.provider == provider && consent.cardVersion == FixedChoices.teamConsentCardVersion
+    }
+
     private func line(_ key: HelpLine, _ lang: String) -> String {
         decider?.bundle.line(key, lang: lang) ?? key.fallback
     }
@@ -488,7 +496,8 @@ public final class TeamChat {
         case .passOn:
             return TeamEntry(role: .assistant, text: line(.passOn, lang), report: report)
         case .smalltalk(let key):
-            return TeamEntry(role: .assistant, text: line(key, lang))
+            // With AI answers off the phone says it is Plain Team's auto-helper, never the AI.
+            return TeamEntry(role: .assistant, text: line(key.withAIAnswers(aiAnswersOn), lang))
         case .answer(let i):
             let a = article(i)
             return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(.notSure, lang), places: places(a))

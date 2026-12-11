@@ -54,6 +54,24 @@ final class PlainTeamTests: XCTestCase {
         shot("team-answer")
     }
 
+    /// With AI answers off (the made-up data offers none) the chat says it is Plain Team's
+    /// auto-helper, never the AI (lead's ruling, 2026-12-10); "which company gets my questions?"
+    /// gets the policy line alone (owner, 2026-12-10).
+    func testWithAIAnswersOffItIsTheAutoHelper() throws {
+        let app = launch("team")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("who are you", in: app)
+        let line = "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you."
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", line)).firstMatch.waitFor(timeout: 5),
+                      "the auto-helper's who line")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain Team AI")).firstMatch.exists,
+                       "never the AI's")
+        ask("which company gets my questions?", in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's in the Privacy Policy: Settings › About."))
+            .firstMatch.waitFor(timeout: 5), "the policy line")
+        shot("team-auto-helper")
+    }
+
     /// A card's Open, tapped as a person taps it (no test hook): Settings rises over the chat with
     /// the card's row on screen. `HelpPlaceTests` cover every place through the hook.
     func testAPlaceCardOpensItsPlace() throws {

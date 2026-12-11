@@ -58,4 +58,26 @@ import Testing
         // Every place an article names is one this build has.
         for article in bundle.articles where article.place != nil { #expect(article.helpPlace != nil, "\(article.id)") }
     }
+
+    /// "Which company gets my questions?" and its kin get the privacy line on the shipped help;
+    /// "which AI are you?" and "who are you?" never do (owner, 2026-12-10: only for that question).
+    @Test func onlyThePrivacyQuestionGetsThePolicyLine() throws {
+        let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
+        let decider = HelpDecider(bundle)
+        for q in ["Which company gets my questions?", "who sees my questions", "where do my questions go?",
+                  "¿Qué empresa recibe mis preguntas?", "¿quién ve mis preguntas?", "¿a dónde van mis preguntas?"] {
+            #expect(decider.decide(q) == .smalltalk(.privacy), "\(q)")
+        }
+        for q in ["which AI are you?", "what ai do you use", "¿qué IA eres?", "who are you", "are you a bot?", "where is the privacy policy"] {
+            #expect(decider.decide(q) != .smalltalk(.privacy), "\(q)")
+        }
+        #expect(bundle.line(.privacy, lang: "en") == "That's in the Privacy Policy: Settings › About.")
+        #expect(bundle.line(.privacy, lang: "es") == "Está en la Privacy Policy: Settings › About.")
+        // Only this line names the policy.
+        for lang in ["en", "es"] {
+            for line in HelpLine.allCases where line != .privacy {
+                #expect(!bundle.line(line, lang: lang).contains("Privacy Policy"), "\(lang) \(line)")
+            }
+        }
+    }
 }

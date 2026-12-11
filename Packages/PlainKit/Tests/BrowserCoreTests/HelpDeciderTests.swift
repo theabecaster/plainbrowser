@@ -109,6 +109,24 @@ import Testing
             == "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.")
     }
 
+    /// With AI answers off the identity lines are the auto-helper's (lead's ruling, 2026-12-10);
+    /// with them on, and for every other line, nothing changes.
+    @Test func theIdentityLinesHaveAnAutoHelperForm() {
+        #expect(HelpLine.who.withAIAnswers(false) == .whoAuto)
+        #expect(HelpLine.person.withAIAnswers(false) == .personAuto)
+        #expect(HelpLine.bot.withAIAnswers(false) == .botAuto)
+        for line in HelpLine.allCases {
+            #expect(line.withAIAnswers(true) == line, "\(line)")
+            if ![.who, .person, .bot].contains(line) { #expect(line.withAIAnswers(false) == line, "\(line)") }
+        }
+        for line in [HelpLine.whoAuto, .personAuto, .botAuto] {
+            #expect(line.fallback.contains("Plain Team's auto-helper"), "\(line)")
+            #expect(!line.fallback.contains("AI"), "\(line)")
+        }
+        #expect(HelpLine.whoAuto.fallback == "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.")
+        #expect(HelpLine.privacy.fallback == "That's in the Privacy Policy: Settings › About.")
+    }
+
     @Test func theBundleDecodesThePhraseFilesNestedSmallTalk() throws {
         let json = """
             {"build": 3, "articles": [], "places": ["favorites"],

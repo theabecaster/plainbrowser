@@ -703,17 +703,21 @@ struct AddressPillCollapseTests {
         pill.setCollapseOutset(2, widening: 0.01, wideWidth: 560)
         Renderer.display(labels)
         let draws = labels.map { $0.drawCountForTest + $0.headUnwindDrawCountForTest }
-        var unwound: [CGFloat] = []
+        // The shared drawing shows only while the two cross over (hidden at either rest).
+        var unwound: [CGFloat] = [], fadedHead = false
         for e in es + es.reversed() {
             pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
             Renderer.display(labels)
-            unwound.append(tail.headUnwound)
+            if let tail = pill.wideHostTailView as? HostLabel {
+                unwound.append(tail.headUnwound)
+                fadedHead = fadedHead || tail.headFade != nil
+            }
         }
         for (label, before) in zip(labels, draws) {
             #expect(label.drawCountForTest + label.headUnwindDrawCountForTest == before, "a label drew again mid-widening")
         }
         if pill.restingHostFades {
-            #expect(tail.headFade != nil && Set(unwound).count > 3, "the faded head never unwound: \(unwound)")
+            #expect(fadedHead && Set(unwound).count > 3, "the faded head never unwound: \(unwound)")
         }
         pill.setCollapseOutset(81, widening: 0.5, wideWidth: 560)
         let wide = try #require(pill.wideHostView as? HostLabel)

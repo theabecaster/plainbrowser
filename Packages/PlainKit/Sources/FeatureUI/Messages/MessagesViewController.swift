@@ -454,10 +454,10 @@ final class ChatGalleryBridge: ChatGalleryHost {
     /// No chat screen under Info: nothing hidden shows.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
         guard let state = conversation?.hiddenState else { return item.isMarked || item.carriesMedia }
-        return state.isCovered(id: item.message, date: item.date, isHidden: item.isMarked, carriesMedia: item.carriesMedia)
+        return state.isCovered(id: item.message, isHidden: item.isMarked, carriesMedia: item.carriesMedia)
     }
 
-    var galleryShowsAll: Bool { conversation?.hiddenState.showAllBefore != nil }
+    var galleryShowsAll: Bool { !(conversation?.hiddenState.showAllReach.isEmpty ?? true) }
 
     func galleryShowAll() { conversation?.showAllHidden(at: nil) }
 

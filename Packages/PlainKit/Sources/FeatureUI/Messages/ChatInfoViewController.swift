@@ -567,7 +567,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) {
             [weak self] cell, _, indexPath in
             guard let self, let section = self.dataSource.sectionIdentifier(for: indexPath.section) else { return }
-            var content = UIListContentConfiguration.groupedHeader()
+            var content = UIListContentConfiguration.header()
             content.text = Self.title(of: section)
             content.textProperties.color = Palette.inkSecondary
             if self.selectedTab == .media { content.directionalLayoutMargins.leading = Spacing.l + 4 }

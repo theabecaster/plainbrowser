@@ -41,6 +41,30 @@ import Testing
         await pair.stop()
     }
 
+    /// Show All's reach at its tap (`hiddenMessageIDs`): the chat's marks, and under Hide Media
+    /// its messages carrying media, loaded or not; a plain text is not among them.
+    @Test func theChatsHiddenMessagesAreItsMarksAndItsMediaUnderHideMedia() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let text = await pair.ana.send("words", in: c)
+        let marked = await pair.ana.send("the secret", in: c)
+        let id = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
+        let card = MessageCard(url: URL(string: "https://example.com/post/2")!, title: "A post")
+        #expect(await pair.ana.engine.send(OutgoingMessage(text: "look", card: card), id: id, sentAt: Date(), conversationID: c))
+        try await eventually("ben has all three") { await pair.ben.engine.messages(conversationID: c, limit: 50).items.count == 3 }
+        await pair.ben.engine.setHidden(true, messageID: marked, conversationID: c)
+        func found() async -> (marked: Set<UUID>, media: Set<UUID>) {
+            let ids = await pair.ben.engine.hiddenMessageIDs(conversationID: c)
+            return (Set(ids.marked.compactMap(UUID.init(uuidString:))), Set(ids.media.compactMap(UUID.init(uuidString:))))
+        }
+        try await eventually("the mark") { await found().marked == [UUID(uuidString: marked)!] }
+        #expect(await found().media.isEmpty, "no media while Hide Media is off")
+        await pair.ben.engine.setHidesMedia(true, conversationID: c)
+        try await eventually("the card under Hide Media") { await found().media == [UUID(uuidString: id)!] }
+        #expect(await !found().media.contains(UUID(uuidString: text)!))
+        await pair.stop()
+    }
+
     @Test func hideMediaNamesTheKindInTheList() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation

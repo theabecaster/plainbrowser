@@ -191,4 +191,12 @@ protocol MessagesBackend: Sendable {
     func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage
     func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem]
     @discardableResult func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool
+    /// A chat's hidden messages now, loaded or not: its marks, and with Hide Media on its messages
+    /// carrying media. Client ids.
+    func hiddenMessageIDs(conversationID: String) async -> (marked: Set<String>, media: Set<String>)
+}
+
+extension MessagesBackend {
+    /// None known: Show All then reaches only the messages loaded at its tap.
+    func hiddenMessageIDs(conversationID: String) async -> (marked: Set<String>, media: Set<String>) { ([], []) }
 }

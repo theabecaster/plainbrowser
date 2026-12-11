@@ -325,10 +325,10 @@ visit, opening a link in a tab does), and the visit answers per message, never w
    decoded or prefetched. A page that brings only covered items is followed at once by the next,
    up to `FixedChoices.messagesGalleryCoveredReads` in a row.
 3. Show All in the gallery is the chat's own (`ConversationViewController.showAllHidden(at:)`): its
-   ask (once per visit), scope and motion. The scope is every hidden message of the chat at the
-   tap: the ones loaded then, by id, and every one dated before the oldest loaded, so gallery
-   pages read later show too. A message arriving after the tap stays covered, even a late
-   delivery dated among the loaded ones.
+   ask (once per visit), scope and motion. Its reach is the exact set of the chat's hidden
+   message ids read from the store at the tap (`hiddenMessageIDs`), loaded or not, so gallery
+   pages read later show too; a message arriving after, or hidden after, stays covered. The
+   gallery only asks `isCovered`, which applies the reach.
 4. The gallery follows the visit's one change signal (`HiddenVisitState.revision`; shown
    messages changed, covered again, the last shown one covered, Hide Again, the background, the
    chat leaving): covered items leave in that frame, and a viewer, Quick Look or share sheet open
@@ -336,8 +336,8 @@ visit, opening a link in a tab does), and the visit answers per message, never w
    nothing.
 
 The visit is lane hidden-rework's (docs/state-rules.md, "Who else reads the visit"): the gallery
-reads `ConversationViewController.hiddenState` (`isCovered(id:date:isHidden:carriesMedia:)`,
-`showAllBefore`, `revision`) through `ChatGalleryBridge`, and never changes it. Hide Media with some
+reads `ConversationViewController.hiddenState` (`isCovered(id:isHidden:carriesMedia:)`,
+`showAllReach`, `revision`) through `ChatGalleryBridge`, and never changes it. Hide Media with some
 media shown (lead, 2026-12-10): the shown items are listed and the Show All row stays above them.
 
 ### 6.3 Pins and gone items

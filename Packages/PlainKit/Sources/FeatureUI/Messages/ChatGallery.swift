@@ -89,18 +89,16 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
 }
 
 /// What the chat's visit is asked about one item of the gallery (design §6.2): whose message,
-/// whether it is marked hidden, whether Hide Media covers it, and when it was sent.
+/// whether it is marked hidden, and whether Hide Media covers it.
 nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     public var message: UUID
     public var isMarked: Bool
     public var carriesMedia: Bool
-    public var date: Date
 
-    public init(message: UUID, isMarked: Bool, carriesMedia: Bool, date: Date) {
+    public init(message: UUID, isMarked: Bool, carriesMedia: Bool) {
         self.message = message
         self.isMarked = isMarked
         self.carriesMedia = carriesMedia
-        self.date = date
     }
 }
 
@@ -213,7 +211,7 @@ nonisolated enum ChatGalleryRules {
 
     /// What the visit is asked about an item.
     static func query(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
-        ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item), date: item.date)
+        ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item))
     }
 
     /// What a tab shows (design §6; lead, 2026-12-10, from the hidden-rework lane): the items the

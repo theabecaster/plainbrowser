@@ -508,6 +508,12 @@ public final class MessagesService {
     }
 
     /// Marks a message hidden on every device of the account, or takes the mark away.
+    /// A chat's hidden messages now, loaded or not (Show All's reach at its tap): its marks, and
+    /// with Hide Media on its messages carrying media. Client ids.
+    public func hiddenMessageIDs(conversationID: String) async -> (marked: Set<String>, media: Set<String>) {
+        await backend.hiddenMessageIDs(conversationID: conversationID)
+    }
+
     public func setHidden(_ hidden: Bool, messageID: String, conversationID: String) {
         let id = messageID.lowercased(), chat = conversationID.lowercased(), key = "mark:" + id, token = UUID()
         hiddenAhead[id] = HiddenAhead(conversationID: chat, hidden: hidden)

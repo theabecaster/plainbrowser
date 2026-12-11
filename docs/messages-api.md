@@ -903,8 +903,10 @@ signed-in, well-formed appeal call does).
 
 **The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
 unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
-`{"aps": {"alert": {"loc-key": "An update about your account"}}}`, collapse id `plain.account`, no
-rule, site or handle. It waits 10 minutes after the action, at most 2 an account a day (more are
+`{"aps": {"alert": {"loc-key": "An update about your account"}, "mutable-content": 1}}`, collapse id
+`plain.account`, no rule, site or handle. `mutable-content` lets the app's notification extension
+show Plain's quiet signed-out row on a phone signed out since; an old build's extension passes it
+on as it is. It waits 10 minutes after the action, at most 2 an account a day (more are
 dropped; the toast covers them). The key is the approved English text itself, as the message
 push sends `NEW_MESSAGE`: the app's strings give it in the phone's language, and an app with no
 entry for it (old builds) shows exactly that text. A tap opens Plain; the app opens the Passport.

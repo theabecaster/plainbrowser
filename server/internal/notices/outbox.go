@@ -342,7 +342,7 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []id
 	retry := false
 	// One 10-second limit for all the account's devices: the decision's
 	// lock is held while they go.
-	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	sctx, cancel := context.WithTimeout(ctx, s.sendTimeout())
 	defer cancel()
 	for _, d := range devs {
 		res, err := s.Push.Send(sctx, apns.Environment(d.env), apns.Notification{Token: d.token, Topic: s.Topic, PushType: "alert",
@@ -405,7 +405,7 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, ev *modevents.Event, now
 	m := BanEmail(ev, ap, handle, s.WebHost)
 	m.To = to
 	m.IdempotencyKey = fmt.Sprintf("plain-mod-%s-%d", ev.ID, ev.Rev)
-	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	sctx, cancel := context.WithTimeout(ctx, s.sendTimeout())
 	defer cancel()
 	if err := s.Mail.Send(sctx, m); err != nil {
 		return "mail", err

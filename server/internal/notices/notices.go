@@ -86,6 +86,16 @@ type Service struct {
 
 	// betweenSteps, in tests only, runs between a send's mark and its send.
 	betweenSteps func()
+	// sendLimit and batchLimit, set by tests only, replace sendTimeout and
+	// batchTimeout.
+	sendLimit, batchLimit time.Duration
+}
+
+func (s *Service) sendTimeout() time.Duration {
+	if s.sendLimit > 0 {
+		return s.sendLimit
+	}
+	return sendTimeout
 }
 
 func (s *Service) routesOn() bool { return s.Mode == ModeRoutes || s.Mode == ModeAll }

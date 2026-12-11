@@ -1085,10 +1085,13 @@ public final class NoticesCenter {
                 guard generation == self.generation else { return }
                 appeals[id] = nil
             case .notFound:
-                // The entry is gone, or the server turned Notices off (§12b: every route answers
-                // 404 then). The words stay until the server says which: off keeps them for when
-                // Notices come back; on, the entry really went. The field stays sending until the
-                // server says which: no second send meanwhile, and no failure shown for a moment.
+                // The entry's own 404, as any (`probe`): the ledger takes it as the entry's absence
+                // at this request's start, so the list stops showing it now. Notices off (§12b:
+                // every route answers 404 then) shows nothing either. Only the words wait: off
+                // keeps them for when Notices come back; on, the entry really went. The field stays
+                // sending until the server says which: no second send meanwhile, and no failure
+                // shown for a moment.
+                apply(.gone(id), at: started)
                 //
                 // Still there, or the server couldn't say: the words stay and the arrow tries
                 // again, on a field kept open only while the entry can be appealed.
@@ -1141,6 +1144,7 @@ public final class NoticesCenter {
                     stays()
                     return
                 }
+                appeals[id] = nil
                 forget(id, words: true)
             case .unavailable:
                 handle(error, line: false)
@@ -1191,9 +1195,10 @@ public final class NoticesCenter {
     }
 
     /// An entry the server no longer has: its field closes. Its words stay unless `words`: a 404
-    /// alone can't tell a retraction from Notices turned off for a moment.
+    /// alone can't tell a retraction from Notices turned off for a moment. A field being sent is
+    /// its send's, as in `pruneAppeals`: the send's own answer closes it.
     private func forget(_ id: String, words: Bool) {
-        appeals[id] = nil
+        if appeals[id] != .sending { appeals[id] = nil }
         sentWords[id] = nil
         justSent.remove(id)
         guard words else { return }

@@ -454,11 +454,14 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
   `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
   seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
 - **Tasks:** every task the engine starts (loops, wakes, one-shot work, transfers, the publish
-  pump) registers with one owner, `EngineTasks`, through `spawn`; nothing in the engine starts
-  a bare `Task {}`. `close()` refuses new tasks, cancels every task and waits until none is
-  left. Sign Out closes the store and removes its files only after that; an erase that cannot
-  wait (an account deleted elsewhere) cancels now and lets the store go when the last task
-  ends, and the next store opens after.
+  pump, file and crypto work off the engine) and every request a caller makes
+  (`OwnedMessagesEngine`, what `MessagesService.live` holds) registers with one owner,
+  `EngineTasks`; only `EngineTasks.swift` creates a task (`check.sh` lint). `close()` refuses
+  new tasks, cancels every task and waits until none is left. Sign Out shows the signed-out
+  state at the tap, then behind it waits at most `messagesSignOutTaskWait` for the tasks (one
+  still running is let go and its kind logged), closes the store and removes its files; an erase
+  that cannot wait (an account deleted elsewhere) cancels now and lets the store go when the
+  last task ends, and the next store opens after.
 - **Receive:** the event stream while the app is active, the queue on every connect. Each row is
   opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
   `ContactTrust`), then its effect, its replay record and the queue cursor commit in one

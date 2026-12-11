@@ -1611,6 +1611,9 @@ public final class WebViewPool {
         // take a second to start): if it commits after the restore, the tab shows a blank page
         // over its restored history. Stop it first.
         if webView.isLoading { webView.stopLoading() }
+        // The user's Send (or a page that sends no form) ends a wait left from before a discard,
+        // so the load below is not held back (`TabWebViewHandler`).
+        if resubmit { slot.tab?.set(\.isAwaitingResubmit, false) }
         if let interaction = state.interactionState {
             webView.interactionState = interaction
             if !resubmit {
@@ -2013,7 +2016,8 @@ public final class WebViewPool {
     /// those are not crashes. A hidden tab becomes discarded (its history and scroll are still in
     /// the UI process) and restores in place on attach. A visible tab reloads now, or when the app
     /// is active again; only those reloads count toward the crash-loop limit. A visible form result
-    /// does not reload: it waits for the user's reload (`isAwaitingResubmit`).
+    /// does not reload (that would send the form again): from now on it waits for the user's reload
+    /// (`isAwaitingResubmit`), and a reload the user starts before the crash's own comes is theirs.
     func webContentProcessDidTerminate(_ tab: Tab) {
         if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
@@ -2025,7 +2029,13 @@ public final class WebViewPool {
             slot.media = .idle
             slot.isDiscarding = false
             discard(slot, fetchingSessionStorage: false)
-        } else if isAppActive {
+            return
+        }
+        if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit {
+            slot.holdsFormAfterCrash = true
+            tab.set(\.isAwaitingResubmit, true)
+        }
+        if isAppActive {
             // The network process may have ended with it (its session cookies and sessionStorage):
             // check, and reload once they are back.
             cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.check()
@@ -2042,12 +2052,11 @@ public final class WebViewPool {
     private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // Under a post frame there is no page to bring back.
         guard !tab.showsPostFrame else { return }
-        // A form's result reloads by sending the form again: it waits for the user's reload, as a
-        // restored one does. Not a reload of the crash loop's.
-        if tab.isFormResult || tab.isAwaitingResubmit {
-            tab.set(\.isAwaitingResubmit, true)
-            if restoringSessionStorage, let session = slot.lastSessionStorage {
-                // Back before the user's reload, which then finds it, as the crash loop's reload does.
+        // A form's result: no reload, it waits for the user's (`webContentProcessDidTerminate`).
+        // Only its sessionStorage comes back, for that reload, unless the user reloaded already.
+        if slot.holdsFormAfterCrash {
+            slot.holdsFormAfterCrash = false
+            if restoringSessionStorage, tab.isAwaitingResubmit, let session = slot.lastSessionStorage {
                 slot.webView.restoreData(session) { _ in }
             }
             return
@@ -2180,6 +2189,9 @@ extension WebViewPool {
         /// wait with the restore's.
         var waitsForCookies = false
         var needsReload = false
+        /// The page's process ended on a form's result: the crash's reload, when it comes, only
+        /// brings back sessionStorage; the user's reload sends the form (`reloadAfterCrash`).
+        var holdsFormAfterCrash = false
         var restoreInterval: OSSignpostIntervalState?
         /// The last sessionStorage read or restored, reused by saves that don't fetch it.
         var lastSessionStorage: Data?

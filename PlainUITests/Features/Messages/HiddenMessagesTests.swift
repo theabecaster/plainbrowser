@@ -60,9 +60,11 @@ final class HiddenMessagesTests: XCTestCase {
         return false
     }
 
-    /// The visit's first show asks and shows that one; the next tap shows without asking.
+    /// The visit's first show asks and shows that one; the next tap shows without asking. After
+    /// Hide Again the next tap asks again. Every ask after the first fails (`unlock,fail`), so a
+    /// second ask in the visit would leave its cover, and the ask after Hide Again must.
     func testShowOneAsksOnceThenShowsTheNextAtOnce() throws {
-        let app = launch(answer: "unlock")
+        let app = launch(answer: "unlock,fail")
         let before = visibleCovers(app)
         XCTAssertGreaterThanOrEqual(before.count, 2, "two covers on screen")
         XCTAssertFalse(app.buttons["chat.hideAgain"].exists, "no Hide Again before anything shows")
@@ -77,6 +79,12 @@ final class HiddenMessagesTests: XCTestCase {
         let end = Date().addingTimeInterval(6)
         while visibleCovers(app).count < before.count, Date() < end { pause(0.2) }
         XCTAssertGreaterThanOrEqual(visibleCovers(app).count, before.count, "Hide Again covers every message again")
+        // Hide Again ended the unlock: this tap asks, the ask fails, the cover stays.
+        let again = visibleCovers(app)
+        again[0].tap()
+        pause(1)
+        XCTAssertEqual(visibleCovers(app).count, again.count, "after Hide Again the next show asks")
+        XCTAssertFalse(app.buttons["chat.hideAgain"].exists, "nothing shows")
     }
 
     /// Cancel leaves the cover where it was, and the next tap asks again.
@@ -109,6 +117,22 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.menu.save"].exists, "no Save on a cover")
         showAll.tap()
         XCTAssertTrue(waitForCoverCount(app, 0), "every hidden message shows")
+    }
+
+    /// Show All from a cover's menu with the visit already open: no ask, so the reveal lands
+    /// while the menu still holds the lifted cover, and that cover opens too (independent Codex
+    /// review, round 22). Every ask after the first fails, so a second ask would leave covers.
+    func testShowAllFromACoversMenuWithTheVisitOpen() throws {
+        let app = launch(answer: "unlock,fail")
+        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows")
+        let lifted = visibleCovers(app)
+        XCTAssertGreaterThan(lifted.count, 0, "a cover is left on screen")
+        lifted[0].press(forDuration: 0.8)
+        let showAll = app.buttons["chat.menu.showAll"].firstMatch
+        XCTAssertTrue(showAll.waitFor(timeout: 3), "Show All is in the menu")
+        showAll.tap()
+        XCTAssertTrue(waitForCoverCount(app, 0, timeout: 6), "every hidden message shows, the lifted one too")
+        XCTAssertTrue(covers(app).allElementsBoundByIndex.allSatisfy { !$0.exists || $0.frame.isEmpty }, "no cover anywhere in the history")
     }
 
     /// The header says the way out of the state the chat is in: Show All while only covers show

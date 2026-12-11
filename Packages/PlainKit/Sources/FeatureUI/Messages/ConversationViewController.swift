@@ -1030,9 +1030,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Rows changed in place that are not on screen. UIKit may still hold a cell for one (a
     /// prefetched cell, or one that just left the screen) and bring it back as it was, without
     /// asking for it again: after Hide Again, a shown message, or a cover the size of one. The
-    /// visible cells are the caller's.
+    /// visible cells are the caller's. Visible means a cell in `visibleCells`: a row whose index
+    /// path shows but whose cell is not there (the lifted message under its menu) is kept, so it
+    /// takes its new shape too (independent Codex review, round 22).
     func reconfigureKept(_ indices: some Sequence<Int>) {
-        let visible = Set(collectionView.indexPathsForVisibleItems)
+        let visible = Set(collectionView.visibleCells.compactMap { collectionView.indexPath(for: $0) })
         let kept = indices.compactMap { index -> IndexPath? in
             let path = IndexPath(item: index, section: 0)
             return rows.indices.contains(index) && !visible.contains(path) ? path : nil
@@ -1799,9 +1801,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
-        guard let held = rowsAfterMenu else { return }
+        guard let held = rowsAfterMenu else {
+            // A change in place applied under the menu (Show All from a cover's menu, the visit
+            // already open) may have missed the lifted message's cell: it takes its row now.
+            reconcileLandedCells()
+            return
+        }
         rowsAfterMenu = nil
         apply(held)
+    }
+
+    /// Visible message cells that show another row, or another cover, than theirs take it now, with no
+    /// motion. A cell mid-move already has its row and is left alone.
+    private func reconcileLandedCells() {
+        for case let cell as ChatMessageCell in collectionView.visibleCells {
+            guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item),
+                  let shown = cell.layout, shown.id != rows[indexPath.item].id || shown.cover != rows[indexPath.item].cover else { continue }
+            cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
+            cell.endCoverNow()
+        }
     }
 
     /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).

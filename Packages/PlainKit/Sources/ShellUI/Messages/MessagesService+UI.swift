@@ -464,11 +464,6 @@ final class MessagesServiceModel: MessagesUIModel {
         service.setHidden(hidden, messageID: Self.string(message), conversationID: Self.string(conversation))
     }
 
-    func hiddenMessageIDs(in conversation: UUID) async -> (marked: Set<UUID>, media: Set<UUID>) {
-        let found = await service.hiddenMessageIDs(conversationID: Self.string(conversation))
-        return (Set(found.marked.compactMap { UUID(uuidString: $0) }), Set(found.media.compactMap { UUID(uuidString: $0) }))
-    }
-
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
@@ -596,6 +591,7 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
+        message.storeOrder = item.storeOrder
         message.mentions = item.mentions.compactMap { m in
             UUID(uuidString: m.accountID).map {
                 ChatMention(

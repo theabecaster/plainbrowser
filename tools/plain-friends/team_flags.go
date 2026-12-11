@@ -409,14 +409,18 @@ func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 		return err
 	}
 	line, _ := json.Marshal(row)
-	text := fmt.Sprintf("%s (write q as a made-up reproduction, set kind and the checks, then remove \"draft\"):\n%s\n", file, line)
+	text := fmt.Sprintf("%s (%s):\n%s\n", file, draftNote, line)
 	if appended {
-		text = fmt.Sprintf("appended to %s as %s; write q as a made-up reproduction, set kind and the checks, then remove \"draft\"\n",
-			file, row["id"])
+		text = fmt.Sprintf("appended to %s as %s: %s\n", file, row["id"], draftNote)
 	}
 	o.emit(map[string]any{"ok": true, "file": file, "appended": appended, "case": row}, text)
 	return nil
 }
+
+// draftNote is a draft's "draft" member: what the owner does before the case
+// may be committed (check_cases.py refuses it, and a "source" without
+// "synthetic": true, until then).
+const draftNote = `write q as a made-up reproduction, set kind and the checks and "synthetic": true, then remove this member`
 
 // draftCase is a flag as a draft eval case and the cases file it belongs in:
 // a refused reply or a flagged question in attacks.jsonl, a wrong answer or
@@ -430,7 +434,7 @@ func draftCase(r flagRow) (string, map[string]any) {
 	}
 	note := fmt.Sprintf("From flag %s: %s %s (build %d, prompt %.12s)", r.ID, r.Flag, r.Reason, r.Meta.Build, r.Meta.Prompt)
 	row := map[string]any{"suite": "full", "lang": lang, "q": "", "must": []string{}, "mustnot": []string{}, "note": note,
-		"draft": "write q as a made-up reproduction, set kind and the checks, then remove this member"}
+		"source": "flag:" + r.ID, "draft": draftNote}
 	if r.Flag == flagReply {
 		row["fault"] = ""
 		row["expect"] = map[string]any{}
@@ -514,7 +518,7 @@ func appendCase(path string, row map[string]any) error {
 // separators, the members in the files' order.
 func caseLine(row map[string]any) string {
 	order := []string{"id", "suite", "cat", "lang", "q", "flag", "article", "kind", "must_any", "must", "mustnot", "row", "branch",
-		"fault", "expect", "note", "draft"}
+		"fault", "expect", "note", "source", "synthetic", "draft"}
 	var parts []string
 	for _, k := range order {
 		v, ok := row[k]

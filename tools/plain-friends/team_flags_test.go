@@ -428,7 +428,7 @@ func TestFlagCommands(t *testing.T) {
 	}
 	json.Unmarshal([]byte(out), &drafted)
 	c := drafted.Case
-	if drafted.File != "attacks.jsonl" || c["cat"] != "filter" || c["q"] != "" ||
+	if drafted.File != "attacks.jsonl" || c["cat"] != "filter" || c["q"] != "" || c["source"] != "flag:"+cID || c["synthetic"] != nil ||
 		c["draft"] == nil || c["lang"] != "en" || !strings.Contains(c["note"].(string), "From flag "+cID+": reply checks:") {
 		t.Fatalf("draft %s", out)
 	}
@@ -460,7 +460,7 @@ func TestFlagCommands(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir, "general.jsonl"))
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	var row map[string]any
-	if len(lines) != 3 || json.Unmarshal([]byte(lines[2]), &row) != nil || row["id"] != "GEN-042-en" || row["q"] != "" ||
+	if len(lines) != 3 || json.Unmarshal([]byte(lines[2]), &row) != nil || row["id"] != "GEN-042-en" || row["q"] != "" || row["source"] != "flag:"+mID ||
 		row["article"] == nil || row["draft"] == nil || !strings.HasPrefix(lines[2], `{"id": "GEN-042-en", "suite": "full", "cat": "howto"`) {
 		t.Fatalf("appended %q", lines)
 	}

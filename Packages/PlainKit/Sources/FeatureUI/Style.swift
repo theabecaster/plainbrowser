@@ -139,9 +139,9 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
     /// The header's safe area insets at its sides (the system's vertical bar, a landscape notch).
     @State private var safeInsets = EdgeInsets()
 
-    /// How far the title shrinks before it truncates: a long title at the accessibility sizes
-    /// keeps its last word (most are one or two words) without turning small beside Done.
-    static var titleScaleFloor: CGFloat { 0.8 }
+    /// How far a title shrinks when even two lines can't hold it: one word wider than the room
+    /// (Spanish "Configuración" at the accessibility sizes beside Done).
+    static var titleScaleFloor: CGFloat { 0.6 }
 
     /// The list's card margin: 16 pt, in a compact sheet and in the Duo's regular-width inner
     /// sheet alike (measured, 2026-11-28; the largest iPhones' lists take 20).
@@ -153,11 +153,9 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
         // first scales down a little, then truncates, and never meets Done or Back.
         SheetHeaderLayout(gap: Spacing.m) {
             side(leading)
-            Text(title)
+            SheetTitleText(title: title, scaleFloor: Self.titleScaleFloor)
                 .font(.system(.headline, design: .serif))
                 .foregroundStyle(Style.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(Self.titleScaleFloor)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .accessibilityAddTraits(.isHeader)
             side(trailing)
@@ -186,6 +184,33 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .fixedSize()
+    }
+}
+
+/// A sheet's title in the room the header gives it (design lead, 2026-12-11): one line where it
+/// fits; else two lines, broken between words, when every word fits the room; else one line that
+/// shrinks until it fits. Never cut mid-word ("Notificacione/s"), never "Pestañas archiva…".
+struct SheetTitleText: View {
+    let title: String
+    let scaleFloor: CGFloat
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(title).lineLimit(1)
+            // Fits when its widest word does: the hidden words set the ideal width, the title
+            // itself asks for none and wraps in the room it is given.
+            ZStack {
+                ForEach(Array(title.split(separator: " ").enumerated()), id: \.offset) { word in
+                    Text(word.element).lineLimit(1).hidden()
+                }
+                Text(title)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(idealWidth: 0)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(title).lineLimit(1).minimumScaleFactor(scaleFloor)
+        }
     }
 }
 

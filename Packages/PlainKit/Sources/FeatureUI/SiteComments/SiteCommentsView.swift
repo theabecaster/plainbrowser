@@ -367,17 +367,18 @@ struct SiteCommentsHeader: View {
         SheetHeaderLayout(gap: Spacing.m) {
             ZStack {}
             VStack(spacing: 0) {
-                Text(SiteCommentsWording.title)
+                // One line, or two between words, as every sheet's title (`SheetTitleText`).
+                SheetTitleText(title: SiteCommentsWording.title, scaleFloor: SheetHeader<EmptyView, EmptyView>.titleScaleFloor)
                     .font(.system(.headline, design: .serif))
                     .foregroundStyle(Style.ink)
                 // The key itself, in ASCII: the exact name the tap sent.
                 Text(host)
                     .font(.footnote)
                     .foregroundStyle(Style.inkSecondary)
+                    .lineLimit(1)
                     .truncationMode(.middle)
+                    .minimumScaleFactor(0.8)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(SheetHeader<EmptyView, EmptyView>.titleScaleFloor)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)

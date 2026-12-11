@@ -117,6 +117,8 @@ extension ConversationViewController {
     func updateHiddenHeader(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
         let messages = raw ?? model.messages(in: conversationID)
+        // The chat's Hide Media may have changed with no change of the visit.
+        hiddenState.record(hiddenVisit, hidesMedia: hidesMedia)
         #if DEBUG
         publishHiddenState(messages)
         #endif
@@ -225,7 +227,9 @@ extension ConversationViewController {
         #if DEBUG
         HiddenTrace.begin(all ? "showAll" : "showOne", target: anchor.flatMap { covered.contains($0) ? $0 : nil } ?? firstOnScreen(covered), in: self)
         #endif
-        hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
+        // Show All reaches every hidden message of the chat at the tap, older pages read later
+        // included (`HiddenVisit.showAllBefore`).
+        if all { hiddenVisit.showAll(covered, in: raw, hidesMedia: hidesMedia) } else { hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia) }
         lastCovered.subtract(covered)
         for id in covered { coverMoves[id] = false }
         hiddenAnchor = anchor
@@ -326,9 +330,15 @@ extension ConversationViewController {
     /// window going to the background. What was opened from a hidden message closes.
     func endHiddenVisit(_ why: StaticString) {
         let shown = hiddenVisit.shown
-        guard hiddenVisit.mayShow || !shown.isEmpty || hiddenAsking else { return }
+        guard hiddenVisit.mayShow || hiddenVisit.showsAny || hiddenAsking else { return }
         Signposts.signposter.emitEvent(Signposts.messagesHiddenCover, "\(why)")
+        endingVisit = switch "\(why)" {
+        case "hideAgain": .hideAgain
+        case "background": .background
+        default: .left
+        }
         hiddenVisit.end()
+        endingVisit = nil
         let raw = model.messages(in: conversationID)
         // Every hidden message covers: what is open of them closes, and their rows cover now. On
         // screen (Hide Again) the covers then close over their messages; off it, at once.

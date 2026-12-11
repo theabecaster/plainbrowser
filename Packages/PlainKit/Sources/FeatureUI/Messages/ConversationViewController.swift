@@ -165,8 +165,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// This screen's visit to the chat's hidden messages (`HiddenVisit`).
-    var hiddenVisit = HiddenVisit()
+    /// This screen's visit to the chat's hidden messages (`HiddenVisit`). Every change is mirrored
+    /// in `hiddenState`, which others read.
+    var hiddenVisit = HiddenVisit() {
+        didSet {
+            guard hiddenVisit != oldValue else { return }
+            hiddenState.record(hiddenVisit, hidesMedia: hidesMedia, end: endingVisit)
+        }
+    }
+    /// The visit as the chat's gallery (or anything else over the conversation) reads it: what is
+    /// covered, what shows, one signal for each change (docs/state-rules.md).
+    let hiddenState = HiddenVisitState()
+    /// Why the visit is ending, while `endHiddenVisit` ends it.
+    var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.
     var hiddenAsking = false
     /// Over the window while the app is not active and the visit may show (the app switcher).

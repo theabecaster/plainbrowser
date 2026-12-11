@@ -765,7 +765,7 @@ without asking. Messages that are not hidden behave exactly as before.
 | The cover (a small bubble of one fixed size, `eye.slash` in it, on the sender's side, in their bubble's color) | A hidden message not shown in this visit: own, sending, failed or waiting ones too. Its sender's name and picture (a group), its time and its delivery line stay | Its text, picture, blur, shape, count, file name, link, quote, reactions, upload ring or "Edited"; a size that follows the content |
 | A tap on a cover | Shows that message in place, only that one (owner, 2026-12-10; `FixedChoices.messagesHiddenTapShowsAll` false): its top stays where it is on screen and what is below makes room; one that would open past the bottom rises just enough to show whole, never past the top. The first show while the chat is covered asks (Face ID, Touch ID, Optic ID, else the passcode); while it is open, taps show without asking. A cancel leaves it covered, no haptic; a failure plays `failed`. An answer that comes after the visit ended is dropped, and one that opens nothing (the message went during the ask) leaves the chat covered. A device with no passcode shows without asking; any other reason the ask is unavailable asks anyway and keeps the covers when it fails | A second ask while the chat is open; a cover's tap doing anything else (Retry, the viewer, a link); anything above the tapped message moving |
 | Hide (message menu, `eye.slash`) | Any message that is not hidden: text, photo, video, file, link. Covers at once, no ask; a reply or an edit of it under way in the composer ends | In a Hide Media chat on a photo, video, file or link (already hidden); on a notice, a waiting message or a key change row |
-| Show All (the header's trailing word; a cover's menu, `eye`, "Until you leave") | The header: the chat holds a covered message and nothing hidden shows. The menu: on any cover. Shows every hidden message the chat held at the tap, for this visit; asks first unless the chat is open. From a cover's menu that cover keeps its place; from the header the history keeps its own (at the newest message it stays there). What arrives later, even during the ask, comes covered (a tap shows it) | In the header while anything hidden shows (Hide Again is there) |
+| Show All (the header's trailing word; a cover's menu, `eye`, "Until you leave") | The header: the chat holds a covered message and nothing hidden shows. The menu: on any cover. Shows every hidden message the chat held at the tap, for this visit: the ones loaded then, and every older one wherever it is read later (an earlier page of the history, the chat's gallery); asks first unless the chat is open. From a cover's menu that cover keeps its place; from the header the history keeps its own (at the newest message it stays there). What arrives later, even during the ask, comes covered (a tap shows it), also a late delivery dated among the loaded messages. The reach ends with the visit, and when nothing hidden shows any more | In the header while anything hidden shows (Hide Again is there) |
 | Unhide (a hidden message's menu, `eye`) | A marked message outside Hide Media's reach. Always asks, then removes the mark on every device of the account | A message hidden only by Hide Media |
 | A cover's menu | Show All, Unhide (marked), then Retry, Delete or Undo Send as the message allows | Reactions, Reply, Copy, Save, Open, Copy Link, Edit, Report, Block |
 | Hide Again (the header's trailing word, in Show All's place) | Anything hidden shows. Covers every one at once and ends the visit: the next show asks. The word crossfades in place with Show All (`Motion.crossfadeDuration`) | Otherwise. A chat left with no hidden message, or with none showing, closes by itself |
@@ -778,6 +778,28 @@ without asking. Messages that are not hidden behave exactly as before.
 | A message that becomes covered (Hide, Hide Media, another device, a Hide elsewhere of one shown here) | Its row covers in that frame, in place, before its new size is measured, on screen or not; replies quoting it read "Hidden message"; its reply or edit in the composer ends; its menu closes; a Save waiting on Photos' permission does not save. Hide Media and Hide reach every screen of the chat (the Duo's other window) at once, ahead of the store | Its content for a moment while a long chat measures or the store writes |
 | The post viewer of a hidden link card | Opened from a shown card; closes when the visit ends. Open as Tab and Open in App are the user's own export | |
 | The app switcher | A plain cover over the whole window, above anything presented on it (the viewer, Quick Look, a share sheet, a post), as the app stops being active while the visit may show; it fades on return (`Motion.privateUncover`). After a background the chat shows its covers | A snapshot of a shown hidden message |
+
+A move cut short (ui-motion §4.3): a show while Hide Again's cover still closes opens it from
+where it is drawn, and a row that changes while its cover moves (an edit, a picture's size,
+another row's show) goes on from where it is drawn to its new shape in one motion.
+
+#### Who else reads the visit (hidden-rework, 2026-12-10)
+
+The chat's gallery in its Info sits over the conversation, so it is part of the same visit: what
+the chat may show, the gallery may show, nothing else. The conversation owns the visit
+(`ConversationViewController.hiddenVisit`); others read `ConversationViewController.hiddenState`
+(`HiddenVisitState`, main actor, `@Observable`) and never change it:
+
+| API | What it gives |
+|---|---|
+| `isCovered(_ message: ChatMessage)` | The message (as the model has it) shows as its cover now |
+| `isCovered(id:date:isHidden:carriesMedia:)` | The same for what is read without its whole message (a gallery item): its id, date, the store's hidden mark, and whether it carries a photo, video, file or card. A Hide or Unhide made here before the store has it counts |
+| `shownIDs`, `showAllBefore`, `mayShow` | The hidden messages shown by id; Show All's reach (every message dated before it shows, unless covered again since); whether a show needs no ask |
+| `revision`, `lastChange` | The one change signal: `revision` bumps once per change (observe it with `MessagesObservation.track`), `lastChange` says which: `.shown` (a tap, Show All, Unhide, Hide Media off), `.coveredAgain` (a Hide here or elsewhere, Hide Media on, while something else still shows), `.closed` (the last shown message covered: the next show asks), `.ended(.hideAgain / .background / .left)` |
+| `showAllHidden(at:)` on the conversation | Show All from elsewhere: the conversation's own ask, scope and motion |
+
+A reader drops anything covered in the frame the signal arrives: a viewer or Quick Look on it
+closes, as the conversation's own do.
 
 Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.show`,
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),

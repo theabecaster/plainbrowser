@@ -102,7 +102,7 @@ extension MessagesEngine {
         );
         CREATE INDEX gallery_link_todo_on_conversation ON gallery_link_todo(conversation_id);
         CREATE TRIGGER gallery_link_ai AFTER INSERT ON message
-          WHEN new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0)
+          WHEN new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0 OR instr(new.body, '://') > 0)
         BEGIN
           INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id) VALUES (new.id, new.conversation_id);
         END;
@@ -110,10 +110,10 @@ extension MessagesEngine {
         BEGIN
           DELETE FROM gallery_link WHERE message_id = new.id;
           INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id)
-            SELECT new.id, new.conversation_id WHERE new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0);
+            SELECT new.id, new.conversation_id WHERE new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0 OR instr(new.body, '://') > 0);
         END;
         INSERT INTO gallery_link_todo (message_id, conversation_id)
-          SELECT id, conversation_id FROM message WHERE state != 4 AND (kind = 2 OR instr(body, '.') > 0);
+          SELECT id, conversation_id FROM message WHERE state != 4 AND (kind = 2 OR instr(body, '.') > 0 OR instr(body, '://') > 0);
         CREATE TABLE gallery_pin (
           conversation TEXT NOT NULL,
           item TEXT NOT NULL,

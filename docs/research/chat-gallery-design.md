@@ -136,16 +136,16 @@ CREATE TABLE gallery_link_todo (
 );
 CREATE INDEX gallery_link_todo_on_conversation ON gallery_link_todo(conversation_id);
 CREATE TRIGGER gallery_link_ai AFTER INSERT ON message
-  WHEN new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0)
+  WHEN new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0 OR instr(new.body, '://') > 0)
 BEGIN INSERT OR IGNORE INTO gallery_link_todo VALUES (new.id, new.conversation_id); END;
 CREATE TRIGGER gallery_link_au AFTER UPDATE OF body, card_url, sort_key, state ON message
 BEGIN
   DELETE FROM gallery_link WHERE message_id = new.id;
   INSERT OR IGNORE INTO gallery_link_todo
-    SELECT new.id, new.conversation_id WHERE new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0);
+    SELECT new.id, new.conversation_id WHERE new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0 OR instr(new.body, '://') > 0);
 END;
 INSERT INTO gallery_link_todo SELECT id, conversation_id FROM message
-  WHERE state != 4 AND (kind = 2 OR instr(body, '.') > 0);
+  WHERE state != 4 AND (kind = 2 OR instr(body, '.') > 0 OR instr(body, '://') > 0);
 
 -- The user's pins, mirrored from the settings record (§7), as `hidden_mark` is.
 CREATE TABLE gallery_pin (
@@ -193,6 +193,11 @@ Spike (sqlite 3.54, 20,000 messages in 4 chats, with and without `ANALYZE`): Med
 with one `kind IN (1, 2, 6)` index the planner walked the whole chat's `message_on_conversation_sort`
 instead (1.4 ms for Files). Links search `gallery_link_on_conversation`, 0.02 ms. A package test
 asserts each plan (`EXPLAIN QUERY PLAN`), so a later schema change cannot quietly lose it.
+
+A read again after a change (a message, a download, a pin) keeps the old list on screen until
+the new one lands, so a new message does not flash the tab; while it reads, nothing in the old
+list takes a tap or a menu, and anything open on an item that is gone closes when it lands
+(review rounds 4 to 6; a decision, not an oversight).
 
 Pinned items are one query per tab (`gallery_pin` joined to the message by client id), shown
 above page 1; pinned items are not repeated in their month.

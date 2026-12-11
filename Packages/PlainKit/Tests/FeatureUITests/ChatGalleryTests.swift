@@ -216,8 +216,8 @@ import UIKit
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
         var noted: [ChatGalleryCoverQuery] = []
         func galleryNote(_ items: [ChatGalleryCoverQuery]) { noted = items }
-        func galleryShowInChat(_ message: UUID) {}
-        func galleryOpen(_ link: ChatGalleryLink, message: UUID) {}
+        func galleryShowInChat(_ item: ChatGalleryCoverQuery) {}
+        func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery) {}
     }
     #endif
 }

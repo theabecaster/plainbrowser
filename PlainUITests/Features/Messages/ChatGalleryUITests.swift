@@ -96,6 +96,25 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertNotEqual(tiles(app).firstMatch.label, label, "unpinned, it goes back to its month")
     }
 
+    /// Links pin too: hold a link, Pin, and it shows first with the pin's mark.
+    func testPinALinkShowsItFirst() throws {
+        let app = launch()
+        openInfo(app)
+        pick(app, "Links")
+        let links = app.descendants(matching: .any).matching(identifier: "chat.gallery.link")
+        XCTAssertTrue(links.firstMatch.waitFor(timeout: 10), "links show")
+        let row = try XCTUnwrap(links.allElementsBoundByIndex.first { $0.isHittable && ($0.value as? String ?? "").isEmpty }, "an unpinned link on screen")
+        let label = row.label
+        row.press(forDuration: 0.8)
+        let pin = app.buttons["chat.gallery.pin"].firstMatch
+        XCTAssertTrue(pin.waitFor(timeout: 5), "the menu offers Pin")
+        pin.tap()
+        let first = links.firstMatch
+        let end = Date().addingTimeInterval(5)
+        while !(first.label == label && (first.value as? String ?? "").contains("Pinned")), Date() < end { pause(0.2) }
+        XCTAssertEqual(first.label, label, "the pinned link shows first")
+    }
+
     /// Show in Chat closes Info and the chat shows the message.
     func testShowInChatClosesInfo() throws {
         let app = launch("media")

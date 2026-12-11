@@ -4,6 +4,7 @@ import BrowserCore
 import CoreImage
 import DesignSystem
 import ImageIO
+import os
 import PerfSignposts
 import UIKit
 import UniformTypeIdentifiers
@@ -11,8 +12,19 @@ import UniformTypeIdentifiers
 /// A conversation's decoded media pictures (bubbles and grid tiles), keyed by item, decoded off the
 /// main thread once however many cells ask: a photo's file through ImageIO at bubble size, a
 /// video's first frame through AVFoundation, or the message's tiny stand-in until either lands.
+/// A decode's permission, read off the main thread at its start: cancelled (the tile covered or
+/// gone), the decode does not begin (chat-gallery design §6.2: nothing covered is decoded).
+nonisolated final class DecodeTicket: Sendable {
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
+    init() {}
+    func cancel() { cancelled.withLock { $0 = true } }
+    var isCancelled: Bool { cancelled.withLock { $0 } }
+}
+
 final class ChatMediaPictures {
     private let cache = NSCache<NSString, UIImage>()
+    /// Each decode's ticket, by its key (a stand-in's: "t|" and the item).
+    private var tickets: [String: DecodeTicket] = [:]
     private let thumbs = NSCache<NSString, UIImage>()
     private var waiting: [String: [(UIImage?) -> Void]] = [:]
     /// The largest side a picture is decoded at, in pixels: a bubble's, or a gallery tile's.
@@ -50,8 +62,16 @@ final class ChatMediaPictures {
         let key = item.id as NSString
         if let image = thumbs.object(forKey: key) { return done(image) }
         guard let data = item.thumb else { return done(nil) }
+        let ticket = DecodeTicket()
+        let ticketKey = "t|" + item.id
+        tickets[ticketKey] = ticket
         Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { ChatPictures.decodeSmall(data, maxPixels: 64).flatMap(Self.softened) }.value
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard !ticket.isCancelled else { return nil }
+                return ChatPictures.decodeSmall(data, maxPixels: 64).flatMap(Self.softened)
+            }.value
+            if self?.tickets[ticketKey] === ticket { self?.tickets[ticketKey] = nil }
+            guard !ticket.isCancelled else { return done(nil) }
             if let image { self?.thumbs.setObject(image, forKey: key) }
             done(image)
         }
@@ -84,6 +104,8 @@ final class ChatMediaPictures {
         let video = item.kind == .video
         let pixels = maxPixels
         let signpost = decodeSignpost
+        let ticket = DecodeTicket()
+        tickets[key] = ticket
         let start = { [weak self] in
             guard let self else { return }
             running += 1
@@ -96,13 +118,16 @@ final class ChatMediaPictures {
                 }
                 self.decodesStarted += 1
                 let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    // Cancelled between here and the decode's start (a tile covered): none.
+                    guard !ticket.isCancelled else { return nil }
                     let interval = Signposts.signposter.beginInterval(signpost)
                     defer { Signposts.signposter.endInterval(signpost, interval) }
                     return video ? await Self.firstFrame(file, maxPixels: pixels) : ChatPictures.decode(.file(file), maxPixels: pixels)
                 }.value
                 running -= 1
+                if tickets[key] === ticket { tickets[key] = nil }
                 // Cancelled while it ran (a covered tile): not kept.
-                if let image, waiting[key] != nil {
+                if let image, waiting[key] != nil, !ticket.isCancelled {
                     let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
                     cache.setObject(image, forKey: key as NSString, cost: cost)
                 }
@@ -123,12 +148,17 @@ final class ChatMediaPictures {
         let key = Self.key(item)
         if let index = queued.firstIndex(where: { $0.key == key }) { queued.remove(at: index) }
         waiting[key] = nil
+        tickets.removeValue(forKey: key)?.cancel()
+        tickets.removeValue(forKey: "t|" + item.id)?.cancel()
     }
 
     /// Drops every decode not yet begun (the gallery covered): nothing more starts. Ones under
     /// way finish into the cache; their tiles are gone from the list.
     func cancelQueued() {
-        for entry in queued { waiting[entry.key] = nil }
+        for entry in queued {
+            waiting[entry.key] = nil
+            tickets.removeValue(forKey: entry.key)?.cancel()
+        }
         queued.removeAll()
     }
 

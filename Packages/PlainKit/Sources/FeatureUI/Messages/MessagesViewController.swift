@@ -476,14 +476,26 @@ final class ChatGalleryBridge: ChatGalleryHost {
 
     private var seenRevision = 0
 
-    func galleryShowInChat(_ message: UUID) {
+    func galleryShowInChat(_ item: ChatGalleryCoverQuery) {
         let conversation = conversation
-        messages?.dismiss(animated: true) { conversation?.reveal(fromGallery: message) }
+        messages?.dismiss(animated: true) {
+            guard let conversation else { return }
+            // The gallery's items leave the visit once the chat has paged the message in.
+            conversation.reveal(fromGallery: item.message, finally: { conversation.noteGalleryItems([]) })
+        }
     }
 
-    func galleryOpen(_ link: ChatGalleryLink, message: UUID) {
+    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery) {
         let conversation = conversation
-        messages?.dismiss(animated: true) { conversation?.open(fromGallery: link, message: message) }
+        messages?.dismiss(animated: true) {
+            guard let conversation else { return }
+            // Covered while Info closed (a Hide, the visit's end): nothing opens.
+            guard !conversation.hiddenState.isCovered(id: item.message, isHidden: item.isMarked, carriesMedia: item.carriesMedia) else {
+                conversation.noteGalleryItems([])
+                return
+            }
+            conversation.open(fromGallery: link, message: item.message, finally: { conversation.noteGalleryItems([]) })
+        }
     }
 }
 

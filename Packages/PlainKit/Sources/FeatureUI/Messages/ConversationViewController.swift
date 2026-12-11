@@ -1250,33 +1250,42 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// The gallery's Show in Chat (chat-gallery design §6.1): the message comes on screen, earlier
     /// pages read until it is there, and flashes. `then` runs once it is in the history.
-    func reveal(fromGallery message: UUID, flash: Bool = true, then: (() -> Void)? = nil) {
+    /// `finally` runs once whatever happened (found, gone, or a search already under way).
+    func reveal(fromGallery message: UUID, flash: Bool = true, then: (() -> Void)? = nil, finally: (() -> Void)? = nil) {
         if indexByMessage[message] != nil {
             scroll(to: message, flash: flash)
             then?()
+            finally?()
+            return
+        }
+        guard !loadingEarlier else {
+            finally?()
             return
         }
         findEarlier(pages: .max, flash: flash, where: { $0.id == message }) { [weak self] in
+            defer { finally?() }
             guard let self else { return }
             self.host?.conversation(self, say: MessagesWording.originalGone)
         } found: {
             then?()
+            finally?()
         }
     }
 
     /// An address from the gallery, as its tap in the bubble opens it: a post card's Post View out
     /// of its card (on screen first), any other link in a tab.
-    func open(fromGallery link: ChatGalleryLink, message id: UUID) {
+    func open(fromGallery link: ChatGalleryLink, message id: UUID, finally: (() -> Void)? = nil) {
         guard link.isCard else {
             host?.conversation(self, openLink: link.url)
+            finally?()
             return
         }
-        reveal(fromGallery: id, flash: false) { [weak self] in
+        reveal(fromGallery: id, flash: false, then: { [weak self] in
             // Covered while earlier pages came in (a Hide, the visit's end): nothing opens.
             guard let self, let message = self.message(id), !self.hiddenState.isCovered(message) else { return }
             self.noteOpened(message)
             self.host?.conversation(self, openPost: message)
-        }
+        }, finally: finally)
     }
 
     /// A quote of a message older than what is loaded: earlier pages come in until it is there

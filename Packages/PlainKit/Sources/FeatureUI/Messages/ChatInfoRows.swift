@@ -127,6 +127,7 @@ struct ChatInfoNameRow: View {
 /// (lead's review, 2026-12-10: the gallery stays near the first height).
 struct ChatInfoMembersRow: View {
     let state: ChatInfoState
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let members = state.model.members(of: state.conversation)
@@ -136,8 +137,10 @@ struct ChatInfoMembersRow: View {
             HStack(spacing: Spacing.m) {
                 Label(MessagesWording.members, systemImage: "person.2").foregroundStyle(Style.ink)
                 Spacer(minLength: Spacing.s)
+                // At the accessibility sizes the word needs the row (it broke as "Mem-bers" at
+                // AX3, captures-3): two faces, not four.
                 HStack(spacing: -8) {
-                    ForEach(members.filter { !$0.isMe }.prefix(4)) { member in
+                    ForEach(members.filter { !$0.isMe }.prefix(typeSize.isAccessibilitySize ? 2 : 4)) { member in
                         ChatAvatar(person: member.person)
                             .frame(width: 26, height: 26)
                             .overlay(Circle().stroke(Style.card, lineWidth: 2))

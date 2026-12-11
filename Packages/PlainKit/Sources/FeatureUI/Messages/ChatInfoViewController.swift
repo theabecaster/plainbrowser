@@ -26,11 +26,14 @@ protocol ChatGalleryHost: AnyObject {
     /// Runs `changed` at the visit's one change signal: shown messages changed, Hide Again, the
     /// last shown one hidden again, the background, the chat leaving.
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
-    /// Info closes and the chat goes to the message.
-    func galleryShowInChat(_ message: UUID)
+    /// Info closes and the chat goes to the item's message. The gallery's items are told to the
+    /// visit as gone (`galleryNote([])`) once the chat has it, not before: an item shown only in
+    /// the gallery keeps its grant until the chat has paged it in.
+    func galleryShowInChat(_ item: ChatGalleryCoverQuery)
     /// Info closes and the chat opens the address as a tap in its bubble does: a post card's
-    /// Post View, any other link in a tab.
-    func galleryOpen(_ link: ChatGalleryLink, message: UUID)
+    /// Post View, any other link in a tab; nothing when the item covered meanwhile. The gallery's
+    /// items leave the visit after, as for Show in Chat.
+    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery)
 }
 
 /// Info's one list (docs/research/chat-gallery-design.md §3): the chat's own rows, then the
@@ -329,6 +332,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Tells the visit every item loaded, one entry per message: marked by the store or the
     /// chat's marks, carrying media or not.
     private func noteItems() {
+        guard !closed else { return }
         let marks = model.summary(conversation)?.hiddenMessageIDs ?? []
         var byMessage = [UUID: ChatGalleryCoverQuery]()
         for data in tabs.values {
@@ -347,15 +351,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        // Info closing (not the members screen pushed over it): the gallery holds nothing.
+        // Info closing (not the members screen pushed over it): the gallery holds nothing, and
+        // no read that lands later reports again. A hand-off to the chat (a link, Show in Chat)
+        // reports once the chat has the item.
         var ancestor: UIViewController? = self
         while let current = ancestor {
             if current.isBeingDismissed || current.isMovingFromParent {
-                host?.galleryNote([])
+                closed = true
+                if !handingOff { host?.galleryNote([]) }
                 return
             }
             ancestor = current.parent
         }
+    }
+
+    /// Info closed: nothing more is told to the visit.
+    private var closed = false
+    /// A link's tap or Show in Chat passed the item to the chat, which reports the gallery gone.
+    var handingOff = false
+
+    /// The item as the visit judges it now: the store's mark or the chat's.
+    func liveQuery(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
+        var query = ChatGalleryRules.query(item)
+        query.isMarked = query.isMarked || (model.summary(conversation)?.hiddenMessageIDs.contains(item.message) ?? false)
+        return query
     }
 
     // MARK: The list
@@ -411,6 +430,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         for (id, item) in before where byID[id] == nil {
             left = true
             if let media = item.media { pictures.cancel(media) }
+            linkTickets.removeValue(forKey: id)?.cancel()
         }
         if left { collectionView.layer.removeAllAnimations() }
         // Items whose content changed (a download, a pin's mark) draw again in place.
@@ -459,7 +479,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard tab != self.selectedTab else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryTab, "\(tab.rawValue)")
         tabs[self.selectedTab]?.offset = galleryOffset
+        // Read before the new tab's list goes in: a shorter list clamps the scroll, and the
+        // tabs would fall back to Info's top (captures-3).
+        let wasPinned = (galleryOffset ?? -1) > -0.5
         self.selectedTab = tab
+        keepsPinned = wasPinned
+        pinnedAt = max(0, tabs[tab]?.offset ?? 0)
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen)
         UIView.transition(with: collectionView, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.apply(animated: false)
@@ -483,15 +508,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// A tab shorter than the screen gets room below it, so the tabs stay where they were
     /// instead of the list falling back to Info's top (captures, 2026-12-10).
     private func restoreOffset() {
-        guard let pin = tabsPinY, let current = galleryOffset, current > 0 else {
-            keepsPinned = false
-            updatePinRoom()
-            return
-        }
-        keepsPinned = true
-        let wanted = max(0, tabs[selectedTab]?.offset ?? 0)
-        pinnedAt = wanted
         updatePinRoom()
+        guard keepsPinned, let pin = tabsPinY else { return }
+        let wanted = pinnedAt
         let maxY = max(0, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         collectionView.contentOffset.y = min(maxY, pin + wanted - collectionView.adjustedContentInset.top)
     }
@@ -808,6 +827,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard link.imageFile != nil || link.thumb != nil, !linkDecoding.contains(item.id) else { return nil }
         linkDecoding.insert(item.id)
         let file = link.imageFile, thumb = link.thumb, id = item.id
+        let ticket = DecodeTicket()
+        linkTickets[id] = ticket
         Task { [weak self] in
             // Covered or gone before the decode began: none (review round 5).
             guard self?.byID[id] != nil else {
@@ -815,11 +836,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 return
             }
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                // Covered or gone since it was scheduled: none.
+                guard !ticket.isCancelled else { return nil }
                 if let file, let image = ChatPictures.decode(.file(file), maxPixels: 132) { return image }
                 return thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: 132) }
             }.value
             guard let self else { return }
             self.linkDecoding.remove(id)
+            if self.linkTickets[id] === ticket { self.linkTickets[id] = nil }
             // Covered meanwhile: not kept.
             guard let image, self.byID[id] != nil else { return }
             self.linkPictures.setObject(image, forKey: id as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
@@ -833,6 +857,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private var linkDecoding = Set<String>()
+    private var linkTickets: [String: DecodeTicket] = [:]
 
     // MARK: Scrolling
 
@@ -932,7 +957,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
         case .link(let link):
             Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "\(link.isCard ? "post" : "link")")
-            host?.galleryOpen(link, message: item.message)
+            handingOff = true
+            host?.galleryOpen(link, item: liveQuery(item))
         case .file(let file):
             switch file.state {
             case .ready:
@@ -1137,7 +1163,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             case .showInChat:
                 let element = UIAction(title: MessagesWording.showInChat, image: UIImage(systemName: "text.bubble"), handler: live { controller, item in
                     Signposts.signposter.emitEvent(Signposts.messagesGalleryShowInChat)
-                    controller.host?.galleryShowInChat(item.message)
+                    controller.handingOff = true
+                    controller.host?.galleryShowInChat(controller.liveQuery(item))
                 })
                 element.accessibilityIdentifier = "chat.gallery.showInChat"
                 top.append(element)

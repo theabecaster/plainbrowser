@@ -214,11 +214,15 @@ final class HiddenMessagesTests: XCTestCase {
 
     /// A cover cut by the history's top edge, only a sliver of it drawn below the header: a long
     /// press on that sliver opens its menu or does nothing; it never shows the message. The visit
-    /// is open (one shown), so a press taken for a tap would show it with no ask. On the Duo's
+    /// is open (two shown), so a press taken for a tap would show it with no ask. On the Duo's
     /// inner screen the stills' press on such a cover showed it (duo-inner, 2 of 2).
     func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
+        executionTimeAllowance = 300
         let app = launch(answer: "unlock,fail")
-        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows: the history is taller than the screen")
+        // Two shown (the first asks, the second shows at once): the history is taller than an
+        // iPhone 17's screen, so it scrolls (one photo alone still fit).
+        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows")
+        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the second shows at once")
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch
         func cut() -> XCUIElement? {
             let top = history.frame.minY

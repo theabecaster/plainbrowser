@@ -754,8 +754,14 @@ import UIKit
         controller.endHiddenVisit("again")
         #expect(covered(), "Hide Again covers at once")
         if gallery {
-            // It closes at once; UIKit lets the presenter go at the end of that turn.
-            try await settle(screen) { !($0.controller.presentedViewController is MediaViewerController) }
+            // It closes at once: nothing of the photo shows, and nothing hidden is open any more.
+            // Whether UIKit then lets the presenter go is not this test's: in a package test UIKit
+            // never finishes a presentation (it stays "being presented", even a bare view
+            // controller's, and a dismissal meanwhile is refused; probe 8b33532b3), so the viewer
+            // stays the presented one here.
+            let viewer = try #require(controller.presentedViewController as? MediaViewerController)
+            #expect(viewer.view.alpha == 0, "the gallery still shows the photo after Hide Again")
+            #expect(!controller.openedHidden.contains(hiddenID), "the gallery is still counted open on the hidden photo")
         }
         try await settle(screen, until: lastRowIs(theirs.id))
         #expect(covered() && !exposedAfterHide, "the hidden message showed again after Hide Again")

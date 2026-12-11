@@ -10,9 +10,6 @@ import UIKit.UIGestureRecognizerSubclass
 final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     /// The views whose touches count.
     var tracked: [UIView] = []
-    /// Which touches count, where they are not a tracked view's (the grabber's zone over the page,
-    /// whose touches belong to the page's views). Nil: the tracked views decide.
-    var accepts: ((UITouch) -> Bool)?
     /// The last finger lifted (or its touch was cancelled: a menu took it).
     var onLift: (() -> Void)?
     /// The first finger came down, and moved: the swipe up's first points (`TabSwipe.preLift`).
@@ -31,7 +28,6 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if let accepts { return accepts(touch) }
         guard let view = touch.view else { return false }
         return tracked.contains { view.isDescendant(of: $0) }
     }

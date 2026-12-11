@@ -263,7 +263,9 @@ extension BrowserViewController {
         let value = shownProfileName.map { "\(count), \($0)" } ?? count
         buttonBar.setAccessibilityValue(value, for: .tabs)
         barItems[.tabs]?.accessibilityValue = value
-        if grabber.menuButton.accessibilityValue != value { grabber.menuButton.accessibilityValue = value }
+        // The phone bar's grabber stands for Tabs: the address carries the count.
+        let onPhoneBar = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs && usesSingleRow
+        pill.tabCountValue = onPhoneBar ? value : nil
     }
 }
 #endif

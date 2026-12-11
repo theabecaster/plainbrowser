@@ -155,9 +155,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let barTouches = BarTouchTracker()
     /// Fingers anywhere on this screen: the taught swipe up never starts under one.
     let screenTouches = ScreenTouchTracker()
-    /// The phone bar's tabs slot: the grabber over the pill, and its touch zone (`+Grabber`).
-    let grabber = BarGrabber()
-    let grabberTouchZone = GrabberZone()
     /// The taught swipe up (`SwitcherHint`).
     let switcherHint = SwitcherHint()
     /// Forward's place changed under a finger and was kept; the lift applies it.
@@ -264,11 +261,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         barRow.buttonBar = buttonBar
         barRow.pill = pill
         chromeGlass.contentView.addSubview(barRow)
-        for subview in [buttonBar, pill, grabber] as [UIView] {
+        for subview in [buttonBar, pill] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             barRow.addSubview(subview)
         }
-        barRow.grabber = grabber
         barTouches.tracked = [pill, buttonBar]
         barTouches.onLift = { [weak self] in
             self?.barTouchesLifted()
@@ -557,20 +553,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             barSpansRow,
         ]
         NSLayoutConstraint.activate(buttonBarConstraints)
-        // The grabber's band: on the pill's top edge, its height the band the expanded bar keeps
-        // above the pill (`ChromeGeometry.topBand`), as wide as the pill (88 pt at least). Centred
-        // on the window's centre line, as the home indicator is, never on the pill: Forward's
-        // arrival moves the pill's leading end and the grabber stays put (lead, 2026-12-11). The
-        // collapse moves it by transform (`applyCollapse`).
-        let grabberWide = grabber.widthAnchor.constraint(equalTo: pill.widthAnchor)
-        grabberWide.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            grabber.bottomAnchor.constraint(equalTo: pill.topAnchor),
-            grabber.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.phoneBarGrabberBand)),
-            grabber.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            grabber.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(FixedChoices.phoneBarGrabberMinZoneWidth)),
-            grabberWide,
-        ])
     }
 
     private func buildButtons() {
@@ -764,8 +746,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateWindowControlsInset()
         let next = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,
-            hasButtonBar: !usesVerticalBar && !usesSingleRow,
-            topBand: phoneBarTopBand
+            hasButtonBar: !usesVerticalBar && !usesSingleRow
         )
         let top = duo.layout?.chromeOnTop == true
             ? makeTopGeometry(stripHeight: duo.layout?.stripHeight ?? 0) : nil
@@ -1581,7 +1562,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.barTranslation(progress: progress))
         let barAlpha = usesSingleRow ? ChromeGeometry.phoneBarCapsulesAlpha(progress: progress) : ChromeGeometry.barAlpha(progress: progress)
         if !isEditingAddress { buttonBar.alpha = barAlpha }
-        if usesSingleRow { applyGrabberCollapse(progress, pillMove: pillMove, capsulesAlpha: barAlpha) }
+        if usesSingleRow { applyGrabberCollapse(capsulesAlpha: barAlpha) }
     }
 
     func expandChrome(animated: Bool) {

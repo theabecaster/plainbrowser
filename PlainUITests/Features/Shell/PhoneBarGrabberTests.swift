@@ -1,8 +1,8 @@
 import XCTest
 
-/// The phone bar's grabber (owner, 2026-12-11; docs/state-rules.md, "The phone bar"): the tabs
-/// slot drawn as a sheet grabber on the pill's top edge. A tap opens the switcher, a swipe up
-/// from it opens the switcher, and a drag down or sideways that starts on it stays the page's.
+/// The phone bar's grabber (owner, 2026-12-11; lead, variant B; docs/state-rules.md, "The phone
+/// bar"): the tabs slot drawn as a grabber inside the pill. It takes no touch: the swipe up from
+/// the bar opens the switcher, More's hold the tabs menu, the page sheet's All Tabs the tap.
 /// The swipe up's first points move the page before the pan begins, and every other touch ends
 /// them (the bar log, `-PlainBarLog`: `lift`, `swipe`, `rest-<why>`). The taught swipe up shows at
 /// most three times, once a launch, never after a swipe (`-PlainSwitcherHint` turns it on here).
@@ -33,13 +33,6 @@ final class PhoneBarGrabberTests: XCTestCase {
     }
 
     private var gallery: XCUIElement { app.scrollViews["tabGallery"] }
-
-    private func grabber(_ app: XCUIApplication) -> XCUIElement {
-        let grabber = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(grabber.waitFor(timeout: 3), "the grabber shows")
-        XCTAssertTrue(grabber.waitForStableFrame(), "the bar settled")
-        return grabber
-    }
 
     private func log(_ app: XCUIApplication) -> XCUIElement {
         let log = app.descendants(matching: .any).matching(identifier: "plainBarLog").firstMatch
@@ -78,57 +71,27 @@ final class PhoneBarGrabberTests: XCTestCase {
 
     // MARK: The way in
 
-    /// A tap on the grabber opens the switcher, as Tabs' tap did: with one page tab, its card.
-    func testGrabberTapOpensTheSwitcher() throws {
+    /// The grabber inside the pill takes no touch and has no element of its own: the address
+    /// carries the tab count, as the Tabs button's value did, and Show All Tabs; no "tabs" button
+    /// on the phone bar.
+    func testTheAddressCarriesTheTabCount() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
-        let grabber = grabber(app)
-        XCTAssertEqual(grabber.label, "Tabs")
-        XCTAssertEqual(grabber.value as? String, "1 tab")
-        let pill = app.buttons["addressPill"].firstMatch.frame
-        XCTAssertEqual(grabber.frame.maxY, pill.minY, accuracy: 1, "on the pill's top edge, not in the row")
-        XCTAssertEqual(app.buttons.matching(identifier: "tabs").count, 1, "one tabs slot")
-        grabber.tap()
-        XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens")
-        backToThePage(app, heading: "Page A")
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 3))
+        XCTAssertTrue((pill.value as? String ?? "").hasSuffix("1 tab"), "the tab count: \(pill.value ?? "")")
+        XCTAssertFalse(app.buttons["tabs"].exists, "no tabs button on the phone bar")
     }
 
-    /// The band's tap is reliable: ten taps in a row each open the switcher (the band's height is
-    /// judged on it, lead 2026-12-11). Centred on the window, as the home indicator is.
-    func testGrabberTapIsReliable() throws {
+    /// A swipe up from the pill is the swipe up: the page follows from its first points, the
+    /// swipe takes it over, the switcher opens.
+    func testSwipeUpFromThePillOpensTheSwitcher() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
-        let window = app.windows.firstMatch.frame
-        XCTAssertEqual(grabber(app).frame.midX, window.midX, accuracy: 1, "centred on the window")
-        for round in 1...10 {
-            grabber(app).tap()
-            XCTAssertTrue(gallery.waitFor(timeout: 5), "tap \(round) opened the switcher")
-            backToThePage(app, heading: "Page A")
-        }
-    }
-
-    /// Start joins (lead, 2026-12-11): with another tab to switch to, Start's bar has the grabber
-    /// too, reachable as "tabs", and its tap opens the switcher.
-    func testTheGrabberShowsOnStartWithAnotherTab() throws {
-        let app = try launch(["-PlainUITestNoMenuDrag"])
-        try open(app, "/a", "Page A")
-        grabber(app).press(forDuration: 1.2)
-        let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch
-        XCTAssertTrue(newTab.waitFor(timeout: 3), "the tabs menu opens")
-        newTab.tap()
-        app.closeSearchSheet()
-        grabber(app).tap()
-        XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens from Start")
-    }
-
-    /// A swipe up that starts on the grabber is the swipe up: the page follows from its first
-    /// points, the swipe takes it over, the switcher opens.
-    func testSwipeUpFromTheGrabberOpensTheSwitcher() throws {
-        let app = try launch()
-        try open(app, "/a", "Page A")
-        let grabber = grabber(app), log = log(app)
+        let pill = app.buttons["addressPill"].firstMatch, log = log(app)
+        XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
         let before = count(log)
-        let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -320)), withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens")
         let seen = events(log, since: before)
@@ -138,7 +101,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         backToThePage(app, heading: "Page A")
     }
 
-    /// The page sheet's Show All Tabs is the way in that needs neither the gesture nor the band.
+    /// The page sheet's Show All Tabs is the tap into the switcher.
     func testThePageSheetShowsAllTabs() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
@@ -154,46 +117,34 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens")
     }
 
-    /// A hold on the grabber opens the tabs menu, as Tabs' long press did.
-    func testHoldingTheGrabberOpensTheTabsMenu() throws {
+    /// A hold on More opens the tabs menu, as Tabs' long press did; a tap on More is the page
+    /// sheet as before.
+    func testHoldingMoreOpensTheTabsMenu() throws {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         try open(app, "/a", "Page A")
-        grabber(app).press(forDuration: 1.2)
+        app.buttons["more"].firstMatch.press(forDuration: 1.2)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the tabs menu opens")
-        XCTAssertFalse(gallery.exists, "a hold is not a tap")
+        XCTAssertFalse(app.otherElements["pageSheet"].exists, "a hold is not a tap")
     }
 
-    // MARK: The page keeps its touches
-
-    /// A drag down that starts on the grabber scrolls the page, and one sideways leaves it be:
-    /// neither lifts the page nor opens the switcher.
-    func testDragsDownOrSidewaysFromTheGrabberAreThePages() throws {
-        let app = try launch()
-        try open(app, "/long", "Long Read")
-        let webView = app.webViews.firstMatch
-        let heading = webView.staticTexts["Long Read"]
-        func point(_ y: CGFloat) -> XCUICoordinate { webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
-        // Down the page, then a little back up: the bar comes back expanded mid-page.
-        point(0.75).press(forDuration: 0.05, thenDragTo: point(0.2), withVelocity: .slow, thenHoldForDuration: 0.2)
-        point(0.2).press(forDuration: 0.05, thenDragTo: point(0.75), withVelocity: .slow, thenHoldForDuration: 0.2)
-        point(0.75).press(forDuration: 0.05, thenDragTo: point(0.2), withVelocity: .slow, thenHoldForDuration: 0.2)
-        point(0.4).press(forDuration: 0.05, thenDragTo: point(0.55), withVelocity: .slow, thenHoldForDuration: 0.4)
-        let grabber = grabber(app), log = log(app)
-        let headingBefore = heading.frame.minY
-        let before = count(log)
-
-        let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)), withVelocity: .slow, thenHoldForDuration: 0.2)
-        XCTAssertTrue(waitUntil(timeout: 3) { heading.frame.minY > headingBefore + 100 }, "the page scrolled with the finger")
-        XCTAssertFalse(gallery.exists, "a drag down is never the switcher")
-
-        let sideways = app.buttons["tabs"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        sideways.press(forDuration: 0.05, thenDragTo: sideways.withOffset(CGVector(dx: -140, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
-        XCTAssertFalse(gallery.waitFor(timeout: 1), "a drag sideways is never the switcher")
-        app.waitForPage("Long Read")
-        let seen = events(log, since: before)
-        XCTAssertFalse(seen.contains("lift"), "neither lifted the page: \(seen)")
+    /// Start joins (lead, 2026-12-11): with another tab, Start's address carries the tab count and
+    /// More's hold is the tabs menu.
+    func testStartWithAnotherTabHasTheTabsMenuOnMore() throws {
+        let app = try launch(["-PlainUITestNoMenuDrag"])
+        try open(app, "/a", "Page A")
+        app.buttons["more"].firstMatch.press(forDuration: 1.2)
+        let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch
+        XCTAssertTrue(newTab.waitFor(timeout: 3), "the tabs menu opens")
+        newTab.tap()
+        app.closeSearchSheet()
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 3) { (pill.value as? String ?? "").hasSuffix("2 tabs") }, "the tab count on Start")
+        app.buttons["more"].firstMatch.press(forDuration: 1.2)
+        let showAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show All Tabs'")).firstMatch
+        XCTAssertTrue(showAll.waitFor(timeout: 3), "the tabs menu opens on Start")
+        showAll.tap()
+        XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens from Start")
     }
 
     // MARK: The first points end cleanly
@@ -259,7 +210,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         point(0.7).press(forDuration: 0.05, thenDragTo: point(0.45), withVelocity: .slow, thenHoldForDuration: 0.4)
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
-        XCTAssertFalse(app.buttons["tabs"].firstMatch.isHittable && app.buttons["more"].firstMatch.isHittable, "the bar collapsed")
+        XCTAssertFalse(app.buttons["more"].firstMatch.isHittable, "the bar collapsed")
         let log = log(app)
         let before = count(log)
         let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

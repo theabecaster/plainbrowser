@@ -70,7 +70,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Gesture or key | Does | Where | Same as |
 |---|---|---|---|
 | Swipe the address bar left / right | Next / previous tab; past the last, New Tab | Every bottom bar; the pill in the top bar | Tabs menu: Previous Tab, Next Tab |
-| Swipe up from the address bar | All tabs. On the phone bar the page follows from the finger's first points | Bottom bars (not the top bar, not with side tabs); on the phone bar from the grabber's band too | Tabs button (the phone bar: the grabber's tap, the page sheet's Show All Tabs), Show All Tabs |
+| Swipe up from the address bar | All tabs. On the phone bar the page follows from the finger's first points | Bottom bars (not the top bar, not with side tabs) | Tabs button (the phone bar: the page sheet's Show All Tabs), Show All Tabs |
 | Edge swipe from the leading edge | Back: in Reader, closes it (the reader follows the finger); then the page's history; on a link's first page, back to its opener | Every page | Back |
 | Edge swipe, or a swipe toward the trailing edge from anywhere (iOS 26's full-width swipe) | Back to the screen before, following the finger; let go short and it stays. In a conversation a swipe right on a message is a reply; off a message, or from the edge, it is Back (iMessage's rule) | Every pushed screen: Messages' conversations (also in the side pane, where it goes before the pane's close swipe), Settings' and the Passport's pages, About's credits | Back |
 | Swipe down on a sheet | Close it (the system's) | Every sheet without a Back; a sheet that must not lose work holds (Report while sending) | Done |
@@ -81,7 +81,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Tap the status bar | Top of the page; with the bar hidden, the bar first | Every page | — |
 | Tap the bottom edge | The hidden bar back | While the bar is hidden | — |
 | Long press Back / Forward | The pages it can reach, nearest first | Where the page has history that way | — |
-| Long press Tabs (the phone bar: hold the grabber) | New Tab, New Private Tab, Previous / Next, Show All, Reopen Closed Tab (not in private), Archived Tabs, windows, Close Tab, Close N Other Tabs (asks with more than one), Close All N Tabs or Close All N Private Tabs (asks first, both modes) | Always | More, the gallery's More |
+| Long press Tabs (the phone bar: hold More) | New Tab, New Private Tab, Previous / Next, Show All, Reopen Closed Tab (not in private), Archived Tabs, windows, Close Tab, Close N Other Tabs (asks with more than one), Close All N Tabs or Close All N Private Tabs (asks first, both modes) | Always | More, the gallery's More |
 | Long press the pill | The page sheet | A page | More |
 | Long press a link or image | Preview and its menu | Every page | — |
 | Swipe a card up | Close the tab (Reopen toast) | The gallery | The card's menu |
@@ -235,41 +235,15 @@ Every text field's Return says what it does and does it, as iOS users expect:
   the control so it moves and fades with it. Never a band, never a halo: the page shows in the
   gaps between capsules, so they float apart.
 - **The phone bar's tabs slot is a grabber, not a button** (owner, 2026-12-11; docs/state-rules.md,
-  "The phone bar"): the system sheet grabber's capsule (36 by 5 pt) on the pill's top edge,
-  centred on the window as the home indicator is (it never moves, Forward's arrival included).
-  One capsule, no ground behind it, the same on the regular and the private bar: a mid-tone fill
-  edged with a light hairline (`Palette.barGrabber`, `barGrabberEdge`), so it reads on any page
-  by its own ink. It sits 7.5 pt above the pill (`FixedChoices.phoneBarGrabberGap`) in a 20 pt
-  band the page's inset already
-  leaves to the bar. It says "this pulls up" with no words. A tap opens the switcher, a hold the
-  tabs menu, a swipe up the switcher; a drag down or sideways from it scrolls the page. The page
-  sheet's Show All Tabs is the full-size way in. The Duo's bars and the top bar keep Tabs.
-- **The Duo's outer screen keeps the system's vertical bar** beside the page (status items, then
-  Back, Forward, Tabs, New Tab and More in one capsule, as the system draws them). The bar's own
-  column is its ground (`VerticalBarGround`), edge to edge, with nothing floating on it: the
-  theme's color (Paper, Deep Lagoon in dark mode, Night in a private tab) as a veil at 86% (90%
-  for Night) over the page's own edge color, with a little more of the page's color let through
-  in the 16 pt beside the page. So the column keeps the theme's hue, reads a shade lighter beside
-  a white page and a shade deeper beside a dark one, and the page meets a short ramp, not a hard
-  step. The page itself never runs under it. Solid under Increase Contrast and Reduce
-  Transparency. No blur: nothing moves behind it.
-- **Corners near the screen's corners follow the display's.** The real screen's corners are round
-  (about 55 to 62 pt; the Duo's outer screen 59 on its free side and 8 at the hinge; square on an
-  iPhone SE), and a screenshot hides them. Chrome whose edge comes near a display corner takes one
-  of Apple's three shapes, never a fixed radius that the screen cuts off:
-  - A capsule with extra margin (the phones' pill and button bar, the switcher's bar, toasts):
-    already clear of the corners.
-  - Concentric (`UICornerConfiguration.corners(radius: .containerConcentric(minimum:))`): the
-    display's radius less the distance to it, worked out by UIKit per corner and per device. The
-    minimum is the radius the shape takes away from the corners. Used by split panes (their
-    outer bottom corners take the display's radius, so each card follows the screen's edge).
-  - Edge to edge with square corners (the top band, the side pane, the sidebar, the Duo outer
-    screen's side bar, the search sheet's bottom): the screen's own corner rounds it.
-  Checked with the display's mask on: `xcrun simctl io <udid> screenshot --mask=black`
-  (docs/research/notes.md, "Concentric corners").
+  "The phone bar"; lead, variant B): a sheet grabber's capsule (36 by 4 pt) inside the pill's
+  glass at its top inner edge, as a sheet's grabber sits inside the surface it moves. In the bar's
+  own ink at low contrast, on its material, never over the page, so it never reads as a mark
+  through the page's words, and it costs no page. It takes no touch: the swipe up from the bar is
+  the switcher, More's hold the tabs menu, the page sheet's Show All Tabs the tap. It hides where
+  the host's text at the largest sizes would crowd it. The Duo's bars and the top bar keep Tabs.
 - **Compact height (an iPhone on its side) is one bottom row,** as Safari keeps one row there:
   Back and Forward in a capsule at the leading end (both slots kept; Forward hides in place), the
-  pill in a fixed place, Messages and More in a capsule at the trailing end, the grabber on the pill's top edge. About 17% of the height at rest, nothing while reading.
+  pill in a fixed place, Messages and More in a capsule at the trailing end, the grabber inside the pill. About 17% of the height at rest, nothing while reading.
 - **A New Tab card:** an empty tab's card is its start screen in miniature (the mark, the sentence, the
   Search button and shortcuts as the tab showed them), titled "New Tab", Night on a private one, with a
   neutral magnifier where a page's card has its site icon. In the strip and the sidebar its row is

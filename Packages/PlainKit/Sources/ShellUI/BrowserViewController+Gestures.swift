@@ -140,10 +140,11 @@ extension BrowserViewController {
     }
 
     /// Where the tabs menu's confirmations point from: the tabs slot as it shows, the Duo's
-    /// vertical bar item, the phone bar's grabber (lead, 2026-12-11), or the bar's Tabs button.
+    /// vertical bar item, More where the phone bar's grabber stands for Tabs (its hold is the tabs
+    /// menu; lead, 2026-12-11), or the bar's Tabs button.
     var tabsSlotSourceItem: any UIPopoverPresentationControllerSourceItem {
         if usesVerticalBar, let item = barItems[.tabs] { return item }
-        if rules.tabsSlotIsGrabber, !grabber.isHidden { return grabber.menuButton }
+        if rules.tabsSlotIsGrabber, usesSingleRow { return buttonBar.button(.more) }
         return buttonBar.button(.tabs)
     }
 

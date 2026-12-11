@@ -352,7 +352,7 @@ public struct ControlRules: Sendable, Equatable {
         tabsSlot == .hidden || tabsSlotIsGrabber ? .hidden : .shown
     }
 
-    /// The grabber above the phone bar's pill: the tabs slot's face on a page, while the bar shows
+    /// The grabber inside the phone bar's pill: the tabs slot's face on a page, while the bar shows
     /// (it steps aside with the bar for editing, Find and Hide Items).
     public var barGrabber: ControlVisibility {
         tabsSlotIsGrabber && tabsSlot == .tabs && barShown ? .shown : .hidden

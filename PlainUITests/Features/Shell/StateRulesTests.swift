@@ -282,20 +282,6 @@ final class StateRulesTests: XCTestCase {
         return Array(recent.suffix(max(0, min(after - before, recent.count))))
     }
 
-    /// The phone bar's tabs slot: the grabber's band on the pill's top edge, centred on the window
-    /// (as the home indicator is), as wide as the pill (88 pt at least), never over the pill's glass.
-    private func assertGrabber(
-        _ grabber: XCUIElement, onTopOf pill: CGRect, window: CGRect, file: StaticString = #filePath, line: UInt = #line
-    ) {
-        XCTAssertTrue(grabber.exists, "the grabber shows", file: file, line: line)
-        XCTAssertEqual(grabber.label, "Tabs", file: file, line: line)
-        let band = grabber.frame
-        XCTAssertEqual(band.maxY, pill.minY, accuracy: 1, "on the pill's top edge", file: file, line: line)
-        XCTAssertEqual(band.height, 20, accuracy: 0.5, "the 20 pt band", file: file, line: line)
-        XCTAssertEqual(band.midX, window.midX, accuracy: 1, "centred on the window", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(band.width, min(88, pill.width) - 0.5, file: file, line: line)
-    }
-
     private func barLog(_ log: XCUIElement) -> (count: Int, recent: [String]) {
         let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
         let count = parts.first.flatMap { Int($0) } ?? 0
@@ -304,11 +290,11 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// The phone bar (every iPhone but the Duo; owner, 2026-11-29): one row, Back, the pill, then
-    /// Messages and More, with no "+" and no empty Forward slot; Tabs is the grabber on the pill's
-    /// top edge (owner, 2026-12-11). Forward joins Back's capsule while there is somewhere
-    /// forward, and only the pill's leading end moves for it: Back, More and the grabber (centred on
-    /// the window, lead 2026-12-11) keep their frames. New Tab is the page sheet's first tab chip
-    /// and the tabs menu's first item.
+    /// Messages and More, with no "+" and no empty Forward slot; Tabs is the grabber inside the
+    /// pill (owner, 2026-12-11; lead, variant B), with no element of its own: the address carries
+    /// the tab count. Forward joins Back's capsule while there is somewhere forward, and only the
+    /// pill's leading end moves for it: Back and More keep their frames. New Tab is the page
+    /// sheet's first tab chip and the tabs menu's first item.
     func testPhoneBarIsOneRowAndForwardJoinsBack() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -316,7 +302,7 @@ final class StateRulesTests: XCTestCase {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3))
         let window = app.windows.firstMatch.frame
-        let back = app.buttons["back"].firstMatch, tabs = app.buttons["tabs"].firstMatch
+        let back = app.buttons["back"].firstMatch
         let pill = app.buttons["addressPill"], forward = app.buttons["forward"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 3))
         // The Duo keeps its own bars: the top bar (the pill high on a wide window), or the
@@ -337,8 +323,8 @@ final class StateRulesTests: XCTestCase {
         }
         XCTAssertLessThan(rest.back.maxX, rest.pill.minX + 1, "Back, then the pill")
         XCTAssertLessThan(rest.pill.maxX, rest.more.minX + 1, "the pill, then More")
-        assertGrabber(tabs, onTopOf: rest.pill, window: window)
-        let restGrabber = tabs.frame
+        XCTAssertFalse(app.buttons["tabs"].exists, "no Tabs button: the grabber in the pill stands for it")
+        XCTAssertTrue((pill.value as? String ?? "").hasSuffix("1 tab"), "the address carries the tab count")
         XCTAssertFalse(back.isEnabled, "Back stays, dimmed")
 
         // Somewhere forward: the link's page, then Back.
@@ -352,11 +338,6 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
         XCTAssertTrue(forward.waitForStableFrame(), "Forward settled")
         XCTAssertEqual(back.frame, rest.back, "Back never moves")
-        // The capsule never moves: its centre line and its band stay; the band's width follows
-        // the pill's (its touch zone, never over the pill's neighbours' tops).
-        XCTAssertEqual(tabs.frame.midX, restGrabber.midX, accuracy: 0.5, "the grabber never moves")
-        XCTAssertEqual(tabs.frame.minY, restGrabber.minY, accuracy: 0.5, "the grabber never moves")
-        XCTAssertEqual(tabs.frame.height, restGrabber.height, accuracy: 0.5, "the grabber never moves")
         XCTAssertEqual(more.frame, rest.more, "More never moves")
         XCTAssertEqual(forward.frame.minX, rest.back.maxX, accuracy: 1, "Forward sits beside Back")
         XCTAssertGreaterThanOrEqual(forward.frame.width, 44)

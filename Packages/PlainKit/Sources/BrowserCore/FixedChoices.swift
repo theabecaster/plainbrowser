@@ -1501,19 +1501,17 @@ public enum FixedChoices {
 
     // MARK: The phone bar's grabber (owner, 2026-12-11; docs/decisions.md, "The phone bar's grabber")
 
-    /// The band above the phone bar's pill that holds the grabber, as part of the bar: the page's
-    /// expanded inset reaches over it, so the grabber's touch zone covers no live page (lead,
-    /// 2026-12-11: at least 20 pt and no more). It costs the page this much at rest, expanded only.
-    public static let phoneBarGrabberBand: Double = 20
-    /// The grabber's capsule: the system sheet grabber's size (36 by 5, as the search sheet's).
-    public static let phoneBarGrabberWidth: Double = 36
-    public static let phoneBarGrabberHeight: Double = 5
-    /// The space between the grabber's capsule and the pill's top edge: the capsule centred in the
-    /// band (20 - 5) / 2. Close enough to read as the bar's, clear of the pill's rim.
-    public static let phoneBarGrabberGap: Double = 7.5
-    /// The touch zone's width at least: the whole band over the pill, never under 88 pt (the search
-    /// sheet's grabber target) on the narrowest pill.
-    public static let phoneBarGrabberMinZoneWidth: Double = 88
+    /// The grabber inside the pill's glass (lead, 2026-12-11, variant B): a sheet grabber's form,
+    /// a step smaller than the search sheet's (36 by 5) so it sits above the host without
+    /// crowding it.
+    public static let pillGrabberWidth: Double = 36
+    public static let pillGrabberHeight: Double = 4
+    /// From the glass's top edge to the grabber: inside the surface, as a sheet's grabber is, clear
+    /// of the glass's curved rim.
+    public static let pillGrabberInset: Double = 4.5
+    /// The least room between the grabber and the top of the host's line. Tighter, the two read
+    /// as one crowded mark: the grabber hides instead (the largest text sizes).
+    public static let pillGrabberClearance: Double = 2
     /// A finger moving up from the bar starts the page toward its card after this much travel,
     /// before the pan's own start (about 10 pt): enough to ignore a tap's jitter, small enough
     /// that the first movement is answered.

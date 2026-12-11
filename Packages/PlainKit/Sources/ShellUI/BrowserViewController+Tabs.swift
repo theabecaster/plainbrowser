@@ -156,27 +156,6 @@ extension BrowserViewController {
         return [all]
     }
 
-    /// The tabs menu's items as VoiceOver actions on the phone bar's grabber, as the Tabs button's
-    /// long press was VoiceOver's: the same words, the same order, what the menu would show now.
-    /// Tabs on other devices load while the menu opens and are left out; the switcher lists them.
-    func tabsMenuAccessibilityActions() -> [UIAccessibilityCustomAction] {
-        func leaves(_ elements: [UIMenuElement]) -> [UIAction] {
-            elements.flatMap { element -> [UIAction] in
-                if let menu = element as? UIMenu { return leaves(menu.children) }
-                if let action = element as? UIAction, !action.attributes.contains(.disabled), !action.attributes.contains(.hidden) {
-                    return [action]
-                }
-                return []
-            }
-        }
-        return leaves(tabsMenuElements()).map { action in
-            UIAccessibilityCustomAction(name: action.title, image: action.image) { _ in
-                action.performWithSender(nil, target: nil)
-                return true
-            }
-        }
-    }
-
     private func reopenClosedTabAction() -> UIAction {
         let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")

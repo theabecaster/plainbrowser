@@ -15367,24 +15367,27 @@ showed it to a friend and he had no idea swiping the bar would open the tab swit
 break the bar's recent motion fix ("The bar's collapse follows the finger"), the Duo's screens or
 the iPad.
 
-- **Chosen: the phone bar's tabs slot becomes a grabber on the pill's top edge; Messages stays.**
-  The row is Back (Forward joining), the pill, Messages and More. The grabber is the system sheet
-  grabber's capsule (36 by 5 pt), the one form iOS users already read as "this pulls up". It is one
-  capsule with nothing behind it, the same on every bar: a mid-tone fill (`Palette.barGrabber`)
-  edged with a light hairline (`Palette.barGrabberEdge`), legible on white, black, grey and busy
-  pages as the home indicator is. A paper halo under it was tried first and dropped (lead,
-  2026-12-11): a hard dark blob on the private bar, a smudge on a white page. A tap
-  opens the switcher, a hold the tabs menu, a swipe up the switcher. Start joins (one bar language
-  on a phone). The Duo's vertical bar, the top bar, the skinny bar and the regular iPad keep the
-  Tabs button (`ControlRules.tabsSlotIsGrabber`, `tabsButton`, `barGrabber`). The freed 44 pt goes
-  to the pill by the existing count of shown buttons; the long host's yield order is unchanged.
+- **Chosen (variant B, lead 2026-12-11): the phone bar's tabs slot becomes a grabber inside the
+  pill; Messages stays.** The row is Back (Forward joining), the pill, Messages and More. The
+  grabber is a sheet grabber's capsule (36 by 4 pt) inside the pill's glass at its top inner edge,
+  in the bar's own ink, the idiom of a sheet's grabber inside the surface it moves. It takes no
+  touch and has no VoiceOver element: the bar's swipe up opens the switcher, More's hold opens the
+  tabs menu, the page sheet's Show All Tabs is the tap, and the address carries the tab count.
+  Start joins (one bar language on a phone). The Duo's vertical bar, the top bar, the skinny bar
+  and the regular iPad keep the Tabs button (`ControlRules.tabsSlotIsGrabber`, `tabsButton`,
+  `barGrabber`). The freed 44 pt goes to the pill by the existing count of shown buttons.
+- **Variant A, a grabber over the pill on a 20 pt band of its own, is not chosen.** Built and
+  captured first: a tappable grabber on the pill's top edge, centred on the window, its touch zone
+  inside a band the page's inset gave up. The lead's read of its captures: on every page with
+  content the page's text runs under it, so it reads as a strike through the page's words, and it
+  cost 20 pt of page on every phone. A paper halo under it read as a blob on the private bar.
 - **This is option B of docs/research/phone-bar.md, which the research advised against, with its
   costs met.** The evidence against hiding Tabs still stands: Safari folded Tabs in iOS 26 and put
   it back in iOS 27 after complaints, and NN/g measured hidden navigation used in 57% of mobile
   tasks against 86% when visible (docs/research/phone-bar.md, §3). The lead ruled to proceed on the
   owner's call, with three mitigations so the switcher is never only behind a gesture nobody knows:
-  1. **The grabber**: a visible, standard affordance in the bar, tappable, in VoiceOver's order
-     ("Tabs", the tab count as its value, the tabs menu as its actions).
+  1. **The grabber**: a visible, standard affordance in the bar that says it pulls up; VoiceOver
+     hears the tab count on the address.
   2. **Show All Tabs in the page sheet** (`ControlRules.moreShowAllTabs`, chip "All Tabs" beside New
      Tab): the full-size way in that is neither a gesture nor a short target. The tabs menu's words.
   3. **The taught swipe up** (docs/ui-motion.md §4.6): the swipe's own transition shown a few
@@ -15404,28 +15407,20 @@ the iPad.
      while a page shows; run once the screen has been calm".
   The swipe up itself now answers the finger from 3 pt of travel (before the pan's own ~10 pt
   start), so the first movement shows where it leads.
-- **The grabber's touch zone covers no live page.** The lead's rule: no patch of live page may stop
-  taking taps or scrolls. The phone bar keeps a 20 pt band above the pill
-  (`FixedChoices.phoneBarGrabberBand`, `ChromeGeometry.topBand`) inside the page's expanded inset,
-  so the zone is page the bar already covers. Cost: 20 pt less page at the expanded rest on every
-  phone row (SE, 17, Pro Max, landscape, compact iPad windows), always, so the inset never changes
-  with the tab count; the collapsed and hidden bars are unchanged. The zone is as wide as the pill
-  (88 pt at least) and never overlaps its glass. Its recognizers sit on the root view and take only
-  touches that start in it: the page's taps and holds wait for the grabber's there only, and a drag
-  down or sideways never starts the zone's swipe, so the page scrolls as anywhere else. The
-  grabber view itself takes no touch (`isUserInteractionEnabled = false`).
-- **The hold opens the tabs menu through the grabber's invisible button** (`GrabberButton`,
-  `showsMenuAsPrimaryAction`, `performPrimaryAction()`, iOS 17.4+): the zone's long press asks the
-  button to show its menu, so the menu is the system's, anchored on the grabber. The confirmations
-  (Close All, Close Others) come from the grabber too (`tabsSlotSourceItem`).
+- **More's hold is the tabs menu** where the grabber stands for Tabs: More had no hold, and the
+  menu needs a home without a Tabs button. Its confirmations (Close All, Close Others) point from
+  More (`tabsSlotSourceItem`).
+- **The grabber yields to the host's text.** It hides where the host's line at the user's text size
+  would come within 2 pt of it (`FixedChoices.pillGrabberClearance`), measured from the font: the
+  largest sizes.
 - **TabsMenuTip does not show on the phone bar.** There is no button to point at, and new words
   would be the opposite of the brief. The grabber, the sheet item and the taught motion teach.
-- **The collapse is untouched in kind.** The grabber fades with the capsules over the collapse's
-  first third (`phoneBarCapsulesAlpha`) and rides the pill's top edge by transform, on its own
-  drawing view: no frame changes, no spring of its own, no layout pass mid-scroll. The pill's
-  frame and crossover are unchanged (docs/decisions.md, "The bar's collapse follows the finger").
-- **Rejected: the grabber as a hit-testable control.** A drag down that starts on it would be the
-  control's, not the page's: the page could not scroll from there.
+- **The collapse is untouched in kind.** The grabber is in the pill's glass, so the pill's own
+  transform carries it; it fades with the capsules over the collapse's first third
+  (`phoneBarCapsulesAlpha`, alpha only) and is gone before the pill is small. It is not placed
+  while the bar collapses (its margins keep it centred), it is not part of the host's drawing or
+  its crossover, and no spring of its own runs (docs/decisions.md, "The bar's collapse follows the
+  finger").
 - **Rejected: a tip or a label under the grabber.** Words to explain a form; the owner wants plain.
-- Signposts: `bar.grabberTap`, `bar.preLift`, `tab.switcherHint`, `tab.switcherHintSkip`;
-  `gallery.open` with "grabber" and "sheet".
+- Signposts: `bar.preLift`, `tab.switcherHint`, `tab.switcherHintSkip`; `gallery.open` with
+  "sheet" and "hint".

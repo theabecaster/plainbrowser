@@ -222,6 +222,17 @@ final class AddressPill: UIView {
     private var isPostView = false
     /// The glass has the private tint (`setPrivate`).
     var isPrivateTint = false
+    /// The phone bar's grabber, inside the glass at its top inner edge (variant B, `PillGrabber`).
+    let grabber = PillGrabber()
+    /// The tab count VoiceOver hears after the address where the grabber stands for Tabs (the
+    /// Tabs button's value); nil elsewhere.
+    var tabCountValue: String? {
+        didSet { if tabCountValue != oldValue { composeAccessibilityValue() } }
+    }
+    /// The address as VoiceOver hears it (`display`), before the tab count.
+    private var addressValue: String? {
+        didSet { if addressValue != oldValue { composeAccessibilityValue() } }
+    }
     /// The neighbour tab's host, sliding in during a bar swipe.
     private(set) var incomingHost: UILabel?
     /// The resting host's frame in the glass, for the tests that land a swipe's host on it.
@@ -310,6 +321,9 @@ final class AddressPill: UIView {
 
         progressBar.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(progressBar)
+        // On the glass, above the host: centred by its margins as the glass changes width.
+        grabber.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
+        glass.contentView.addSubview(grabber)
 
         rim.isUserInteractionEnabled = false
         rim.gradient.startPoint = CGPoint(x: 0, y: 0.5)
@@ -391,6 +405,7 @@ final class AddressPill: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         placeGlass()
+        placeGrabber()
         // The collapse moves the glass alone, every frame, and UIKit then lays the pill out
         // again: the glyphs' room and the host's fit do not change with it, so while the bar is
         // collapsed they wait for a new size or a change that asked for them.
@@ -427,6 +442,20 @@ final class AddressPill: UIView {
         updateRimShape()
         scrim.shapes = [drawnBounds]
         addressElement.accessibilityFrameInContainerSpace = drawnBounds
+    }
+
+    /// The grabber at the glass's top inner edge, hidden where the host's line (the font's, at the
+    /// user's size) would crowd it. Not while the bar collapses: it has faded by then, and its
+    /// margins keep it centred as the glass widens.
+    private func placeGrabber() {
+        guard collapseOutset == 0 else { return }
+        let content = glass.contentView.bounds
+        grabber.place(in: content, hostTextTop: content.midY - hostLabel.font.lineHeight / 2)
+    }
+
+    private func composeAccessibilityValue() {
+        let value = [addressValue, tabCountValue].compactMap { $0 }.joined(separator: ", ")
+        accessibilityValue = value.isEmpty ? nil : value
     }
 
     /// The rim's stroke follows the glass's size; drawn only while it shows (the focus), so the
@@ -1397,7 +1426,7 @@ final class AddressPill: UIView {
         let mode = lead == .reader || lead == .translated || lead == .postView ? lead?.word : nil
         // The whole host, whichever form the room chose.
         let shown = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
-        accessibilityValue = [mode, url?.absoluteString ?? shown].compactMap { $0 }.joined(separator: ", ")
+        addressValue = [mode, url?.absoluteString ?? shown].compactMap { $0 }.joined(separator: ", ")
         onDisplay(url, lead, isPrivateTint)
     }
 

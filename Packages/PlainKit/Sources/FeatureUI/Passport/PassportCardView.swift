@@ -319,6 +319,8 @@ struct PassportCard: View {
     @State private var dragStart: Double?
     @State private var latch = ThresholdLatch(threshold: 90, hysteresis: 6)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The Start Fresh alert is up: the card's colors go grey, as the buttons' (`passportQuiet`).
+    @Environment(\.passportQuiet) private var quiet
 
     var body: some View {
         let size = PassportCardMetrics.size(width: width)
@@ -334,6 +336,9 @@ struct PassportCard: View {
                 .accessibilityHidden(!showsBack)
         }
         .frame(width: size.width, height: size.height)
+        // The alert's glass lets the card's sheen under it tint its buttons (17-ax3, se-ax3).
+        .saturation(quiet ? 0 : 1)
+        .animation(Motion.crossfadeAnimation, value: quiet)
         .onTapGesture { flip() }
         .gesture(SidewaysPan(onChange: dragged, onEnd: released))
         .onChange(of: showsBack) { _, back in settle(to: back, flicked: false) }

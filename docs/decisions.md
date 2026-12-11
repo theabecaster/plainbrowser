@@ -15611,3 +15611,27 @@ the screen.
 - Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
 - The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
 - The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.
+
+## With AI answers off, Plain Team's auto-helper speaks (lead, 2026-12-10, team-friend-design)
+
+**The decision.** The lead's ruling: with AI answers off, the phone must not say "I'm the Plain Team AI". The `who` line's AI-off form is "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you." (approved). The `person` and `bot` lines get AI-off forms in the same voice (drafts for the owner): "Nope, I'm Plain Team's auto-helper. Need a person? Just say so." and "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.". Spanish: "el ayudante automático de Plain Team".
+
+**Which form shows.** AI answers are on when Plain Team is trusted, the server offers a provider and the person said yes to it on the current card (`TeamChat.aiAnswersOn`, the test `ask` makes before a question goes to the cloud). Read at answer time, so No Thanks, AI Answers off in Info, a provider the person has not agreed to, an untrusted key and no offer at all each give the auto-helper form (`HelpLine.withAIAnswers`). With AI answers on, the AI's lines stay.
+
+**The bot.** It answers only under a current yes (consent is checked before its own phrase lists), and with the kill switch or no key it sends nothing, so it never speaks with AI answers off; a test holds that (`TestTheBotNeverSpeaksWithAIAnswersOff`). The `provider` line is the bot's alone (the answer check, under a yes), so it has no AI-off form; on the phone "which AI are you?" gets the `ai-provider` article.
+
+**The help.** `ai-provider` and `plain-team` said "I'm the Plain Team AI" in answers the phone shows with AI answers off. They now say what is true in both states: "With Answers with AI on, the Plain Team AI writes the answers here…" and "I'm Plain Team, and I answer from Plain's help…".
+
+## "Which company gets my questions?" gets the policy line (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner: "Which company gets my questions?" gets "That's in the Privacy Policy: Settings › About." Only for that question; no other policy mention. Spanish: "Está en la Privacy Policy: Settings › About." (the app's Settings are in English, as every Spanish article names them). Settings › About holds the Privacy Policy row (`AboutView`).
+
+**How.** A `privacy` small-talk group (docs/help/phrases.json, English and Spanish), tried after `person` and `bot`, before `who`, on the phone (`HelpDecider`, scripts/help-eval.py) and in the bot (`Classify`; the answer check picks it before the provider line for the identity kind). It is narrow: whole phrases about who gets, sees, reads or processes "my questions" and where they go. "Which AI are you?" still gets the identity answer, never the policy line; tests on the phone and in the bot prove both. The voice test allows "Privacy Policy" in this one line only.
+
+## No helpline link in Plain Team's crisis reply (owner, 2026-12-10, team-friend-design)
+
+**The decision.** A "Find a helpline" button under the fixed safety line, opening findahelpline.com in a tab, was proposed and dropped. The owner: "the difference is this ai is simply for help on the app not for general information".
+
+**The terms finding.** findahelpline.com's terms (updated 9 July 2025) are for "personal use only", and without written permission forbid to "Access or reference findahelpline.com ... for commercial purposes" and to "Embed our service in your app".
+
+**The result.** Plain Team is an app-help tool, not a directory: no link and no button. The fixed safety line stays as it is (call the local emergency number or a crisis line near you; Report or Block someone hurting you in a chat).

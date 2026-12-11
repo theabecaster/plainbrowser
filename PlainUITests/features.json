@@ -409,7 +409,8 @@
       ],
       "classes": [
         "WebContentTests",
-        "IframeLinkMenuTests"
+        "IframeLinkMenuTests",
+        "RelaunchLinkHoldTests"
       ]
     },
     "blocking": {

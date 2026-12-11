@@ -3,7 +3,9 @@ import XCTest
 /// A link's long press opens its menu on a launch that restores the tabs, as on the first launch.
 /// B's taught swipe up test missed it on every relaunch (2026-12-11), while two other lanes saw
 /// synthesized long presses open no menu under load the same morning: one hold per launch, no
-/// retry, and the time each took, so a run says which it was.
+/// retry, and the time each took, so a run says which it was. The cause was the launch: the app
+/// was ended in the foreground, so it opened to search over the page and the sheet took the hold.
+/// Each launch now leaves the foreground before it ends, as a person's app does.
 @MainActor
 final class RelaunchLinkHoldTests: XCTestCase {
     func testALinkHoldAfterARelaunchOpensItsMenu() throws {
@@ -20,6 +22,11 @@ final class RelaunchLinkHoldTests: XCTestCase {
                 app.submit(server.address("/a"))
             }
             app.waitForPage("Page A")
+            if !first {
+                // The last tab, not search over it: a search sheet would take the hold.
+                XCTAssertTrue(app.textFields["searchField"].waitForNonExistence(timeout: 2),
+                              "launch \(launchIndex + 1) opened to the last tab, not to search")
+            }
             let link = app.webViews.links["Go to B"]
             XCTAssertTrue(link.waitFor(timeout: 5))
             let item = app.buttons["linkMenu.openInBackground"]
@@ -30,7 +37,7 @@ final class RelaunchLinkHoldTests: XCTestCase {
                                   opened ? "menu" : "no menu", Date().timeIntervalSince(started)))
             XCTAssertTrue(opened, "launch \(launchIndex + 1): the link hold opens its menu")
             if opened { item.tap() }
-            app.terminate()
+            app.terminateKeepingLastTab()
         }
         let note = XCTAttachment(string: results.joined(separator: "\n"))
         note.name = "link holds per launch"

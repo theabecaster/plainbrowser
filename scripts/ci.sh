@@ -58,6 +58,10 @@ out=${out:A}
 lane=${PLAIN_LANE:-${ROOT:t}}
 [[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "PLAIN_LANE must be letters, digits, . _ -"; exit 1; }
 branch=ci/$lane
+# Checked before anything goes up: a bad value found later would end the script and so cancel the run.
+poll=${PLAIN_CI_POLL:-600}
+[[ $poll == <-> ]] && (( poll >= 30 )) \
+  || { print -u2 "ci: PLAIN_CI_POLL must be a whole number of seconds, 30 or more"; exit 2; }
 git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- \
   || print -u2 "ci: uncommitted changes are not included (only HEAD's tree goes up)"
 
@@ -278,7 +282,7 @@ cleanup_remote() {
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
 }
-trap 'cleanup_remote; rm -rf $tmp' EXIT
+trap '[[ -n ${sleeper:-} ]] && kill $sleeper 2>/dev/null; cleanup_remote; rm -rf $tmp' EXIT
 trap 'exit 130' INT TERM
 
 run=""
@@ -290,19 +294,26 @@ print "ci: run https://github.com/$repo/actions/runs/$run"
 # Polled until GitHub says it is completed, one status call every PLAIN_CI_POLL seconds (default
 # 600). Every lane shares the account's 5,000 API calls an hour, and `gh run watch --interval 30`
 # spent them fast enough to run them out (2026-12-10, 20:55). A failed call (an API error, a 503)
-# is only a missed look: the next poll tries again, so the cleanup never cancels a live run.
-# The verdict is the run's conclusion. Bounded at 7 h, past the workflow's own job limits.
+# is only a missed look: the next poll tries again. The verdict is the run's conclusion.
+# The sleep runs in the background and is waited for, so an interrupt ends the script at once
+# (zsh runs a trap only after a foreground command ends). The watch stops 7 h after it began
+# (by the clock, each sleep cut to what is left): a run still not completed then may only be
+# queued, not stuck, so it and its branch are kept, never cancelled, and the script fails.
 # (`run_status`: zsh's own `status` is read-only.)
-poll=${PLAIN_CI_POLL:-600}
-[[ $poll == <-> ]] && (( poll >= 30 )) || { print -u2 "ci: PLAIN_CI_POLL must be a whole number of seconds, 30 or more"; exit 2; }
-run_status="" waited=0
-while (( waited < 25200 )); do
-  sleep $poll
-  (( waited += poll ))
+zmodload zsh/datetime
+run_status="" sleeper="" deadline=$(( EPOCHSECONDS + 25200 ))
+while (( EPOCHSECONDS < deadline )); do
+  sleep $(( poll < deadline - EPOCHSECONDS ? poll : deadline - EPOCHSECONDS )) &
+  sleeper=$!
+  wait $sleeper
+  sleeper=""
   run_status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || run_status=""
   [[ $run_status == completed ]] && break
 done
-[[ $run_status == completed ]] || print -u2 "ci: could not follow run $run to its end"
+if [[ $run_status != completed ]]; then
+  keep=1
+  print -u2 "ci: run $run not completed after 7 h; kept with its branch $branch: https://github.com/$repo/actions/runs/$run"
+fi
 conclusion=""
 if [[ $run_status == completed ]]; then
   for i in {1..5}; do

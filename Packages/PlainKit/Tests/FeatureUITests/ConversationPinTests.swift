@@ -645,7 +645,10 @@ import UIKit
         let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
         defer { screen.model.setVisible(false, conversation: conversation) }
-        let id = try #require(send(screen, "Back to the plan"))
+        let text = "Back to the plan"
+        screen.controller.composer.text = text
+        screen.controller.composer.send()
+        let id = try #require(screen.model.messages(in: conversation).last { $0.isOwn && $0.text == text }?.id)
         let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
         var all = screen.model.allMessagesForTests(in: conversation).filter { $0.id != id }
         all.append(sent)
@@ -676,6 +679,25 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         #expect(!screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
         #expect(abs(list.contentOffset.y - resting) < 0.5)
+    }
+
+    /// A long history whose messages come faster than a measure (a busy chat on a slow phone):
+    /// the rows still move on while they come, not only once they stop (a package run on a loaded
+    /// Mac: each change threw away the measure under way, and a page never showed in 30 s).
+    @Test func messagesFasterThanAMeasureStillShow() async throws {
+        let all = history(700)
+        var shown = Array(all.prefix(600))
+        let screen = try await open(shown)
+        let first = screen.controller.rows.last?.id
+        var movedWhileComing = false
+        for step in 0..<60 {
+            shown = Array(shown.dropFirst()) + [all[600 + step]]
+            screen.model.replaceHistory(shown, in: conversation)
+            try await Task.sleep(for: .milliseconds(3))
+            if screen.controller.rows.last?.id != first { movedWhileComing = true }
+        }
+        #expect(movedWhileComing, "no row showed while the messages came")
+        try await settle(screen, until: lastRowIs(all[659].id))
     }
 
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the

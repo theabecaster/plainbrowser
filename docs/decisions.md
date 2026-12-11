@@ -15468,7 +15468,11 @@ and performant bad message scrolling shows bad quality right off the bat."
   move (worked out with the rows); the last measure's cache is freed off the main thread too, and
   the cost test counts the measure's whole return. What stays proportional: a conversation with
   something hidden, shown or covered walks its history for the visit (privacy first), and the
-  made-up data of the tests reads its whole history. The device's Release
+  made-up data of the tests reads its whole history. One measure runs at a time and each one
+  that comes back shows (unless the width or the text size changed since); a change meanwhile
+  measures when it is back. Before, each change threw the measure under way away, so a busy chat
+  whose messages came faster than a measure (a slow phone, a loaded Mac in a package run) showed
+  nothing new until they stopped. The device's Release
   number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
   (budget `chatScrollHitchMsPerS`, device only) in the device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade

@@ -85,6 +85,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var measuredWidth: CGFloat = 0
     private(set) var measuredMessages: [ChatMessage] = []
     private var measureGeneration = 0
+    /// The newest measure whose rows show: an older one that comes back later never shows over
+    /// them.
+    private var shownGeneration = 0
+    /// A long history's measure under way off the main thread, and whether a newer change waits
+    /// for it: one measure at a time, and each one that comes back shows (when nothing it was
+    /// measured for, the width or the text size, changed since), so a busy chat on a slow phone,
+    /// whose messages come faster than a measure, still moves on rather than measuring again and
+    /// again and never showing (chat-send-scroll lane: a package test caught it on a loaded Mac).
+    private var measureInFlight = false
+    private var measureQueued = false
+    /// Counts changes of what rows are measured for (the width, the text size): a measure made
+    /// for another never shows.
+    private var layoutEpoch = 0
     private var hasShownFirstRows = false
     /// The messages whose rings move, as the last rows shown have them: `updateTransfers` watches
     /// these only, so a message that comes in does not make it look at the whole history.
@@ -438,6 +451,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ConversationViewController, _) in
             controller.fonts = ChatFonts(category: controller.traitCollection.preferredContentSizeCategory)
             controller.measureCache = ChatMeasureCache()
+            controller.layoutEpoch += 1
             controller.measuredWidth = 0
             controller.view.setNeedsLayout()
         }
@@ -697,6 +711,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var columnWidth: CGFloat { min(collectionView.bounds.width, CGFloat(FixedChoices.messagesColumnMaxWidth)) }
 
     func measure(_ messages: [ChatMessage], width: CGFloat) {
+        if width != measuredWidth { layoutEpoch += 1 }
         measuredWidth = width
         if measuredMessages.count > FixedChoices.messagesMeasureWindow { Self.retire(measuredMessages) }
         measuredMessages = messages
@@ -720,8 +735,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ))
-            if messages.count <= window { return }
+            // The whole history measured here (a short one): no measure from before shows over it.
+            // The first rows of a long one are its newest window only: the whole one follows.
+            guard messages.count > window else {
+                shownGeneration = generation
+                return
+            }
         }
+        // One at a time: a newer change measures when this one is back (`measureQueued`).
+        guard !measureInFlight else {
+            measureQueued = true
+            return
+        }
+        measureInFlight = true
+        let epoch = layoutEpoch
         let cache = measureCache
         // The rows shown now: the plan for showing the new ones is worked out against them, off
         // the main thread with the measure (`ChatRowsPlan`).
@@ -737,15 +764,26 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 )
                 return (ChatRowsPlan.make(old: shown, new: rows, basis: basis), cache)
             }.value
-            guard let self, generation == self.measureGeneration else { return Self.retire((plan.rows, cache)) }
-            #if DEBUG
-            let resumed = ContinuousClock.now
-            defer { self.lastContinuation = ContinuousClock.now - resumed }
-            #endif
-            // The last measure's cache, as long as the history, is freed off the main thread too.
-            Self.retire(self.measureCache)
-            self.measureCache = cache
-            self.apply(plan)
+            guard let self else { return Self.retire((plan.rows, cache)) }
+            self.measureInFlight = false
+            if generation > self.shownGeneration, epoch == self.layoutEpoch {
+                #if DEBUG
+                let resumed = ContinuousClock.now
+                defer { self.lastContinuation = ContinuousClock.now - resumed }
+                #endif
+                // The last measure's cache, as long as the history, is freed off the main thread too.
+                Self.retire(self.measureCache)
+                self.measureCache = cache
+                self.shownGeneration = generation
+                self.apply(plan)
+            } else {
+                Self.retire((plan.rows, cache))
+            }
+            // What changed meanwhile measures now, from the rows just shown.
+            if self.measureQueued || generation != self.measureGeneration {
+                self.measureQueued = false
+                self.measure(self.measuredMessages, width: self.measuredWidth)
+            }
         }
     }
 

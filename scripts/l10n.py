@@ -674,6 +674,38 @@ def flat_units(loc):
     return out
 
 
+def plural_shape_problems(key, en, loc, lang):
+    """A plural in the English is a plural in the translation, with the forms the language needs
+    (Spanish: one and other), and the same substitutions with the same arguments."""
+    out = []
+    need = {"es": {"one", "other"}}.get(lang, {"other"})
+    def forms(where, variations):
+        missing = need - set(variations.get("plural", {}))
+        if missing:
+            out.append(f"(d) plural forms missing: {key!r} ({lang}{', ' + where if where else ''}): {', '.join(sorted(missing))}")
+    if "plural" in en.get("variations", {}):
+        if "plural" not in loc.get("variations", {}):
+            out.append(f"(d) the English is a plural, the {lang} is not: {key!r}")
+        else:
+            forms("", loc["variations"])
+    en_subs, subs = en.get("substitutions", {}), loc.get("substitutions", {})
+    for name, sb in en_subs.items():
+        mine = subs.get(name)
+        if mine is None:
+            if f"%#@{name}@" not in json.dumps(loc, ensure_ascii=False):
+                continue  # the translation says it another way, checked by its specifiers
+            out.append(f"(d) substitution {name!r} missing: {key!r} ({lang})")
+            continue
+        if (mine.get("argNum", 1), mine.get("formatSpecifier", "@")) != (sb.get("argNum", 1), sb.get("formatSpecifier", "@")):
+            out.append(f"(d) substitution {name!r} takes another argument: {key!r} ({lang})")
+        if "plural" in sb.get("variations", {}):
+            forms(f"substitution {name}", mine.get("variations", {}))
+    for name in subs:
+        if name not in en_subs:
+            out.append(f"(d) substitution {name!r} has no English: {key!r} ({lang})")
+    return out
+
+
 def check_translation(key, entry, problems, pend):
     if entry.get("shouldTranslate") is False:
         return
@@ -684,8 +716,11 @@ def check_translation(key, entry, problems, pend):
     # (d) the English variants take the key's arguments: the compiler passes those types, and a
     # plural needs a number (a "%@" plural fails the build).
     key_specs = set(specs(key))
+    # An explicit key ("group.added.withYou") names its text: its arguments are its English's
+    # (the compiler passes the defaultValue's; `verify` checks them after a build).
+    explicit = re.fullmatch(r"[A-Za-z][\w-]*(\.[\w-]+)+", key) is not None
     for name, val, _ in en_units:
-        if not set(specs(val)) <= key_specs:
+        if not explicit and not set(specs(val)) <= key_specs:
             problems.append(f"(d) English specifiers differ from the key's: {key!r}{' [' + name + ']' if name else ''}: key {sorted(key_specs)}, English {sorted(set(specs(val)))}")
     for lang, loc in locs.items():
         if "plural" in loc.get("variations", {}) and not any(k in ("int", "int64", "uint", "uint64") for _, k in specs(key)):
@@ -706,16 +741,30 @@ def check_translation(key, entry, problems, pend):
                 problems.append(f"(b) Spanish is {state or 'empty'!s} for {key!r}{' [' + name + ']' if name else ''}")
             if not val.strip():
                 problems.append(f"(b) empty Spanish for {key!r}{' [' + name + ']' if name else ''}")
-        # (d) every variant's specifiers are the English's (a plural's `one` may leave the number out).
+        # (d) every variant's specifiers are the English's, checked one variant at a time. A
+        # plural's `one` (or `zero`, `two`) may leave its number out, never another argument; a
+        # substitution's variant holds its own argument (%arg) and nothing the English lacks.
         want = sorted(set(s for _, v, _ in en_units for s in specs(v)))
-        plural_one = lambda n: re.search(r"plural\.(one|zero|two)", n)
+        want_set = set(want)
+        numbers = {sp for sp in want_set if sp[1].startswith(("int", "uint"))}
+        plural_one = lambda n: re.search(r"plural\.(one|zero|two)(\.|$)", n)
+        problems.extend(plural_shape_problems(key, locs.get("en", {}), loc, lang))
         got_all = set()
         for name, val, _ in us:
-            got = specs(val)
-            got_all |= set(got)
-            if sorted(set(got)) != want and not (plural_one(name) and set(got) <= set(want)):
-                if not (len(want) and set(got) <= set(want) and "plural" in name):
-                    problems.append(f"(d) format specifiers differ: {key!r}{' [' + name + ']' if name else ''}: English {want}, Spanish {sorted(set(got))}")
+            got = set(specs(val))
+            got_all |= got
+            where = f"{key!r}{' [' + name + ']' if name else ''}"
+            if name.startswith("subst."):
+                sb = loc.get("substitutions", {}).get(name.split(".")[1], {})
+                own = set(specs(f"%{sb.get('argNum', 1)}${sb.get('formatSpecifier', '@')}"))
+                if not got <= want_set or (not own <= got and not plural_one(name)):
+                    problems.append(f"(d) format specifiers differ: {where}: English {want}, Spanish {sorted(got)}")
+            elif re.search(r"(^|\.)plural\.", name):
+                missing = want_set - got
+                if not got <= want_set or (missing and not (plural_one(name) and missing <= numbers)):
+                    problems.append(f"(d) format specifiers differ: {where}: English {want}, Spanish {sorted(got)}")
+            elif got != want_set:
+                problems.append(f"(d) format specifiers differ: {where}: English {want}, Spanish {sorted(got)}")
         # A styled part is marked *…* (docs/localization.md): the Spanish marks it too.
         en_stars = max((v.count("*") for _, v, _ in en_units), default=0)
         for name, val, _ in us:

@@ -256,6 +256,7 @@ final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     func localAccountKeyAccounts() throws -> [ID16] { try local.localAccountKeyAccounts() }
     func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try local.keptAccountKeyIDs(account) }
     func resetProofNames() throws -> [ResetProofName] { try local.resetProofNames() }
+    func signOutTokenIDs() throws -> [ID16] { try local.signOutTokenIDs() }
     func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 

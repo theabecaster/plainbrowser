@@ -1739,6 +1739,16 @@ extension MessagesEngine {
             // for the next try (it may be a reset proof's only copy, review rx-adv4).
             let raw: Data?
             do { raw = try config.secrets.read(.signOutToken(id)) } catch { continue }
+            // Into the vault before any network (review rx-code15/rx-adv15): an older build kept
+            // a Sign Out's token only here, a reset proof's only copy, and an offline try followed
+            // by a reinstall (which deletes the list) would strand it. Sign Out puts its own token
+            // there first already. A vault that cannot take it leaves the sign-out pending.
+            if let raw, raw.count == 32 {
+                do { try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
+                    Self.logFailure("messages.resetProof", error)
+                    continue
+                }
+            }
             // A key only this phone may hold is settled while the token still works; without an
             // answer the sign-out waits for the next try (its token is the way to ask).
             if let raw, !(await settleUnresolvedKeys(token: Base64URL.encode(raw))) { continue }

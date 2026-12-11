@@ -62,6 +62,7 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
             }
             // Only marked once the items are gone: a failure tries again next time.
             try keepOldSession()
+            try keepPendingSignOuts()
             // A "Sign in again" check credential belongs to the deleted install's data. Never
             // a proof's only copy (`ResetProofVault`): the vault's items stay.
             try ResetProofVault(base).handOverCheck(account: nil, nowMs: UInt64(Date().timeIntervalSince1970 * 1000))
@@ -88,6 +89,24 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
         var ids = PendingSignOuts.read(in: directory)
         if !ids.contains(id) { ids.append(id) }
         try PendingSignOuts.write(ids, in: directory)
+    }
+
+    /// The deleted install's pending sign-outs, found by their items: the list that named them was
+    /// in its folder (review rx-code15/rx-adv15). An older build kept a reset proof's only copy as
+    /// a pending sign-out, outside the vault: each token goes into the vault first, to ask about,
+    /// then back on the new list, to be finished. A token the Keychain cannot read or the vault
+    /// cannot keep throws, and nothing is marked: the next start tries again.
+    private func keepPendingSignOuts() throws {
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        for id in try base.signOutTokenIDs() {
+            // Not a session's token (32 bytes): nothing to keep or finish.
+            guard let raw = try base.read(.signOutToken(id)), raw.count == 32 else { continue }
+            try ResetProofVault(base).record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs)
+            guard let directory else { continue }
+            var ids = PendingSignOuts.read(in: directory)
+            if !ids.contains(id) { ids.append(id) }
+            try PendingSignOuts.write(ids, in: directory)
+        }
     }
 
     func read(_ item: SecretItem) throws -> Data? {
@@ -130,6 +149,13 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
     func resetProofNames() throws -> [ResetProofName] {
         try checkInstall()
         return try base.resetProofNames()
+    }
+
+    /// Pending sign-outs stay through a reinstall: their tokens are the way to finish them, and
+    /// may be a reset proof's only copy (`keepPendingSignOuts`).
+    func signOutTokenIDs() throws -> [ID16] {
+        try checkInstall()
+        return try base.signOutTokenIDs()
     }
 
     func deleteDeviceItems() throws {

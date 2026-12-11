@@ -289,6 +289,9 @@ public protocol SecretStore: Sendable {
     /// Every reset proof and token to ask about this device keeps (`SecretItem.resetProof`), read
     /// from the items' names only. App only. Only `ResetProofVault` uses it.
     func resetProofNames() throws -> [ResetProofName]
+    /// The ids of the pending sign-outs' tokens (`SecretItem.signOutToken`), read from the items'
+    /// names only: the list that names them is a file, which a reinstall deletes. App only.
+    func signOutTokenIDs() throws -> [ID16]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
     func deleteDeviceItems() throws
@@ -543,6 +546,13 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         if process == .appExtension { throw SecretStoreError.appOnly }
         return withItems { items in
             items.keys.compactMap { if case .resetProof(let name) = $0 { name } else { nil } }.sorted { $0.itemName < $1.itemName }
+        }
+    }
+
+    public func signOutTokenIDs() throws -> [ID16] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .signOutToken(let id) = $0 { id } else { nil } }.sorted { $0.hex < $1.hex }
         }
     }
 

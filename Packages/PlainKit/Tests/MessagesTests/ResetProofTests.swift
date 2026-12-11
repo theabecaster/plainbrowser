@@ -949,6 +949,66 @@ struct ResetProofTests {
         #expect(PendingSignOuts.read(in: directory).isEmpty)
     }
 
+    /// An older build's offline Sign Out after the run's first Start Fresh (review rx-code15/
+    /// rx-adv15): its token is only a pending sign-out, outside the vault. The updated app's
+    /// first try, offline too, puts it in the vault before the network; a reinstall then (which
+    /// deletes the list) still finds the proof.
+    @Test func anOlderBuildsPendingSignOutGoesToTheVaultBeforeTheNetwork() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", directory: directory, cloud: InMemorySecretStore())
+        let id = try #require(PendingSignOuts.id(of: oldToken))
+        try other.secrets.write(.signOutToken(id), oldToken)
+        try PendingSignOuts.write([id], in: directory)
+        // Offline: the first call of a sign-out, the push's removal, never reaches the server.
+        let push = "/v1/devices/me/push"
+        await server.fail(push, times: 1000)
+        await other.engine.retryPendingSignOut()
+        #expect(PendingSignOuts.read(in: directory) == [id], "an unanswered sign-out stays pending")
+        #expect(try ResetProofVault(other.secrets).holds(oldToken), "the offline try left the token outside the vault")
+        await server.fail(push, times: 0)
+        let (engine, again, suite) = try Self.reinstalled(other.secrets, server: server)
+        defer {
+            try? FileManager.default.removeItem(at: again)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        await engine.boot()
+        await engine.checkEndedAccount()
+        #expect(try Self.proofs(other.secrets, account) == [oldToken], "the reinstall lost the older build's proof")
+    }
+
+    /// The same older build's pending sign-out, and Plain deleted and installed again before the
+    /// updated app ever tried it (review rx-adv15): the new install finds the token by its item,
+    /// puts it in the vault and lists it again, and the proof is kept.
+    @Test func aReinstallFindsAnOlderBuildsPendingSignOutByItsItem() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let store = InMemorySecretStore()
+        let id = try #require(PendingSignOuts.id(of: oldToken))
+        try store.write(.signOutToken(id), oldToken)
+        let (engine, directory, suite) = try Self.reinstalled(store, server: server)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        await engine.boot()
+        #expect(try ResetProofVault(store).holds(oldToken), "the reinstall left the token outside the vault")
+        await engine.checkEndedAccount()
+        await engine.retryPendingSignOut()
+        #expect(try Self.proofs(store, account) == [oldToken], "the reinstall lost the older build's proof")
+        #expect(PendingSignOuts.read(in: directory).isEmpty, "the sign-out was never finished")
+    }
+
     /// A pending sign-out of an account other than the one signed in here: its answer's proof is
     /// not kept (proofs are the signed-in account's only).
     @Test func anotherAccountsPendingSignOutKeepsNoProof() async throws {

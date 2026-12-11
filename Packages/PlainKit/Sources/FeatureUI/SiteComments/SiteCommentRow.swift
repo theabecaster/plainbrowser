@@ -124,19 +124,26 @@ struct SiteCommentRow: View {
     }
 
     /// Each mention, its own VoiceOver element after the text (design §5): its name, a button
-    /// where a tap opens the person.
-    @ViewBuilder private var mentionElements: some View {
-        ForEach(Array(mentions.enumerated()), id: \.offset) { _, mention in
-            let name = mention.shown(in: comment.body)
-            let opens = model.mentionTap(mention, in: comment) != .none
-            Color.clear
-                .accessibilityElement()
-                .accessibilityLabel(name)
-                .accessibilityAddTraits(opens ? .isButton : [])
-                .accessibilityHint(opens ? SiteCommentsWording.openHint : "")
-                .accessibilityAction { if opens { model.openMention(mention, in: comment) } }
-                .accessibilityIdentifier("siteComment.mention")
+    /// where a tap opens the person. The elements share one frame, the text's, so the frame
+    /// gives them no order: each takes a sort priority by its place in the text, inside a
+    /// container of their own.
+    private var mentionElements: some View {
+        let list = mentions
+        return ZStack {
+            ForEach(Array(list.enumerated()), id: \.offset) { index, mention in
+                let name = mention.shown(in: comment.body)
+                let opens = model.mentionTap(mention, in: comment) != .none
+                Color.clear
+                    .accessibilityElement()
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(opens ? .isButton : [])
+                    .accessibilityHint(opens ? SiteCommentsWording.openHint : "")
+                    .accessibilityAction { if opens { model.openMention(mention, in: comment) } }
+                    .accessibilityIdentifier("siteComment.mention")
+                    .accessibilitySortPriority(Double(list.count - index))
+            }
         }
+        .accessibilityElement(children: .contain)
     }
 
     /// Each link, by where it goes ("Open nytimes.com"; two to one site by more than that), then

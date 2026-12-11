@@ -102,6 +102,9 @@ import UIKit
             strip.leadingAnchor.constraint(equalTo: stripContainer.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: stripContainer.trailingAnchor),
         ])
+        // Its width at once: the strip measures its rows at its own width (a text size change),
+        // and the open measures right after this.
+        stripContainer.layoutIfNeeded()
     }
 
     private func makeController() -> MentionFieldController {

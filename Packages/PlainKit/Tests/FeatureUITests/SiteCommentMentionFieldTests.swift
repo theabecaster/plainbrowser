@@ -285,8 +285,11 @@ import UIKit
         // And back: the container shrinks with the card.
         field.stripContainer.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
         field.stripContainer.updateTraitsIfNeeded()
-        await until { model.stripHeight != fitted }
-        #expect(model.stripHeight == before)
+        await until { model.stripHeight == before }
+        #expect(
+            model.stripHeight == before,
+            "back: fitted now \(field.stripHeight()), strip \(field.strip.bounds.size), \(field.strip.traitCollection.preferredContentSizeCategory.rawValue)"
+        )
     }
 
     /// The 2026-12-11 matrix (row 48's UI test): a closed strip's rows stayed in the accessibility

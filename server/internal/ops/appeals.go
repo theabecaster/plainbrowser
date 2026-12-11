@@ -58,7 +58,8 @@ func cleanNote(raw string, own string) (*string, error) {
 	return &n, nil
 }
 
-// noteWarning is printed before a note is sent (design §5).
+// noteWarning is printed with an answer that carries a note, once the
+// answer went through and before the note leaves (design §5).
 const noteWarning = "Shown to the person. Never name anyone or quote anyone else."
 
 // appealsRun dispatches `appeals ...`.
@@ -544,9 +545,6 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if code != "" && !slices.Contains(modevents.AnswerCodes, code) {
 		return errors.New("--answer is kept, rule or context")
 	}
-	if note != nil {
-		e.printf("%s\n", noteWarning)
-	}
 	// The audit rows are written in the change's own transaction: a change
 	// is never committed without them (a retry after a failure cannot add
 	// them, the revision having moved).
@@ -626,6 +624,11 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if res.Event != nil {
 			line += fmt.Sprintf("  rev %d", res.Event.Rev)
 		}
+	}
+	// Printed only once the answer went through: a refused command leaves
+	// stdout empty (docs/moderation-cli.md), its note's warning included.
+	if note != nil {
+		e.printf("%s\n", noteWarning)
 	}
 	e.printf("%s\n", line)
 	return nil

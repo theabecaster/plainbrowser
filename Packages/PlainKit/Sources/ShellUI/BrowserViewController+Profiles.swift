@@ -197,18 +197,28 @@ extension BrowserViewController {
         tabsUI.gallery?.showList(tick: false)
         updateStartScreen()
         updateStartScreenMessage()
-        // The tab list without the profile is written first, so a crash from here on never brings
-        // the profile back without its data. Then the history waiting to be written, its
-        // database and its website data store, off the main thread. The store is removed only
-        // after its web views are gone (just closed).
+        finishProfileDeletion(id)
+    }
+
+    /// The tab list without the profile is written first, so a crash from here on never brings
+    /// the profile back without its data. Then the history waiting to be written, its database
+    /// and its website data store, off the main thread. The store is removed only after its web
+    /// views are gone (closed by the deletion).
+    func finishProfileDeletion(_ id: ProfileID) {
         Task { [data, session] in
-            // Not written (the disk refused): the data stays, and the profile comes back with it
-            // at the next launch rather than coming back empty.
+            // Not written (the disk refused, or the saved session is unread): the data stays, and
+            // the profile comes back with it at the next launch rather than coming back empty. A
+            // session read late writes the deletion and finishes it (`finishProfileDeletions`).
             guard await session.tabs.isProfileDeletionSaved(id) else { return }
             await data.forgetProfile(id)
             await session.profileData.remove(id)
             await AppWebsiteData.removeProfileData(id)
         }
+    }
+
+    /// Profiles deleted while the saved session was unread, once it is in: their data goes.
+    func finishProfileDeletions() {
+        for id in session.tabs.app.takeProfileDeletionsToFinish() { finishProfileDeletion(id) }
     }
 
     /// A name sheet for New and Rename: the main button stays off while the name is empty or

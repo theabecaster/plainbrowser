@@ -17,7 +17,7 @@
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt) and the String Catalog
 #                   (scripts/l10n.py lint), and run the job queue's own tests
-#                   (scripts/lib/plain-remote-test.zsh: fake hosts, about 30 s)
+#                   (scripts/lib/plain-remote-test.zsh: fake hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its

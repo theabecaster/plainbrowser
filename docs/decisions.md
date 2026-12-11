@@ -15564,6 +15564,27 @@ and performant bad message scrolling shows bad quality right off the bat."
   back). A finger that comes down stops any animation of the screen's own, the spring back of the
   last release included. The class test now also covers the room growing, the typing bubble
   leaving and a grid's reveal, and checks that no animation of the offset runs under the hold.
+- **Main-thread work follows the change, everywhere (lead, 2026-12-11, class A: twelve findings,
+  each a walk or a free of the history on the main thread in one more place).** Two rules now,
+  each in one place. What may be measured and planned on the main thread: only when both what
+  shows now and what will show are short (`worksHere`); a plan walks the old rows as well as the
+  new, and the measure's cache lets go of the old rows' layouts, so back at the newest message
+  after reading 3,000 up, the cut to one page was planned against the 3,000 rows and freed their
+  layouts on the main thread; a menu's held rows released over a long history did the same. Now
+  either side long sends the work off the main thread with the measure, where every per-arrival
+  fact is already worked out (the plan and its diff, the sends and Retries watched, the key
+  accepts, the media on the move, the quoted messages; the adapter's conversion and the newest
+  join line come with the thread's read). And where a history-sized value is replaced: one swap
+  (`swap`) for the rows, the messages, the measure's cache and the rows held under a menu, which
+  always lets the old one go off the main thread. The thread's cut finds where its newest page
+  begins from the end and lets the pages go off the main actor; the adapter converts the cut from
+  the last window by looking first where a cut puts it. Tested as a class:
+  `ConversationStateCostTests` runs a message coming in on the app's own path (the engine's
+  preview behind the real adapter and thread) at 60 and 3,000 messages, in each side state (a Hide
+  on its way in another chat, a photo loading on screen, a Retry, a menu open, two windows, all at
+  once), and the cut back to one page, and measures the main thread's own CPU time from the
+  change until the screen is quiet, so a walk or a free anywhere on the main thread counts; the
+  bound is relative to a fixed piece of main-thread work timed beside each sample.
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
   in a row found new holes).** A measure off the main thread takes the history as it shows and
   what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had

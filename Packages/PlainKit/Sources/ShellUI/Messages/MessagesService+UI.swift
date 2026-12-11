@@ -317,8 +317,14 @@ final class MessagesServiceModel: MessagesUIModel {
         guard let last, let first = items.first else { return items.map(message) }
         // Where the new first item stood in the last window (it slid by that many), or where the
         // last first item stands now (pages came in above).
+        // Where it would stand if the window was cut back to its newest messages (the cut to one
+        // page) is looked at first, in a step: the cut is converted on the main actor, and a
+        // search from the top would walk the pages let go (class A of the chat-send-scroll lane).
         var shift = 0
-        if let index = last.items.firstIndex(where: { $0.id == first.id }) {
+        let cut = last.items.count - items.count
+        if cut > 0, last.items[cut].id == first.id {
+            shift = cut
+        } else if let index = last.items.firstIndex(where: { $0.id == first.id }) {
             shift = index
         } else if let lastFirst = last.items.first, let index = items.firstIndex(where: { $0.id == lastFirst.id }) {
             shift = -index

@@ -1,0 +1,254 @@
+#if canImport(UIKit)
+import Foundation
+@testable import FeatureUI
+@testable import Messages
+@testable import ShellUI
+import Testing
+import UIKit
+
+/// What a message coming in costs the main thread, on the app's own path (the engine's preview
+/// behind the real adapter and thread), with every side state a screen can be in (lead,
+/// 2026-12-11, class A of chat-send-scroll: main-thread work must follow the change, not the
+/// history loaded). Each state at 60 and at 3,000 loaded messages; the cost is the main thread's
+/// own CPU time from the arrival until its row shows and the screen is quiet, so any walk of the
+/// history on the main thread, or any history-sized value freed there, counts wherever it is.
+/// The bound is relative to a same-run reference (a fixed piece of main-thread work timed beside
+/// each sample), never wall time.
+@MainActor
+@Suite(.serialized) struct ConversationStateCostTests {
+    /// The preview's group ("Saturday hike").
+    private static let chatID = "00000000-0000-7000-8000-000000000023"
+    /// Another chat, for a Hide on its way there.
+    private static let otherID = "00000000-0000-7000-8000-000000000021"
+    private static let sizes = [60, 3000]
+
+    /// The states a screen can be in as a message comes in.
+    enum SideState: String, CaseIterable, CustomTestStringConvertible {
+        case plain
+        /// A Hide in another chat, still on its way.
+        case hideWaitingElsewhere
+        /// A photo still loading, on screen.
+        case transfer
+        /// A Retry of a send that did not go.
+        case retry
+        /// A message's menu open: the rows wait under it.
+        case menuOpen
+        /// Two windows on the chat.
+        case twoScreens
+        /// All of the above at once.
+        case all
+        var testDescription: String { rawValue }
+
+        func has(_ state: SideState) -> Bool { self == state || (self == .all && state != .plain) }
+    }
+
+    private struct Screen {
+        let backend: PreviewBackend
+        let model: MessagesServiceModel
+        let chat: UUID
+        let controller: ConversationViewController
+        let window: UIWindow
+        var others: [(ConversationViewController, UIWindow)] = []
+    }
+
+    // MARK: Measuring
+
+    /// The calling thread's CPU time, in milliseconds (here, the main thread's).
+    private static func cpu() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+    }
+
+    private static let referenceRows = ChatTimeline(
+        messages: MessagesFixtureModel.longGroupHistory(
+            count: 30, me: ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe"),
+            people: [ChatPerson(id: MessagesFixtureModel.id(6), name: "Ivy Tran", handle: "ivy")], end: MessagesFixtureModel.referenceNow
+        ),
+        isGroup: true, now: MessagesFixtureModel.referenceNow
+    ).rows
+
+    /// A fixed piece of main-thread work (thirty rows built and measured, nothing cached): how
+    /// fast the host is at that moment.
+    private static func reference() -> Double {
+        let start = cpu()
+        let rows = ChatMeasurer.measure(referenceRows, width: 390, isGroup: true, fonts: ChatFonts(category: .large))
+        withExtendedLifetime(rows) {}
+        return cpu() - start
+    }
+
+    private static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+
+    /// Within twice the cost at 60 (or 2 ms over it), times how much slower the host was while
+    /// the 3,000 were timed; only a slower host widens it.
+    private static func expectFlat(_ name: String, small: Double, large: Double, calm: Double, busy: Double) {
+        let load = max(1, busy / max(calm, 0.001))
+        #expect(
+            large <= load * max(2 * small, small + 2),
+            "\(name): \(large) ms of main-thread CPU at 3,000 messages against \(small) ms at 60 (host \(load)x as slow)"
+        )
+    }
+
+    /// Waits, without work on the main thread, until `done`; then until the screen is quiet (no
+    /// measure under way), and a moment more for what follows on the main thread.
+    private func until(_ what: String, _ done: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        // A poll's interval inside a bounded wait: the chain from the engine's preview to the rows
+        // has no single event to wait on, and a sleep costs the main thread no CPU (what is
+        // measured), where a callback chain would add its own.
+        while !done(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
+        #expect(done(), "\(what) did not happen")
+    }
+
+    private func quiet(_ screen: Screen) async throws {
+        try await until("the screen's measures ending") { !screen.controller.measureInFlight }
+        // What follows the rows on the main thread (a read the change set off, a free) has no
+        // event: the pause lets it run. No check here depends on time; the CPU it takes counts.
+        try await Task.sleep(for: .milliseconds(30))
+    }
+
+    // MARK: The screen
+
+    private func open(size: Int, state: SideState) async throws -> Screen {
+        let backend = PreviewBackend(signedIn: true)
+        let model = MessagesServiceModel(
+            service: MessagesService(backend: backend), defaults: UserDefaults(suiteName: "plain.test.state-cost.\(UUID())")!
+        )
+        let chat = try #require(UUID(uuidString: Self.chatID))
+        await backend.growForTests(conversationID: Self.chatID, to: size)
+        try await until("the chat listed") { model.conversations.contains { $0.id == chat } }
+        if state.has(.transfer) {
+            let photo = MessageAttachment(index: 0, kind: .photo, width: 1200, height: 900, state: .loading, mimeType: "image/jpeg")
+            await backend.receiveForTests(.media([photo], text: nil), in: Self.chatID)
+        }
+        var failed: String?
+        if state.has(.retry) {
+            failed = await backend.lastOwnForTests(in: Self.chatID)
+            if let failed { await backend.setDeliveryForTests(.failed, messageID: failed, in: Self.chatID) }
+        }
+        let controller = ConversationViewController(conversation: chat, model: model, host: StateCostHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 508))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        var screen = Screen(backend: backend, model: model, chat: chat, controller: controller, window: window)
+        try await until("the first rows") { !controller.rows.isEmpty }
+        // Read up the history, then hold it loaded: a screen reading above its newest message
+        // keeps its pages (at the newest message it lets them go).
+        read(screen, distanceFromEnd: 300)
+        while model.messages(in: chat).count < size, model.hasEarlier(in: chat) {
+            let before = model.messages(in: chat).count
+            await model.loadEarlier(in: chat)
+            try await until("a page") { model.messages(in: chat).count > before }
+        }
+        try await until("every row") { controller.rows.count >= min(size, model.messages(in: chat).count) }
+        try await quiet(screen)
+        read(screen, distanceFromEnd: 1200)
+        if state.has(.twoScreens) {
+            let other = ConversationViewController(conversation: chat, model: model, host: StateCostHost())
+            let otherWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 508))
+            otherWindow.rootViewController = other
+            otherWindow.isHidden = false
+            other.view.frame = otherWindow.bounds
+            other.view.layoutIfNeeded()
+            screen.others.append((other, otherWindow))
+            try await until("the second window's rows") { !other.rows.isEmpty && !other.measureInFlight }
+        }
+        if let failed, let id = UUID(uuidString: failed), let message = model.messages(in: chat).first(where: { $0.id == id }) {
+            controller.retry(message)
+        }
+        if state.has(.menuOpen) { controller.holdRowsForTests() }
+        try await quiet(screen)
+        return screen
+    }
+
+    private func read(_ screen: Screen, distanceFromEnd distance: CGFloat) {
+        let controller = screen.controller, list = controller.collectionView
+        controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, controller.layout.contentHeight - list.bounds.height - distance)
+        controller.scrollViewDidScroll(list)
+        controller.scrollViewDidEndDragging(list, willDecelerate: false)
+    }
+
+    /// One message comes in; the main thread's CPU until it is handled (its row, or under an
+    /// open menu its rows held) and the screen is quiet.
+    private func arrival(_ screen: Screen, state: SideState, step: Int) async throws -> Double {
+        if state.has(.hideWaitingElsewhere), let other = UUID(uuidString: Self.otherID),
+           let message = screen.model.messages(in: other).last {
+            screen.model.setHidden(step % 2 == 0, message: message.id, in: other)
+        }
+        let start = Self.cpu()
+        let id = try #require(await screen.backend.receiveForTests(.text("Coffee after? \(step)"), in: Self.chatID))
+        let arrived = try #require(UUID(uuidString: id))
+        let controller = screen.controller
+        try await until("the arrival") {
+            controller.indexByMessage[arrived] != nil || controller.rowsAfterMenu?.contains { $0.id.message == arrived } == true
+        }
+        try await quiet(screen)
+        // The quiet moment is no main-thread work; what ran in it, counts.
+        return Self.cpu() - start
+    }
+
+    /// A message coming in, in each side state: the main thread's cost follows the change, not
+    /// the history loaded.
+    @Test(.timeLimit(.minutes(5)), arguments: SideState.allCases)
+    func aMessageComingIn(_ state: SideState) async throws {
+        var medians: [Int: Double] = [:], references: [Int: Double] = [:]
+        for size in Self.sizes {
+            let screen = try await open(size: size, state: state)
+            var costs: [Double] = [], reference: [Double] = []
+            for step in 0..<5 {
+                reference.append(Self.reference())
+                costs.append(try await arrival(screen, state: state, step: step))
+            }
+            medians[size] = Self.median(costs)
+            references[size] = Self.median(reference)
+            print("COST state.\(state.rawValue).arrival.cpu n=\(size) ms=\(String(format: "%.2f", Self.median(costs))) reference=\(String(format: "%.2f", Self.median(reference)))")
+            withExtendedLifetime(screen) {}
+        }
+        Self.expectFlat(
+            "a message coming in (\(state.rawValue))", small: medians[60] ?? 0, large: medians[3000] ?? .infinity,
+            calm: references[60] ?? 0, busy: references[3000] ?? 0
+        )
+    }
+
+    /// Back at the newest message after reading 3,000 up: the earlier pages are let go. What
+    /// that costs the main thread, against one message coming in at 60.
+    @Test(.timeLimit(.minutes(10))) func theEarlierPagesLetGo() async throws {
+        let small = try await open(size: 60, state: .plain)
+        var arrivals: [Double] = [], calm: [Double] = []
+        for step in 0..<5 {
+            calm.append(Self.reference())
+            arrivals.append(try await arrival(small, state: .plain, step: step))
+        }
+        withExtendedLifetime(small) {}
+        var cuts: [Double] = [], busy: [Double] = []
+        for _ in 0..<3 {
+            let screen = try await open(size: 3000, state: .plain)
+            busy.append(Self.reference())
+            let start = Self.cpu()
+            read(screen, distanceFromEnd: 0)
+            try await until("the cut") { screen.model.messages(in: screen.chat).count < 3000 }
+            try await until("the cut's rows") { screen.controller.rows.count < 3000 }
+            try await quiet(screen)
+            cuts.append(Self.cpu() - start)
+            withExtendedLifetime(screen) {}
+        }
+        print("COST state.cut.cpu n=3000 ms=\(String(format: "%.2f", Self.median(cuts))) arrival60=\(String(format: "%.2f", Self.median(arrivals)))")
+        Self.expectFlat(
+            "the earlier pages let go", small: Self.median(arrivals), large: Self.median(cuts), calm: Self.median(calm), busy: Self.median(busy)
+        )
+    }
+}
+
+private final class StateCostHost: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+#endif

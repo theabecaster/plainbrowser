@@ -836,11 +836,38 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The messages' column: the view's width, capped on a wide screen.
     var columnWidth: CGFloat { min(collectionView.bounds.width, CGFloat(FixedChoices.messagesColumnMaxWidth)) }
 
+    /// The longest history measured and planned on the main thread
+    /// (`FixedChoices.messagesMeasureWindow`, or a test's).
+    private var measureWindow: Int {
+        #if DEBUG
+        if let measureWindowForTests { return measureWindowForTests }
+        #endif
+        return FixedChoices.messagesMeasureWindow
+    }
+
+    /// Whether rows may be measured and planned here, on the main thread: only when both what
+    /// shows now and what will show are short. A plan walks the old rows as well as the new, and
+    /// the measure's cache lets go of the old rows' layouts, so a long history on either side is
+    /// worked out off the main thread with the measure (lead, 2026-12-11, class A: back at the
+    /// newest message after reading 3,000 up, the cut to one page planned against the 3,000 rows
+    /// and freed their layouts here).
+    private func worksHere(_ newCount: Int) -> Bool {
+        newCount <= measureWindow && rows.count <= measureWindow && (rowsAfterMenu?.count ?? 0) <= measureWindow
+    }
+
+    /// The one place a history-sized value this screen holds is replaced (rows, messages, the
+    /// measure's cache, rows held under a menu): the old one is let go off the main thread, so
+    /// freeing thousands of rows or messages never costs a frame, wherever the change comes from.
+    private static func swap<T: Sendable>(_ slot: inout T, _ new: T) {
+        let old = slot
+        slot = new
+        retire(old)
+    }
+
     func measure(_ messages: [ChatMessage], width: CGFloat) {
         if width != measuredWidth { layoutEpoch += 1 }
         measuredWidth = width
-        if measuredMessages.count > FixedChoices.messagesMeasureWindow { Self.retire(measuredMessages) }
-        measuredMessages = messages
+        Self.swap(&measuredMessages, messages)
         measureGeneration += 1
         let generation = measureGeneration
         let group = isGroup
@@ -851,12 +878,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Who a held message waits for: a DM's other person, by first name (the header has the
         // whole one), as the notifications line names them.
         let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
-        var window = FixedChoices.messagesMeasureWindow
-        #if DEBUG
-        if let measureWindowForTests { window = measureWindowForTests }
-        #endif
+        let window = measureWindow
         let expanded = expandedStacks, editsShown = editsShown
-        if !hasShownFirstRows || messages.count <= window {
+        if !hasShownFirstRows || worksHere(messages.count) {
             let recent = Array(messages.suffix(window))
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
@@ -917,9 +941,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 defer { self.lastContinuation = ContinuousClock.now - resumed }
                 #endif
                 // The last measure's cache, as long as the history, is freed off the main thread too.
-                Self.retire(self.measureCache)
-                self.measureCache = cache
-                if plan.basis != self.rowsVersion, plan.rows.count > FixedChoices.messagesMeasureWindow {
+                Self.swap(&self.measureCache, cache)
+                if plan.basis != self.rowsVersion, !self.worksHere(plan.rows.count) {
                     // Other rows showed since this plan was made against those before them: it is
                     // made again with a measure from the cache just kept, off the main thread, never
                     // here, where it would walk the history (Codex review on d01f5bc30).
@@ -957,7 +980,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// - Parameter expanded: the piles of photos measured open (none known: rows a menu held).
     private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = []) {
         #if DEBUG
-        if new.count > FixedChoices.messagesMeasureWindow { longPlansMadeHereForTests += 1 }
+        if !worksHere(new.count) { longPlansMadeHereForTests += 1 }
         #endif
         var plan = ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion)
         plan.expanded = expanded
@@ -973,7 +996,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         var plan = plan
         if plan.basis != rowsVersion {
             #if DEBUG
-            if plan.rows.count > FixedChoices.messagesMeasureWindow { longPlansMadeHereForTests += 1 }
+            if !worksHere(plan.rows.count) { longPlansMadeHereForTests += 1 }
             #endif
             let expanded = plan.expanded
             plan = ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
@@ -1003,8 +1026,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if menuHoldsRows, hasShownFirstRows, plan.shape != .same {
             // The rows held before these, as long as the history, are let go off the main thread
             // (Codex review on aa347c39c: each arrival under an open menu freed them here).
-            if let replaced = rowsAfterMenu { Self.retire(replaced) }
-            rowsAfterMenu = new
+            Self.swap(&rowsAfterMenu, new)
             // The loaded window let go of a message on screen (it slid as messages came in, with
             // the person at the top of what is loaded): its row must go, since nothing tells the
             // screen any more whether it was hidden since. The menu closes, and the rows show.
@@ -1012,10 +1034,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if onScreen.contains(where: { plan.indexByMessage[$0] == nil }) { collectionView.contextMenuInteraction?.dismissMenu() }
             return
         }
-        if let replaced = rowsAfterMenu {
-            rowsAfterMenu = nil
-            Self.retire(replaced)
-        }
+        if rowsAfterMenu != nil { Self.swap(&rowsAfterMenu, nil) }
         let old = rows
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
@@ -1056,10 +1075,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         func settle() {
             if mayMove, followsNewest { setOffset(followOffset()) } else { restoreAnchor() }
         }
-        rows = new
+        Self.swap(&rows, new)
         rowsVersion += 1
-        // A short history is freed here at no cost worth a task.
-        if old.count > FixedChoices.messagesMeasureWindow { Self.retire(old) }
         // Accept worked once the engine shows its row settled: the haptic says so then.
         if keyAccepts.confirm(plan.keyChanges) {
             Haptic.success.play(in: view)
@@ -2682,11 +2699,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         menuPhase = .none
         guard let held = rowsAfterMenu else { return }
         rowsAfterMenu = nil
-        // A long history's rows are measured again off the main thread, from the cache, against
-        // the rows shown now: a plan for the held ones made here would walk the history on the
-        // main thread, and a measure under way would find its own out of date and make it again
-        // (Codex review on d01f5bc30).
-        if held.count > FixedChoices.messagesMeasureWindow {
+        // A long history's rows (held, or shown now) are measured again off the main thread, from
+        // the cache, against the rows shown now: a plan for the held ones made here would walk the
+        // history on the main thread, and a measure under way would find its own out of date and
+        // make it again (Codex review on d01f5bc30).
+        if !worksHere(held.count) {
             Self.retire(held)
             measure(shownMessages(), width: columnWidth)
         } else {
@@ -2905,6 +2922,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func openStackForTests(_ id: UUID) { openStack(id) }
     func openViewerForTests(message: ChatMessage, index: Int) { openViewer(message: message, index: index) }
     func jumpForTests(to message: UUID) { scroll(to: message, flash: false) }
+    /// A message's menu open: the rows wait under it, as from a press.
+    func holdRowsForTests() { menuPhase = .shown }
     func toggleEditsForTests(_ id: UUID) {
         guard let message = shownMessages().first(where: { $0.id == id }) else { return }
         toggleEdits(of: message)

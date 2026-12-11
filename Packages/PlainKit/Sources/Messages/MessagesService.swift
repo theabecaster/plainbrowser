@@ -672,8 +672,13 @@ public final class MessagesThread {
     public func dropEarlier() {
         guard limit > Self.pageSize else { return }
         limit = Self.pageSize
-        if let newestPage, let first = messages.firstIndex(where: { $0.id == newestPage }), first > 0 {
-            messages.removeFirst(first)
+        // Found from the end (it is a page from it), and the pages let go off the main actor: the
+        // cut costs the main actor the page it keeps, not the 3,000 messages read (class A of the
+        // chat-send-scroll lane: it walked and freed them here).
+        if let newestPage, let first = messages.lastIndex(where: { $0.id == newestPage }), first > 0 {
+            let all = messages
+            messages = Array(all[first...])
+            releaseOffMain(all)
             hasEarlier = true
         }
         // A read of the old limit still on its way would put the pages back: it never shows.

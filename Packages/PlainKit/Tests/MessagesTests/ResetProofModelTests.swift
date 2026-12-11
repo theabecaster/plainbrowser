@@ -164,12 +164,16 @@ struct ResetProofModelTests {
         let account = try #require(ID16(uuidString: await old.accountID))
         let proof = try #require(try store.read(.session))
         // The run's first Start Fresh, elsewhere: the old phone's session is the proof. The old
-        // phone is in the background and hears nothing by itself, so each step's path is the one
-        // that meets the end (review rx-code5).
-        await old.engine.setActive(false)
+        // phone is closed first, its loops and their work ended, so it hears nothing by itself
+        // and each step's path is the one that meets the end (review rx-code5). Only put in the
+        // background, its outbox or a request already on its way could meet the end first and
+        // put the proof in the vault before the run began, so the run tested nothing of its row
+        // (tests-75: 25 class cases of rows T8 and T9).
+        try await old.engine.closeForTest()
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         await server.setProofOnReplace(false)
+        #expect(try store.resetProofNames().isEmpty, "the old phone heard the Start Fresh by itself; \(note)")
 
         var engine = old.engine
         // The secrets the current install reads through: a reinstall's check wraps the Keychain,
@@ -339,6 +343,13 @@ struct ResetProofModelTests {
         await start(engine)
         let names = try store.resetProofNames()
         let kept = try names.filter { $0.kind == .proof && $0.account == account }.contains { try store.read(.resetProof($0)) == proof }
-        #expect(kept, "not a proof after recovery; \(note); names \(names.map(\.kind))")
+        // Row T9 with no sign-in since: the session's file still names another account, and a
+        // proof of an account other than the one the file names is never kept as one (proofs
+        // are the signed-in account's only; `verdictHere`). The server named its account, so it
+        // waits as one to ask about under that account, and the account's Start Fresh sends it.
+        let waits = try row == .otherAccountFile
+            && names.contains { $0.kind == .toAsk && $0.account == account && (try? store.read(.resetProof($0))) == proof }
+            && ResetProofVault(store).startFreshTokens(account, nowMs: clock.now).contains(proof)
+        #expect(kept || waits, "not a proof after recovery; \(note); names \(names.map(\.kind))")
     }
 }

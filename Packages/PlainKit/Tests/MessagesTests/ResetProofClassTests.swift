@@ -9,7 +9,8 @@ import Testing
 /// rows T1 to T5, T8 and T9 in build/new-device-journey-proof/reset-extra-inventory.md) runs against every
 /// ordered pair of the steps that can destroy one (`steps`, inventory S1 to S6), offline, so no
 /// answer settles it on the way. After each step the token must still be where the phone looks;
-/// once the network is back and the phone has started twice, it must be a proof in the vault.
+/// once the network is back and the phone has started twice, it must be a proof in the vault
+/// (row T9 with no sign-in: one to ask about under its account, which its Start Fresh sends).
 /// With no fault set, each sign-in and Sign Out must also go through: a guard that stops one
 /// keeps the token but leaves the person stuck.
 /// A new row or step adds its cases here by itself.

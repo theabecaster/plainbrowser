@@ -649,7 +649,7 @@ func withTarget(q interface {
 			// A new decision on a comment that had one: its last revision
 			// (comments show's target_rev).
 			if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment'), 0),
-				coalesce((SELECT rev FROM mod_targets WHERE target = 'c:' || $1), 0))`, args[2]).Scan(&rev) == nil && rev > 0 {
+				coalesce((SELECT max(rev) FROM mod_targets WHERE target IN ('c:' || $1, 'h:' || encode(sha256(uuid_send($1::uuid)), 'hex'))), 0))`, args[2]).Scan(&rev) == nil && rev > 0 {
 				args = append(args, "--rev", strconv.Itoa(rev))
 			}
 		}

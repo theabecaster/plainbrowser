@@ -183,15 +183,18 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	e.want(e.appeal(ana, cur.ID, "ban", cur.Rev, "I never sent spam to anyone."), 200, "")
 }
 
-// Review 65-1: an acknowledgment of a decision that is not its target's
-// claims no toast, and does not spend it either. An unseen removal's
-// comment is changed by the previous build, then its thread expires; the
-// app acknowledges the toast it read before: seen, nothing claimed. Once the
-// backfill takes the decision as it stands, its toast is owed again, and
-// the next acknowledgment claims it.
+// Reviews 65-1 and 67: an acknowledgment of a decision that is not its
+// target's claims no toast and starts no appeal window. An unseen removal's
+// comment is changed by the previous build, then its thread expires; one
+// phone acknowledges the toast it read before: seen, nothing claimed, no
+// window. Once the backfill takes the decision as it stands, it is a new
+// revision with its toast owed: the other phone's next read shows it unseen
+// with its toast (a phone that kept the old revision's facts takes the
+// higher one), and its acknowledgment claims it and starts the window.
 func TestAnUnclaimedAcknowledgmentKeepsTheToast(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
+	other := e.session(ana)
 	c := e.post(ana, "removed, then gone")
 	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
 	ev := e.commentEvent(c)
@@ -201,17 +204,24 @@ func TestAnUnclaimedAcknowledgmentKeepsTheToast(t *testing.T) {
 	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, c)
 	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
 	e.exec(`DELETE FROM comments WHERE id = $1`, c) // the thread expired
-	if n := e.seen(ana, ev.ID, ev.Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false {
+	if n := e.seen(ana, ev.ID, ev.Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false || n["appeal_until"] != nil {
 		t.Fatalf("the acknowledgment of a moved decision: %v", n)
 	}
 	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "taken as they stand 1") {
 		t.Fatalf("backfill: %s", out)
 	}
-	if n := e.one(ana, ev.ID); n["state"] != "active" || n["toast"] != true || n["seen"] != false {
-		t.Fatalf("the decision taken as it stands owes no toast: %v", n)
+	var n map[string]any
+	for _, x := range e.want(e.call("GET", "/v1/account/notices", other, nil), 200, "").list("notices") {
+		if x["id"] == ev.ID {
+			n = x
+		}
 	}
-	if n := e.seen(ana, ev.ID, e.commentEvent(c).Rev); n["seen"] != true || n["claimed"] != true {
-		t.Fatalf("the owed toast is not claimed: %v", n)
+	if n == nil || n["state"] != "active" || n["rev"] != float64(ev.Rev+1) || n["toast"] != true || n["seen"] != false || n["appeal_until"] != nil {
+		t.Fatalf("the decision taken as it stands is not a new revision with its toast: %v", n)
+	}
+	r := e.want(e.call("POST", "/v1/account/notices/seen", other, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": ev.Rev + 1}}}), 200, "")
+	if a := r.list("notices")[0]; a["seen"] != true || a["claimed"] != true || a["appeal_until"] == nil || a["can_appeal"] != true {
+		t.Fatalf("the owed toast is not claimed, or the window did not start: %v", a)
 	}
 }
 

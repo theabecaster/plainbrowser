@@ -23,8 +23,13 @@ final class CommentMentionsTests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Ana Martín")).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 5), "the strip offers Ana")
         attachEveryScreen("comment-mention-strip")
+        // The screenshot can hide the keyboard for a moment and bring it back (the run's screen
+        // recording, 2026-12-10), which moves the strip; tap the row once it is back in place.
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard is up")
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5), "the strip has settled above the keyboard")
         row.tap()
-        XCTAssertEqual(field.value as? String, "Thanks Ana Martín ", "her name, one token, then a space")
+        XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "Thanks Ana Martín " }, "her name, one token, then a space")
+        XCTAssertEqual(field.value as? String, "Thanks Ana Martín ")
         let page = app.descendants(matching: .any)["siteComments.page"].firstMatch
         XCTAssertTrue(page.waitFor(timeout: 5), "with a mention, the page that will be sent shows")
         XCTAssertEqual(page.label, "Page, www.nytimes.com/2026/12/09/technology/reader-mode-review.html?page=2")

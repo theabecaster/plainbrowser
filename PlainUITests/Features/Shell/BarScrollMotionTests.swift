@@ -156,8 +156,8 @@ final class BarScrollMotionTests: XCTestCase {
             // thread (80 to 293 ms in 8 runs of 8), so the frame after is late, and the search
             // sheet's morph has moved the glass by then. A late frame drawn as no sampled model while
             // the morph runs may show a morph model set in the stall: the reveal is tried again. A
-            // glass still drawn hidden fails, late or not; so does any other glass drawn off its set
-            // while no morph runs.
+            // glass still drawn hidden (below its resting place) fails, late or not; so does any
+            // other glass drawn off its set while no morph runs.
             // What the screen shows inside that hold is not seen: the probe runs on the main thread.
             // So a glass kept hidden through the hold and shown just before the next sample passes,
             // and that is intended (the lead's ruling of 2026-12-11). The test proves three things:
@@ -171,7 +171,10 @@ final class BarScrollMotionTests: XCTestCase {
             }
             let next = reveal[first + 1]
             let nextAsSet = distance(next.drawn, next.model) <= 1.5 || distance(next.drawn, revealFrame.model) <= 1.5
-            let stillHidden = before.map { distance(next.drawn, $0.model) <= 1.5 } == true
+            // Hidden is below the resting glass: the hidden bar sinks under the screen's edge, and
+            // the morph only lifts the glass toward the field. A glass drawn lower than its rest
+            // (by more than the drawing's 1.5 pt) is still hidden, wherever exactly it sits.
+            let stillHidden = next.drawn.minY > resting.minY + 1.5
             if !nextAsSet && !stillHidden && next.morphing && next.time - revealFrame.time > 1.5 * tick {
                 summaries.append(String(format: "one-step reveal, try %d: the frame after the reveal's late (%.0f ms) and drawn as no sampled model, tried again",
                                         attempt, (next.time - revealFrame.time) * 1000))

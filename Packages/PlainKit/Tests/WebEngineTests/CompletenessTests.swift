@@ -118,6 +118,22 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
     }
 
+    /// A loaded simulator can take seconds from a test's press to its menu (8 s on a test Mac,
+    /// 2026-12-10). The harness's window covers that: a menu built 2.1 s after the iframe's press,
+    /// past the app's 2 s, still has the press's image.
+    @Test func aMenuBuiltLateStillHasTheTestsPress() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/framed-linked")
+        try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
+        let slot = try #require(harness.pool.slot(for: tab))
+        let now = { Date().timeIntervalSince1970 * 1_000 }
+        _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
+        try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
+        try await waitUntil("the press is 2.1 s old") { now() - slot.lastSubframePress > 2_100 }
+        #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
+    }
+
     @Test func pressesOlderThanTheWindowDoNotCount() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }

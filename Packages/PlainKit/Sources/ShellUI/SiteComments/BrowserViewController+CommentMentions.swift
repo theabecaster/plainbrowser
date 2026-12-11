@@ -14,6 +14,21 @@ extension BrowserViewController: CommentMentionWindow {
         canOpenMessages && session.tabs.isSessionLoaded
     }
 
+    public func whenReadyForCommentMention(_ body: @escaping @MainActor () -> Void) {
+        if isReadyForCommentMention { return body() }
+        siteCommentsUI.mentionReadyWaiters.append(body)
+    }
+
+    /// One of `isReadyForCommentMention`'s parts changed (launch done, on screen, a Messages zoom
+    /// ended, the saved tabs in late): in the turn the window is ready, before any touch or key
+    /// it handles next, the routes waiting for it take their mark.
+    func noteCommentMentionReadiness() {
+        guard !siteCommentsUI.mentionReadyWaiters.isEmpty, isReadyForCommentMention else { return }
+        let waiters = siteCommentsUI.mentionReadyWaiters
+        siteCommentsUI.mentionReadyWaiters = []
+        for body in waiters { body() }
+    }
+
     /// The tab on screen, the switcher and the address field: what a person starting something
     /// else changes. Sheets are left out: the window's own (an update intro) may come meanwhile,
     /// and every sheet gives way to the route anyway.
@@ -74,6 +89,15 @@ extension BrowserViewController: CommentMentionWindow {
             transition.animate(alongsideTransition: nil) { _ in open() }
         } else {
             open()
+        }
+    }
+
+    /// A mention row's chat path: as a notification's tap (`openMessagesFromNotification`), with
+    /// the route's check again in the turn that opens the chat, once a sheet has given way.
+    public func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool) {
+        afterSheetsClose { [weak self] in
+            guard let self, check() else { return }
+            if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
         }
     }
 

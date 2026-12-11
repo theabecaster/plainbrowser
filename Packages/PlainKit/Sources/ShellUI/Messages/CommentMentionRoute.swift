@@ -11,13 +11,19 @@ import UIKit
 @MainActor public protocol CommentMentionWindow: AnyObject {
     /// Launch is done, the saved tabs are in and the window is on screen: the route may run.
     var isReadyForCommentMention: Bool { get }
+    /// Runs `body` in the turn the window next becomes ready (`isReadyForCommentMention`), or at
+    /// once when it is ready now. A cold tap takes its mark there, in that turn, so nothing the
+    /// person starts in the ready window can become the route's baseline (Codex code round 6,
+    /// item 4). A route that has ended meanwhile makes `body` do nothing.
+    func whenReadyForCommentMention(_ body: @escaping @MainActor () -> Void)
     /// What the person is doing in the window (the tab on screen, the switcher, the address
-    /// field). A change after the tap (on a cold tap, after the window's first ready turn) means
-    /// they started something else: the route is dropped.
+    /// field). A change after the tap (on a cold tap, after the window's ready turn) means they
+    /// started something else: the route is dropped.
     var commentMentionMark: AnyHashable { get }
-    /// How many things the person has started in the window: a tap or a press anywhere in it, a
-    /// key, Back or Forward, a link or form they followed. Any change after the tap, up to and
-    /// through the turn that opens the tab (a sheet giving way included), drops the route.
+    /// How many things the person has started in the window since it was made: a tap or a press
+    /// anywhere in it, a key, Back or Forward, a link or form they followed. Any change after the
+    /// tap, up to and through the turn that opens the tab or the chat (a sheet giving way
+    /// included), drops the route.
     var commentMentionActions: Int { get }
     /// Opens the comment: whatever covers the window gives way, then a regular tab on `target`'s
     /// page with the sheet at the comment. `check` runs again in the turn that opens the tab;
@@ -26,6 +32,10 @@ import UIKit
         _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
         signpost: CommentMentionSignpost
     )
+    /// The chat path: the address field ends and whatever sheet is up gives way, then the chat
+    /// (`conversationID`), else Messages (or, signed out, the Passport behind it). `check` runs
+    /// again in the turn that opens it; false opens nothing.
+    func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool)
 }
 
 /// `comments.mention.open`, from the tap until the comment is on screen (design §5): ended once,
@@ -59,9 +69,11 @@ import UIKit
 /// check runs once more in the turn that opens the tab. A sign-out or an account switch after the
 /// account step cancels the route, as do Plain going to the background, the person starting
 /// something else in the window first and a newer tap, up to and through the turn that opens the
-/// tab: a cancelled route opens nothing and takes no chat path. The card is looked up at a known count
-/// of its chat's changes; a change before the opening turn (an unsend, a delete) looks it up
-/// again, and the opening turn requires the count unchanged.
+/// tab or the chat: a cancelled route opens nothing and takes no chat path. The chat path is the
+/// route's own: it waits for the window and the chat under the same checks (Codex code round 6,
+/// item 3). The card is looked up at a known count of its chat's changes; a change before the
+/// opening turn (an unsend, a delete) looks it up again, and the opening turn requires the count
+/// unchanged.
 @MainActor public final class CommentMentionRoute {
     /// What the route reads and does; `live(…)` in the app, a fake in the tests.
     public struct Environment {
@@ -74,6 +86,16 @@ import UIKit
             case elsewhere
         }
 
+        /// Where the tap's chat is in the account's lists, for the chat path.
+        public enum ChatPlace: Equatable, Sendable {
+            /// In neither list yet (a push ahead of the store): the chat path waits for it.
+            case missing
+            /// In the chats: the chat path opens it.
+            case chats
+            /// In the requests: the chat path opens Messages.
+            case requests
+        }
+
         public var account: @MainActor () -> Account
         public var catchUp: @MainActor () async -> Bool
         public var target: @MainActor (CommentMentionTap) async -> CommentMentionTarget?
@@ -83,21 +105,26 @@ import UIKit
         public var changes: @MainActor (CommentMentionTap) -> Int
         /// The front window, when there is one.
         public var window: @MainActor () -> (any CommentMentionWindow)?
-        /// The chat path: the chat, else Messages, or the Passport. Never leaves the private side.
-        public var openChat: @MainActor (CommentMentionTap) -> Void
+        /// Where the tap's chat is, for the account the route is on.
+        public var chatPlace: @MainActor (CommentMentionTap) -> ChatPlace
         public var accountWait: Duration
         public var catchUpWait: Duration
+        /// How long the chat path waits for the window and the chat before it opens what it can
+        /// (the chat, else Messages), as a notification's tap does.
+        public var chatWait: Duration
         /// Returns once the time given has passed: the catch-up's wait.
         public var wait: @MainActor (Duration) async -> Void
-        /// One step of a wait (the account loading, the window coming).
+        /// One step of a wait (the account loading, the window coming, the chat arriving).
         public var poll: @MainActor () async -> Void
 
         public init(
             account: @escaping @MainActor () -> Account, catchUp: @escaping @MainActor () async -> Bool,
             target: @escaping @MainActor (CommentMentionTap) async -> CommentMentionTarget?,
             stillValid: @escaping @MainActor (CommentMentionTap) -> Bool, window: @escaping @MainActor () -> (any CommentMentionWindow)?,
-            openChat: @escaping @MainActor (CommentMentionTap) -> Void, changes: @escaping @MainActor (CommentMentionTap) -> Int = { _ in 0 },
+            chatPlace: @escaping @MainActor (CommentMentionTap) -> ChatPlace = { _ in .chats },
+            changes: @escaping @MainActor (CommentMentionTap) -> Int = { _ in 0 },
             accountWait: Duration = .seconds(NotificationChoices.openWait), catchUpWait: Duration = .seconds(NotificationChoices.openWait),
+            chatWait: Duration = .seconds(NotificationChoices.openWait),
             wait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
             poll: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }
         ) {
@@ -107,9 +134,10 @@ import UIKit
             self.stillValid = stillValid
             self.changes = changes
             self.window = window
-            self.openChat = openChat
+            self.chatPlace = chatPlace
             self.accountWait = accountWait
             self.catchUpWait = catchUpWait
+            self.chatWait = chatWait
             self.wait = wait
             self.poll = poll
         }
@@ -117,7 +145,9 @@ import UIKit
 
     private let environment: Environment
     private var task: Task<Void, Never>?
-    /// The route `task` runs, so an older one never clears a newer one's handle.
+    /// Which `task` is the current one, so an earlier one never clears a later one's handle.
+    private var taskRun = 0
+    /// The route a tap started: what it handed to the window is its own only while it is current.
     private var generation = 0
     private var signpost: CommentMentionSignpost?
     /// The route handed to the window and not yet opened (or sent down the chat path) there: a
@@ -139,7 +169,8 @@ import UIKit
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     }
 
-    /// A route is waiting (for the account, the catch-up, the window or its opening turn).
+    /// A route is waiting (for the account, the catch-up, the window, the chat or its opening
+    /// turn).
     public var isPending: Bool { task != nil || handed != nil }
 
     /// A mention row was tapped: this route replaces any other.
@@ -147,13 +178,21 @@ import UIKit
         cancel()
         let signpost = CommentMentionSignpost(source: "notification")
         self.signpost = signpost
-        // What the person was doing at the tap, when the window is already up (a warm tap).
-        let mark = environment.window().flatMap { $0.isReadyForCommentMention ? Mark($0) : nil }
+        // What the person had started by the tap, in this turn (`Baseline`).
+        let baseline = Baseline(environment.window())
         generation += 1
         let generation = generation
+        startTask { await $0.run(tap, baseline: baseline, signpost: signpost, generation: generation) }
+    }
+
+    /// Runs `work` as the route's task (`cancel` cancels it).
+    private func startTask(_ work: @escaping @MainActor @Sendable (CommentMentionRoute) async -> Void) {
+        taskRun += 1
+        let run = taskRun
         task = Task { [weak self] in
-            await self?.run(tap, mark: mark, signpost: signpost, generation: generation)
-            if let self, self.generation == generation { self.task = nil }
+            guard let self else { return }
+            await work(self)
+            if self.taskRun == run { self.task = nil }
         }
     }
 
@@ -168,76 +207,87 @@ import UIKit
         handed = nil
     }
 
-    /// What the person was doing in the window, and how many things they had started there.
-    private struct Mark: Equatable {
-        let state: AnyHashable
-        let actions: Int
-
-        init(_ window: any CommentMentionWindow) {
-            state = window.commentMentionMark
-            actions = window.commentMentionActions
-        }
-    }
-
-    /// The route's mark: taken at the tap on a warm tap, else in the window's first ready turn,
-    /// once. Every path that opens something (the comment or the chat) compares with it.
+    /// What the person had started by the tap, and what they were doing in the window. Every
+    /// path that opens something (the comment, the chat, a sheet giving way first) compares with
+    /// it at the moment it acts.
+    ///
+    /// The count is taken at the tap, in the tap's turn, ready window or not: anything the person
+    /// starts after the tap counts, while the saved tabs load too (they may be typing in the
+    /// address field the route would close). A window made after the tap counts from its start,
+    /// so its baseline is none. What they were doing is the window's at the tap on a warm tap;
+    /// on a cold one it is taken in the window's ready turn (`whenReadyForCommentMention`), never
+    /// at a later poll: the restore changes the tab on screen before that turn (Codex code
+    /// round 6, item 4). A window first seen once ready (a missed ready turn, or one made after
+    /// the tap) gives it then: what the person changes there moves the count anyway.
     @MainActor private final class Baseline {
-        private(set) var mark: Mark?
+        let actions: Int
+        private(set) var state: AnyHashable?
+        private weak var watched: (any CommentMentionWindow)?
 
-        init(_ mark: Mark?) { self.mark = mark }
-
-        /// Takes the mark if none was taken yet and `window` is ready.
-        func take(_ window: (any CommentMentionWindow)?) {
-            guard mark == nil, let window, window.isReadyForCommentMention else { return }
-            mark = Mark(window)
+        init(_ window: (any CommentMentionWindow)?) {
+            actions = window?.commentMentionActions ?? 0
+            if let window, window.isReadyForCommentMention { state = window.commentMentionMark }
+            watch(window)
         }
 
-        /// The person started something in the front window since the mark.
-        func started(in window: (any CommentMentionWindow)?) -> Bool {
-            guard let mark, let window else { return false }
-            return Mark(window) != mark
-        }
-    }
-
-    private func run(_ tap: CommentMentionTap, mark: Mark?, signpost: CommentMentionSignpost, generation: Int) async {
-        let environment = environment
-        let chat: @MainActor () -> Void = {
-            signpost.end("chat")
-            environment.openChat(tap)
-        }
-        // What the person was doing in the window: from the tap on a warm tap, from the window's
-        // first ready turn on a cold one. A cold tap watches for that turn while it waits for the
-        // account, the catch-up and the card, so what the person starts in a window that came up
-        // meanwhile is never taken as where they were (Codex code round 5, item 3).
-        let baseline = Baseline(mark)
-        let watch: Task<Void, Never>? = baseline.mark != nil ? nil : Task { [environment] in
-            while !Task.isCancelled {
-                baseline.take(environment.window())
-                if baseline.mark != nil { return }
-                await environment.poll()
+        /// Asks `window` for its ready turn, once, while what they were doing is still unknown.
+        func watch(_ window: (any CommentMentionWindow)?) {
+            guard state == nil, watched == nil, let window else { return }
+            watched = window
+            window.whenReadyForCommentMention { [weak self, weak window] in
+                guard let self, let window, self.state == nil else { return }
+                self.state = window.commentMentionMark
             }
         }
-        defer { watch?.cancel() }
-        // The chat path, unless the person started something else in the window since the mark:
-        // theirs wins, and the route ends with nothing opened, the chat path included (design §3;
-        // Codex code round 4, item 2).
-        func fallBack() {
-            if baseline.started(in: environment.window()) { return signpost.end("cancelled") }
-            chat()
+
+        /// The window is ready and about to be used: what they were doing, now if still unknown.
+        func settle(_ window: any CommentMentionWindow) {
+            watch(window)
+            if state == nil { state = window.commentMentionMark }
+        }
+
+        /// The person started something in `window` since the tap.
+        func started(in window: (any CommentMentionWindow)?) -> Bool {
+            watch(window)
+            guard let window else { return false }
+            if window.commentMentionActions != actions { return true }
+            if let state { return window.commentMentionMark != state }
+            return false
+        }
+    }
+
+    /// A chat path to take: for which tap and route, and whether the route had passed the account
+    /// step (then a sign-out or an account switch cancels it).
+    private struct ChatPath {
+        let tap: CommentMentionTap
+        let baseline: Baseline
+        let signpost: CommentMentionSignpost
+        let generation: Int
+        let bound: Bool
+    }
+
+    private func run(_ tap: CommentMentionTap, baseline: Baseline, signpost: CommentMentionSignpost, generation: Int) async {
+        let environment = environment
+        // The chat path, as the route's own: it stands only while nothing was started since the
+        // tap (design §3; Codex code round 4, item 2; round 6, item 3). `bound`: past the
+        // account step.
+        func fallBack(bound: Bool = true) async {
+            await takeChatPath(ChatPath(tap: tap, baseline: baseline, signpost: signpost, generation: generation, bound: bound))
         }
         // 1. The account, before anything is read for this tap.
         let deadline = ContinuousClock.now + environment.accountWait
         while true {
             switch environment.account() {
             case .loading:
-                guard ContinuousClock.now < deadline else { return fallBack() }
+                guard ContinuousClock.now < deadline else { return await fallBack(bound: false) }
                 await environment.poll()
                 if Task.isCancelled { return }
+                baseline.watch(environment.window())
                 continue
             case .ready(let id) where Self.same(id, tap.accountID):
                 break
             case .ready, .elsewhere:
-                return fallBack()
+                return await fallBack(bound: false)
             }
             break
         }
@@ -245,23 +295,25 @@ import UIKit
         let caughtUp = await Self.within(environment.catchUpWait, wait: environment.wait, environment.catchUp)
         guard !Task.isCancelled else { return }
         guard sameAccount(tap) else { return signpost.end("cancelled") }
-        guard caughtUp else { return fallBack() }
+        guard caughtUp else { return await fallBack() }
         // 3. The stored card, still a mention card this account may open, looked up at a known
         // count of its chat's changes.
         var checkedAt = environment.changes(tap)
         guard var target = await environment.target(tap) else {
             guard !Task.isCancelled else { return }
             guard sameAccount(tap) else { return signpost.end("cancelled") }
-            return fallBack()
+            return await fallBack()
         }
         guard !Task.isCancelled else { return }
         guard sameAccount(tap) else { return signpost.end("cancelled") }
-        guard target.host == tap.host, target.comment == tap.comment else { return fallBack() }
+        guard target.host == tap.host, target.comment == tap.comment else { return await fallBack() }
         // 4. The window, with no deadline (a cold launch's saved tabs, a slow first frame). A
         // sign-out or an account switch meanwhile cancels the route.
         var window: (any CommentMentionWindow)?
         while true {
-            if let front = environment.window(), front.isReadyForCommentMention {
+            let front = environment.window()
+            baseline.watch(front)
+            if let front, front.isReadyForCommentMention {
                 window = front
                 break
             }
@@ -270,30 +322,30 @@ import UIKit
             guard sameAccount(tap) else { return signpost.end("cancelled") }
         }
         guard let window else { return }
-        baseline.take(window)
-        let held = baseline.mark ?? Mark(window)
+        baseline.settle(window)
         // The chat changed while the route waited (an unsend, a delete): the card is looked up
         // again (a chat that keeps changing: the chat path).
         var lookups = 0
         while environment.changes(tap) != checkedAt {
             lookups += 1
-            guard lookups <= FixedChoices.commentMentionRelookups else { return fallBack() }
+            guard lookups <= FixedChoices.commentMentionRelookups else { return await fallBack() }
             checkedAt = environment.changes(tap)
             let again = await environment.target(tap)
             guard !Task.isCancelled else { return }
             guard sameAccount(tap) else { return signpost.end("cancelled") }
-            guard let again, again.host == tap.host, again.comment == tap.comment else { return fallBack() }
+            guard let again, again.host == tap.host, again.comment == tap.comment else { return await fallBack() }
             target = again
         }
         // The person started something else meanwhile: theirs wins. An account change cancels
         // too; only a card that no longer passes takes the chat path.
-        guard Mark(window) == held, sameAccount(tap) else { return signpost.end("cancelled") }
-        guard environment.stillValid(tap) else { return fallBack() }
+        guard !baseline.started(in: window), sameAccount(tap) else { return signpost.end("cancelled") }
+        guard environment.stillValid(tap) else { return await fallBack() }
         // Handed over: the window ends the signpost once the comment is on screen. Until that
         // turn the route is still this one's: a cancel meanwhile makes the turn do nothing.
         self.signpost = nil
         handed = (generation, signpost)
         let changedAt = checkedAt
+        let chat = ChatPath(tap: tap, baseline: baseline, signpost: signpost, generation: generation, bound: true)
         window.openCommentMention(
             target,
             check: { [weak self, weak window, environment] in
@@ -301,7 +353,7 @@ import UIKit
                 // Something the person started while a sheet gave way, or an account change:
                 // cancelled, so `otherwise` does nothing (not even the chat path). The window's
                 // state is left out here: the route's own dismissal may change it.
-                guard let window, window.commentMentionActions == held.actions, Self.accountMatches(environment, tap) else {
+                guard let window, window.commentMentionActions == baseline.actions, Self.accountMatches(environment, tap) else {
                     self.handed?.signpost.end("cancelled")
                     self.handed = nil
                     return false
@@ -316,9 +368,77 @@ import UIKit
                 // Cancelled meanwhile: nothing, not even the chat path.
                 guard let self, self.handed?.generation == generation else { return }
                 self.handed = nil
-                chat()
+                self.startChatPath(chat)
             },
             signpost: signpost
+        )
+    }
+
+    // MARK: The chat path
+
+    /// The chat path from the window's opening turn (`otherwise`): in that turn when the chat can
+    /// open now, else the route waits for it as its own task, cancelled as any route.
+    private func startChatPath(_ chat: ChatPath) {
+        signpost = chat.signpost
+        guard waitsForChat(chat) else { return openChat(chat) }
+        startTask { await $0.takeChatPath(chat) }
+    }
+
+    /// The chat path (design §3: the chat, else Messages, or the Passport): it waits, up to
+    /// `chatWait`, for the window and for the chat to arrive, then opens what it can. Until it
+    /// has opened it is the route's: a newer tap, the background, the person starting something
+    /// in the window since the tap, or (past the account step) a sign-out or an account switch
+    /// ends it with nothing opened. Each check runs at the moment it acts (Codex code round 6,
+    /// item 3: the app's notification open waited ten more seconds outside the route).
+    private func takeChatPath(_ chat: ChatPath) async {
+        let deadline = ContinuousClock.now + environment.chatWait
+        while true {
+            guard chatStands(chat, in: environment.window()) else {
+                signpost = nil
+                return chat.signpost.end("cancelled")
+            }
+            guard waitsForChat(chat), ContinuousClock.now < deadline else { break }
+            await environment.poll()
+            if Task.isCancelled { return }
+        }
+        openChat(chat)
+    }
+
+    /// The window is not ready yet, or the tap's chat has not arrived for its account.
+    private func waitsForChat(_ chat: ChatPath) -> Bool {
+        guard let window = environment.window(), window.isReadyForCommentMention else { return true }
+        return sameAccount(chat.tap) && environment.chatPlace(chat.tap) == .missing
+    }
+
+    /// Nothing was started in the window since the tap, and the account is the route's still.
+    private func chatStands(_ chat: ChatPath, in window: (any CommentMentionWindow)?) -> Bool {
+        !chat.baseline.started(in: window) && (!chat.bound || sameAccount(chat.tap))
+    }
+
+    /// Hands the chat path to the front window, checked now and again in the turn that opens it
+    /// (after the address field ended and a sheet gave way: the person's count only, as the
+    /// route's own closing changes the window's state).
+    private func openChat(_ chat: ChatPath) {
+        self.signpost = nil
+        let signpost = chat.signpost
+        // No window at all (the scene went): nothing to open in.
+        guard let window = environment.window() else { return signpost.end("chat") }
+        guard chatStands(chat, in: window) else { return signpost.end("cancelled") }
+        let tap = chat.tap, generation = chat.generation, baseline = chat.baseline, bound = chat.bound
+        let listed = sameAccount(tap) && environment.chatPlace(tap) == .chats
+        handed = (generation, signpost)
+        window.openCommentMentionChat(
+            conversationID: listed ? tap.conversationID : nil,
+            check: { [weak self, weak window, environment] in
+                guard let self, self.handed?.generation == generation else { return false }
+                self.handed = nil
+                guard let window, window.commentMentionActions == baseline.actions, !bound || Self.accountMatches(environment, tap) else {
+                    signpost.end("cancelled")
+                    return false
+                }
+                signpost.end("chat")
+                return true
+            }
         )
     }
 
@@ -377,19 +497,25 @@ import UIKit
 }
 
 extension CommentMentionRoute.Environment {
-    /// The app's: Messages' service for the account, the catch-up and the stored card; the front
-    /// window; the chat path the app's notification taps take.
-    public static func live(
-        service: MessagesService, window: @escaping @MainActor () -> (any CommentMentionWindow)?,
-        openChat: @escaping @MainActor (CommentMentionTap) -> Void
-    ) -> Self {
+    /// The app's: Messages' service for the account, the catch-up, the stored card and the chat's
+    /// place; the front window.
+    public static func live(service: MessagesService, window: @escaping @MainActor () -> (any CommentMentionWindow)?) -> Self {
         Self(
             account: { Self.account(of: service.account) },
             catchUp: { await service.catchUpForCommentMention() },
             target: { await service.commentMentionTarget(for: $0) },
             stillValid: { Self.stillValid($0, in: service) },
-            window: window, openChat: openChat, changes: { service.messageChangeCount(for: $0.conversationID) }
+            window: window, chatPlace: { Self.chatPlace($0, in: service) },
+            changes: { service.messageChangeCount(for: $0.conversationID) }
         )
+    }
+
+    /// Where the tap's chat is in the service's lists (the chats, the requests, neither yet).
+    static func chatPlace(_ tap: CommentMentionTap, in service: MessagesService) -> ChatPlace {
+        let id = tap.conversationID.lowercased()
+        if service.conversations.contains(where: { $0.id.lowercased() == id }) { return .chats }
+        if service.requests.contains(where: { $0.id.lowercased() == id }) { return .requests }
+        return .missing
     }
 
     static func account(of state: MessagesAccountState) -> Account {
@@ -443,14 +569,14 @@ extension CommentMentionRoute {
 
     public static let testTapNotification = "dev.plain.test.commentMentionTap"
 
-    /// The route for `testTap`: every check passes; the chat path opens Messages.
+    /// The route for `testTap`: every check passes; the made-up chat is never stored, so the
+    /// chat path waits for nothing and opens Messages.
     public static func testEnvironment(
-        target: CommentMentionTarget, window: @escaping @MainActor () -> (any CommentMentionWindow)?,
-        openChat: @escaping @MainActor (CommentMentionTap) -> Void
+        target: CommentMentionTarget, window: @escaping @MainActor () -> (any CommentMentionWindow)?
     ) -> Environment {
         Environment(
             account: { .ready("00000000-0000-7000-8000-000000000001") }, catchUp: { true }, target: { _ in target },
-            stillValid: { _ in true }, window: window, openChat: openChat
+            stillValid: { _ in true }, window: window, chatPlace: { _ in .missing }, chatWait: .zero
         )
     }
 }

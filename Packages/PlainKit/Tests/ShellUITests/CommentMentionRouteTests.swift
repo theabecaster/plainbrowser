@@ -33,7 +33,22 @@ import UIKit
 
     /// The window: ready or not, what the person is doing, what it opened.
     @MainActor final class Window: CommentMentionWindow {
-        var isReadyForCommentMention = false
+        /// Its ready turn runs what waits for it, in that turn, as the app's window does.
+        var isReadyForCommentMention = false {
+            didSet {
+                guard isReadyForCommentMention, !oldValue else { return }
+                let waiting = readyWaiters
+                readyWaiters = []
+                for body in waiting { body() }
+            }
+        }
+        private var readyWaiters: [@MainActor () -> Void] = []
+
+        func whenReadyForCommentMention(_ body: @escaping @MainActor () -> Void) {
+            if isReadyForCommentMention { return body() }
+            readyWaiters.append(body)
+        }
+
         var mark = "tab 1"
         /// How many times the route read what the person is doing (each mark it takes).
         private(set) var marksRead = 0
@@ -71,6 +86,30 @@ import UIKit
             deferred = []
             for turn in turns { turn() }
         }
+
+        /// The chat path's opening: what its check said; where it went (nil: Messages) goes to
+        /// `onChat`.
+        var chatChecks: [Bool] = []
+        var onChat: (@MainActor (String?) -> Void)?
+        /// The chat path's opening turn waits (a sheet giving way) until `runDeferredChats`.
+        var defersChat = false
+        private(set) var deferredChats: [@MainActor () -> Void] = []
+
+        func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool) {
+            let turn: @MainActor () -> Void = { [unowned self] in
+                let valid = check()
+                chatChecks.append(valid)
+                if valid { onChat?(conversationID) }
+            }
+            if defersChat { deferredChats.append(turn) } else { turn() }
+        }
+
+        /// The chat path's sheet has gone: each waiting opening turn runs.
+        func runDeferredChats() {
+            let turns = deferredChats
+            deferredChats = []
+            for turn in turns { turn() }
+        }
     }
 
     /// The account, the catch-up and the store, scripted, with what was asked in order.
@@ -89,14 +128,27 @@ import UIKit
         var valid = true
         /// How many times the tap's chat changed (an unsend, a delete).
         var changes = 0
-        var window: Window? = Window()
+        var window: Window? = Window() {
+            didSet { wire() }
+        }
         var log: [String] = []
+        /// What the chat path opened, in any of the windows: the chat's id, or "Messages".
         var chats: [String] = []
+        /// Where the tap's chat is in the account's lists.
+        var chatPlace: CommentMentionRoute.Environment.ChatPlace = .chats
         /// Steps the route's waits took: a wait seen going round is a wait that held.
         var polls = 0
         var onCatchUp: (() -> Void)?
 
-        func environment(accountWait: Duration = .seconds(5), catchUpWait: Duration = .seconds(5)) -> CommentMentionRoute.Environment {
+        init() { wire() }
+
+        private func wire() {
+            window?.onChat = { [unowned self] id in chats.append(id ?? "Messages") }
+        }
+
+        func environment(
+            accountWait: Duration = .seconds(5), catchUpWait: Duration = .seconds(5), chatWait: Duration = .seconds(5)
+        ) -> CommentMentionRoute.Environment {
             var environment = CommentMentionRoute.Environment(
                 account: { [unowned self] in account },
                 catchUp: { [unowned self] in
@@ -113,9 +165,9 @@ import UIKit
                 },
                 stillValid: { [unowned self] _ in valid },
                 window: { [unowned self] in window },
-                openChat: { [unowned self] tap in chats.append(tap.conversationID) },
+                chatPlace: { [unowned self] _ in chatPlace },
                 changes: { [unowned self] _ in changes },
-                accountWait: accountWait, catchUpWait: catchUpWait,
+                accountWait: accountWait, catchUpWait: catchUpWait, chatWait: chatWait,
                 poll: { [unowned self] in
                     polls += 1
                     // A poll's interval inside the route's bounded waits.
@@ -512,6 +564,189 @@ import UIKit
                 #expect(window.opened.isEmpty)
                 #expect(script.chats.count == 1)
             }
+        }
+    }
+
+    /// Codex code round 6, item 4: a cold tap's mark came from a watcher that polled, so what the
+    /// person started between the window's ready turn and the next poll became the baseline. Here
+    /// the change comes in the ready turn itself, before any poll can run: theirs still wins.
+    @Test func test31e_c6_4_somethingStartedInTheWindowsReadyTurnWins() async throws {
+        let cases: [(outcome: String, change: String)] = [
+            ("caught up", "a link"), ("caught up", "another tab"), ("failed", "a link"), ("failed", "another tab"),
+        ]
+        for (outcome, change) in cases {
+            let script = Script()
+            // A cold start: the saved tabs are not in yet.
+            let window = try #require(script.window)
+            script.caughtUp = nil
+            script.heldAnswer = outcome == "caught up"
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(outcome), \(change): catching up") { script.log == ["catchUp"] }
+            // One synchronous turn: the window is ready, and the person starts something.
+            window.isReadyForCommentMention = true
+            if change == "another tab" { window.mark = "tab 2" } else { window.actions += 1 }
+            script.gate.open()
+            try await settled(route)
+            #expect(window.opened.isEmpty, "\(outcome), \(change): theirs wins")
+            #expect(script.chats.isEmpty, "\(outcome), \(change): cancelled, not the chat path")
+        }
+    }
+
+    /// Codex code round 6, item 4: what the person starts after the tap while the saved tabs
+    /// still load (typing in the address field, which the route would close) counts too: the
+    /// count is the tap's, not the ready turn's.
+    @Test func test31e_c6_4_somethingStartedBeforeTheWindowIsReadyWins() async throws {
+        for outcome in ["caught up", "failed"] {
+            let script = Script()
+            let window = try #require(script.window)
+            script.caughtUp = nil
+            script.heldAnswer = outcome == "caught up"
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(outcome): catching up") { script.log == ["catchUp"] }
+            window.actions += 1
+            window.isReadyForCommentMention = true
+            script.gate.open()
+            try await settled(route)
+            #expect(window.opened.isEmpty, "\(outcome): theirs wins")
+            #expect(script.chats.isEmpty, "\(outcome): cancelled, not the chat path")
+        }
+    }
+
+    /// Codex code round 6, item 4: a chat path before the window was ready had no baseline at all
+    /// and opened the chat over what the person had started. It compares with the tap; with
+    /// nothing started it waits for the window, then opens the chat.
+    @Test func test31e_c6_4_aChatPathBeforeTheWindowIsReadyComparesWithTheTap() async throws {
+        for started in [true, false] {
+            let script = Script()
+            let window = try #require(script.window)
+            script.caughtUp = false
+            if started { script.onCatchUp = { [unowned window] in window.actions += 1 } }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            if started {
+                try await settled(route)
+                #expect(script.chats.isEmpty, "started: cancelled, not the chat path")
+                continue
+            }
+            try await eventually("the chat path waits for the window") { script.log == ["catchUp"] && script.polls >= 3 }
+            #expect(script.chats.isEmpty && route.isPending)
+            window.isReadyForCommentMention = true
+            try await settled(route)
+            #expect(script.chats == [tap().conversationID])
+            #expect(window.opened.isEmpty)
+        }
+    }
+
+    /// Codex code round 6, item 3: the chat path went to the app's notification open, which waited
+    /// up to ten more seconds for the chat, then closed the sheets and opened Messages with none of
+    /// the route's checks. It is the route's own now: while it waits for the chat, what the person
+    /// starts, an account switch, the background or a newer tap ends it with nothing opened.
+    @Test func test31e_c6_3_theChatPathsWaitStaysUnderTheRoutesChecks() async throws {
+        for event in ["a link", "another tab", "an account switch", "the background", "a newer tap"] {
+            let script = Script()
+            let window = try #require(script.window)
+            window.isReadyForCommentMention = true
+            // Offline: the catch-up fails, and the chat is not in the list yet.
+            script.caughtUp = false
+            script.chatPlace = .missing
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(event): the chat path waits for the chat") { script.polls >= 3 }
+            #expect(script.chats.isEmpty && route.isPending, "\(event): nothing opened yet")
+            switch event {
+            case "a link": window.actions += 1
+            case "another tab": window.mark = "tab 2"
+            case "an account switch": script.account = .ready("00000000-0000-7000-8000-0000000000ff")
+            case "the background": NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            default: route.take(tap())
+            }
+            // The chat arrives.
+            script.chatPlace = .chats
+            // Ended: a cancelled route's task has stopped and nothing it handed over is left.
+            try await settled(route)
+            if event == "a newer tap" {
+                #expect(script.chats.count == 1, "only the newer tap's chat path opens")
+            } else {
+                #expect(script.chats.isEmpty, "\(event): cancelled, not the chat path")
+            }
+            #expect(window.opened.isEmpty, "\(event)")
+        }
+    }
+
+    /// Codex code round 6, item 3: the same while the chat path's sheet gives way, up to the turn
+    /// that opens the chat.
+    @Test func test31e_c6_3_somethingStartedWhileTheChatPathsSheetGivesWayWins() async throws {
+        for event in ["nothing", "a link", "an account switch", "the background"] {
+            let script = Script()
+            let window = try #require(script.window)
+            window.isReadyForCommentMention = true
+            window.defersChat = true
+            script.caughtUp = false
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(event): handed to the window") { window.deferredChats.count == 1 }
+            #expect(route.isPending, "\(event)")
+            switch event {
+            case "a link": window.actions += 1
+            case "an account switch": script.account = .ready("00000000-0000-7000-8000-0000000000ff")
+            case "the background": NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            default: break
+            }
+            window.runDeferredChats()
+            if event == "nothing" {
+                #expect(window.chatChecks == [true])
+                #expect(script.chats == [tap().conversationID])
+            } else {
+                #expect(window.chatChecks == [false], "\(event)")
+                #expect(script.chats.isEmpty, "\(event): cancelled, not the chat path")
+            }
+            #expect(!route.isPending, "\(event)")
+        }
+    }
+
+    /// Codex code round 6, item 3: a chat path from the comment's opening turn (the card unsent
+    /// while a sheet gave way) that must wait for its chat waits as the route, under its checks.
+    @Test func test31e_c6_3_aChatPathFromTheOpeningTurnWaitsUnderTheRoutesChecks() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        window.defers = true
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("handed to the window") { window.deferred.count == 1 }
+        script.changes += 1
+        script.chatPlace = .missing
+        window.runDeferred()
+        #expect(window.checks == [false])
+        #expect(route.isPending, "waiting for the chat")
+        window.actions += 1
+        script.chatPlace = .chats
+        try await settled(route)
+        #expect(script.chats.isEmpty, "cancelled, not the chat path")
+        #expect(window.opened.isEmpty)
+    }
+
+    /// With nothing started, the chat path opens the chat once it arrives, else Messages once its
+    /// wait has run out or the chat is a request; before the account step (signed out) it waits
+    /// for no chat.
+    @Test func test31e_c6_3_withNothingStartedTheChatPathOpensTheChatOrMessages() async throws {
+        for place in ["arrives", "never arrives", "a request", "signed out"] {
+            let script = Script()
+            script.window?.isReadyForCommentMention = true
+            script.caughtUp = false
+            script.chatPlace = place == "a request" ? .requests : .missing
+            if place == "signed out" { script.account = .elsewhere }
+            let route = CommentMentionRoute(script.environment(chatWait: place == "never arrives" ? .milliseconds(50) : .seconds(5)))
+            route.take(tap())
+            if place == "arrives" {
+                try await eventually("the chat path waits for the chat") { script.polls >= 3 }
+                #expect(script.chats.isEmpty)
+                script.chatPlace = .chats
+            }
+            try await settled(route)
+            #expect(script.chats == [place == "arrives" ? tap().conversationID : "Messages"], "\(place)")
         }
     }
 

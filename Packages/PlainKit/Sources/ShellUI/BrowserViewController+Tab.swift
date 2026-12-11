@@ -324,6 +324,8 @@ extension BrowserViewController {
             self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
+            // A mention row's tap waiting for the window takes its mark now, in this turn.
+            self.noteCommentMentionReadiness()
             self.tabsDidChange()
             self.sessionDidLoadForCommands()
             self.tabsUI.tip.start(in: self)

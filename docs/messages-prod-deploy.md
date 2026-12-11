@@ -218,11 +218,13 @@ text (§10, §12).
 **0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
 stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev` column
 (constant default, no rewrite) and a trigger on the three report tables, a column on
-`sanctions` (exclusive locks), and triggers on `comments` and `accounts` (a share lock each:
+`sanctions` (exclusive locks), and triggers on `comments`, `accounts` and `ops_log` (a share lock each:
 reads and row locks go on, writes to that table wait). Those count every change of a target in
 `target_changes`, whichever build writes it: a comment's insert, delete, state (any write of
 held or removed, even one that leaves it: the previous build's removal of a removed comment
-under another rule) and whether it has text; an account's ban. It also adds an insert trigger on `comments`, `comment_reports` and
+under another rule) and whether it has text; the previous build's log row of a comment hold,
+remove or restore, which it commits after the state (this build's rows, written with their
+decision, mark their transaction and are not counted); an account's ban. It also adds an insert trigger on `comments`, `comment_reports` and
 `reports`, on the same locks: an id a decision, hold or keep still names is refused to a new row
 from either build, as the unique violation the old handlers already answer as a reused id (409),
 so the old build cannot give an expired comment's or a purged report's id to someone else's new

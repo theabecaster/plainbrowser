@@ -921,7 +921,9 @@ Where the build differs from the text above, and why:
   decision still described its target (lifted holds, the author, `banned_at` in the outbox).
   Replaced by one rule (2026-12-10). Triggers from `0031` count every change of a target in
   `target_changes`, whichever build writes it: a comment's insert, delete, state (any write of
-  held or removed, even one that leaves it, review 72) and whether it has text (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
+  held or removed, even one that leaves it, review 72), whether it has text, and the previous
+  build's log row of a hold, remove or restore, committed after its state (review 76; this
+  build's own rows mark their transaction, `plain.own_log`) (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
   revisions (`changes_seen`, a trigger from `0032`); this build changes the target first and
   the decision after, in one transaction. A decision is its target's while the two agree, or
   while the only change since is its comment's deletion (a thread that expired: the decision

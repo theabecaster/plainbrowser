@@ -1912,7 +1912,7 @@ func commentWaits(now string) string {
 
 // releaseKeeps gives a report no decision rests on any more its own
 // release time back (KeepReports), unless someone changed it since: both
-// builds' retention then applies as before. A report a ban still waits to
+// builds' retention then applies as before. A report a restriction still waits to
 // hold (restrictionWaits) keeps its keep. One report a transaction, its row before
 // its report_keeps row (the package's order).
 func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {

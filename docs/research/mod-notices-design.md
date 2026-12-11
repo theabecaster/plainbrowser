@@ -952,7 +952,9 @@ Where the build differs from the text above, and why:
   generation never repeats (91-1, 93-1); each retention run leaves one floor row (93-2). Account
   history and comments show read the token in the same statement as what they print (91-2,
   92-1); a report's `rev` moves with its hold (92-2). A late log row of the previous build
-  decides again a decision the backfill inferred from an older row (94-1).
+  decides again a decision the backfill inferred from an older row (94-1). A hold or removal by
+  either build keeps the comment's reports in its own transaction (`comments_kept`), and
+  retention waits for the comment's decision as it does for a ban's (96-2).
 
 ## 16. Sources
 

@@ -258,7 +258,9 @@ makes keeps its report from its own transaction: 0031's `sanctions_kept` trigger
 on the same locks; from 0031's commit on, so a ban made while 0032 runs is not missed) gives the
 report a keep and moves its
 release time, so the old purge skips it, and the new build's purge and release of keeps leave it
-until the backfill gives the ban its decision, which holds the report. An appeal of a decision
+until the backfill gives the ban its decision, which holds the report. A hold or removal the old
+build makes keeps the comment's reports the same way (0031's `comments_kept` on `comments`),
+until the backfill gives the comment its decision. An appeal of a decision
 the old build changed is answered 409 `moved` until the backfill decides again, and an unseen
 reversal whose ban was given again asks for no toast. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
 build against an older revision is refused.

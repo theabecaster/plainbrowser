@@ -90,6 +90,9 @@ struct PlainQuestionSheet<Actions: View>: View {
                         .foregroundStyle(Style.inkSecondary)
                 }
             }
+            // Leading wherever it is asked from: the banned notice centres its own words, and the
+            // sheet took that alignment from it (matrix-t4).
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Spacing.xl)

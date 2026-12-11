@@ -924,7 +924,9 @@ Where the build differs from the text above, and why:
   held or removed, even one that leaves it, review 72), whether it has text, and the previous
   build's log row of a hold, remove or restore, committed after its state (review 76; it takes
   the comment's lock first, which a backfill holds from its read of the log to its decision,
-  review 77; this build's own rows mark their transaction, `plain.own_log`) (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
+  review 77; it counts only against a decision the backfill inferred and it contradicts, never
+  against an operator's, review 84; this build's own rows mark their transaction,
+  `plain.own_log`) (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
   revisions (`changes_seen`, a trigger from `0032`); this build changes the target first and
   the decision after, in one transaction. A decision is its target's while the two agree, or
   while the only change since is its comment's deletion (a thread that expired: the decision

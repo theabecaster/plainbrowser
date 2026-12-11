@@ -15637,7 +15637,7 @@ and performant bad message scrolling shows bad quality right off the bat."
   with 120 read). The factor comes from the spread of the same work on a loaded test Mac: medians
   timed minutes apart differed by up to 3.1x on one path, so the sizes are taken in turn; then
   single samples still spread up to 2.1x, but the medians at 3,000 against 60 stayed within 0.87x
-  to 1.19x in all nine cases (931a2b80c). One history walk on the main thread (building 3,000
+  to 1.29x in all nine cases over two runs (931a2b80c, 7443e3576). One history walk on the main thread (building 3,000
   messages' rows, 12 to 16 ms) is past the bound for every arrival and the cut; each case prints
   its walk and whether the bound would see it.
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds

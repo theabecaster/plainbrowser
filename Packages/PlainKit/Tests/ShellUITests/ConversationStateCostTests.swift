@@ -69,8 +69,8 @@ import UIKit
     /// which is why the sizes are now taken in turn. Taken in turn, single samples still spread
     /// up to 2.1x within one size (the suites at 931a2b80c on the local slot beside other lanes'
     /// builds: a send 14.6 to 31.0 ms, an arrival with every side state 8.5 to 16.2), but the
-    /// medians of seven at 3,000 against 60 stayed within 0.87x to 1.19x in all nine cases. Twice
-    /// leaves 1.7 times that. One history walk on the main thread, building 3,000 messages' rows
+    /// medians of seven at 3,000 against 60 stayed within 0.87x to 1.29x in all nine cases, over
+    /// two runs (931a2b80c, 7443e3576). Twice leaves 1.55 times that. One history walk on the main thread, building 3,000 messages' rows
     /// (`walk`, 12 to 16 ms), is past the bound wherever the change at 60 costs less than the walk
     /// (every arrival and the cut; not the send, 16.6 ms): each case prints `walk` and `teeth`.
     static let flatFactor = 2.0

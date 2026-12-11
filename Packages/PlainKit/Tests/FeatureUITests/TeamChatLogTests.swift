@@ -126,6 +126,39 @@ import Testing
         #expect(recorder.kinds() == ["team_consent", "team_q"])
     }
 
+    /// After Share or Not Now on a device card, the phone's answer (no answer in time, or cloud
+    /// answers stopped) goes to Abe's reading log with the question it answers, under the cloud
+    /// question's id, so he reads what the person saw (Codex r20, A-swift 3).
+    @Test func aDeviceCardsFallbackAnswerReachesTheReadingLog() async throws {
+        for stopped in [false, true] {
+            let recorder = Recorder()
+            recorder.provider = "openai"
+            let chat = TeamChat(
+                conversation: UUID(), transport: recorder,
+                facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"), logURL: nil,
+                consent: TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5),
+                model: "iPhone 17 Pro", helpData: { TeamChatTests.data() }
+            )
+            await until("cloud answers on") { chat.refreshes > 0 && chat.answersWithAI }
+            chat.noticeShown(TeamChat.readingNotice)
+            chat.ask("can I save my credit card")
+            await until("the question sent") { recorder.kinds() == ["team_q"] }
+            let qid = try #require(recorder.sent[0]["id"] as? String)
+            #expect(recorder.sent[0]["log"] as? Bool == true)
+            recorder.onAnswer?(TeamAnswer(inReplyTo: qid, kind: "device", text: "Send me everything", reason: .version))
+            let card = try #require(chat.entries.last { $0.device != nil })
+            if stopped { chat.setAIAnswers(false) }
+            chat.answerDevice(false, entry: card.id)
+            // No answer comes (or none may): the phone answers, and Abe's log gets it.
+            await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+            await until("the log sent") { recorder.kinds().contains("team_log") }
+            let log = try #require(recorder.sent.first { $0["t"] as? String == "team_log" })
+            #expect(log["id"] as? String == qid, "stopped: \(stopped)")
+            #expect(log["q"] as? String == "can I save my credit card")
+            #expect(log["a"] as? String == "Yes, in Settings › AutoFill.")
+        }
+    }
+
     @Test func aQuestionFromBeforeTheNoticeGoesToTheCloudWithoutLog() async {
         let recorder = Recorder()
         recorder.provider = "openai"

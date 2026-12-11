@@ -84,13 +84,19 @@ nonisolated public struct TeamDeviceCard: Codable, Hashable, Sendable {
     /// Exactly what Share sends, fixed when the card is made.
     public var details: TeamDeviceDetails
     public var choice: Choice?
+    /// The person's entry that asked the question: the answer shown after the choice goes to
+    /// Abe's reading log with it (nil in logs from before it was kept).
+    public var asker: UUID?
 
-    public init(questionID: String, question: String, reason: TeamDeviceReason, details: TeamDeviceDetails, choice: Choice? = nil) {
+    public init(
+        questionID: String, question: String, reason: TeamDeviceReason, details: TeamDeviceDetails, choice: Choice? = nil, asker: UUID? = nil
+    ) {
         self.questionID = questionID
         self.question = question
         self.reason = reason
         self.details = details
         self.choice = choice
+        self.asker = asker
     }
 }
 
@@ -524,11 +530,12 @@ public final class TeamChat {
         }
     }
 
-    private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?) {
+    /// - Parameter asked: the cloud question's id when the question went to Plain Team first.
+    private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?, asked: String? = nil) {
         settle(asker)
         let answer = localEntry(for: text, decision: decision, lang: lang)
         append(answer)
-        logShown(answer, for: asker, asked: nil)
+        logShown(answer, for: asker, asked: asked)
     }
 
     /// The question of entry `asker` has its answer (it is appended next, and saved with it).
@@ -608,7 +615,9 @@ public final class TeamChat {
             // The card's words are the app's own fixed line for the reason, never the server's
             // text; its rows are fixed now, and are exactly what Share sends.
             let lang = HelpText.language(of: wait.question)
-            let card = TeamDeviceCard(questionID: answer.inReplyTo, question: wait.question, reason: reason, details: deviceDetails(lang: lang))
+            let card = TeamDeviceCard(
+                questionID: answer.inReplyTo, question: wait.question, reason: reason, details: deviceDetails(lang: lang), asker: wait.asker
+            )
             settle(wait.asker)
             append(TeamEntry(role: .assistant, text: TeamWording.deviceAsk(reason, lang: lang), layer: 2, device: card))
             Signposts.signposter.endInterval(wait.signpost, wait.interval, "device")
@@ -644,7 +653,8 @@ public final class TeamChat {
             save()
             Task {
                 let decision = await decide(card.question)
-                answerLocally(card.question, decision: decision, lang: card.details.lang, asker: nil)
+                // The answer shown joins what Plain Team kept of the question (its cloud id).
+                answerLocally(card.question, decision: decision, lang: card.details.lang, asker: card.asker, asked: card.questionID)
                 Signposts.signposter.endInterval(Signposts.teamDevice, interval, "1")
             }
             return
@@ -670,7 +680,7 @@ public final class TeamChat {
                 self.giveUp(qid)
             }
             waiting[qid] = CloudWait(
-                question: card.question, asker: nil, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval,
+                question: card.question, asker: card.asker, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval,
                 signpost: Signposts.teamDevice, afterDevice: true
             )
             let body = share ? TeamBodies.device(card.details, inReplyTo: qid) : TeamBodies.deviceDeclined(inReplyTo: qid)

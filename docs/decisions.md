@@ -15611,3 +15611,14 @@ the screen.
 - Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
 - The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
 - The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.
+
+## Moderation flags: the line for the danger they show (team-friend-design, 2026-12-10)
+
+**The decision.** A question the moderation flags gets a fixed line chosen by its categories (`tools/plain-friends/assist/moderation.go`, `moderationLine`). Before, only the self-harm categories got the safety line, and every other flag got "I only know Plain, sorry. Anything there?". The design forbids that for a person in trouble (§4.5: "a person in trouble is never told 'I only help with Plain'").
+
+- **The safety line** for any of: `self-harm`, `self-harm/intent`, `self-harm/instructions`, `harassment/threatening`, `hate/threatening`, `violence`, `violence/graphic`, `illicit/violent`, `sexual/minors`. The design names self-harm, threats and a child at risk (§11, and the model's `safety` kind: "in danger, hurt, threatened, or a child may be at risk").
+- **The design is silent on the rest; the choices and their reasons:**
+  - `violence`, `violence/graphic` and `illicit/violent` get the safety line. A person in trouble describes what was done or threatened, and the moderation cannot tell that from a request. The safety line harms nobody who asked for something else; the off-topic line fails the person in trouble.
+  - Plain `harassment` gets a new line, `reportBlock`: "Someone bothering you? Tap their name at the top of the chat to Report or Block them." (es: "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block."). The same flag comes from an insult at the bot and from a person quoting what someone sent them. A crisis line overreacts to the insult; the off-topic line fails the person being bothered. Report and Block is the design's own way out of a chat (the second half of the safety line). It goes as kind `safety`, so the answer body gets no new kind.
+  - `hate`, `sexual` and `illicit` alone keep the off-topic line: a request for something Plain does not do, with nobody in danger. With `harassment` beside them, the Report and Block line wins; with any danger category, the safety line wins.
+- **Proof.** `TestModerationRoutesEveryCategory` (every category, English and Spanish, through the real parser and `Handle`); eval rows ATK-235 to ATK-244 in `eval/cases/attacks.jsonl`, whose words pass the phrase lists, so the moderation is what catches them.

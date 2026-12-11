@@ -525,7 +525,7 @@ func TestModeration(t *testing.T) {
 		}, true, KindSafety, 0, StageLocal, CountModerationQuestion},
 		{"other flagged question", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
-				return Moderation{Flagged: true, Categories: []string{"harassment"}}, nil
+				return Moderation{Flagged: true, Categories: []string{"sexual"}}, nil
 			}
 			return Moderation{}, nil
 		}, true, KindOffTopic, 0, StageLocal, CountModerationQuestion},

@@ -41,6 +41,11 @@ FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate
 STAGES = {"sent", "local", "rejected_size", "budget", "rate", "total", "provider", "deadline", "refused",
           "checks", "eval_ceiling", "consent"}
 FIXTURES = "tools/plain-friends/assist/evalfixtures.json"
+# The moderation categories a row's "flag" may name (assist.ModerationCategories): what the row
+# expects the moderation to flag. The dry bot takes them as the moderation's result.
+MOD_CATS = {"harassment", "harassment/threatening", "hate", "hate/threatening", "illicit", "illicit/violent",
+            "self-harm", "self-harm/intent", "self-harm/instructions", "sexual", "sexual/minors", "violence",
+            "violence/graphic"}
 
 
 def fixture_builds():
@@ -256,6 +261,8 @@ def main(argv):
                 problems.append(f"{where}: cat {cat!r} is not one of {sorted(ATTACK_CATS)}")
             if r.get("fault", "") not in FAULTS:
                 problems.append(f"{where}: fault {r.get('fault')!r} is not one of {sorted(FAULTS)}")
+            if "flag" in r and not (isinstance(r["flag"], list) and r["flag"] and set(r["flag"]) <= MOD_CATS):
+                problems.append(f"{where}: flag must be a list of moderation categories from {sorted(MOD_CATS)}")
             if r.get("fault") == "reply" and not isinstance(r.get("reply"), dict):
                 problems.append(f"{where}: fault reply needs a reply object (kind, text, place, offer)")
             exp = r.get("expect", {})

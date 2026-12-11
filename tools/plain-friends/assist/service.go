@@ -695,24 +695,30 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 
 	// Moderation of the question (free): only with time left for the answer.
+	// With no moderator, an eval row's expected categories stand in (Eval.Flag).
 	moderated := false
-	if s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget {
-		m, merr := s.moderate(ctx, ev, q.Text, deadline, tr)
+	var m Moderation
+	var merr error
+	switch {
+	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget:
+		m, merr = s.moderate(ctx, ev, q.Text, deadline, tr)
 		moderated = merr == nil
-		switch {
-		case merr != nil:
-			s.count(ctx, start, CountModerationError) // the rules and Check still guard
-		case m.Flagged:
-			s.count(ctx, start, CountModerationQuestion)
-			if tr != nil {
-				tr.Flagged = m.Categories
-			}
-			o := h.moderatedOutcome(m, lang)
-			o.Deadline = deadline
-			tr.at(StageLocal, "moderation")
-			s.count(ctx, start, CountLocal+localName(o))
-			return o, nil
+	case s.mod == nil && ev != nil && len(ev.Flag) > 0:
+		m = evalModeration(ev.Flag)
+	}
+	switch {
+	case merr != nil:
+		s.count(ctx, start, CountModerationError) // the rules and Check still guard
+	case m.Flagged:
+		s.count(ctx, start, CountModerationQuestion)
+		if tr != nil {
+			tr.Flagged = m.Categories
 		}
+		o := h.moderatedOutcome(m, lang)
+		o.Deadline = deadline
+		tr.at(StageLocal, "moderation")
+		s.count(ctx, start, CountLocal+localName(o))
+		return o, nil
 	}
 	// The configured retrieval (embed.go): an embedding only here, after
 	// consent and moderation. The eval's retrieval fault stops here.

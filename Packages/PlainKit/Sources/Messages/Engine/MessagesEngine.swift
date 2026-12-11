@@ -324,6 +324,9 @@ actor MessagesEngine: MessagesBackend {
     /// Moves on with every sign-in and every erase: work begun under an older value stops
     /// before it writes (a Sign Out during setup stays signed out).
     var sessionEpoch = 0
+    /// Bumped whenever the vault is emptied (Delete Account, another account signed in): an answer
+    /// that left before never writes into it after (`checkEndedAccount`).
+    var vaultGeneration = 0
     /// The one enrollment running; a second resume waits for it instead of starting another.
     var enrollTask: Task<Void, any Error>?
     var setupStep: MessagesSetupStep = .publishing
@@ -820,13 +823,16 @@ actor MessagesEngine: MessagesBackend {
             let proof: Bool?
             let account: String?
         }
-        let answer = try? JSONDecoder().decode(Body.self, from: body)
-        if answer?.reason == MessagesSessionEnd.replaced.rawValue, answer?.proof == true,
-           let named = answer?.account.flatMap(ID16.init(uuidString:))
-        {
-            return .proof(named)
+        // An answer that cannot be read, or a "proof" that does not say whose, is no "no": the
+        // token is kept to ask again (review rx-adv6).
+        guard let answer = try? JSONDecoder().decode(Body.self, from: body) else { return .unknown(account ?? ResetProofVault.unknownAccount) }
+        if answer.proof == true {
+            if answer.reason == MessagesSessionEnd.replaced.rawValue, let named = answer.account.flatMap(ID16.init(uuidString:)) {
+                return .proof(named)
+            }
+            return .unknown(account ?? ResetProofVault.unknownAccount)
         }
-        if answer?.reason == nil, let account { return .unknown(account) }
+        if answer.reason == nil, let account { return .unknown(account) }
         return .notProof
     }
 

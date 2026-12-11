@@ -363,6 +363,74 @@ struct ResetProofTests {
         #expect(try vault.proofs(account, nowMs: 1 * day).count == 8)
     }
 
+    /// Signed in again before any start asked about the ended token, the owner starts fresh at
+    /// once (review rx-code6): the token not asked about yet goes with it, and the server decides.
+    @Test func aTokenSignedInAgainIsSentBeforeAnyStartAsks() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let oldToken = try #require(try old.secrets.read(.session))
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        await server.setProofOnReplace(false)
+        try await old.engine.signInForDevelopment(name: "ana")
+        try await eventually("the old phone's ask") { await old.probe.setupStep == .keyMissing }
+        try await old.engine.replaceAccountKey()
+        #expect(await server.replaceEnded.last == .some([Base64URL.encode(oldToken)]), "the token went unsent")
+    }
+
+    /// An answer that left before Delete Account emptied the vault and lands after it (review
+    /// rx-code6): it never brings the token back.
+    @Test func aLateAnswerNeverRefillsAnEmptiedVault() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        await server.setProofOnReplace(false)
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try !old.secrets.resetProofNames().isEmpty)
+        let status = "/v1/account/status"
+        await server.holdAnswers(status)
+        let asking = Task { await old.engine.checkEndedAccount() }
+        try await eventually("the question on its way") { await server.answersWaiting(status) > 0 }
+        try await old.engine.deleteAccount()
+        #expect(try old.secrets.resetProofNames().isEmpty)
+        await server.releaseAnswers(status)
+        await asking.value
+        #expect(try old.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
+    }
+
+    /// An answer that says "proof" without saying whose, or cannot be read at all (review
+    /// rx-adv6): no "no", so the token is kept to ask again.
+    @Test func anIncompleteAnswerIsNoNo() {
+        func verdict(_ body: String) -> ResetProofVault.Verdict {
+            MessagesEngine.verdict(APIError.http(status: 401, code: "session_invalid", body: Data(body.utf8), retryAfter: nil), account: nil)
+        }
+        #expect(verdict(#"{"error":"session_invalid","reason":"device_replaced","proof":true}"#) == .unknown(ResetProofVault.unknownAccount))
+        #expect(verdict(#"{"error":"session_invalid","reason":"device_replaced","proof":"yes"}"#) == .unknown(ResetProofVault.unknownAccount))
+        #expect(verdict(#"{"error":"session_invalid","reason":"device_removed"}"#) == .notProof)
+        #expect(verdict(#"{"error":"session_invalid"}"#) == .notProof)
+    }
+
+    /// A proof the server no longer takes (its row went after 90 days) goes on the server's word
+    /// at the next start, never on the phone's clock (review rx-adv6).
+    @Test func aProofTheServerNoLongerKnowsGoesOnItsWord() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        #expect(try proofs(old, account) == [oldToken])
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account) == [oldToken], "a proof the server still takes went")
+        await server.forgetEnded(Base64URL.encode(oldToken))
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account).isEmpty, "a proof the server no longer takes stayed")
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

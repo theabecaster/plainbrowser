@@ -151,6 +151,13 @@ actor FakeServer: MessagesTransport {
     /// would: the sign-out right after it meets a session already gone.
     private(set) var endsOnPushUnregister = false
     func setEndsOnPushUnregister(_ on: Bool) { endsOnPushUnregister = on }
+    /// The server no longer knows why a token's session ended (its row went after 90 days): it
+    /// answers a bare session_invalid.
+    func forgetEnded(_ token: String) {
+        ended[token] = nil
+        proofTokens.remove(token)
+        endedAccount[token] = nil
+    }
     /// Tokens whose session_invalid answer says "proof": true.
     private(set) var proofTokens: Set<String> = []
     /// Each Start Fresh's `ended` list as sent (nil: absent).

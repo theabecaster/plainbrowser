@@ -18,6 +18,8 @@ struct ResetProofModelTests {
 
     enum Step: CustomStringConvertible {
         case hear, hearBare, start, signIn, signOut, reinstall
+        /// Plain quits and starts again: the same folder and Keychain, a new engine (review rx-code6).
+        case restart
         case raceHearSignOut, raceHearSignIn
         /// The network goes (true) or comes back (false): a Sign Out then stays pending.
         case offline(Bool)
@@ -32,6 +34,7 @@ struct ResetProofModelTests {
             case .signIn: "signIn"
             case .signOut: "signOut"
             case .reinstall: "reinstall"
+            case .restart: "restart"
             case .raceHearSignOut: "race(hear, signOut)"
             case .raceHearSignIn: "race(hear, signIn)"
             case .faults(let r, let w, let d): "faults(read: \(r.sorted()), write: \(w.sorted()), delete: \(d.sorted()))"
@@ -65,7 +68,7 @@ struct ResetProofModelTests {
 
     static func randomStep(_ rng: inout Seeded) -> Step {
         func subset() -> Set<String> { Set(items.filter { _ in Int.random(in: 0..<3, using: &rng) == 0 }) }
-        switch Int.random(in: 0..<13, using: &rng) {
+        switch Int.random(in: 0..<14, using: &rng) {
         case 0: return .hear
         case 1: return .hearBare
         case 2: return .start
@@ -77,6 +80,7 @@ struct ResetProofModelTests {
         case 8, 9: return .faults(read: subset(), write: subset(), delete: subset())
         case 10: return .faults(read: [], write: [], delete: [])
         case 11: return .offline(Bool.random(using: &rng))
+        case 12: return .restart
         default: return .clock(hours: Int.random(in: -48...120, using: &rng))
         }
     }
@@ -195,6 +199,17 @@ struct ResetProofModelTests {
                 config.enrollRetryDelay = nil
                 config.now = { clock.now }
                 engine = MessagesEngine(config)
+            case .restart:
+                var config = MessagesEngineConfiguration(
+                    server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store, transport: server, devAuthSecret: "s"
+                )
+                config.baseURL = ResetProofTests.base
+                config.accountKeyWait = 0.1
+                config.accountKeyPoll = 0.05
+                config.enrollRetryDelay = nil
+                config.now = { clock.now }
+                engine = MessagesEngine(config)
+                await start(engine)
             case .raceHearSignOut:
                 let e = engine
                 await withTaskGroup(of: Void.self) { group in

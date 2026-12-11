@@ -973,7 +973,9 @@ account's before the first of them, and someone who has only the email inbox mus
   Start Fresh in the last 24 hours was itself the one more (`retired_account_keys.extra`) and
   one of the first 8 `ended` tokens hashes to a proof of this account's current run. Every
   candidate is compared in constant time, all of them every time, and the proof is checked at the
-  limit whatever else decides, so every refusal takes the same work. A missing, wrong, spent or
+  limit whatever else decides: every refusal runs the same lookup, and every valid candidate is
+  compared (a missing or malformed list compares nothing; `TestEveryRefusalAtTheLimitTakesTheSameWork`
+  checks the lookup, not timing). A missing, wrong, spent or
   other account's proof gets the same 429 as none, with the same `retry_after_s` (when fewer
   than 3 are left in the window). Under the limit the list is ignored and nothing is spent.
 - **Limits, accepted by the lead (2026-12-10; 4 the same day, after review round 3) for the owner

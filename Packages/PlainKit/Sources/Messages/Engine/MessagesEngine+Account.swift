@@ -228,7 +228,10 @@ extension MessagesEngine {
         // Signed in again: the old session's check credential (review N15) has done its work.
         try? vault.dropCheck()
         // Reset proofs are this account's only (auth §7.8).
-        if let account = ID16(uuidString: accountID) { try? vault.forget(except: account) }
+        if let account = ID16(uuidString: accountID) {
+            vaultGeneration += 1
+            try? vault.forget(except: account)
+        }
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
         endSetupWatches()
@@ -545,7 +548,7 @@ extension MessagesEngine {
                 // The proofs for one more a day (auth §7.8), which the server reads only at the
                 // limit: read before anything changes, so a Keychain that cannot say fails the
                 // Start Fresh, never sends it without them.
-                guard let proofs = try? vault.proofs(account, nowMs: now) else { throw MessagesError.server(code: "keychain") }
+                guard let proofs = try? vault.startFreshTokens(account, nowMs: now) else { throw MessagesError.server(code: "keychain") }
                 let newKey = pendingKey ?? AccountKey()
                 // Sent before on a list another key signed: which send lands is unknown, so no
                 // key is named as the one it replaced (a list it signed, replayed later, would
@@ -1626,20 +1629,31 @@ extension MessagesEngine {
     /// answered that the session is already gone (401). Anything else waits for the next try: no
     /// answer, a limit, a server error, and a 426 too, which a later build of Plain retries (an
     /// unconfirmed token kept means the phone stops getting notifications once it can).
-    private func finishSignOut(token: String) async -> Bool {
+    private func finishSignOut(token: String) async -> SignOutOutcome {
         do {
             try await api.run("DELETE", "/v1/devices/me/push", token: token)
         } catch {
-            if error.status == 401 { return keptResetProof(error, token: token) }
+            if error.status == 401 { return keptResetProof(error, token: token) ? .answered : .waiting }
             // An unbound session has no device to unregister (403): on to the sign-out.
-            guard error.status == 403 || error.status == 404 else { return false }
+            guard error.status == 403 || error.status == 404 else { return .waiting }
         }
         do {
             try await api.run("POST", "/v1/auth/sign-out", token: token, body: MessagesAPI.Empty())
-            return true
+            return .signedOut
         } catch {
-            return error.status == 401 && keptResetProof(error, token: token)
+            return error.status == 401 && keptResetProof(error, token: token) ? .answered : .waiting
         }
+    }
+
+    /// How a sign-out ended.
+    enum SignOutOutcome {
+        /// Not confirmed: it waits for the next try.
+        case waiting
+        /// The server signed it out (2xx). It says nothing of why a session already gone went (a
+        /// Start Fresh a moment before): the token goes to the vault to ask about.
+        case signedOut
+        /// The server said the session had ended, and the vault keeps what it said.
+        case answered
     }
 
     /// A sign-out's token the server already ended goes to the vault (auth §7.8) before it goes:
@@ -1705,13 +1719,13 @@ extension MessagesEngine {
                 saveLeftovers(sent ? nil : left, id: id)
                 guard sent else { continue }
             }
-            let done: Bool
-            if let raw { done = await finishSignOut(token: Base64URL.encode(raw)) } else { done = true }
-            guard done else { continue }
+            let outcome: SignOutOutcome = if let raw { await finishSignOut(token: Base64URL.encode(raw)) } else { .answered }
+            guard outcome != .waiting else { continue }
             // It leaves only into the vault: the server answers a sign-out 204 for a session a Start
             // Fresh ended a moment before, which says nothing of a proof (review rx-code5). The next
-            // start asks.
-            if let raw {
+            // start asks. A session the server said had ended is recorded already, by its word,
+            // and never asked about again (review rx-code6).
+            if outcome == .signedOut, let raw {
                 do { try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
                     Self.logFailure("messages.resetProof", error)
                     continue
@@ -1769,11 +1783,12 @@ extension MessagesEngine {
     func checkEndedAccount() async {
         do { try recordEndedSession() } catch { Self.logFailure("messages.resetProof", error) }
         let now = nowMs
-        var tokens = (try? vault.toAsk(nowMs: now)) ?? []
+        var tokens = (try? vault.toCheck(nowMs: now)) ?? []
         let check = session?.invalid == true ? (try? vault.check()).flatMap { $0 } : nil
         if let check, !tokens.contains(check) { tokens.append(check) }
         let account = session?.accountID
         let epoch = sessionEpoch
+        let generation = vaultGeneration
         for raw in tokens {
             let error: APIError
             do {
@@ -1785,6 +1800,9 @@ extension MessagesEngine {
                 error = failure
             }
             guard error.code == "session_invalid" else { continue }
+            // Emptied meanwhile (Delete Account, another account signed in): a late answer never
+            // brings a token back into it (review rx-code6).
+            guard vaultGeneration == generation else { break }
             // Its answer, whatever the session did meanwhile: the vault keeps what it says.
             do { try vault.record(raw, verdictHere(error, account: nil), nowMs: now) } catch {
                 Self.logFailure("messages.resetProof", error)
@@ -1915,6 +1933,7 @@ extension MessagesEngine {
         store = nil
         removeStoreFiles()
         if deleteAccountKey, let account {
+            vaultGeneration += 1
             try? config.secrets.deleteEverything(account: account)
         } else {
             // A joined key goes first, before the session's token it is recognized by: noted on

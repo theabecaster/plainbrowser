@@ -48,14 +48,35 @@ public struct ResetProofVault: Sendable {
             if names.contains(where: { $0.id == id }) { return }
             try add(token, ResetProofName(.toAsk, account: account, keptAtMs: Self.next(after: names, nowMs: nowMs), id: id), among: names)
         }
-        // Answered now: nothing is left to ask about it.
+        // Answered now: nothing is left to ask about it. The server's no ends a proof kept
+        // earlier too (one past its 90 days; review rx-adv6).
         if case .unknown = verdict { return }
-        for name in names where name.kind == .toAsk && name.id == id { try? secrets.delete(.resetProof(name)) }
+        let proven: ID16? = if case .proof(let account) = verdict { account } else { nil }
+        for name in names where name.id == id && (name.kind == .toAsk || (proven == nil && name.kind == .proof)) {
+            try? secrets.delete(.resetProof(name))
+        }
     }
 
     /// The tokens still to ask about, newest first.
     public func toAsk(nowMs: UInt64) throws -> [Data] {
         try read(try live(nowMs: nowMs).filter { $0.kind == .toAsk })
+    }
+
+    /// Every token kept, the proofs too, newest first: each start asks about them all, so a proof
+    /// the server no longer takes goes on its word (review rx-adv6).
+    public func toCheck(nowMs: UInt64) throws -> [Data] {
+        let names = try live(nowMs: nowMs)
+        return try read(names.filter { $0.kind == .toAsk }) + read(names.filter { $0.kind == .proof })
+    }
+
+    /// What a Start Fresh sends (auth §7.8): the account's proofs, then the tokens not asked about
+    /// yet that may be its (under it, or under no account yet), newest first, at most the room. A
+    /// token signed in again a moment ago is sent before any start has asked (review rx-code6).
+    public func startFreshTokens(_ account: ID16, nowMs: UInt64) throws -> [Data] {
+        let names = try live(nowMs: nowMs)
+        let proofs = try read(names.filter { $0.kind == .proof && $0.account == account })
+        let asked = try read(names.filter { $0.kind == .toAsk && ($0.account == account || $0.account == Self.unknownAccount) })
+        return Array((proofs + asked.filter { !proofs.contains($0) }).prefix(ResetProofName.limit))
     }
 
     /// The account's proofs, newest first, as a Start Fresh sends them. A Keychain error throws:

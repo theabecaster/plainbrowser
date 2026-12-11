@@ -38,7 +38,7 @@ const (
 // takeover begins, so a session it ended was the account's before it. The
 // phone that made that first replacement keeps its session and has no such
 // token. A missing, wrong or spent proof gets the same refusal as none, after
-// the same work.
+// the same lookup.
 func replaceAllowed(ctx context.Context, tx pgx.Tx, account ids.ID, ended []string, now time.Time) (extra bool, err error) {
 	var review bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE account_id = $1 AND review)`,
@@ -70,8 +70,8 @@ func replaceAllowed(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 	// A place frees once all but replacesPerDay-1 of the window age out.
 	wait := window[len(window)-replacesPerDay].at.Add(replaceWindow).Sub(now)
 	refused := httpx.RateLimited(max(1, int((wait+time.Second-1)/time.Second)))
-	// The proof is checked whatever else decides, so a refusal takes the
-	// same work whichever check refused it: its time tells nothing either.
+	// The proof is checked whatever else decides, so a refusal runs the same
+	// lookup whichever check refused it.
 	proved, err := provesRunStart(ctx, tx, account, ended)
 	if err != nil {
 		return false, err

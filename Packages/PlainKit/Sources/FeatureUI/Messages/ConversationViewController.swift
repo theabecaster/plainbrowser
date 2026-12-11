@@ -73,17 +73,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     let leaseID = UUID()
     private var leaseEnded = false
 
-    /// The oldest message this screen shows (its rows, and rows waiting under a menu).
+    /// The messages this screen holds the window by: its first row's, and the first row's of the
+    /// rows a menu holds back. Every row names a message (a day's line, the one under it; a
+    /// notice or a key change, its own), so the first row is the oldest shown, whatever it is
+    /// (Codex review on 72a3e659d: the first bubble in eight rows left a run of notices out). The
+    /// window orders them; no date does here.
     private func updateLease() {
         guard !leaseEnded else { return }
-        func oldest(_ rows: [ChatRowLayout]?) -> ChatMessage? {
-            guard let rows else { return nil }
-            for row in rows.prefix(8) { if case .bubble(_, let bubble) = row.row { return bubble.message } }
-            return nil
-        }
-        let shown = oldest(rows), held = oldest(rowsAfterMenu)
-        let first = [shown, held].compactMap { $0 }.min { $0.date < $1.date }
-        model.setLease(in: conversationID, screen: leaseID, oldest: first)
+        var anchors: [UUID] = []
+        if let first = rows.first?.id.message { anchors.append(first) }
+        if let first = rowsAfterMenu?.first?.id.message, first != anchors.first { anchors.append(first) }
+        model.setLease(in: conversationID, screen: leaseID, anchors: anchors)
     }
 
     /// The screen closed (its navigation let it go, or it was dismissed): its pages go, unless
@@ -1612,7 +1612,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { rows.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        if rows.indices.contains(indexPath.item), case .keyChange = rows[indexPath.item].row { return keyChangeCell(at: indexPath) }
+        if rows.indices.contains(indexPath.item), case .keyChange = rows[indexPath.item].row { return frozen(keyChangeCell(at: indexPath), at: indexPath) }
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ChatMessageCell.reuseID, for: indexPath)
         if let cell = cell as? ChatMessageCell, rows.indices.contains(indexPath.item) {
             // The frame comes from the layout before the row is filled in.
@@ -1631,6 +1631,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if case .times = swipe { cell.setSwipe(reply: 0, armed: false, times: timesReveal) }
             if hiddenPicture != nil, cell.message?.id == hiddenPicture { cell.cardView.pictureView.alpha = 0 }
         }
+        return frozen(cell, at: indexPath)
+    }
+
+    /// A row stopped mid-glide under a still finger shows where it stopped in whichever cell
+    /// shows it now: a change of rows under the hold reloads them into other cells, and a reused
+    /// cell starts in its place (Codex review on 72a3e659d: the rows jumped under the finger).
+    private func frozen(_ cell: UICollectionViewCell, at indexPath: IndexPath) -> UICollectionViewCell {
+        guard !frozenRows.isEmpty, rows.indices.contains(indexPath.item) else { return cell }
+        cell.transform = frozenRows[rows[indexPath.item].id] ?? .identity
         return cell
     }
 
@@ -1784,23 +1793,39 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// under a finger, the rows' own motion included (Codex review on 120de01ff: they went on
     /// under a still finger). Only a still finger stops them: once it moves (UIKit's drag), they
     /// go on, so no row is left out of line through a drag.
-    private var frozenUnderHold: [UIView] = []
+    /// By row, not by cell: cells are reused (`frozen(_:at:)`).
+    private var frozenRows: [ChatTimeline.RowID: CGAffineTransform] = [:]
+    private var typingFrozen = false
 
     private func freezeRowMotion() {
-        for view in collectionView.visibleCells + [typingView] where view.layer.animation(forKey: "transform") != nil {
-            let seen = view.layer.presentation()?.affineTransform() ?? view.transform
-            view.layer.removeAnimation(forKey: "transform")
-            view.transform = seen
-            if !seen.isIdentity { frozenUnderHold.append(view) }
+        for cell in collectionView.visibleCells where cell.layer.animation(forKey: "transform") != nil {
+            let seen = cell.layer.presentation()?.affineTransform() ?? cell.transform
+            cell.layer.removeAnimation(forKey: "transform")
+            cell.transform = seen
+            if !seen.isIdentity, let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index) {
+                frozenRows[rows[index].id] = seen
+            }
+        }
+        if typingView.layer.animation(forKey: "transform") != nil {
+            let seen = typingView.layer.presentation()?.affineTransform() ?? typingView.transform
+            typingView.layer.removeAnimation(forKey: "transform")
+            typingView.transform = seen
+            typingFrozen = typingFrozen || !seen.isIdentity
         }
     }
 
     private func thawRowMotion() {
-        let views = frozenUnderHold
-        frozenUnderHold = []
-        guard !views.isEmpty else { return }
+        guard !frozenRows.isEmpty || typingFrozen else { return }
+        let ids = frozenRows
+        frozenRows = [:]
+        let typing = typingFrozen
+        typingFrozen = false
+        let cells = collectionView.visibleCells.filter { cell in
+            collectionView.indexPath(for: cell).map { rows.indices.contains($0.item) && ids[rows[$0.item].id] != nil } ?? false
+        }
         Motion.animate(Motion.content) {
-            for view in views { view.transform = .identity }
+            for cell in cells { cell.transform = .identity }
+            if typing { self.typingView.transform = .identity }
         }
     }
 

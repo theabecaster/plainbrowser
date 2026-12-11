@@ -528,9 +528,10 @@ public protocol MessagesUIModel: AnyObject {
     /// way up may go, so a long conversation's every change costs one page again. Only what no
     /// other screen on the conversation shows goes (`setLease`).
     func dropEarlier(in conversation: UUID, screen: UUID)
-    /// Screen `screen` shows the history from `oldest` on (after each change it shows): the
-    /// window keeps that message, and everything newer, whatever comes in.
-    func setLease(in conversation: UUID, screen: UUID, oldest: ChatMessage?)
+    /// Screen `screen` shows the history from each of `anchors` on (after each change it shows:
+    /// the message of its first row, and of the first row a menu holds back): the window keeps
+    /// them, and everything newer, whatever comes in.
+    func setLease(in conversation: UUID, screen: UUID, anchors: [UUID])
     /// Screen `screen` closed: its pages go unless another screen shows them. Safe to call twice.
     func endLease(in conversation: UUID, screen: UUID)
     /// Whether the history `messages(in:)` returned last holds a hidden message or a hidden

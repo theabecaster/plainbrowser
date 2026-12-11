@@ -345,8 +345,8 @@ final class MessagesServiceModel: MessagesUIModel {
         threads[conversation]?.dropEarlier(lease: screen)
     }
 
-    func setLease(in conversation: UUID, screen: UUID, oldest: ChatMessage?) {
-        threads[conversation]?.setLease(screen, oldest: oldest.map { .init(id: Self.string($0.id), sentAt: $0.date) })
+    func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) {
+        threads[conversation]?.setLease(screen, anchors: anchors.map(Self.string))
     }
 
     func endLease(in conversation: UUID, screen: UUID) {

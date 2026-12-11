@@ -389,7 +389,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         windows[conversation] = limit + Self.windowPage
     }
 
-    public func setLease(in conversation: UUID, screen: UUID, oldest: ChatMessage?) {}
+    /// The messages each screen holds the window by (`setLease`), for tests: the fixture's window
+    /// is cut by its own rule (`dropEarlier`).
+    @ObservationIgnored public private(set) var leasesForTests: [UUID: [UUID]] = [:]
+    public func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) { leasesForTests[screen] = anchors }
     public func endLease(in conversation: UUID, screen: UUID) {}
 
     public func dropEarlier(in conversation: UUID, screen: UUID) {

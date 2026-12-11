@@ -15567,16 +15567,21 @@ and performant bad message scrolling shows bad quality right off the bat."
 - **Who owns the window's pages: leases (lead, 2026-12-11, class C: two windows cut each other's
   pages, an off-screen one asked for the cut, a reconnect's whole new window counted nothing).**
   The screens on a conversation share one `MessagesThread` window; each holds a lease on it, the
-  oldest message it shows (its rows and any rows waiting under a menu, set after each change it
-  shows), and the window keeps that message and everything newer. Back at the newest message a
+  messages it holds the window by (its first row's, whatever the row is, a notice or a key
+  change too, and the first row's of any rows waiting under a menu, set after each change it
+  shows), and the window keeps each and everything newer. All by id, in the store's order:
+  no date decides which message is older, since a sender's clock can tie or run backwards. Back at the newest message a
   screen's own anchor goes to the newest page and the window is cut only where no other screen
   shows anything older; a screen that closes ends its lease from one place (its navigation let it
   go, or it was dismissed) and from its deinit as the backstop, once, and a late word from it
   makes no lease again. A screen kept off view (under a post's tab, another window in front)
   keeps its pages for as long as it lives. Each read checks, off the main actor, that every
-  screen's oldest message is still in it: one that slid out (messages came in) is read again
-  larger, first by as many as came in, then a page, at most twice; one deleted (for everyone, an
-  expired hidden message) gives way to the next newer in that read; past the rereads or at the
+  anchor is still in it, by the window before the read: an anchor gone whose next newer message
+  is still there past the read's first went (deleted for everyone, an expired hidden message),
+  and that message takes its place in that read; one gone whose next newer is the read's first
+  slid out (messages came in) and is read again larger, first by as many as came in, then a
+  page, at most twice. A check that answers after the window or the lease changed changes
+  nothing; past the rereads or at the
   cap an anchor gives way to the oldest message read (`anchorsMoved`), and the screen sees its top
   rows leave as when any window slides. The window never holds more than
   `FixedChoices.messagesThreadCap` (6,000 stored rows): N windows on one chat, each deep in its
@@ -15588,7 +15593,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   screen's top-of-history load and its quote search, which the gallery's Show in Chat uses;
   the report sheet, the safety design screen and Send in Plain only read or hold a thread). The
   thread's `messages` is set without the Observation macro's compare, which walked a long window
-  for a reaction near its end. Tested as a class: `ThreadLeaseTests` runs random steps of three
+  for a reaction near its end. A send's bubble in a long window (past
+  `FixedChoices.messagesMeasureWindow`, where the screen measures off the main thread too) is
+  put in a window made off the main actor with the adapter's conversion, so the main thread no
+  longer copies and walks 3,000 messages for it; in a short one it is put there at once, as
+  before. `ConversationStateCostTests.aSendShows` measures the main thread's cost and the tap
+  to the bubble at 60 and 3,000 (lead's condition: at 3,000 no later than before by more than a
+  frame, at 60 the same). A row stopped mid-glide under a still finger keeps its place through
+  a change of rows (frozen by row, not by cell, as cells are reused). Tested as a class: `ThreadLeaseTests` runs random steps of three
   screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
   on the engine's store, and checks after every step that each open screen's oldest message is
   in the window, an anchor moves only for a reason, a closed lease never comes back and the cap

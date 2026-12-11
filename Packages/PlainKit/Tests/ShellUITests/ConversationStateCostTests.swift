@@ -211,6 +211,54 @@ import UIKit
         )
     }
 
+    /// The user's own message sent, at 60 and 3,000 loaded: the main thread's cost follows the
+    /// send, not the history (Codex review on 72a3e659d: the bubble copied the window and the
+    /// adapter walked it, on the main thread), and how soon the bubble shows, the tap to its row
+    /// (`sendMs`'s moment), is printed for the old-against-new pair (lead, 2026-12-11: at 3,000
+    /// no later than before by more than a frame, at 60 the same). A second window holds the
+    /// history loaded: the send takes this one to its newest message, which alone would let the
+    /// earlier pages go.
+    @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
+        var medians: [Int: Double] = [:], references: [Int: Double] = [:]
+        for size in Self.sizes {
+            let screen = try await open(size: size, state: .twoScreens)
+            let controller = screen.controller
+            var costs: [Double] = [], reference: [Double] = [], waits: [Double] = []
+            for step in 0..<5 {
+                reference.append(Self.reference())
+                let text = "On my way \(step)"
+                var shown: ContinuousClock.Instant?
+                // The newest rows only: a walk of 3,000 here would count.
+                controller.onRowsShownForTests = { controller in
+                    guard shown == nil else { return }
+                    let there = controller.rows.suffix(4).contains { row in
+                        if case .bubble(_, let bubble) = row.row { bubble.message.text == text } else { false }
+                    }
+                    if there { shown = .now }
+                }
+                controller.composer.text = text
+                let start = Self.cpu(), tapped = ContinuousClock.now
+                controller.composer.send()
+                try await until("the bubble") { shown != nil }
+                try await quiet(screen)
+                costs.append(Self.cpu() - start)
+                let wait = (shown ?? tapped) - tapped
+                waits.append(Double(wait.components.attoseconds) / 1e15 + Double(wait.components.seconds) * 1000)
+                controller.onRowsShownForTests = nil
+            }
+            medians[size] = Self.median(costs)
+            references[size] = Self.median(reference)
+            print(
+                "COST state.send.cpu n=\(size) ms=\(String(format: "%.2f", Self.median(costs))) reference=\(String(format: "%.2f", Self.median(reference)))"
+                    + " tapToBubble=\(String(format: "%.2f", Self.median(waits))) all=\(waits.map { String(format: "%.1f", $0) })"
+            )
+            withExtendedLifetime(screen) {}
+        }
+        Self.expectFlat(
+            "a send", small: medians[60] ?? 0, large: medians[3000] ?? .infinity, calm: references[60] ?? 0, busy: references[3000] ?? 0
+        )
+    }
+
     /// Back at the newest message after reading 3,000 up: the earlier pages are let go. What
     /// that costs the main thread, against one message coming in at 60.
     @Test(.timeLimit(.minutes(10))) func theEarlierPagesLetGo() async throws {

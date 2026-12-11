@@ -850,19 +850,57 @@ import UIKit
     /// the history before it is there: the rows stop where the eye sees them, and glide on after
     /// the lift (Codex review on 120de01ff: they went on under the still finger).
     @Test func aStillFingerStopsTheRowsRise() async throws {
-        let screen = try await open(history(60))
+        // Short of a window's page: the arrival only adds a row (`.appended`, which rises).
+        let screen = try await open(history(40))
         let controller = screen.controller
-        let window = screen.model.messages(in: conversation)
+        let list = controller.collectionView
+        var window = screen.model.messages(in: conversation)
         let theirs = incoming(34)
-        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        window.append(theirs)
+        screen.model.replaceHistory(window, in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
-        let rising = controller.collectionView.visibleCells.filter { $0.layer.animation(forKey: "transform") != nil }
+        let rising = list.visibleCells.filter { $0.layer.animation(forKey: "transform") != nil }
         try #require(!rising.isEmpty, "no row rose (the arrival's motion did not start)")
         controller.fingerDown()
-        let still = controller.collectionView.visibleCells.allSatisfy { $0.layer.animation(forKey: "transform") == nil }
+        let still = list.visibleCells.allSatisfy { $0.layer.animation(forKey: "transform") == nil }
         #expect(still, "rows went on moving under the still finger")
+        /// Where each row shows on screen, the glide it stopped in included.
+        func seen() -> [ChatTimeline.RowID: CGFloat] {
+            var places: [ChatTimeline.RowID: CGFloat] = [:]
+            for cell in list.visibleCells {
+                guard let index = list.indexPath(for: cell)?.item, controller.rows.indices.contains(index) else { continue }
+                places[controller.rows[index].id] = cell.center.y + cell.transform.ty - list.contentOffset.y
+            }
+            return places
+        }
+        let before = seen()
+        // Another message under the still finger: the rows reload into other cells, and stay
+        // where the eye sees them (Codex review on 72a3e659d).
+        let next = incoming(35)
+        window.append(next)
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen, until: lastRowIs(next.id))
+        let after = seen()
+        let shifts = before.compactMap { id, place in after[id].map { abs($0 - place) } }
+        #expect(!shifts.isEmpty && shifts.allSatisfy { $0 < 0.5 }, "rows jumped under the still finger as a message came in: \(shifts)")
         controller.fingerUp()
-        #expect(controller.collectionView.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
+        #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
+    }
+
+    /// A screen holds the conversation's window by its first row, whatever that row is: a run of
+    /// notices at the top of the history is shown too, so the window keeps it (Codex review on
+    /// 72a3e659d: the lease was the first bubble in eight rows, so a run of notices left the
+    /// screen with no hold at all).
+    @Test func theScreensLeaseIsItsFirstRowWhateverItIs() async throws {
+        var messages = history(60)
+        for index in 0..<10 {
+            messages[index].kind = .notice
+            messages[index].text = "Sam added Ana."
+        }
+        let screen = try await open(messages)
+        let first = try #require(screen.controller.rows.first?.id.message)
+        #expect(first == messages[0].id)
+        #expect(screen.model.leasesForTests[screen.controller.leaseID] == [messages[0].id], "the screen does not hold the window by its first row")
     }
 
     /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,

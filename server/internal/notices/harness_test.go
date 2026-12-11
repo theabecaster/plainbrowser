@@ -111,10 +111,16 @@ type user struct {
 // device that has a push token.
 func (e *env) user(handle string) *user {
 	e.t.Helper()
+	return e.userAs(handle, ids.NewV4())
+}
+
+// userAs is user with the account id given.
+func (e *env) userAs(handle string, id ids.ID) *user {
+	e.t.Helper()
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
 	hash := sha256.Sum256(raw)
-	u := &user{id: ids.NewV4(), handle: handle, token: enc.EncodeToString(raw), device: ids.NewV4()}
+	u := &user{id: id, handle: handle, token: enc.EncodeToString(raw), device: ids.NewV4()}
 	now := e.clock.Now()
 	e.exec(`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id) VALUES ($1, $2, 'active', $3, $4)`,
 		u.id, now.Add(-30*day), handle, u.id[:])

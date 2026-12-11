@@ -11,20 +11,11 @@ import (
 // userWithID is user with a chosen account id.
 func (e *env) userWithID(handle, id string) *user {
 	e.t.Helper()
-	u := e.user(handle)
 	want, err := ids.Parse(id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	// Move the account to the chosen id (no decision names it yet).
-	e.exec(`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id)
-		SELECT $2, created_at, state, NULL, $3 FROM accounts WHERE id = $1`, u.id, want, want[:])
-	e.exec(`UPDATE sessions SET account_id = $2 WHERE account_id = $1`, u.id, want)
-	e.exec(`UPDATE devices SET account_id = $2 WHERE account_id = $1`, u.id, want)
-	e.exec(`DELETE FROM accounts WHERE id = $1`, u.id)
-	e.exec(`UPDATE accounts SET handle = $2 WHERE id = $1`, want, handle)
-	u.id = want
-	return u
+	return e.userAs(handle, want)
 }
 
 // 99-1: two accounts never share a generation, whatever their ids: these

@@ -219,14 +219,14 @@ import Testing
     @Test func linksAreFoundInWordsAndCardsOnceEachNewestFirst() async throws {
         var world = try World()
         try await world.setUp()
-        let card = try await world.message(kind: .card, body: "look https://example.com/post/1 and robin.dev", card: "https://example.com/post/1")
+        let card = try await world.message(kind: .card, body: "look https://example.com/post/1 and www.example.org", card: "https://example.com/post/1")
         try await world.message(kind: .text, body: "no address here. none at all")
         let words = try await world.message(kind: .text, body: "see https://apple.com/iphone, and http://old.example.org too")
         try await world.message(kind: .text, body: "a mail me@example.com and ftp://files.example.com stay out")
         try await world.findLinks()
         let links = try await world.all(.links)
         let urls = links.compactMap { if case .link(let l) = $0.content { l.url.absoluteString } else { nil } }
-        #expect(urls == ["http://old.example.org", "https://apple.com/iphone", "http://robin.dev", "https://example.com/post/1"])
+        #expect(urls == ["http://old.example.org", "https://apple.com/iphone", "http://www.example.org", "https://example.com/post/1"])
         let cardItem = links.first { $0.messageID == card.client.uuidString && { if case .link(let l) = $0.content { l.isCard } else { false } }($0) }
         if case .link(let l)? = cardItem?.content { #expect(l.title == "A post") } else { Issue.record("the card's address is a link") }
         #expect(links.filter { $0.messageID == words.client.uuidString }.count == 2)

@@ -320,6 +320,15 @@ struct TierTests {
         try await waitUntil("declined tab settled (\(served()))") { !restoredView.isLoading }
         #expect(posts() == 2, "\(served())")
         #expect(restored.isAwaitingResubmit)
+
+        // Discarded while it waits, then shown again: this time Send sends it.
+        harness.pool.detach(restored)
+        harness.pool.handleMemoryWarning()
+        try await waitUntil("declined tab discarded") { restored.tier == .discarded }
+        harness.pool.attach(restored, to: harness.container)
+        try await waitUntil("asked again") { harness.host.resubmitAsks == 3 }
+        try await waitUntil("sent after Send (\(served()))") { posts() == 3 && !restored.isLoading && restored.title == "B" }
+        #expect(!restored.isAwaitingResubmit)
     }
 
     @Test func crashedFormResultWaitsForReloadBeforeSendingTheFormAgain() async throws {
@@ -334,13 +343,22 @@ struct TierTests {
         #expect(posts() == 1)
 
         // The crash's reload would send the form again: the page waits for the user's reload.
-        try kill(try #require(harness.pool.existingWebView(for: tab)))
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        try kill(webView)
         try await waitUntil("waits after the crash (posts \(posts()))") { tab.isAwaitingResubmit || posts() > 1 }
         #expect(posts() == 1)
         #expect(tab.isAwaitingResubmit)
+        // A reload that is not the user's (WebKit's own, as for a restore) is held back too.
+        webView.reload()
+        try await waitUntil("WebKit's reload decided (posts \(posts()))") { tab.heldFormResends > 0 || posts() > 1 }
+        #expect(posts() == 1)
+        #expect(tab.isAwaitingResubmit)
 
+        // The user's reload sends it, once.
         tab.reload()
         try await waitUntil("sent on reload (posts \(posts()))") { posts() == 2 && !tab.isLoading && tab.title == "B" }
+        _ = try await harness.evaluate("0", in: tab)
+        #expect(posts() == 2)
         #expect(!tab.isAwaitingResubmit)
     }
 

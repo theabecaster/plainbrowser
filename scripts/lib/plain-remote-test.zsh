@@ -55,6 +55,11 @@ cd \$root/home
 if [[ -e $T/stall-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]]; then
   print \$\$ >$T/stall.pid; while [[ -e $T/stall-sync && ! -e $T/stop ]]; do sleep 0.1; done
 fi
+# While stall-gate exists, a gate asked while waiting (not the outer try, which carries the gate in
+# its environment) hangs before it runs (its pid in gate.pid), then runs once stall-gate goes.
+if [[ -e $T/stall-gate && "\$*" == *PLAIN_REMOTE_GATE_HOOK* && "\$*" != *plain_gate=* ]]; then
+  print \$\$ >$T/gate.pid; while [[ -e $T/stall-gate && ! -e $T/stop ]]; do sleep 0.1; done
+fi
 # While eat-ran exists, the host's tmp folder loses the job's records before that question.
 if [[ -e $T/eat-ran && "\$*" == *"echo ran"* ]]; then rm -f \$root/tmp/plain-remote-ran.*(N) \$root/tmp/plain-queue-rec.*(N); fi
 if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
@@ -114,7 +119,7 @@ reset_hosts() {
   local h
   stop_all
   unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS
-  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/drop-ack $T/down.* $T/hang.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -542,6 +547,27 @@ test_sync_cancel() {
   check "it never ran" eval '! started sc'
 }
 
+# A signal that comes while a gate is on its way (that gate refreshes the ticket and, for a
+# priority job, the mark) ends the job only once the gate has answered: the job's cleanup never
+# runs before it, so no ticket or mark comes back after the job ended.
+test_signal_gate() {
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  job sg mac1 PLAIN_PRIORITY=1
+  check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 20
+  : >$T/stall-gate
+  check "a gate of it is on its way" wait_for "[[ -s $T/gate.pid ]]" 20
+  kill -ALRM $(<$T/pid.sg)
+  # A job that ends at once removes its ticket now, while its gate still hangs. Bounded only to give
+  # that fault time to show; the fixed queue waits here the whole 3 s.
+  wait_for "finished sg || [[ \$(tickets fake1) == 0 ]]" 3
+  rm -f $T/stall-gate
+  check "it stops with 142" wait_for "finished sg && [[ \$(rc_of sg) == 142 ]]" 40
+  check "the gate that was on its way has ended" wait_for "! kill -0 \$(<$T/gate.pid) 2>/dev/null" 40
+  check "no ticket left" eval "[[ \$(tickets fake1) == 0 ]]"
+  check "no mark left" no_marks
+  check "it never ran" eval '! started sg'
+}
+
 # Without PLAIN_LOCAL_SLOTS=2 this Mac keeps its one slot.
 test_local_one() {
   export PLAIN_LOCAL_SLOTS=1
@@ -671,7 +697,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

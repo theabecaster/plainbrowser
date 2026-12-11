@@ -36,6 +36,9 @@ struct JoinEngineState: Sendable {
     var availabilityAsk = 0
     /// Codes this device sent an answer to (Allow), for a second Allow after a lost answer.
     var sentAnswers: Set<String> = []
+    /// How a code this device sent an answer to ended on the new phone ("failed", "cancelled"),
+    /// heard between two Allows: the next one answers with it (review final25).
+    var endedAfterSend: [String: String] = [:]
     /// The old device's side: codes other devices of the account show now.
     var pending: [String: PendingJoin] = [:]
     /// Counts `join` and `join_ended` events: a list of live codes read meanwhile is older than
@@ -483,6 +486,7 @@ extension MessagesEngine {
     func noteJoinEnded(joinID: Data, reason: String) {
         let id = Base64URL.encode(joinID)
         if joins.answered[id] != nil { joins.answered[id] = reason }
+        if joins.sentAnswers.contains(id), reason != "sent" { joins.endedAfterSend[id] = reason }
         joins.pendingChanges += 1
         if joins.pending.removeValue(forKey: id) != nil { emitPendingJoins() }
     }
@@ -558,7 +562,7 @@ extension MessagesEngine {
         } catch {
             throw .failed
         }
-        joins.answered[request.joinID] = ""
+        joins.answered[request.joinID] = joins.endedAfterSend[request.joinID] ?? ""
         defer { joins.answered.removeValue(forKey: request.joinID) }
         // An earlier Allow of this code whose answer never came may have reached the new device:
         // "used" or "gone" then means it took the key, and the wait below says how it went.

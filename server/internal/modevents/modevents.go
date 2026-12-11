@@ -1293,8 +1293,8 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			}
 			// A statement after the lock: it sees a decision committed
 			// before the lock was granted.
-			_, err = tx.Exec(ctx, `DELETE FROM target_changes WHERE target = 'b:' || $1::text
-				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1)`, id)
+			_, err = tx.Exec(ctx, `DELETE FROM target_changes WHERE target = $2
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1)`, id, "b:"+id.String())
 			return err
 		}); err != nil {
 			return err

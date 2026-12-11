@@ -18,7 +18,7 @@ func TestANoteWithAnyLinkIsRefused(t *testing.T) {
 	e.want(e.appeal(ben, ev.ID, "removed", ev.Rev, "This was not spam at all."), 200, "")
 	for _, note := range []string{
 		"See 例子.中国 for the rules",
-		"See example。com for the rules",
+		"See example．com for the rules",
 		"See 192.0.2.1/path",
 		"Call tel:+15551234567",
 		"Write to mailto:someone",

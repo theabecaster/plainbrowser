@@ -76,7 +76,7 @@ extension ConversationViewController {
         }
         // Rows waiting (a message's menu, a scroll) cover as well: shown later, they never bring
         // back what was just covered.
-        if var held = heldRows {
+        if var held = rowsAfterMenu {
             for index in held.indices {
                 guard case .bubble(_, let bubble) = held[index].row else { continue }
                 if ids.contains(bubble.message.id), held[index].cover == nil {
@@ -86,7 +86,7 @@ extension ConversationViewController {
                     held[index] = held[index].quoteCoveredInPlace()
                 }
             }
-            heldRows = held
+            rowsAfterMenu = held
         }
         if !changed.isEmpty {
             reconfigureVisible()
@@ -211,8 +211,8 @@ extension ConversationViewController {
         // screen (Hide Again) the covers then close over their messages; off it, at once.
         var hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
         // Also those still on screen or waiting to show that the loaded window no longer holds
-        // (it slid under a scroll): their rows cover too.
-        for row in rows + (heldRows ?? []) {
+        // (it slid under a message's menu): their rows cover too.
+        for row in rows + (rowsAfterMenu ?? []) {
             if case .bubble(_, let bubble) = row.row, hiddenVisit.isHidden(bubble.message, hidesMedia: hidesMedia) { hidden.insert(bubble.message.id) }
         }
         lastCovered.formUnion(hidden)

@@ -79,53 +79,74 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var hasShownFirstRows = false
     private var openInterval: OSSignpostIntervalState?
     private var sendInterval: OSSignpostIntervalState?
+    /// The message the send under way made: `messages.send` ends when its row shows, whatever
+    /// shape the rows' change takes.
+    private var sendIntervalMessage: UUID?
     /// Messages that arrived while the newest was out of view.
     private var newBelow = 0
     private var lastBoundsHeight: CGFloat = 0
-    /// The view follows the newest message: at its open, when the user's own message comes in (a
-    /// send), after Jump to Latest, and wherever the person's own scroll comes to rest near the end. Only the person's scroll (or a
-    /// jump to an older message) ends it. While it holds, every change keeps the newest message
-    /// over the composer: rows of any shape (a window that slid, an order the server set, a send
-    /// and an arrival in one change), the composer growing or emptying, the keyboard moving
-    /// (owner, 2026-12-10: a message just sent stayed under the field until a scroll down). It used
-    /// to be read again from the geometry at each change, so one change that left the view a
-    /// little above the end lost it for every send after.
-    private(set) var followsNewest = true
-    /// The finger is on the history, or its throw is still running: only then does where the view
-    /// stands decide `followsNewest`.
-    private var userScrolls = false
-    /// A scroll this screen animates (Jump to Latest, a quote's original): it decides where it ends.
-    private(set) var scrollAnimates = false
-    /// Times the rule above was found broken after a change (`messages.followBroken`), for tests.
+    /// Where the history stands, and who moves it: the one owner of the scroll position. Every
+    /// change (rows, room, the typing bubble) asks `settle`, and only the transitions below change
+    /// `place` or `mover` (chat-send-scroll lane: the owner's sent message stayed under the field;
+    /// seven review rounds of flags set from ten places did not converge, docs/decisions.md).
+    private enum Place: Equatable {
+        /// The view follows the newest message: it stands at the end, or at `shown`'s top when what
+        /// comes after it (the user's messages still waiting to be stored, which stay last) is
+        /// taller than the view, so the newest message is never pushed above the header. Set at
+        /// the open, by a send or the user's own message from another device, by Jump to Latest,
+        /// and by a scroll that rests at the end.
+        case newest(shown: UUID?)
+        /// The person reads further up: the row under the eye stays put through every change, and
+        /// Jump to Latest counts what arrives below. Set by a scroll that rests away from the end,
+        /// a jump to a quoted message, a grid opened above the view.
+        case reading
+    }
+    private enum Mover {
+        case none
+        /// The person's finger, then its throw: nothing moves the history under it; rows that
+        /// change keep the row under the eye where it is. The release decides `place`.
+        case person(Drag)
+        /// This screen's own animated move. To the newest message: a change on the way lands it
+        /// there at once. To a message: a change on the way sends it on to where that message is.
+        case glide(Glide)
+    }
+    private struct Drag {
+        /// Whether the view followed when the drag began, the row that was last then and how far
+        /// its bottom was under the view's: let go with that row back within the follow distance
+        /// of where it was (whatever came in below or left meanwhile), the view follows again.
+        var followed: Bool
+        var lastRow: ChatTimeline.RowID?
+        var under: CGFloat
+        /// The user sent during the drag: the release follows, to it.
+        var sent: UUID?
+        /// The newest message that came in below during the drag: a release that follows keeps it
+        /// in sight.
+        var newest: UUID?
+    }
+    private enum Glide: Equatable {
+        case newest
+        /// A message centered (a quote's original), or a grid's top under the header.
+        case message(UUID, top: Bool)
+    }
+    private var place = Place.newest(shown: nil)
+    private var mover = Mover.none
+    /// The view follows the newest message (tests read it).
+    var followsNewest: Bool { if case .newest = place { true } else { false } }
+    /// The finger is on the history, or its throw still runs.
+    private var userScrolls: Bool { if case .person = mover { true } else { false } }
+    /// A move this screen animates is under way (tests read it).
+    var scrollAnimates: Bool { if case .glide = mover { true } else { false } }
+    /// Each newer wish of the person's (a drag, a send, Jump to Latest, another jump): a quote
+    /// looked for further back does not jump once one came after its tap.
+    private var intents = 0
+    /// Times the rule was found broken after a change (`messages.followBroken`), for tests.
     private(set) var followBreaks = 0
-    /// Under the finger: whether the view followed the newest message when the drag began, the
-    /// row that was last then and how far its bottom was under the view's. Let go with that row
-    /// back within the follow distance of where it was (whatever came in below or left
-    /// meanwhile), the view follows again. A send during the drag follows on release too.
-    private var followedAtDrag = false
-    private var lastRowAtDrag: ChatTimeline.RowID?
-    private var underAtDrag: CGFloat = 0
-    private var sentDuringDrag = false
-    /// The newest message that came in under the finger: the release that follows again keeps it
-    /// in sight (`newestShown`), though nothing moved for it during the drag.
-    private var newestDuringDrag: UUID?
-    /// The newest message that came in or was sent while the view followed. Following, the view
-    /// stands at the end, or at this message's top when what comes after it (the user's messages
-    /// still waiting to be stored, which stay last) is taller than the view: the newest message
-    /// is never pushed above the header. A scroll that comes to rest elsewhere, or a jump, lets
-    /// it go.
-    private var newestShown: UUID?
     /// Where the newest message last stood under the view's bottom, from the last scroll or
-    /// change (not from a resize): under the finger, a keyboard or composer that gives or takes
-    /// room keeps it there, and the history rides the composer without a jump.
+    /// change (not from a resize): under the finger near the end, a keyboard or composer that
+    /// gives or takes room keeps it there, and the history rides the composer without a jump.
     private var lastSeenDistance: CGFloat = 0
-    /// The animated scroll under way goes to where the view follows (not to a quoted message).
-    private var scrollFollows = false
-    /// The quoted message an animated jump is going to: rows that change under it, or room that
-    /// changes, send it on to where that message is now.
-    private var jumpTarget: UUID?
     /// A pile of photos opened as a grid: once its rows show (measured off the main thread in a
-    /// long chat), the view brings its top into sight.
+    /// long chat), the view brings its top into sight. A drag that begins first cancels it.
     private var pendingReveal: UUID?
     #if DEBUG
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
@@ -134,6 +155,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
     /// to run UIKit's animation, so it lands the scroll itself).
     private(set) var lastScrollTarget: CGFloat?
+    /// Tests: `messages.send` is open (a send whose row has not shown).
+    var sendSignpostOpen: Bool { sendInterval != nil }
     #endif
     var replyingTo: ChatMessage?
     var editingMessage: ChatMessage?
@@ -149,22 +172,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// message to make room for its menu, often over its neighbours (a photo's caption over the
     /// file below it, design round 2026-12-07), and the blur keeps them from reading as one.
     private var menuBackdrop: UIVisualEffectView?
-    /// A message's menu is up, or closing: rows that come or go wait (`heldRows`). A message
+    /// A message's menu is up, or closing: rows that come or go wait (`rowsAfterMenu`). A message
     /// that arrives then reloads the list, which would hand the lifted message's row to another
     /// message under the menu and drop the message onto the wrong place.
     private var menuHoldsRows: Bool { menuPhase != .none }
     /// Where a hold stands: the press that lifts the message, its menu up, its menu closing.
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
-    /// The newest rows measured while a menu held them back (shown when the message has landed),
-    /// or while the person's scroll is under way (shown when it rests: nothing changes under the
-    /// finger, and a fling through a long busy chat does no row work on the main thread). Hide
-    /// covers them too (`revoke`), so they never bring back what was just covered.
-    var heldRows: [ChatRowLayout]?
-    #if DEBUG
-    /// Tests: rows wait for a menu or a scroll.
-    var holdsRows: Bool { heldRows != nil }
-    #endif
+    /// The newest rows measured while a menu held them back: shown when the message has landed.
+    /// Hide covers them too (`revoke`), so they never bring back what was just covered.
+    var rowsAfterMenu: [ChatRowLayout]?
     /// Which press holds the rows: a menu opened before the last one's drop ended keeps its hold.
     private var menuHold = 0
     /// The hold's signposts (`messages.menu.lift`, `messages.menu.drop`).
@@ -455,9 +472,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard visible != isVisible else { return }
         isVisible = visible
         model.setVisible(visible, conversation: conversationID)
-        // Off screen, a scroll is over (UIKit may never report its end): the rows it held show.
-        // Back on screen, one whose end UIKit never reported is over too.
-        if userScrolls, !visible || (!collectionView.isDragging && !collectionView.isDecelerating) { takeOverScroll() }
+        // Off screen, a scroll is over (UIKit may never report its end). Back on screen, one whose
+        // end UIKit never reported is over too. Where it rests decides the place.
+        if userScrolls, !visible || (!collectionView.isDragging && !collectionView.isDecelerating) {
+            takeOver()
+            place = isNearEnd ? .newest(shown: nil) : .reading
+        }
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
     }
@@ -470,52 +490,63 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         let height = collectionView.bounds.height
         let taken = lastBoundsHeight > 0 ? lastBoundsHeight - height : 0
-        if taken == 0 {
-            // Nothing took or gave room: the rows' own changes place the view (`apply`).
-        } else if hasShownFirstRows, followsNewest, userScrolls {
-            // Under the finger (the keyboard dragged down with it, springing back): the newest
-            // message rides the composer as far under it as it was, so nothing jumps. Set where
-            // it belongs, not moved by the change: UIKit may already have pulled the offset in as
-            // the room grew.
-            let target = max(0, layout.contentHeight - height - lastSeenDistance)
-            if collectionView.contentOffset.y != target { collectionView.contentOffset.y = target }
-        } else if hasShownFirstRows, followsNewest {
-            // Following: the newest message stays over the composer, whatever took or gave room
-            // (the keyboard, the composer growing or emptying, the suggestions, a reply's line).
-            // Set where it belongs, not moved by the change. A Jump to Latest still moving would
-            // end at the old end: the view is at the newest message now, and the jump is over.
-            let jumpCut = scrollAnimates
-            stopOwnScroll()
-            let target = followOffset()
-            if collectionView.contentOffset.y != target { collectionView.contentOffset.y = target }
-            if jumpCut { backAtNewest() }
-        } else if hasShownFirstRows, taken > 0 {
-            // Reading further up, the keyboard (or the composer) took room from below: what was at
-            // the bottom of the view stays there. Room given back leaves the view where it is.
+        // Nothing took or gave room: the rows' own changes place the view (`apply`). Otherwise the
+        // keyboard, the composer growing or emptying, the suggestions or a reply's line did.
+        var glide: Glide?
+        if taken != 0, hasShownFirstRows {
+            glide = pauseGlide()
             let maxOffset = max(0, layout.contentHeight - height)
-            collectionView.contentOffset.y = min(maxOffset, max(0, collectionView.contentOffset.y + taken))
+            // Each is set where it belongs, not moved by the change: UIKit may already have pulled
+            // the offset in as the room grew.
+            switch mover {
+            case .person where lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance):
+                // Under the finger near the end (the keyboard dragged down with it, springing
+                // back): the newest message rides the composer as far under it as it was.
+                setOffset(min(maxOffset, max(0, layout.contentHeight - height - lastSeenDistance)))
+            case .none where followsNewest:
+                // Following: the newest message stays over the composer.
+                setOffset(followOffset())
+            case .person:
+                // Under the finger further up: what is under it stays put; the room comes and goes
+                // at the bottom.
+                break
+            default:
+                // Reading further up, or a jump to a message on its way: room taken from below
+                // leaves what was at the bottom of the view there. Room given back leaves the view
+                // where it is.
+                if taken > 0 { setOffset(min(maxOffset, max(0, collectionView.contentOffset.y + taken))) }
+            }
         }
         lastBoundsHeight = height
         lastSeenDistance = distanceFromEnd
-        // Room changed under a jump to a quoted message: it goes on to where that message is now.
-        if taken != 0, scrollAnimates, !scrollFollows, let jumpTarget {
-            stopOwnScroll()
-            scroll(to: jumpTarget, flash: false)
-        }
+        // Jump to Latest cut short by the room: at the newest message now. A jump to a message
+        // goes on to where that message is now.
+        if glide == .newest { arrivedAtNewest() }
+        if case .glide(let glide) = mover, taken != 0 { startGlide(glide) }
         updateEdges()
     }
 
-    /// Ends a scroll this screen animated, where it is now.
-    private func stopOwnScroll() {
-        guard scrollAnimates else { return }
-        scrollAnimates = false
+    /// Sets the offset only when it differs (a set re-lays the visible cells).
+    private func setOffset(_ y: CGFloat) {
+        if collectionView.contentOffset.y != y { collectionView.contentOffset.y = y }
+    }
+
+    /// A change comes while this screen's own move runs: the move stops where it is. Jump to
+    /// Latest is over then (the change places the view at the newest message: `place` already
+    /// says so); a jump to a message is held and goes on after the change (`startGlide`).
+    /// Returns the move that was running.
+    @discardableResult
+    private func pauseGlide() -> Glide? {
+        guard case .glide(let glide) = mover else { return nil }
         collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+        if glide == .newest { mover = .none }
+        return glide
     }
 
     /// After a change: following, the newest message must be at the bottom of the view. When it
     /// is not, the signpost says so (Instruments, the logs) and tests count it.
     private func checkFollow(_ change: String) {
-        guard hasShownFirstRows, followsNewest, !userScrolls, !scrollAnimates else { return }
+        guard hasShownFirstRows, followsNewest, case .none = mover else { return }
         let off = abs(collectionView.contentOffset.y - followOffset())
         // A history shorter than the view has nothing below it.
         guard off > 0.5, layout.contentHeight > collectionView.bounds.height else { return }
@@ -652,17 +683,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    /// Whether `new` brings messages above the first one `old` showed (an earlier page). By
-    /// messages, not rows: a time line at the top goes or stays with what comes before it.
-    nonisolated static func addsEarlier(old: [ChatRowLayout], new: [ChatRowLayout]) -> Bool {
-        guard let first = old.first(where: { $0.id.part == .message })?.id.message,
-              let newFirst = new.first(where: { $0.id.part == .message })?.id.message, newFirst != first else { return false }
-        return new.contains { $0.id.part == .message && $0.id.message == first }
-    }
-
     /// Shows newly measured rows, keeping what is on screen where it is: rows added at the end
-    /// arrive from below (and the view follows them when it was at the end), rows added above
-    /// leave the view on the same message, and a change in place only updates the rows on screen.
+    /// arrive from below (and the view follows them when it follows the newest message), rows
+    /// added above leave the view on the same message, and a change in place only updates the rows
+    /// on screen. Where the view goes is `place`'s and `mover`'s (`settle`).
     private func apply(_ new: [ChatRowLayout]) {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesApply, "\(new.count)")
         #if DEBUG
@@ -678,50 +702,48 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // landed. A change in place (a reaction, an edit, who read it) shows at once: it fills
         // the rows that are there and reloads nothing.
         if menuHoldsRows, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
-            heldRows = new
+            rowsAfterMenu = new
             return
         }
-        // Under the person's scroll every change waits for it to rest, but an earlier page (the
-        // scroll is going up into it) and a new width (a fold, a rotation: the rows must fit).
-        if userScrolls, hasShownFirstRows, measuredWidth == layout.width, !Self.addsEarlier(old: rows, new: new) {
-            heldRows = new
-            return
-        }
-        heldRows = nil
+        rowsAfterMenu = nil
         let old = rows
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
         coverMoves = [:]
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
-        // Under the finger (a drag, its coast) nothing moves the history to the end: the rows
-        // under the eye stay put, and the view follows again when the scroll rests at the end.
-        let canMove = !userScrolls
-        // Following, a Jump to Latest still moving gives way: the rows' change places the view.
-        let jumpCut = followsNewest && scrollAnimates
-        if followsNewest { stopOwnScroll() }
-        // A jump to a quoted message still moving: the rows stay under the eye, then the jump goes
-        // on to where its message is now.
-        let quoteJump = scrollAnimates && !scrollFollows ? jumpTarget : nil
-        if quoteJump != nil { stopOwnScroll() }
-        let wasAtEnd = followsNewest && canMove
+        // This screen's own move gives way to the change: Jump to Latest is over (the change
+        // places the view at the newest message), a jump to a message goes on after it.
+        let paused = hasShownFirstRows ? pauseGlide() : nil
         // A group's faces where they stand now, before the rows change: those that move glide
         // from here (group-seen).
         let facesBefore = hasShownFirstRows && isGroup ? seenFaces(old) : [:]
-        // The first row on screen and how far its top is above the view's: what the eye is on
-        // stays put whatever changes above it.
-        var anchor: (id: ChatTimeline.RowID, offset: CGFloat)?
-        if hasShownFirstRows, !wasAtEnd {
-            let top = collectionView.contentOffset.y
-            if let index = old.indices.first(where: { (layout.frame(at: $0)?.maxY ?? 0) > top }), let frame = layout.frame(at: index) {
-                anchor = (old[index].id, top - frame.minY)
+        // The rows on screen and how far each top is above the view's: what the eye is on stays
+        // put whatever changes above it. The first of them still there after the change holds the
+        // place (the top one may be the oldest message, gone as the window slid).
+        var anchors: [(id: ChatTimeline.RowID, offset: CGFloat)] = []
+        if hasShownFirstRows {
+            let top = collectionView.contentOffset.y, bottom = top + collectionView.bounds.height
+            if var index = old.indices.first(where: { (layout.frame(at: $0)?.maxY ?? 0) > top }) {
+                while index < old.count, let frame = layout.frame(at: index), frame.minY < bottom {
+                    anchors.append((old[index].id, top - frame.minY))
+                    index += 1
+                }
             }
         }
-        /// Puts the anchored row back where it was.
+        /// Puts the first anchored row still there back where it was.
         func restoreAnchor() {
-            guard let anchor, let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { return }
-            let limit = max(0, layout.contentHeight - collectionView.bounds.height)
-            collectionView.contentOffset.y = min(limit, max(0, frame.minY + anchor.offset))
+            for anchor in anchors {
+                guard let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { continue }
+                let limit = max(0, layout.contentHeight - collectionView.bounds.height)
+                setOffset(min(limit, max(0, frame.minY + anchor.offset)))
+                return
+            }
+        }
+        /// The view where `place` and `mover` say: following and free, at the newest message;
+        /// otherwise the row under the eye stays put.
+        func settle() {
+            if case .none = mover, followsNewest { setOffset(followOffset()) } else { restoreAnchor() }
         }
         rows = new
         // Accept worked once the engine shows its row settled: the haptic says so then.
@@ -730,10 +752,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         indexByMessage = [:]
         for (index, row) in new.enumerated() where row.id.part == .message { indexByMessage[row.id.message] = index }
-        // The newest message that came in below what stayed (a send, someone's, the user's own from
-        // another device), wherever the rows put it: when the view follows (or the user's own
-        // message brings it there), it keeps that message in sight. Under the finger it is noted
-        // for the release.
+        // Messages that came in below what stayed (a send, someone's, the user's own from another
+        // device), wherever the rows put them (an earlier page comes in above the first kept row).
         if hasShownFirstRows {
             let kept = Set(oldIDs)
             let firstKept = new.indices.first { kept.contains(new[$0].id) } ?? new.count
@@ -741,14 +761,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let ownNew = fresh.contains { index in
                 if case .bubble(_, let bubble) = new[index].row { bubble.message.isOwn } else { false }
             }
-            if let newest = fresh.last {
-                if !canMove {
-                    newestDuringDrag = new[newest].id.message
-                } else if followsNewest || ownNew {
-                    newestShown = new[newest].id.message
-                }
-            }
+            if let newest = fresh.last { arrived(fresh.count, newest: new[newest].id.message, own: ownNew) }
         }
+        // Whether the view follows the newest message with nothing else moving it.
+        let follows: Bool = if case .none = mover { followsNewest } else { false }
         let heights = new.map(\.height)
         let width = measuredWidth
 
@@ -764,7 +780,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             layout.setHeights(heights, width: width)
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
-            scrollToEnd(animated: false)
+            setOffset(followOffset())
+            updateJump()
             if let openInterval {
                 Signposts.signposter.endInterval(Signposts.messagesOpenConversation, openInterval)
                 self.openInterval = nil
@@ -789,14 +806,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
                 // Reduce Motion: Hide covers in one frame, nothing fades.
                 collectionView.layoutIfNeeded()
-                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                settle()
                 reconfigureVisible()
             } else if settles, Motion.prefersCrossfade {
                 // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
                 Motion.crossfade(collectionView) {
                     self.reconfigureVisible()
                     self.collectionView.layoutIfNeeded()
-                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    settle()
                 }
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
@@ -810,7 +827,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let glide = seenMoved ? startSeenGlide(from: facesBefore, shift: 0) : nil
                 Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
-                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    settle()
                     for (cell, _) in moving { cell.settleCover() }
                     // Cells the scroll brought in are there before the faces wait in them.
                     if glide != nil { self.collectionView.layoutIfNeeded() }
@@ -824,23 +841,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             } else {
                 collectionView.layoutIfNeeded()
-                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                settle()
                 reconfigureVisible()
             }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
             // Appended: new messages at the end.
             let added = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
-            // The user's own message among them (a send, or one from their other device), also
-            // when someone's arrived in the same moment after it: the view goes to it.
-            let ownSend = added.contains { index in
-                if case .bubble(_, let bubble) = new[index.item].row { bubble.message.isOwn } else { false }
-            }
             // No batch update: the rows are placed at once, then what is on screen glides from
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
             // the engine's answer to a send does.)
-            let follows = wasAtEnd || (canMove && ownSend)
-            if follows { followsNewest = true }
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
             let senders = Set(added.compactMap { index -> UUID? in
@@ -860,9 +870,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             if follows {
-                collectionView.contentOffset.y = followOffset()
+                setOffset(followOffset())
                 collectionView.layoutIfNeeded()
-                newBelow = 0
                 updateJump()
                 let shift = collectionView.contentOffset.y - before
                 let fresh = Set(added)
@@ -909,16 +918,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0, rebase: true) {
                     Motion.animate(Motion.content) { glide.land() } completion: { glide.finish() }
                 }
-                newBelow += added.filter { new[$0.item].id.part == .message }.count
                 updateJump()
                 if handoff {
                     typingView.isHidden = true
                     typingView.alpha = 1
                 }
-            }
-            if let sendInterval {
-                Signposts.signposter.endInterval(Signposts.messagesSend, sendInterval)
-                self.sendInterval = nil
             }
         } else {
             layout.setHeights(heights, width: width)
@@ -926,24 +930,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.layoutIfNeeded()
             // Older messages came in above, one went away, the window slid as one came in (a long
             // chat's every new message), or the server set the order. Following, the newest message
-            // stays over the composer; the user's own message among those below brings the view to
-            // it, as a plain append does. Reading further up, the same message stays under the eye
-            // and Jump to Latest counts what arrived below.
-            // New messages below the first row that stayed (an earlier page comes in above it).
-            let kept = Set(oldIDs)
-            let firstKept = new.indices.first { kept.contains(new[$0].id) } ?? new.count
-            let below = new.indices.filter { $0 > firstKept && new[$0].id.part == .message && !kept.contains(new[$0].id) }
-            let ownBelow = below.contains { index in
-                if case .bubble(_, let bubble) = new[index].row { bubble.message.isOwn } else { false }
-            }
-            if wasAtEnd || (canMove && ownBelow) {
-                followsNewest = true
-                scrollToEnd(animated: false)
-            } else {
-                restoreAnchor()
-                newBelow += below.count
-                updateJump()
-            }
+            // stays over the composer; reading further up (or under the finger), the same message
+            // stays under the eye and Jump to Latest counts what arrived below (`arrived`).
+            settle()
+            updateJump()
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         placeTyping()
@@ -951,7 +941,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         checkFollow("rows")
         lastSeenDistance = distanceFromEnd
         // Back at the newest message by a Jump to Latest the rows cut short.
-        if jumpCut { backAtNewest() }
+        if paused == .newest { arrivedAtNewest() }
+        endSendIntervalIfShown()
         if let earlierInterval, newIDs.first != oldIDs.first {
             self.earlierInterval = nil
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
@@ -959,10 +950,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let pendingJump, indexByMessage[pendingJump] != nil {
             self.pendingJump = nil
             scroll(to: pendingJump, flash: true)
-        } else if let quoteJump, indexByMessage[quoteJump] != nil {
-            scroll(to: quoteJump, flash: false)
+        } else if case .glide(let glide) = mover {
+            // A jump to a message the change held: on to where its message is now.
+            startGlide(glide)
         }
-        if let pendingReveal, !expandedStacks.isEmpty {
+        if let pendingReveal, !userScrolls, !expandedStacks.isEmpty {
             self.pendingReveal = nil
             reveal(pendingReveal)
         }
@@ -1005,7 +997,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func showTyping(_ people: [ChatPerson]) {
         typingMoves += 1
-        let wasAtEnd = followsNewest && !userScrolls
+        // A Jump to Latest still moving ends here, at the newest message. A jump to a message
+        // goes on: the bubble's room is below it.
+        let jumpCut = cutGlideToNewest()
+        let follows: Bool = if case .none = mover { followsNewest } else { false }
         typingShown = true
         // A leave or a handoff still fading: the bubble starts over from here.
         typingView.layer.removeAllAnimations()
@@ -1021,18 +1016,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         typingView.show(people, isGroup: isGroup, fonts: fonts, animated: false)
         typingView.layoutIfNeeded()
         collectionView.layoutIfNeeded()
-        // Reading further up: the bubble takes its room below, and nothing on screen moves.
-        guard wasAtEnd, view.window != nil else {
+        // Reading further up (or under the finger): the bubble takes its room below, and nothing
+        // on screen moves.
+        guard follows, view.window != nil else {
+            if jumpCut { arrivedAtNewest() }
             updateJump()
             updateEdges()
             return
         }
-        // A Jump to Latest still moving ends here, at the newest message.
-        let jumpCut = scrollAnimates
-        stopOwnScroll()
-        collectionView.contentOffset.y = followOffset()
+        setOffset(followOffset())
         collectionView.layoutIfNeeded()
-        if jumpCut { backAtNewest() }
+        if jumpCut { arrivedAtNewest() }
         let shift = collectionView.contentOffset.y - before
         let cells = collectionView.visibleCells
         typingView.alpha = 0
@@ -1076,10 +1070,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.typingView.alpha = 1
             self.typingView.bubbleView.transform = .identity
             let before = self.collectionView.contentOffset.y
-            let wasAtEnd = self.followsNewest && !self.userScrolls
-            // A jump to a quoted message still moving goes on to it: the bubble's room leaves
-            // below, under the jump.
-            if self.scrollAnimates, !self.scrollFollows {
+            // A jump to a message still moving goes on to it: the bubble's room leaves below,
+            // under the jump.
+            if case .glide(.message) = self.mover {
                 self.layout.footer = 0
                 self.collectionView.layoutIfNeeded()
                 self.updateJump()
@@ -1088,17 +1081,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return
             }
             // A Jump to Latest still moving ends here, at the newest message.
-            let jumpCut = self.scrollAnimates
-            self.stopOwnScroll()
+            let jumpCut = self.cutGlideToNewest()
+            let follows: Bool = if case .none = self.mover { self.followsNewest } else { false }
             // The offset moves inside the shorter content before the content shrinks. Left past
             // the end, the scroll view brings it back itself, in its own animation and on top
             // of this one: the history then came to rest a bubble too low.
             let limit = max(0, self.layout.contentHeight - self.layout.footer - self.collectionView.bounds.height)
             let follow = self.followOffset(contentHeight: self.layout.contentHeight - self.layout.footer)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: wasAtEnd ? follow : min(before, limit)), animated: false)
+            let target = follows ? follow : min(before, limit)
+            if target != before { self.collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false) }
             self.layout.footer = 0
             self.collectionView.layoutIfNeeded()
-            if jumpCut { self.backAtNewest() }
+            if jumpCut { self.arrivedAtNewest() }
             let shift = self.collectionView.contentOffset.y - before
             let cells = self.collectionView.visibleCells
             if shift != 0, !Motion.prefersCrossfade {
@@ -1236,16 +1230,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         tapback?.dismiss(animated: true)
         if !userScrolls {
-            followedAtDrag = followsNewest
-            lastRowAtDrag = rows.last?.id
-            underAtDrag = lastRowUnder() ?? 0
-            sentDuringDrag = false
-            newestDuringDrag = nil
+            // The finger takes the history, also from a move of this screen's own still running.
+            var drag = Drag(followed: followsNewest, lastRow: rows.last?.id, under: 0)
+            drag.under = lastRowUnder(drag) ?? 0
+            mover = .person(drag)
         }
-        userScrolls = true
-        // The finger takes over from a jump still moving.
-        scrollAnimates = false
-        jumpTarget = nil
+        intents += 1
+        // What waited to move the view (a grid's reveal, a quote looked for further back) gives
+        // way to the person's own scroll.
+        pendingReveal = nil
+        pendingJump = nil
         if scrollInterval == nil { scrollInterval = Signposts.signposter.beginInterval(Signposts.messagesMediaScroll) }
     }
 
@@ -1255,56 +1249,90 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endUserScroll() }
 
-    /// The person's scroll has come to rest: at the end, the view follows the newest message again.
+    /// The person's scroll has come to rest: where it rests decides the place.
     private func endUserScroll() {
-        userScrolls = false
-        // Let go where the view followed when the drag began (the row that was last then about
-        // as far under the view's bottom): what came in below meanwhile, or left, does not count.
-        let back = followedAtDrag && lastRowUnder().map { abs($0 - underAtDrag) < CGFloat(FixedChoices.messagesFollowDistance) } == true
-        if sentDuringDrag || back {
-            // The send made during the drag, or the newest message the view kept in sight; what
-            // came in under the finger after them is newer still.
-            followsNewest = true
-            if let newestDuringDrag { newestShown = newestDuringDrag }
-        } else {
-            newestShown = nil
-            followsNewest = isNearEnd
-        }
-        lastRowAtDrag = nil
-        sentDuringDrag = false
-        newestDuringDrag = nil
+        guard case .person(let drag) = mover else { return }
+        mover = .none
         endScrollInterval()
-        // What changed during the scroll shows now, placed by the follow just decided.
-        releaseScrollHold()
+        // Let go where the view followed when the drag began (the row that was last then about as
+        // far under the view's bottom: what came in below meanwhile, or left, does not count), or
+        // after a send during the drag: the view follows, to the newest that came in, the send,
+        // or what it kept in sight before. Elsewhere at the end it follows the end.
+        let back = drag.followed && lastRowUnder(drag).map { abs($0 - drag.under) < CGFloat(FixedChoices.messagesFollowDistance) } == true
+        if drag.sent != nil || back {
+            let kept: UUID? = if case .newest(let shown) = place { shown } else { nil }
+            place = .newest(shown: drag.newest ?? drag.sent ?? kept)
+        } else {
+            place = isNearEnd ? .newest(shown: nil) : .reading
+        }
         // Resting near the end, the view settles on the newest message: what came in under the
         // finger shows whole over the composer.
-        if followsNewest, abs(collectionView.contentOffset.y - followOffset()) > 0.5 {
-            scrollToEnd(animated: true)
-            if scrollAnimates { return }
+        if followsNewest {
+            newBelow = 0
+            if abs(collectionView.contentOffset.y - followOffset()) > 0.5 { return startGlide(.newest) }
         }
         updateJump()
-        backAtNewest()
+        endSendIntervalIfShown()
+        arrivedAtNewest()
     }
 
-    /// The person is at the newest message again (a scroll came to rest there, Jump to Latest
-    /// arrived): the pages read on the way up are let go, so a long chat's next change costs one
-    /// page, not the whole way up (chat-send-scroll lane). The rows above leave out of sight.
-    private func backAtNewest() {
+    /// This screen moves the history itself (a jump, a reveal) while the person's throw still
+    /// coasts: the throw is over, and the move decides the place.
+    private func takeOver() {
+        guard userScrolls else { return }
+        mover = .none
+        collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+        endScrollInterval()
+    }
+
+    /// Messages came in below what stayed: `count` of them, `newest` last, the user's own among
+    /// them or not. Following, the view keeps the newest in sight. The user's own message (a
+    /// send, or one from their other device) brings the view back to the newest. Under the finger
+    /// they are noted for the release; reading further up, Jump to Latest counts them.
+    private func arrived(_ count: Int, newest: UUID, own: Bool) {
+        switch mover {
+        case .person(var drag):
+            drag.newest = newest
+            mover = .person(drag)
+            newBelow += count
+        case .glide where own:
+            // A jump to a message gives way to the user's own message.
+            mover = .none
+            fallthrough
+        case .none, .glide:
+            if followsNewest || own {
+                place = .newest(shown: newest)
+                newBelow = 0
+            } else {
+                newBelow += count
+            }
+        }
+    }
+
+    /// The person is at the newest message with nothing moving the history (a scroll came to rest
+    /// there, Jump to Latest arrived, a send): the pages read on the way up are let go, so a long
+    /// chat's next change costs one page, not the whole way up. The rows above leave out of sight.
+    private func arrivedAtNewest() {
         // Not while a quoted message is being looked for further up.
-        guard followsNewest, hasShownFirstRows, !userScrolls, pendingJump == nil else { return }
+        guard followsNewest, hasShownFirstRows, case .none = mover, pendingJump == nil else { return }
         model.dropEarlier(in: conversationID)
     }
 
-    /// A scroll this screen animated has ended (Jump to Latest, a quote's original).
+    /// A move this screen animated has ended (Jump to Latest, a quote's original).
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        guard scrollAnimates else { return }
-        scrollAnimates = false
-        jumpTarget = nil
-        // A glide to the newest message keeps following; a jump to a quote follows only if it
-        // ended at the end.
-        if !scrollFollows { followsNewest = isNearEnd }
+        guard case .glide(let glide) = mover else { return }
+        glideEnded(glide)
+    }
+
+    private func glideEnded(_ glide: Glide) {
+        mover = .none
+        // At the newest message, Jump to Latest follows (`place` says so since the tap); a jump
+        // to a message follows only if it ended at the end.
+        if case .message = glide { place = isNearEnd ? .newest(shown: nil) : .reading }
+        if followsNewest { newBelow = 0 }
         updateJump()
-        backAtNewest()
+        endSendIntervalIfShown()
+        arrivedAtNewest()
     }
 
     private func endScrollInterval() {
@@ -1314,9 +1342,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // The person's scroll decides whether the view follows the newest message; this screen's
-        // own moves of the offset never do.
-        if userScrolls { followsNewest = isNearEnd }
         // A resize moves the offset too (UIKit pulls it in as the room grows): not a place seen.
         if collectionView.bounds.height == lastBoundsHeight { lastSeenDistance = distanceFromEnd }
         updateEdges()
@@ -1357,40 +1382,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private var isNearEnd: Bool { distanceFromEnd < CGFloat(FixedChoices.messagesFollowDistance) }
 
-    /// The scroll's hold is over: the rows held show.
-    private func releaseScrollHold() {
-        guard !userScrolls else { return }
-        if let held = heldRows, !menuHoldsRows {
-            heldRows = nil
-            apply(held)
-        }
-    }
-
-    /// This screen moves the history itself (a jump, a reveal) while the person's throw still
-    /// coasts: the throw is over, its hold ends, and the move decides where the view stands.
-    private func takeOverScroll() {
-        guard userScrolls else { return }
-        userScrolls = false
-        lastRowAtDrag = nil
-        sentDuringDrag = false
-        newestDuringDrag = nil
-        endScrollInterval()
-        releaseScrollHold()
-    }
-
     /// How far the bottom of the row that was last when the drag began is under the view's bottom
     /// (nil once it is gone).
-    private func lastRowUnder() -> CGFloat? {
-        guard let lastRowAtDrag, let index = rows.lastIndex(where: { $0.id == lastRowAtDrag }), let frame = layout.frame(at: index) else { return nil }
+    private func lastRowUnder(_ drag: Drag) -> CGFloat? {
+        guard let lastRow = drag.lastRow, let index = rows.lastIndex(where: { $0.id == lastRow }), let frame = layout.frame(at: index) else { return nil }
         return frame.maxY - (collectionView.contentOffset.y + collectionView.bounds.height)
     }
 
-    /// Where the view stands while it follows the newest message: the end, or `newestShown`'s top
-    /// when the rows after it are taller than the view. `contentHeight`: the history's height
+    /// Where the view stands while it follows the newest message: the end, or the shown message's
+    /// top when the rows after it are taller than the view. `contentHeight`: the history's height
     /// about to be (a typing bubble leaving).
     private func followOffset(contentHeight: CGFloat? = nil) -> CGFloat {
         let end = max(0, (contentHeight ?? layout.contentHeight) - collectionView.bounds.height)
-        guard let newestShown, let index = indexByMessage[newestShown], let frame = layout.frame(at: index) else { return end }
+        guard case .newest(let shown?) = place, let index = indexByMessage[shown], let frame = layout.frame(at: index) else { return end }
         let height = collectionView.bounds.height
         if frame.height <= height {
             // Whole: its top at the view's top when what follows would push it up.
@@ -1401,44 +1405,57 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return frame.maxY > end + 0.5 ? end : max(0, frame.maxY - height)
     }
 
-    /// The view goes to the newest message and follows it.
-    private func scrollToEnd(animated: Bool) {
-        followsNewest = true
-        scrollFollows = true
-        let target = followOffset()
-        scrollTo(offset: target, animated: animated)
-        newBelow = 0
-        updateJump()
+    /// Where a move of this screen's own goes now.
+    private func offset(for glide: Glide) -> CGFloat {
+        switch glide {
+        case .newest:
+            return followOffset()
+        case .message(let id, let top):
+            guard let index = indexByMessage[id], let frame = layout.frame(at: index) else { return collectionView.contentOffset.y }
+            let height = collectionView.bounds.height
+            let limit = max(0, layout.contentHeight - height)
+            // A grid's top under the header; a quote's original centered, as far as the history
+            // allows.
+            return min(limit, max(0, top ? frame.minY - Spacing.s : (frame.midY - height / 2).rounded()))
+        }
     }
 
-    /// Moves the history to `offset`, animated where motion is wanted. An animated move holds
-    /// `scrollAnimates` until it ends; a move to where the view already is ends at once (UIKit
-    /// reports no end for it).
-    private func scrollTo(offset: CGFloat, animated: Bool) {
-        if animated, abs(collectionView.contentOffset.y - offset) > 0.5 {
-            if Motion.prefersCrossfade {
-                // Reduce Motion: the history crossfades to its new place (docs/ui-motion.md).
-                Motion.crossfade(collectionView) { self.collectionView.contentOffset.y = offset }
-            } else {
-                scrollAnimates = true
-                #if DEBUG
-                lastScrollTarget = offset
-                #endif
-                collectionView.setContentOffset(CGPoint(x: 0, y: offset), animated: true)
-            }
+    /// Moves the history where `glide` goes: animated (a crossfade with Reduce Motion,
+    /// docs/ui-motion.md). Started again, it goes on from where the history stands to where the
+    /// target is now. A move to where the view already is ends at once (UIKit reports no end for
+    /// it).
+    private func startGlide(_ glide: Glide) {
+        let target = offset(for: glide)
+        guard abs(collectionView.contentOffset.y - target) > 0.5 else { return glideEnded(glide) }
+        if Motion.prefersCrossfade {
+            Motion.crossfade(collectionView) { self.collectionView.contentOffset.y = target }
+            glideEnded(glide)
         } else {
-            collectionView.contentOffset.y = offset
+            mover = .glide(glide)
+            #if DEBUG
+            lastScrollTarget = target
+            #endif
+            collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: true)
         }
+    }
+
+    /// Jump to Latest stops where it is when a change comes: the change places the view at the
+    /// newest message. True when one was running.
+    private func cutGlideToNewest() -> Bool {
+        guard case .glide(.newest) = mover else { return false }
+        pauseGlide()
+        return true
     }
 
     private func jumpToLatest() {
         Signposts.signposter.emitEvent(Signposts.messagesJumpToLatest)
-        takeOverScroll()
+        takeOver()
+        intents += 1
+        pendingJump = nil
         // The very end, asked for.
-        newestShown = nil
-        scrollToEnd(animated: true)
-        // There at once (Reduce Motion, or already there): no animation's end to wait for.
-        if !scrollAnimates { backAtNewest() }
+        place = .newest(shown: nil)
+        newBelow = 0
+        startGlide(.newest)
     }
 
     private func updateJump() {
@@ -1465,20 +1482,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func scroll(to message: UUID, flash: Bool) {
-        takeOverScroll()
-        guard let index = indexByMessage[message], let frame = layout.frame(at: index) else { return }
+        takeOver()
+        intents += 1
+        guard let index = indexByMessage[message] else { return }
         let indexPath = IndexPath(item: index, section: 0)
         // Centered, as far as the history allows. The view follows the newest message again only
-        // if that is where the jump ends.
-        let limit = max(0, layout.contentHeight - collectionView.bounds.height)
-        let target = min(limit, max(0, (frame.midY - collectionView.bounds.height / 2).rounded()))
-        followsNewest = false
-        newestShown = nil
-        scrollFollows = false
-        jumpTarget = message
-        scrollTo(offset: target, animated: true)
-        if !scrollAnimates { jumpTarget = nil }
-        if !scrollAnimates { followsNewest = isNearEnd }
+        // if that is where the jump ends (`glideEnded`).
+        pauseGlide()
+        place = .reading
+        startGlide(.message(message, top: false))
         updateJump()
         guard flash else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -1500,6 +1512,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
         guard !loadingEarlier else { return }
         loadingEarlier = true
+        let intentsAtTap = intents
         Task { [weak self] in
             guard let self else { return }
             var found: UUID?
@@ -1511,6 +1524,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             self.loadingEarlier = false
             guard let found else { return notFound() }
+            // The person scrolled, sent or jumped since the tap: that is where they are now.
+            guard self.intents == intentsAtTap else { return }
             // The rows are measured off the main thread: the jump lands once they are in.
             if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pendingJump = found }
         }
@@ -1586,7 +1601,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A draft save still waiting would write the sent text back.
         draftTask?.cancel()
         draftTask = nil
-        sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
+        beginSendInterval()
         // A link that became a card goes as the card alone when the text is only the link.
         var body = message.text
         var mentions = message.mentions
@@ -1607,16 +1622,43 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// A send from this screen: the view goes to it, wherever its row lands (after messages still
     /// waiting to be stored, say), and follows the newest message from here. Back at the newest
-    /// message, the earlier pages read on the way up go. Under the finger the release decides
+    /// message, the earlier pages read on the way up go. Under the finger the release follows
     /// (`endUserScroll`).
     private func followSend(_ id: UUID) {
-        newestShown = id
-        guard !userScrolls else {
-            sentDuringDrag = true
+        sendIntervalMessage = id
+        // A quote still looked for further back gives way to the send.
+        intents += 1
+        pendingJump = nil
+        if case .person(var drag) = mover {
+            drag.sent = id
+            mover = .person(drag)
             return
         }
-        followsNewest = true
-        backAtNewest()
+        // A jump still moving is over: the send is where the view goes.
+        pauseGlide()
+        mover = .none
+        place = .newest(shown: id)
+        newBelow = 0
+        updateJump()
+        arrivedAtNewest()
+    }
+
+    /// `messages.send` ends when the sent message's row is in sight, whatever shape the rows'
+    /// change took (an append, a window that slid), or once a release or a glide brings it there.
+    private func endSendIntervalIfShown() {
+        guard let sendInterval, let sent = sendIntervalMessage, let index = indexByMessage[sent],
+              let frame = layout.frame(at: index), frame.intersects(collectionView.bounds) else { return }
+        Signposts.signposter.endInterval(Signposts.messagesSend, sendInterval)
+        self.sendInterval = nil
+        sendIntervalMessage = nil
+    }
+
+    /// `messages.send`, from the tap until the sent message's row is in sight. A send before the
+    /// last one showed ends that one's interval: one is open at a time.
+    private func beginSendInterval() {
+        if let sendInterval { Signposts.signposter.endInterval(Signposts.messagesSend, sendInterval) }
+        sendIntervalMessage = nil
+        sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
     }
 
     /// Photos and videos go as one message with the text as its caption; each file as its own.
@@ -1625,7 +1667,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         draftTask?.cancel()
         draftTask = nil
         Signposts.signposter.emitEvent(Signposts.messagesSendMedia, "\(attachments.count)")
-        sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
+        beginSendInterval()
         let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
         if let last = ids.last { followSend(last) }
@@ -2072,8 +2114,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
-        guard let held = heldRows, !userScrolls else { return }
-        heldRows = nil
+        guard let held = rowsAfterMenu else { return }
+        rowsAfterMenu = nil
         apply(held)
     }
 
@@ -2268,7 +2310,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A pile of photos opens as a grid, in full view.
     private func openStack(_ id: UUID) {
         Signposts.signposter.emitEvent(Signposts.messagesStack, "expand")
-        takeOverScroll()
+        takeOver()
         expandedStacks.insert(id)
         animateNextLayout = true
         // Revealed when its grid's rows show: here and now in a short chat, a moment later in a
@@ -2288,13 +2330,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard let index = indexByMessage[message], let frame = layout.frame(at: index) else { return }
         let top = collectionView.contentOffset.y
         guard frame.minY < top + Spacing.s else { return }
-        let target = max(0, frame.minY - Spacing.s)
-        stopOwnScroll()
+        let target = offset(for: .message(message, top: true))
+        pauseGlide()
+        mover = .none
         Motion.animate(Motion.content, crossfading: collectionView) { self.collectionView.contentOffset.y = target }
         // The grid is what the person looks at now: the view follows the newest message only if
         // it is still at the end.
-        newestShown = nil
-        followsNewest = isNearEnd
+        place = isNearEnd ? .newest(shown: nil) : .reading
         updateJump()
     }
 
@@ -2529,13 +2571,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let visible = collectionView.bounds
         let shown = visible.intersection(frame)
         if shown.isNull || shown.height < frame.height / 2 {
-            takeOverScroll()
-            stopOwnScroll()
+            takeOver()
+            pauseGlide()
+            mover = .none
             let target = frame.midY - visible.height / 2
             collectionView.contentOffset.y = min(max(0, target), max(0, layout.contentHeight - visible.height))
             collectionView.layoutIfNeeded()
-            newestShown = nil
-            followsNewest = isNearEnd
+            place = isNearEnd ? .newest(shown: nil) : .reading
+            updateJump()
         }
     }
 

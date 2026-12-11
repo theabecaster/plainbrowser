@@ -120,6 +120,27 @@ import UIKit
         return frame.maxY <= bottom + 0.5 && frame.minY >= top - 0.5
     }
 
+    /// Lands this screen's own animated move where it was sent: a package test has no display, so
+    /// UIKit's animation never ends by itself.
+    private func landGlide(_ screen: Screen) {
+        guard screen.controller.scrollAnimates, let target = screen.controller.lastScrollTarget else { return }
+        screen.list.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        screen.controller.scrollViewDidEndScrollingAnimation(screen.list)
+    }
+
+    /// The first row on screen, and how far its top is under the view's top.
+    private func rowUnderTheEye(_ screen: Screen) throws -> (id: ChatTimeline.RowID, onScreen: CGFloat) {
+        let top = screen.list.contentOffset.y
+        let index = try #require(screen.controller.rows.indices.first { (screen.controller.layout.frame(at: $0)?.maxY ?? 0) > top })
+        return (screen.controller.rows[index].id, try #require(screen.controller.layout.frame(at: index)).minY - top)
+    }
+
+    /// How far `row` moved on screen since `before`.
+    private func moved(_ screen: Screen, _ before: (id: ChatTimeline.RowID, onScreen: CGFloat)) throws -> CGFloat {
+        let index = try #require(screen.controller.rows.firstIndex { $0.id == before.id })
+        return try #require(screen.controller.layout.frame(at: index)).minY - screen.list.contentOffset.y - before.onScreen
+    }
+
     private func describe(_ screen: Screen) -> String {
         "\(screen.distanceFromEnd) pt of history under the composer, offset \(screen.list.contentOffset.y), view \(screen.list.bounds.height), content \(screen.controller.layout.contentHeight)"
     }
@@ -184,6 +205,9 @@ import UIKit
         screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
         try await settle(screen) { $0.controller.indexByMessage[gone] == nil && $0.controller.rows.last?.id.message == id }
         #expect(shows(screen, id), "the sent message is under the composer: \(describe(screen))")
+        // `messages.send` ends when the row shows, though it came as a window that slid (Codex
+        // review, round 7: it ended only for a plain append).
+        #expect(!screen.controller.sendSignpostOpen, "messages.send is still open")
     }
 
     /// The other order in a long history: the send's own rows show first (the view goes to them),
@@ -398,8 +422,9 @@ import UIKit
     }
 
     /// Following a message that came in, the finger goes down near the end and holds while a
-    /// burst taller than the view comes in: let go there, the view goes to the newest of them,
-    /// not to the one it kept in sight before (Codex review, round 4).
+    /// burst taller than the view comes in: its rows come in below and nothing under the finger
+    /// moves; let go there, the view goes to the newest of them, not to the one it kept in sight
+    /// before (Codex review, round 4).
     @Test func aBurstUnderTheFingerShowsItsNewestOnRelease() async throws {
         let messages = history(60)
         let screen = try await open(messages)
@@ -409,14 +434,17 @@ import UIKit
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
         screen.controller.scrollViewDidScroll(list)
+        let resting = list.contentOffset.y
         let burst = (9..<18).map { incoming($0, text: "Look at this view, the whole valley is clear today and you can see the lake.") }
         screen.model.replaceHistory(messages + [first] + burst, in: conversation)
         let newest = try #require(burst.last?.id)
-        try await settle(screen) { $0.controller.holdsRows }
-        #expect(screen.controller.rows.last?.id.message == first.id, "the burst waits for the release")
+        try await settle(screen, until: lastRowIs(newest))
+        #expect(abs(list.contentOffset.y - resting) < 0.5, "nothing moves under the finger: \(describe(screen))")
+        #expect(!shows(screen, newest))
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         #expect(screen.controller.followsNewest, "\(describe(screen))")
-        try await settle(screen) { $0.controller.rows.last?.id.message == newest && abs($0.distanceFromEnd) < 0.5 }
+        landGlide(screen)
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
         #expect(shows(screen, newest), "\(describe(screen))")
     }
 
@@ -431,56 +459,79 @@ import UIKit
         screen.controller.scrollViewDidScroll(list)
         let tall = incoming(7, text: String(repeating: "A long story about the route and the weather on the way. ", count: 8))
         screen.model.replaceHistory(messages + [tall], in: conversation)
-        try await settle(screen) { $0.controller.holdsRows }
+        try await settle(screen, until: lastRowIs(tall.id))
         list.contentOffset.y -= 200
         screen.controller.scrollViewDidScroll(list)
         screen.model.replaceHistory(messages, in: conversation)
-        try await settle(screen) { $0.controller.measuredMessages.count == messages.count }
+        try await settle(screen) { $0.controller.indexByMessage[tall.id] == nil }
         let resting = list.contentOffset.y
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
-        try await settle(screen) { !$0.controller.holdsRows }
-        #expect(screen.controller.indexByMessage[tall.id] == nil, "it never showed")
         #expect(!screen.controller.followsNewest, "let go \(screen.distanceFromEnd) pt up: \(describe(screen))")
         #expect(!screen.controller.scrollAnimates && abs(list.contentOffset.y - resting) < 0.5, "the view stays: \(describe(screen))")
     }
 
-    /// Sent while the finger holds the history far up (the bubble waits for the release): let go,
-    /// the view goes to the send (Codex review, round 3: the send was never shown after).
+    /// Sent while the finger holds the history far up: the bubble comes in below and nothing under
+    /// the finger moves; let go, the view goes to the send (Codex review, round 3: the send was
+    /// never shown after).
     @Test func aSendUnderTheFingerShowsOnRelease() async throws {
         let screen = try await open(history(60))
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
         list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - 400)
         screen.controller.scrollViewDidScroll(list)
-        let resting = list.contentOffset.y
+        let eye = try rowUnderTheEye(screen)
         let id = try #require(send(screen, "Typed with the other thumb"))
-        try await settle(screen) { $0.controller.holdsRows }
-        #expect(screen.controller.indexByMessage[id] == nil && abs(list.contentOffset.y - resting) < 0.5, "nothing changes under the finger: \(describe(screen))")
+        try await settle(screen, until: lastRowIs(id))
+        let shift = try moved(screen, eye)
+        #expect(abs(shift) < 0.5 && !shows(screen, id), "nothing moves under the finger: \(describe(screen))")
+        // `messages.send` runs until the message is in sight (Codex review, round 8).
+        #expect(screen.controller.sendSignpostOpen, "messages.send ended with the message out of sight")
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         #expect(screen.controller.followsNewest, "\(describe(screen))")
-        try await settle(screen) { $0.controller.rows.last?.id.message == id && abs($0.distanceFromEnd) < 0.5 }
+        landGlide(screen)
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
         #expect(shows(screen, id), "\(describe(screen))")
+        #expect(!screen.controller.sendSignpostOpen, "messages.send is still open")
         #expect(screen.controller.followsNewest)
     }
 
-    /// A message comes in while the finger drags near the end: nothing changes under the finger,
-    /// no row work on the main thread; let go near the end, the message shows over the composer.
-    @Test func anArrivalUnderTheFingerWaitsForTheRelease() async throws {
+    /// A message comes in while the finger drags near the end, and the window slides (its oldest
+    /// message leaves above): the rows under the finger stay put; let go near the end, the message
+    /// shows over the composer.
+    @Test func anArrivalUnderTheFingerMovesNothingUntilTheRelease() async throws {
         let screen = try await open(history(60))
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
         list.contentOffset.y = screen.controller.layout.contentHeight - list.bounds.height - 30
         screen.controller.scrollViewDidScroll(list)
-        let resting = list.contentOffset.y
-        let rowsBefore = screen.controller.rows.map(\.id)
+        let eye = try rowUnderTheEye(screen)
         let theirs = incoming(5)
         screen.model.replaceHistory(Array(screen.model.messages(in: conversation).dropFirst()) + [theirs], in: conversation)
-        try await settle(screen) { $0.controller.holdsRows }
-        #expect(screen.controller.rows.map(\.id) == rowsBefore && abs(list.contentOffset.y - resting) < 0.5, "nothing changes under the finger")
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let shift = try moved(screen, eye)
+        #expect(abs(shift) < 0.5, "the row under the finger moved \(shift) pt: \(describe(screen))")
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         #expect(screen.controller.followsNewest, "let go where the end was: the view follows again (\(describe(screen)))")
-        try await settle(screen) { $0.controller.rows.last?.id.message == theirs.id && abs($0.distanceFromEnd) < 0.5 }
+        landGlide(screen)
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
         #expect(shows(screen, theirs.id), "\(describe(screen))")
+    }
+
+    /// Reading further up with the finger down, the keyboard comes back up (an interactive
+    /// dismiss let go): what is under the finger stays where it was, and the newest message stays
+    /// as far below (Codex review, round 3: a resize under the finger snapped the view).
+    @Test func theKeyboardUnderTheFingerFarUpMovesNothing() async throws {
+        let screen = try await open(history(60), keyboardUp: false)
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - 600)
+        screen.controller.scrollViewDidScroll(list)
+        let eye = try rowUnderTheEye(screen)
+        setKeyboard(screen, up: true)
+        let shift = try moved(screen, eye)
+        #expect(abs(shift) < 0.5, "the row under the finger moved \(shift) pt: \(describe(screen))")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(!screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
     }
 
     // MARK: A long chat
@@ -637,7 +688,7 @@ import UIKit
         let theirs = incoming(20)
         screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
-        #expect(!screen.controller.holdsRows, "nothing waits")
+        #expect(screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
         #expect(shows(screen, theirs.id), "\(describe(screen))")
     }
 
@@ -681,6 +732,34 @@ import UIKit
         try await settle(screen, until: lastRowIs(theirs.id))
         let after = try #require(screen.controller.indexByMessage[pile.id].flatMap { screen.controller.layout.frame(at: $0) }).minY - screen.list.contentOffset.y
         #expect(abs(after - top) < 0.5, "the grid moved \(after - top) pt")
+    }
+
+    /// In a long chat (measured off the main thread) a pile of photos opens, and the finger takes
+    /// the history before the grid's rows show: the grid's reveal does not pull the history from
+    /// under the finger (Codex review, round 7).
+    @Test func aGridRevealWaitingGivesWayToTheFinger() async throws {
+        var messages = history(260)
+        var pile = ChatMessage(id: MessagesFixtureModel.id(71_400), sender: sam, isOwn: false, text: "", date: Date())
+        pile.media = (0..<10).map { ChatMedia(id: "pile/\($0)", index: $0, kind: .photo, aspect: 1) }
+        messages.insert(pile, at: 240)
+        let screen = try await open(messages)
+        let pileIndex = try #require(screen.controller.indexByMessage[pile.id])
+        let pileHeight = screen.controller.rows[pileIndex].height
+        // The pile's top under the header: a reveal would move the history to it.
+        let pileTop = try #require(screen.controller.layout.frame(at: pileIndex)).minY
+        let list = screen.list
+        list.contentOffset.y = pileTop + 40
+        screen.controller.openStackForTests(pile.id)
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y += 80
+        screen.controller.scrollViewDidScroll(list)
+        let eye = try rowUnderTheEye(screen)
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[pile.id].map { screen.controller.rows[$0].height > pileHeight } ?? false
+        }
+        let shift = try moved(screen, eye)
+        #expect(abs(shift) < 0.5, "the grid's reveal moved the history under the finger by \(shift) pt: \(describe(screen))")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.

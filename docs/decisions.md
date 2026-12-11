@@ -15324,7 +15324,7 @@ the screen.
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
 
-## Messages: the history follows the newest message as a state; a change costs what it changed (owner, 2026-12-10, chat-send-scroll)
+## Messages: one owner of the history's scroll position; a change costs what it changed (owner, 2026-12-10, chat-send-scroll)
 
 The owner, on the TestFlight build, in the only group chat of his production account: "the
 message I just sent would go under the text field", several plain-text sends in a row with the
@@ -15344,32 +15344,47 @@ and performant bad message scrolling shows bad quality right off the bat."
   320 pt below sat under the composer with no Jump to Latest and no count. Four tests of
   `ConversationPinTests` failed on the code before (`build/chat-send-scroll-proof/failing-first/`).
   How the owner's view came to rest above the end is not known; every way there ends the same.
-- **The fix.** `followsNewest` is the screen's state. It is set at open, when the user's own
-  message comes in below (from this screen, wherever its row lands: `followOnArrival`; or from
-  another device), after Jump to Latest, and when the person's scroll comes to rest within
-  `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll away or a
-  jump to an older message ends it. Following, the view stands at the end, or at the newest
-  message's top when what comes after it is taller than the view (the user's messages still
-  waiting to be stored stay last, so a send or an arrival lands before them): that message is
-  never pushed above the header, through every later change. Under the finger (a drag and its
-  coast) the rows do not change: every change waits for the scroll to rest, but an earlier page,
-  which the scroll is going up into (told by messages, not by the time line at the top, which
-  moves with them). So nothing moves under the finger, and a fling through a long busy chat does
-  no row work (layout, rows shown) on the main thread. A jump, a quote's jump or a photo grid opening while a throw still coasts ends
-  the throw and shows what waited. A quote's jump that rows or room change under goes on to
-  where its message is then. A grid opened at the end that is taller than the view leaves the
-  view on the grid, not following. A keyboard dragged down or springing back
-  carries the history as far under the composer as it was. A drag let go where the view followed
-  (the row that was last when it began, back within the follow distance of where it was) follows
-  again, and so does a drag during which the user sent: what waited shows then, placed by that
-  follow, with the newest of it in sight. A send, and a Jump to Latest cut short by a change or a
-  resize, are back at the newest message: the earlier pages go. Every change honours it: rows appended or changed any other
-  way, the keyboard and the composer (the offset is set to the end, not moved by the change:
-  UIKit may already have pulled it in as the room grew, and moving it again left 60 pt under the
-  composer; a test caught that), the typing bubble. Reading further up, what is under the eye
-  stays put and Jump to Latest shows and counts every message that arrived below. After each
-  change the screen checks the rule and emits `messages.followBroken` when it does not hold
-  (never expected; the tests assert none). No delay, no second scroll.
+- **The fix: one owner of the scroll position.** The screen keeps where the history stands as
+  two values, changed only by named transitions: `place` (following the newest message, with the
+  message it keeps in sight; or reading further up) and `mover` (nothing, the person's finger and
+  its throw, or this screen's own glide to the newest message or to a message). Every change
+  (rows, the keyboard and the composer, the typing bubble) asks them where the view goes; no
+  change decides it from the geometry. Following is set at open, by a send (wherever its row
+  lands), by the user's own message from another device, by Jump to Latest, and by a scroll that
+  rests within `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll
+  away, a jump to an older message, or a grid opened above the view ends it. Following, the view
+  stands at the end, or at the newest message's top when what comes after it is taller than the
+  view (the user's messages still waiting to be stored stay last): that message is never pushed
+  above the header. The keyboard and the composer set the offset where it belongs, not moved by
+  the change (UIKit may already have pulled it in as the room grew; moving it again left 60 pt
+  under the composer, a test caught that).
+- **Under the finger nothing moves, and nothing waits.** Rows that change during a drag or its
+  coast show at once; the first row on screen that is still there keeps its place, so what is
+  under the finger stays put (the top row may be the oldest message, gone as the window slid).
+  A keyboard dragged down near the end carries the history as far under the composer as it was.
+  The release decides the place: let go where the view followed when the drag began (the row
+  that was last then, back within the follow distance of where it was), or after a send during
+  the drag, it follows and glides to the newest that came in; elsewhere near the end it follows
+  the end; else it reads. A jump, a grid opening or the viewer taking over during a throw ends
+  the throw. A drag ends what waited to move the view: a grid's reveal, a quote looked for
+  further back.
+- **This screen's own moves.** Jump to Latest that a change or a resize meets is over: the change
+  places the view at the newest message. A jump to a message (a quote) that a change meets goes
+  on to where that message is then. A send or the user's own message ends either.
+- **Back at the newest message** with nothing moving the history (a scroll rests there, Jump to
+  Latest arrives, a send), the earlier pages read on the way up go. After each change the screen
+  checks the rule and emits `messages.followBroken` when it does not hold (never expected; the
+  tests assert none). `messages.send` ends when the sent message's row shows, whatever shape the
+  change took. No delay, no second scroll.
+- **Why one owner (Codex rounds 1-7).** The first fix kept "follows" as a flag and patched each
+  finding: eleven flags set from ten places. Seven review rounds did not converge, and the
+  findings fell into four classes: where the view goes after a send, a reveal or a release
+  (9 findings); the screen's own moves against the person's (5); the rows held back under the
+  finger leaking into Hide, paging and reveals (7); history-sized main-thread work (5). The first
+  three are one design fault, no single owner of the position, and the hold was its own source
+  of findings. The hold is gone: it never covered the common case anyway (an earlier page comes
+  in under an upward fling and was always shown at once), and Hide now covers under a scroll as
+  it does at rest.
 - **The cost, measured.** Debug build, iPhone 17 simulator on the job queue's local slot, medians
   of five, in ms; a long group's history of text short and long, photos, cards, quotes, reactions
   and mentions (`ConversationCostTests`, `WindowReadCostTests`, `MessagesAdapterCostTests`; the
@@ -15402,24 +15417,24 @@ and performant bad message scrolling shows bad quality right off the bat."
   the window's own messages; dropping the pages at the newest message bounds the cost instead.
   Measuring every change off the main thread: the send would show a frame or more later.
 - **Not proven.** With 3,000 rows loaded (read far up), a message that comes in while the history
-  rests still costs its main thread about 20 ms in Debug (the adapter's conversion, the rows'
-  index and layout grow with the window); during a scroll the rows wait and only the read runs
-  (the adapter's conversion: 4.2 ms at 3,000 in Debug, 0.8 at 600), and back at the newest
-  message the window is one page again. Not chosen: leaving the read for the scroll's rest too. A
-  Hide or Hide Media from another device or window must cover what it hides at once, and the
-  read is what tells the screen; other readers (mentions, transfers) read it as well. These are Debug numbers on a Mac; the device's Release number,
+  or scrolls still costs its main thread about 20 ms in Debug (the adapter's conversion, the
+  rows' index and layout grow with the window): one frame at 120 Hz for each message that comes
+  in while the person reads that far up. Back at the newest message the window is one page again.
+  Not chosen: holding rows back under the finger (see above). These are Debug numbers on a Mac;
+  the device's Release number,
   and the long chat's hitch ratio at 120 Hz, come from
   `PerfTests.testLongChatScrollHitches` (budget `chatScrollHitchMsPerS`, device only) in the
   device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
-- **Tests.** `ConversationPinTests` (27: sends while reading above in every way the rows can
+- **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can
   change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
-  springs back or drags near the end, an arrival, a burst, a send and a message that comes and
-  goes, all under the finger, arrivals counted, the earlier pages dropped back at the newest by a
-  scroll, a send, and a Jump to Latest cut short by an arrival or the keyboard, the store
-  reordering a send before tall waiting messages, an earlier page under the finger, a jump
-  during a throw, a quote's jump with rows coming above, a grid opened at the end), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
+  springs back, drags near the end or far up, an arrival with the window sliding, a burst, a send
+  and a message that comes and goes, all under the finger, arrivals counted, the earlier pages
+  dropped back at the newest by a scroll, a send, and a Jump to Latest cut short by an arrival or
+  the keyboard, the store reordering a send before tall waiting messages, an earlier page under
+  the finger, a jump during a throw, a quote's jump with rows coming above, a grid opened at the
+  end, a grid's reveal that a drag cuts, `messages.send` ending on a slid window), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
   change, and measures again only the rows a change touched),
   `ThreadDropEarlierTests` (the cut keeps what the next read holds, with a run of photo
   changes), `ChatSendScrollTests` (the real keyboard, the long busy group, three

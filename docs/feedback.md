@@ -21,7 +21,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Jump to Latest, or a scroll that rests at the end, until the person scrolls away; messages that
   arrive below while reading up are counted on Jump to Latest. Long chats measure only the rows
   that changed and let go of the earlier pages when the person is back at the newest message.
-  docs/decisions.md, "Messages: the history follows the newest message as a state".
+  docs/decisions.md, "Messages: one owner of the history's scroll position".
 
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the

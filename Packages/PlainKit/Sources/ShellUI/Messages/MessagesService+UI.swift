@@ -22,6 +22,10 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversations whose history is on screen (or was read): the engine keeps a thread
     /// alive only while something holds it.
     @ObservationIgnored private var threads: [UUID: MessagesThread] = [:]
+    /// Each thread's last window and its bubbles' messages: a screen asks again on every change of
+    /// the model (someone typing, another chat's message), and the window is the same array then,
+    /// so its messages are not made again (chat-send-scroll lane: 4 ms at 3,000, Debug).
+    @ObservationIgnored private var converted: [UUID: (items: [MessageItem], messages: [ChatMessage])] = [:]
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
     /// Members by group, as last read from the engine.
@@ -199,7 +203,16 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = thread(conversation).messages.compactMap(Self.message)
+        let items = thread(conversation).messages
+        let messages: [ChatMessage]
+        // The same array (its storage, checked first) when nothing changed: no compare of items.
+        if let last = converted[conversation], last.items == items {
+            messages = last.messages
+        } else {
+            messages = items.compactMap(Self.message)
+            converted = converted.filter { threads[$0.key] != nil }
+            converted[conversation] = (items, messages)
+        }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
         // Hide Media set here, until every publication has it: a quote of a message outside the
@@ -222,6 +235,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
+    func dropEarlier(in conversation: UUID) { threads[conversation]?.dropEarlier() }
 
     /// What was last read. The list is read again whenever the group's row changed since (a
     /// join, a leave, a swap of one member for another at the same size, an admin change, a

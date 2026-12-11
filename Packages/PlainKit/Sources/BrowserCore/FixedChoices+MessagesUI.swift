@@ -58,6 +58,11 @@ extension FixedChoices {
     public static let messagesTimestampReveal = 64.0
     /// Jump to Latest shows once the newest message is further below than this.
     public static let messagesJumpThreshold = 320.0
+    /// A scroll that comes to rest this close to the newest message (in points of history below
+    /// the view) leaves the conversation following it: what arrives next shows over the composer.
+    /// About a line and its footer, so a finger that stops a hair short of the end still follows,
+    /// and a person reading the message before the last does not have it pulled away.
+    public static let messagesFollowDistance = 60.0
     /// A draft is written this long after the last keystroke, not on every one.
     public static let messagesDraftSaveDelay: Duration = .milliseconds(400)
     /// A link must sit unchanged in the composer this long before its card is built: no fetch

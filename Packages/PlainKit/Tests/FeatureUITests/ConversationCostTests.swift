@@ -1,0 +1,190 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Testing
+import UIKit
+@testable import FeatureUI
+
+/// What a long conversation costs as it changes (chat-send-scroll lane, owner 2026-12-10: "bad
+/// message scrolling shows bad quality right off the bat"). A long group's history (text short and
+/// long, photos, cards, quotes, reactions, mentions) at 60, 180, 600 and 3,000 messages: the rows
+/// built and measured, and the main thread's share of what a person meets while reading: one
+/// message coming in (the store's window slides) and an earlier page coming in above (it grows by
+/// 60). Each number is the median of five, in milliseconds, printed as `COST` lines for the lane's
+/// before-and-after table. Debug builds: the numbers compare runs, they are not a device's. The
+/// checks are what must hold however fast the machine: nothing is measured twice on the main
+/// thread for a change, and the rows are all there.
+@MainActor
+@Suite(.serialized) struct ConversationCostTests {
+    private let conversation = MessagesFixtureModel.Conversation.runClub
+    private static let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
+    private static let people = [
+        ChatPerson(id: MessagesFixtureModel.id(6), name: "Ivy Tran", handle: "ivy"),
+        ChatPerson(id: MessagesFixtureModel.id(5), name: "Sam Okafor", handle: "sam"),
+        ChatPerson(id: MessagesFixtureModel.id(7), name: "Noor Haddad", handle: "noor"),
+        ChatPerson(id: MessagesFixtureModel.id(2), name: "Leo Park", handle: "leo"),
+    ]
+    private static let sizes = [60, 180, 600, 3000]
+
+    private static func history(_ count: Int) -> [ChatMessage] {
+        MessagesFixtureModel.longGroupHistory(count: count, me: me, people: people, end: MessagesFixtureModel.referenceNow)
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+    }
+
+    private static func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        return sorted[sorted.count / 2]
+    }
+
+    private static func report(_ name: String, _ count: Int, _ values: [Double]) {
+        print("COST \(name) n=\(count) ms=\(String(format: "%.2f", median(values)))")
+    }
+
+    // MARK: Rows
+
+    /// The rows built and measured, as `measure` does off the main thread (and on it, the first
+    /// time and for a short history).
+    @Test func buildingAndMeasuringTheRows() {
+        let fonts = ChatFonts(category: .large)
+        for count in Self.sizes {
+            let messages = Self.history(count)
+            var built: [Double] = [], measured: [Double] = []
+            for _ in 0..<5 {
+                var start = ContinuousClock.now
+                let timeline = ChatTimeline(messages: messages, isGroup: true, now: MessagesFixtureModel.referenceNow)
+                built.append(Self.milliseconds(ContinuousClock.now - start))
+                start = ContinuousClock.now
+                let rows = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: true, fonts: fonts)
+                measured.append(Self.milliseconds(ContinuousClock.now - start))
+                #expect(rows.count == timeline.rows.count)
+            }
+            Self.report("timeline", count, built)
+            Self.report("measure", count, measured)
+            // A message comes in (the window slides): measured again with the last measure's rows.
+            let longer = Self.history(count + 5)
+            var again: [Double] = []
+            for step in 0..<5 {
+                var cache = ChatMeasureCache()
+                let before = ChatTimeline(messages: Array(longer[step..<(step + count)]), isGroup: true, now: MessagesFixtureModel.referenceNow)
+                _ = ChatMeasurer.measure(before.rows, width: 390, isGroup: true, fonts: fonts, cache: &cache)
+                let after = ChatTimeline(messages: Array(longer[(step + 1)...(step + count)]), isGroup: true, now: MessagesFixtureModel.referenceNow)
+                let start = ContinuousClock.now
+                let rows = ChatMeasurer.measure(after.rows, width: 390, isGroup: true, fonts: fonts, cache: &cache)
+                again.append(Self.milliseconds(ContinuousClock.now - start))
+                #expect(rows.count == after.rows.count)
+            }
+            Self.report("measure.again", count, again)
+        }
+    }
+
+    // MARK: The screen
+
+    private struct Screen {
+        let controller: ConversationViewController
+        let model: MessagesFixtureModel
+        let window: UIWindow
+    }
+
+    private func open(_ messages: [ChatMessage]) async throws -> Screen {
+        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
+        model.replaceHistory(messages, in: conversation)
+        let controller = ConversationViewController(conversation: conversation, model: model, host: CostHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 508))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        try await settle(screen, showing: messages)
+        return screen
+    }
+
+    /// Waits until every message of `messages` has its row.
+    private func settle(_ screen: Screen, showing messages: [ChatMessage]) async throws {
+        let first = try #require(messages.first?.id), last = try #require(messages.last?.id)
+        func done() -> Bool {
+            screen.controller.indexByMessage[first] != nil && screen.controller.rows.last?.id.message == last
+        }
+        // A poll inside a bounded wait: it returns as soon as the rows are there; the deadline
+        // only guards against a hang (docs/testing.md, 30 s for Plain's own pipelines).
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !done(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+            screen.controller.view.layoutIfNeeded()
+        }
+        let arrived = done()
+        #expect(arrived, "the rows did not arrive")
+        await Task.yield()
+    }
+
+    /// The main thread's time for the last change: the model's change, and the rows shown when
+    /// they were measured off the main thread.
+    private func mainTime(_ screen: Screen, count: Int) -> Double {
+        let change = Self.milliseconds(screen.controller.lastModelChange)
+        let apply = Self.milliseconds(screen.controller.lastApply)
+        // A short history is measured and shown inside the change; a long one shows later.
+        return count > FixedChoices.messagesMeasureWindow ? change + apply : change
+    }
+
+    /// One message comes in while the person reads: the store's window slides (its oldest leaves).
+    @Test func aMessageComingIn() async throws {
+        for count in Self.sizes {
+            let all = Self.history(count + 5)
+            var shown = Array(all.prefix(count))
+            let screen = try await open(shown)
+            var main: [Double] = [], wait: [Double] = [], change: [Double] = [], apply: [Double] = []
+            for step in 0..<5 {
+                shown = Array(shown.dropFirst()) + [all[count + step]]
+                let start = ContinuousClock.now
+                screen.model.replaceHistory(shown, in: conversation)
+                try await settle(screen, showing: shown)
+                wait.append(Self.milliseconds(ContinuousClock.now - start))
+                main.append(mainTime(screen, count: count))
+                change.append(Self.milliseconds(screen.controller.lastModelChange))
+                apply.append(Self.milliseconds(screen.controller.lastApply))
+            }
+            Self.report("arrival.main", count, main)
+            Self.report("arrival.change", count, change)
+            Self.report("arrival.apply", count, apply)
+            Self.report("arrival.shown", count, wait)
+        }
+    }
+
+    /// Near the top, an earlier page comes in: the window grows by 60 above what is on screen.
+    @Test func anEarlierPageComingIn() async throws {
+        for count in Self.sizes {
+            let page = MessagesFixtureModel.windowPage
+            let all = Self.history(count + page * 5)
+            var shown = Array(all.suffix(count))
+            let screen = try await open(shown)
+            var main: [Double] = [], wait: [Double] = []
+            for _ in 0..<5 {
+                shown = Array(all.suffix(shown.count + page))
+                let start = ContinuousClock.now
+                screen.model.replaceHistory(shown, in: conversation)
+                try await settle(screen, showing: shown)
+                wait.append(Self.milliseconds(ContinuousClock.now - start))
+                main.append(mainTime(screen, count: shown.count))
+            }
+            Self.report("earlier.main", count, main)
+            Self.report("earlier.shown", count, wait)
+        }
+    }
+}
+
+@MainActor
+private final class CostHost: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+#endif

@@ -630,6 +630,15 @@ public final class MessagesThread {
         await load()
     }
 
+    /// Back at the newest message after reading far up: the earlier pages are let go, so each
+    /// change reads and shows one page again, not the whole way up (chat-send-scroll lane). They
+    /// come back a page at a time, as before.
+    public func dropEarlier() {
+        guard limit > Self.pageSize else { return }
+        limit = Self.pageSize
+        reload()
+    }
+
     public func message(_ id: String) -> MessageItem? { messages.first { $0.id == id } }
 
     func reload() {

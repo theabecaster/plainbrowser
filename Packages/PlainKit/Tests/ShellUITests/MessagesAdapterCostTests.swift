@@ -1,0 +1,39 @@
+#if canImport(UIKit)
+import FeatureUI
+import Foundation
+import Messages
+@testable import ShellUI
+import Testing
+
+/// What the adapter's conversion costs on the main thread as a conversation's window grows
+/// (chat-send-scroll lane): `messages(in:)` turns every loaded item into a bubble's message each
+/// time the screen asks. At 60, 600 and 3,000 items, the median of five in milliseconds, printed as
+/// `COST` lines. Debug builds: the numbers compare runs.
+@MainActor
+struct MessagesAdapterCostTests {
+    @Test func convertingTheWindow() {
+        let ana = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000001", handle: "ana", name: "Ana", isMe: false)
+        let me = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000002", handle: "abe", name: "Abe", isMe: true)
+        let lines = ["On my way", "Did anyone check the weather for Sunday?", "Yes", "That makes sense. I think the second loop is better."]
+        for count in [60, 600, 3000] {
+            let items = (0..<count).map { index in
+                MessageItem(
+                    id: UUID().uuidString, conversationID: "c0000000-0000-0000-0000-000000000001", sender: index % 3 == 0 ? me : ana,
+                    sentAt: Date(timeIntervalSince1970: 1_765_000_000 + Double(index) * 60), content: .text(lines[index % lines.count]),
+                    reactions: index % 5 == 2 ? [.init(emoji: "👍", count: 1, includesMe: false, senders: [ana.accountID])] : [],
+                    delivery: index % 3 == 0 ? .read : nil
+                )
+            }
+            var times: [Double] = []
+            for _ in 0..<5 {
+                let start = ContinuousClock.now
+                let messages = items.compactMap(MessagesServiceModel.message)
+                let elapsed = ContinuousClock.now - start
+                times.append(Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15)
+                #expect(messages.count == count)
+            }
+            print("COST adapter.convert n=\(count) ms=\(String(format: "%.2f", times.sorted()[2]))")
+        }
+    }
+}
+#endif

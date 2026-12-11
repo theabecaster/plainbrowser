@@ -76,7 +76,10 @@ import UIKit
     /// Waits for the model's change to reach the rows (the next turn; a long history is measured
     /// off the main thread), then for the layout that follows.
     private func settle(_ screen: Screen, until done: (Screen) -> Bool) async throws {
-        for _ in 0..<300 where !done(screen) {
+        // A poll inside a bounded wait: it returns as soon as the rows are there; the deadline
+        // only guards against a hang (docs/testing.md, 30 s for Plain's own pipelines).
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !done(screen), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
             screen.controller.view.layoutIfNeeded()
         }
@@ -86,6 +89,8 @@ import UIKit
             await Task.yield()
             screen.controller.view.layoutIfNeeded()
         }
+        // The rule's own check (`messages.followBroken`) never fired.
+        #expect(screen.controller.followBreaks == 0, "the view stopped following the newest message: \(describe(screen))")
     }
 
     private func lastRowIs(_ id: UUID) -> (Screen) -> Bool {
@@ -248,8 +253,12 @@ import UIKit
             screen.controller.view.frame = screen.window.bounds
             screen.controller.view.layoutIfNeeded()
             screen.controller.scrollViewDidScroll(list)
+            // The newest message rides the composer down (UIKit may have pulled the offset in
+            // already as the room grew: never moved twice).
+            #expect(abs(screen.distanceFromEnd) < 0.5, "keys \(step) pt down: \(describe(screen))")
         }
         setKeyboard(screen, up: true)
+        #expect(abs(screen.distanceFromEnd) < 0.5, "keys back up: \(describe(screen))")
         screen.controller.scrollViewDidScroll(list)
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         let window = screen.model.messages(in: conversation)
@@ -285,6 +294,38 @@ import UIKit
         screen.model.replaceHistory(Array(screen.model.messages(in: conversation).dropFirst()) + [next], in: conversation)
         try await settle(screen, until: lastRowIs(next.id))
         #expect(shows(screen, next.id), "\(describe(screen))")
+    }
+
+    // MARK: A long chat
+
+    /// Reading far up a long chat reads earlier pages; back at the newest message they are let
+    /// go (`dropEarlier`), so each change costs one page again, and the view stays on the newest.
+    @Test func backAtTheNewestTheEarlierPagesGo() async throws {
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
+        let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - Self.keyboard))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        let page = MessagesFixtureModel.windowPage
+        try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
+        // Up to the top twice: two earlier pages come in.
+        for pages in 2...3 {
+            screen.controller.scrollViewWillBeginDragging(screen.list)
+            screen.list.contentOffset.y = 0
+            screen.controller.scrollViewDidScroll(screen.list)
+            screen.controller.scrollViewDidEndDragging(screen.list, willDecelerate: false)
+            try await settle(screen) { $0.model.messages(in: conversation).count >= page * pages && $0.controller.measuredMessages.count >= page * pages }
+        }
+        #expect(screen.model.messages(in: conversation).count >= page * 3)
+        // Back down to the newest message by hand.
+        scroll(screen, toDistanceFromEnd: 0)
+        try await settle(screen) { $0.model.messages(in: conversation).count <= page + 1 && $0.controller.measuredMessages.count <= page + 1 }
+        #expect(abs(screen.distanceFromEnd) < 0.5, "still on the newest message: \(describe(screen))")
+        model.setVisible(false, conversation: conversation)
     }
 
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.

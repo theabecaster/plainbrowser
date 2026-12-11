@@ -524,6 +524,9 @@ public protocol MessagesUIModel: AnyObject {
     func hasEarlier(in conversation: UUID) -> Bool
     /// Reads one more page of older messages; returns when they are in `messages(in:)`.
     func loadEarlier(in conversation: UUID) async
+    /// The person is back at the newest message: the earlier pages read on the way up may go, so
+    /// a long conversation's every change costs one page again.
+    func dropEarlier(in conversation: UUID)
 
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]

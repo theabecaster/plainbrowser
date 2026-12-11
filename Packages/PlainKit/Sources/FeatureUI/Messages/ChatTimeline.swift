@@ -53,6 +53,11 @@ nonisolated struct ChatTimeline: Sendable {
             case .separator(let id, _), .notice(let id, _), .bubble(let id, _), .keyChange(let id, _): id
             }
         }
+
+        var isBubble: Bool { if case .bubble = self { true } else { false } }
+
+        /// A bubble's message: what its open stack or shown edits are kept by.
+        var messageID: UUID? { if case .bubble(_, let bubble) = self { bubble.message.id } else { nil } }
     }
 
     var rows: [Row] = []

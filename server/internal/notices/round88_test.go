@@ -67,3 +67,19 @@ func TestABanReasonIsACodeNotText(t *testing.T) {
 		t.Fatal("a ban's log row holds free text")
 	}
 }
+
+// Review 89-1: two comments under one id never share an incarnation, even
+// posted again in the same microsecond (a clock stepped back, or the
+// previous build's insert): the database numbers every comment it inserts.
+func TestARepostInTheSameMicrosecondHasItsOwnIncarnation(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "what the operator read")
+	token := decode(t, e.mustOps("comments", "show", c.String(), "--json"))["comment"].(map[string]any)["incarnation"].(string)
+	created := e.str(`SELECT created_at::text FROM comments WHERE id = $1`, c)
+	e.exec(`DELETE FROM comments WHERE id = $1`, c)
+	e.exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		SELECT $1, host, account_id, 'different words', '\x00', 'visible', author_tag, $2::timestamptz, $2::timestamptz, expires_at FROM comments WHERE id = $3`,
+		c, created, e.post(ana, "a template row")) // the same instant
+	e.refused("not the one you read", "comments", "hold", c.String(), "--account", "@ana", "--incarnation", token)
+}

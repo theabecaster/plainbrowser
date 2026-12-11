@@ -785,6 +785,23 @@ extension World {
             if runs(p), !phones[p].wasRunning { phones[p].runningSince = server.now }
             phones[p].wasRunning = runs(p)
         }
+        // The round-7 time ghosts are only compared as "more than one tick ago", so each is clamped
+        // to server now - 2 and zeroed when unused: equal states stay equal for the search's dedup.
+        let floor = server.now - 2
+        for p in phones.indices {
+            phones[p].runningSince = runs(p) ? max(phones[p].runningSince, floor) : 0
+            phones[p].stopAt = phones[p].stopLc == nil ? 0 : max(phones[p].stopAt, floor)
+            phones[p].aCallsAt = phones[p].aCallsAt.map { max($0, floor) }
+            for i in phones[p].cards.indices {
+                if phones[p].cards[i].checked {
+                    phones[p].cards[i].checkedAt = max(phones[p].cards[i].checkedAt, floor)
+                    phones[p].cards[i].appearedAt = 0
+                } else {
+                    phones[p].cards[i].appearedAt = max(phones[p].cards[i].appearedAt, floor)
+                    phones[p].cards[i].checkedAt = 0
+                }
+            }
+        }
         // The used high-water mark (G2): every value used raises it, so server now never goes back.
         for p in phones.indices where phones[p].sampled {
             let n = max(server.now + phones[p].skew, phones[p].mark)

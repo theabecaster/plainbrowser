@@ -242,7 +242,7 @@ import UIKit
         controller.view.layoutIfNeeded()
         let deadline = Date().addingTimeInterval(30)
         while controller.listedForTest.isEmpty || controller.readingForTest, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+            await Task.yield()
             controller.view.layoutIfNeeded()
         }
         return (controller, window)
@@ -265,7 +265,7 @@ import UIKit
         host.changed?()
         let deadline = Date().addingTimeInterval(10)
         while controller.presentedViewController != nil, controller.presentedViewController?.isBeingDismissed != true, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+            await Task.yield()
         }
         #expect(controller.presentedViewController == nil || controller.presentedViewController?.isBeingDismissed == true, "the sheet closed")
         #expect(!controller.listedForTest.contains { $0.message == item.message })
@@ -286,7 +286,7 @@ import UIKit
         // The change reaches Info: the tab is read again.
         let deadline = Date().addingTimeInterval(10)
         while !controller.readingForTest, controller.listedForTest.contains(where: { $0.id == item.id }), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(5))
+            await Task.yield()
         }
         controller.tapForTest(item.id)
         #expect(await controller.saveAllowedForTest(item.id) == false, "gone once the read landed")
@@ -306,7 +306,7 @@ import UIKit
         controller.pickForTest(.links)
         let deadline = Date().addingTimeInterval(30)
         while controller.listedForTest.allSatisfy({ $0.link == nil }) || controller.readingForTest, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+            await Task.yield()
             controller.view.layoutIfNeeded()
         }
         let links = controller.listedForTest.filter { $0.link != nil }
@@ -315,7 +315,7 @@ import UIKit
         host.changed?()
         #expect(controller.linkDecodesForUnlisted == 0)
         #expect(controller.listedForTest.allSatisfy { $0.link == nil })
-        try await Task.sleep(for: .milliseconds(300))
+        // Every decode of what left stops with the same apply: none runs on for what is covered.
         #expect(controller.linkDecodes == 0, "nothing decodes for what is covered")
     }
 

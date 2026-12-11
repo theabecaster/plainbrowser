@@ -374,7 +374,7 @@ Each entry: what was chosen, and why. Newest last.
   policy: WebKit loads the restored history item on its own when the page's process comes up
   (measured 2026-12-10: after a "no", 40 times in 40). So after a "no" Plain starts the page's
   process before history comes back, and keeps the user's commands waiting until the page's load
-  has been decided (held, failed, committed, or its process ended). Then the next load that sends
+  has been decided (held, committed, or its process ended). Then the next load that sends
   a form can only be one the user asked for (Reload, Back, Forward, a history pick), and it goes,
   with its redirects. A Reload given while the tab comes back is the answer: nothing is asked and
   the form goes once. Past `EngineChoices.heldPageSettleTimeout` without that decision (a process

@@ -862,8 +862,10 @@ public final class WebViewPool {
             placePostFrame(of: tab, in: container)
         } else if slot.needsReload, isAppActive {
             slot.needsReload = false
+            let skipsReload = slot.noCrashReload
+            slot.noCrashReload = false
             afterCookies(of: slot) { [weak self, weak slot] lost in
-                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost, skipsReload: skipsReload) }
             }
         } else if webView.url == nil, !webView.isLoading, slot.isReady, let url = tab.url {
             // The WebContent process died while hidden and WebKit never told us. A form's result
@@ -1126,9 +1128,13 @@ public final class WebViewPool {
         // Visible pages whose process died while the app was in the background.
         for slot in slots.values where slot.needsReload && slot.container != nil {
             slot.needsReload = false
+            let skipsReload = slot.noCrashReload
+            slot.noCrashReload = false
             // After the session cookies are back: the network process may have ended with the page's.
             afterCookies(of: slot) { [weak self, weak slot] lost in
-                if let self, let slot, let tab = slot.tab { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+                if let self, let slot, let tab = slot.tab {
+                    self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost, skipsReload: skipsReload)
+                }
             }
         }
     }
@@ -2112,11 +2118,11 @@ public final class WebViewPool {
         if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
             slot.holdsForm = true
             slot.userFormLoads = 0
-            // This crash's own reload, whenever it comes, must not send the form: not even after
-            // the user's reload has ended the hold.
-            slot.noCrashReload = true
             tab.set(\.isAwaitingResubmit, true)
         }
+        // This crash's own reload, whenever it comes, must not send the form: not even after the
+        // user's reload has ended the hold. Decided now, for this crash's reload alone.
+        let skipsReload = slot.holdsForm
         // The held page's own load, if it was still to come, died with the process: the commands
         // that waited for it run, and a hidden tab with one just started is not discarded under it.
         let hadCommands = slot.hasCommandsWaiting
@@ -2124,6 +2130,7 @@ public final class WebViewPool {
         if slot.container == nil {
             // If it is kept anyway (still busy), it reloads when shown. A dead process plays nothing.
             slot.needsReload = true
+            slot.noCrashReload = skipsReload
             slot.media = .idle
             slot.isDiscarding = false
             if !hadCommands { discard(slot, fetchingSessionStorage: false) }
@@ -2134,14 +2141,15 @@ public final class WebViewPool {
             // check, and reload once they are back.
             cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.check()
             afterCookies(of: slot) { [weak self, weak slot] lost in
-                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost, skipsReload: skipsReload) }
             }
         } else {
             slot.needsReload = true
+            slot.noCrashReload = skipsReload
         }
     }
 
-    /// The restored page's load has been decided (held, committed, failed, or its process ended):
+    /// The restored page's load has been decided (held, committed, or its process ended):
     /// the user's commands that waited for it run, and may send a form again.
     func heldPageSettled(_ slot: Slot) {
         guard slot.settlesHeldPage else { return }
@@ -2166,11 +2174,10 @@ public final class WebViewPool {
 
     /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
     /// with it; the last one saved (as the app left) goes back first.
-    private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
+    private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false, skipsReload: Bool) {
         // A form's result: no reload, it waits for the user's (`webContentProcessDidTerminate`).
         // Its sessionStorage comes back for that reload, unless the user reloaded already.
-        if slot.noCrashReload {
-            slot.noCrashReload = false
+        if skipsReload {
             if restoringSessionStorage, tab.isAwaitingResubmit, let session = slot.lastSessionStorage {
                 slot.webView.restoreData(session) { _ in }
             }
@@ -2321,8 +2328,9 @@ extension WebViewPool {
         /// The user's loads started past that deadline, with no OK: the held loads that are
         /// theirs, not the page's own (`TabWebViewHandler`).
         var ungrantedUserLoads = 0
-        /// The page's process ended on a form's result: the crash's own reload is skipped
-        /// (`WebViewPool.reloadAfterCrash`).
+        /// The page's process ended on a form's result while the reload it needs waits for the app
+        /// or the tab to be back (`needsReload`): that reload is skipped
+        /// (`WebViewPool.reloadAfterCrash`). Set again by each such crash.
         var noCrashReload = false
         /// The user's loads waiting in `afterRestore` (`WebViewPool.performUserLoad`).
         var userLoadsWaiting = 0

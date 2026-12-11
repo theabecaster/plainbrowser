@@ -15188,6 +15188,20 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   same second can both show one toast (the `seen` route grants no exclusive claim; the server
   would have to answer which device told it), and the arrow is on while offline until a send
   says "You're offline." (no reachability watch for one rare field).
+- **Review rounds 96 to 103: one ledger of server facts, the list derived from it.** Each round
+  found another way a later or partial answer removed an entry someone still saw, or let one
+  back, through guards spread over the center (ticks, write marks, removal stamps, page-read
+  marks). They are replaced by `NoticeLedger`, a value type that keeps the newest fact per entry
+  and one rule: between two presences the higher revision stands (one revision merges forward);
+  between a presence and an absence the later-started request stands. Only the server's word on
+  the entry itself (a 404, or an acknowledgment that leaves it out) or a complete first page
+  newer than its last presence makes an entry absent. One missing from a partial or later page is
+  unplaced: it stays drawn, in place, while a row, a placeholder, an open field or a toast's
+  claim still shows it, and rows in view are placed by reading on page by page (one read a page,
+  then one entry read only past the list's end). A toast's claim is decided by its own
+  acknowledgment's answer (seen, at the revision claimed), not by the list. `NoticesClient` checks
+  every answer about one entry names that entry (a 409's too) and an `appeal_exists` carries
+  its appeal; anything else is "Couldn't send.", words kept.
 - **Matrix sheets are auto-oriented:** the Duo open's screenshots are a portrait buffer marked
   RightTop; `pick_shots` now applies the mark (`magick -auto-orient`), so the duo-inner sheets
   are upright for every lane.

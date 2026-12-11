@@ -13,6 +13,10 @@ import PerfSignposts
 /// the appeal window starts when the person could first read it, never at a background read,
 /// and no toast shows for an entry the operator just retracted. So `shown` holds what may be
 /// drawn; the rest waits for its acknowledgment.
+///
+/// **The server's facts live in one ledger** (`NoticeLedger`): every answer goes through
+/// `apply`, and `notices` is derived from it: the list's entries in the server's order, then the
+/// entries it no longer places that someone still sees. No flow writes the list itself.
 @MainActor
 @Observable
 public final class NoticesCenter {
@@ -41,11 +45,16 @@ public final class NoticesCenter {
     }
 
     public private(set) var availability: Availability = .unknown
-    /// In the server's order (the standing ban, waiting appeals, unseen, the rest).
+    /// In the server's order (the standing ban, waiting appeals, unseen, the rest), then each entry
+    /// the list no longer places that someone still sees (`derive`).
     public private(set) var notices: [ModerationNotice] = []
     public private(set) var next: String?
-    /// The server's count of unseen entries, from the first page (`unseen`).
-    @ObservationIgnored private var unseenTotal = 0
+    /// Every fact the server gave (`apply`).
+    @ObservationIgnored private var ledger = NoticeLedger()
+    /// The entry a toast is being claimed for: kept on the list while the server is asked.
+    @ObservationIgnored private var claimPin: String?
+    /// One entry's own read under way, by entry: a second caller waits for it (`probe`).
+    @ObservationIgnored private var probing: [String: Task<Void, Never>] = [:]
     /// Toasts owed to a later open, gravest first. One the server agreed to that could not show
     /// then (a sheet came up, or Plain left the front, while the server answered) shows at the
     /// next free moment; each goes once Notices or the ban notice has shown its entry (never told
@@ -63,16 +72,6 @@ public final class NoticesCenter {
     /// The first page was read in this open, and the last read of it did not fail: the list is
     /// evidence of what stands now. A failed read leaves an older list, which is not.
     @ObservationIgnored private var listFresh = false
-    /// Entries held past the first page through a read again (their appeal field is open) that
-    /// no page or answer has confirmed since: nothing (a toast) trusts what they say.
-    @ObservationIgnored private var heldPast: Set<String> = []
-    /// The same entries by place: under the first page, not where their own page puts them,
-    /// until that page loads (an answer for one alone confirms it but does not move it).
-    @ObservationIgnored private var outOfPlace: Set<String> = []
-    /// Entries an answer wrote since the read under way began (reads run one at a time).
-    @ObservationIgnored private var answeredDuringRead: Set<String> = []
-    /// The tick each appeal's latest send started at: an older answer never closes its field.
-    @ObservationIgnored private var sendStarted: [String: Int] = [:]
     /// When Notices or the ban notice drew each entry at each revision (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not kept for a later open. By revision: an
     /// older revision drawn never stands for a newer one.
@@ -137,30 +136,16 @@ public final class NoticesCenter {
     /// The account's session: bumped by `reset` only. A toast is kept for it, so one owed to
     /// this account survives Notices going off and on, and never shows for another account.
     @ObservationIgnored private var session = 0
-    /// Every request takes the next tick as it starts (`written`: the last request that wrote each
-    /// entry). Answers about one revision are reconciled so they only move forward (`reconciled`);
-    /// the ticks keep removals from being undone by an older read.
-    @ObservationIgnored private var tick = 0
-    @ObservationIgnored private var written: [String: Int] = [:]
-    /// Entries an answer removed (retracted, gone), by the tick of that answer: an older read
-    /// never brings them back.
-    @ObservationIgnored private var removedAt: [String: Int] = [:]
-    /// When the first page this list shows was asked for: an entry it left out is not put back by
-    /// an answer to a request that started before it (a late acknowledgment of a retracted one).
-    @ObservationIgnored private var listedAt = 0
     /// Entries a surface draws now (a row in Notices, the banned Passport's ban), by how many.
     @ObservationIgnored private var rowsShown: [String: Int] = [:]
-    /// Bumped by each first-page read: a later page of an older list is dropped.
-    /// Which read of the list the pages follow. Observed: the list's end asks for its next page
-    /// again when a read replaces the list (a page asked before is dropped), even when the new
-    /// first page is the same as the old.
+    /// Which read of the list the pages follow, bumped as each read begins. Observed: the list's
+    /// end asks for its next page again when a read replaces the list (a page asked before places
+    /// nothing), even when the new first page is the same as the old.
     private var listEpoch = 0
     public var pagesOf: Int { listEpoch }
     /// The page under way: the list it was asked of, and which call it is.
     @ObservationIgnored private var paging: (task: Task<Void, Never>, epoch: Int, id: Int)?
     @ObservationIgnored private var pagingID = 0
-    /// The cursors this list's pages were asked with (a new first page starts it again).
-    @ObservationIgnored private var pagesAsked: Set<String> = []
     /// Tests only: a page about to wait for a read under way.
     @ObservationIgnored var waitsForRead: (() -> Void)?
     /// The account push's tap came before Plain became active, and when: the open about to
@@ -310,49 +295,17 @@ public final class NoticesCenter {
         defer { Signposts.signposter.endInterval(Signposts.noticesLoad, interval) }
         if notices.isEmpty { isWorking = true }
         defer { if generation == self.generation { isWorking = false } }
-        let started = nextTick()
+        let started = ledger.start()
         listEpoch += 1
-        let epoch = listEpoch
-        answeredDuringRead = []
-        var open: [String] = []
-        var reading: [String] = []
         do {
             let page = try await client.list()
-            guard generation == self.generation, epoch == listEpoch else { return }
+            guard generation == self.generation else { return }
             lastRead = now()
             listFresh = true
             availability = .available
-            let fresh = page.notices.compactMap { merged($0, at: started) }
-            let freshIDs = Set(fresh.map(\.id))
-            // An entry past the first page with its appeal field open (being written, being
-            // sent, or after a failure) stays on screen under it: a push while the person writes
-            // or sends never takes the field away. Until the server answers for it, the entry is
-            // not trusted (`heldPast`). The server is asked about it alone, below, unless it is
-            // being sent: its send's answer settles it.
-            let held = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] != nil }.map(\.id)
-            // An entry past the first page that an answer wrote while this read ran (an appeal
-            // sent, its field closed since) is newer than the page: it stays, trusted, in its
-            // place until its page loads.
-            let newer = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] == nil && answeredDuringRead.contains($0.id) }
-                .map(\.id)
-            // An entry past the first page that the person is reading (in view) stays in its
-            // place while more pages follow, untrusted: a push while they read far down the list
-            // never takes the row away. The pages down to it are read again below (one read a
-            // page, not one a row), which puts it back in its place or shows it is gone.
-            reading = page.next == nil ? [] : notices.filter {
-                !freshIDs.contains($0.id) && appeals[$0.id] == nil && !newer.contains($0.id) && rowsShown[$0.id] != nil
-            }.map(\.id)
-            let kept = held + reading
-            open = held.filter { appeals[$0] != .sending }
-            notices = fresh + notices.filter { kept.contains($0.id) || newer.contains($0.id) }
-            listedAt = started
-            heldPast = Set(kept)
-            outOfPlace = Set(kept).union(newer)
-            next = page.next
-            pagesAsked = []
+            apply(.firstPage(page, ordered: true), at: started)
             // A new first page: an earlier page's failure is not this list's.
             pageFailed = false
-            unseenTotal = page.unseen
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
             // line (with Try Again) stays until they are.
             let stuck = line == nil ? [] : unacknowledged.filter { onScreen.contains($0.id) }
@@ -362,72 +315,84 @@ public final class NoticesCenter {
                 asked.formUnion(stuck.map(\.id))
                 askSoon()
             }
-            pruneAppeals()
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
             listFresh = false
             handle(error, line: true)
+            return
         }
-        // Each open field's entry as the server has it now: one that moved on closes its field;
-        // one the server no longer lists leaves the screen, its field closed and its words kept
-        // (Notices turned off between the two calls looks the same, and loses nothing). No
-        // answer keeps the row, still untrusted.
-        for id in open {
-            let asked = nextTick()
-            do {
-                let entry = try await client.one(id)
-                guard generation == self.generation else { return }
-                put(entry, at: asked)
-                heldPast.remove(id)
-            } catch {
-                guard generation == self.generation else { return }
-                // Gone, unless a later request wrote the entry meanwhile (an acknowledgment that
-                // confirmed it); an earlier answer arriving after never brings it back.
-                if error == .notFound, appeals[id] != .sending, (sendStarted[id] ?? 0) < asked, (written[id] ?? 0) <= asked {
-                    notices.removeAll { $0.id == id }
-                    appeals[id] = nil
-                    heldPast.remove(id)
-                    outOfPlace.remove(id)
-                    removedAt[id] = asked
-                    written[id] = nil
-                }
-            }
-            pruneAppeals()
+        await place()
+    }
+
+    /// Entries someone still sees that the newest first page left unplaced, and whose last word
+    /// is older than it, are asked about: an open field's entry alone (one read each, one at a
+    /// time; a field being sent waits for its send's answer), rows in view through their pages
+    /// (one read a page), then alone only when the list ended without them. Never a read of each
+    /// row at each refresh: the account's reads are 120 an hour.
+    private func place() async {
+        let generation = self.generation
+        let list = ledger.list
+        func unsettled() -> [String] {
+            notices.map(\.id).filter { !ledger.isListed($0) && !ledger.isCurrent($0) }
         }
-        // The rows being read past the first page: the pages down to them, again. Each page that
-        // holds one puts it back in its place; one no page holds once the list ends is gone.
-        var unresolved = Set(reading)
-        while !unresolved.isEmpty, let cursor = next, generation == self.generation, epoch == listEpoch, !pageFailed {
-            await page(before: cursor, epoch: epoch)
-            unresolved.formIntersection(outOfPlace)
+        for id in unsettled() where appeals[id] != nil && appeals[id] != .sending {
+            await probe(id)
+            guard generation == self.generation, list == ledger.list else { return }
         }
-        if next == nil, generation == self.generation, epoch == listEpoch {
-            for id in unresolved where appeals[id] == nil && (written[id] ?? 0) <= started {
-                notices.removeAll { $0.id == id }
-                heldPast.remove(id)
-                outOfPlace.remove(id)
-                removedAt[id] = started
-                written[id] = nil
-            }
+        // A toast being claimed needs no place: its claim has its own answer.
+        while unsettled().contains(where: { appeals[$0] == nil && isShown($0) }), let cursor = next, !pageFailed {
+            // The list's end may be asking for the same page: one read serves both.
+            if let under = paging { await under.task.value } else { await startPage(cursor) }
+            guard generation == self.generation, list == ledger.list else { return }
+        }
+        guard next == nil else { return }
+        for id in unsettled() where appeals[id] == nil && isShown(id) {
+            await probe(id)
+            guard generation == self.generation, list == ledger.list else { return }
         }
     }
 
-    /// Appeals open on entries that moved on lose their field (their draft stays). An entry no
-    /// page read so far holds, while more pages follow, says nothing of itself: its field stays
-    /// for when its page loads again (a read again brings the first page only), so a push while
-    /// the person writes far down the list never closes what they write.
-    /// A new decision not acknowledged yet (a hold that became a removal while the person writes)
-    /// keeps its field too: its window opens once its row is drawn, and Send, until then off,
-    /// meets the server's `changed` with the words kept.
-    private func pruneAppeals() {
-        appeals = appeals.filter { id, state in
-            if state == .sending { return true }
-            if let entry = notice(id) {
-                if !entry.seen, entry.state == .active, entry.appeal == nil, entry.kind != .report { return true }
-                return entry.canAppeal
-            }
-            return next != nil
+    /// One entry's own read. One at a time per entry: a caller while it is under way waits for it.
+    private func probe(_ id: String) async {
+        if let under = probing[id] {
+            await under.value
+            return
         }
+        let generation = self.generation
+        let started = ledger.start()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do throws(NoticesError) {
+                let entry = try await self.client.one(id)
+                guard generation == self.generation else { return }
+                self.apply(.entry(entry), at: started)
+            } catch {
+                guard generation == self.generation else { return }
+                switch error {
+                case .notFound: self.apply(.gone(id), at: started)
+                case .notSignedIn: self.reset()
+                // Offline or failing: the entry stays as last read, its word older than the list.
+                default: break
+                }
+            }
+        }
+        probing[id] = task
+        await task.value
+        if probing[id] == task { probing[id] = nil }
+    }
+
+    /// Appeals open on entries that moved on lose their field (their draft stays), and so do
+    /// fields whose entry the server no longer has. A new decision not acknowledged yet (a hold
+    /// that became a removal while the person writes) keeps its field: its window opens once its
+    /// row is drawn, and Send, until then off, meets the server's `changed` with the words kept.
+    private func pruneAppeals() {
+        let open = appeals.filter { id, state in
+            if state == .sending { return true }
+            guard let entry = ledger.entry(id) else { return false }
+            if !entry.seen, entry.state == .active, entry.appeal == nil, entry.kind != .report { return true }
+            return entry.canAppeal
+        }
+        if open != appeals { appeals = open }
     }
 
     /// The next page, as the list scrolls to its end. A read of the list under way goes first:
@@ -442,8 +407,8 @@ public final class NoticesCenter {
                 waitsForRead?()
                 await reading.value
             }
-            // A page asked of a list a read has since replaced ends first (its answer is
-            // dropped); then everything is looked at again, as a read may have begun meanwhile.
+            // A page asked of a list a read has since replaced ends first (its answer places
+            // nothing); then everything is looked at again, as a read may have begun meanwhile.
             guard let old = paging, old.epoch != listEpoch else { break }
             await old.task.value
         }
@@ -455,11 +420,17 @@ public final class NoticesCenter {
             return
         }
         guard let cursor = next else { return }
+        await startPage(cursor)
+    }
+
+    /// The page after `cursor`, of the list read last, as the page under way.
+    private func startPage(_ cursor: String) async {
         pagingID &+= 1
         let id = pagingID
         let epoch = listEpoch
+        let list = ledger.list
         let task = Task { [weak self] in
-            await self?.page(before: cursor, epoch: epoch)
+            await self?.page(before: cursor, list: list)
             guard let self, self.paging?.id == id else { return }
             self.paging = nil
         }
@@ -467,41 +438,26 @@ public final class NoticesCenter {
         await task.value
     }
 
-    /// One page after `cursor`, for the list read at `epoch`.
-    private func page(before cursor: String, epoch: Int) async {
+    /// One page after `cursor`, of the list whose first page started at `list`.
+    private func page(before cursor: String, list: Int) async {
         let generation = self.generation
-        let started = nextTick()
+        let started = ledger.start()
         isLoadingMore = true
         defer { if generation == self.generation { isLoadingMore = false } }
         do {
             let page = try await client.list(before: cursor)
-            guard generation == self.generation, epoch == listEpoch else { return }
+            guard generation == self.generation else { return }
+            let current = list == ledger.list
+            let arriving = page.notices.contains { !ledger.isListed($0.id) }
+            apply(.page(page, cursor: cursor, list: list), at: started)
+            // A page of an older list (the list was read again meanwhile) says nothing of this one.
+            guard current else { return }
             pageFailed = false
-            // An entry held past the first page that this page holds takes its place in the
-            // page, as the page has it.
-            let replaced = outOfPlace.intersection(page.notices.map(\.id))
-            let known = Set(notices.map(\.id)).subtracting(replaced)
-            let arriving = page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
-            // An entry already shown that this page also holds (it moved down the order, say an
-            // answered appeal): its newer word is taken in its place, not dropped.
-            for incoming in page.notices where known.contains(incoming.id) {
-                if let index = notices.firstIndex(where: { $0.id == incoming.id }), let now = merged(incoming, at: started) {
-                    notices[index] = now
-                }
-            }
-            notices.removeAll { replaced.contains($0.id) }
-            heldPast.subtract(replaced)
-            outOfPlace.subtract(replaced)
-            notices += arriving
             // A page that brought nothing new and points back to a page this list already asked
             // (itself, or A to B to A) goes nowhere: Try Again, rather than asking forever.
-            pagesAsked.insert(cursor)
-            if arriving.isEmpty, let after = page.next, pagesAsked.contains(after) { pageFailed = true }
-            next = page.next
-            pruneAppeals()
+            if !arriving, let after = page.next, ledger.cursors.contains(after) { pageFailed = true }
         } catch {
-            // A page of an older list (the list was read again meanwhile) says nothing of this one.
-            guard generation == self.generation, epoch == listEpoch, !Task.isCancelled else { return }
+            guard generation == self.generation, list == ledger.list, !Task.isCancelled else { return }
             if case .unavailable = error { handle(error, line: false) } else { pageFailed = true }
         }
     }
@@ -514,17 +470,15 @@ public final class NoticesCenter {
         reading = nil
         rereadOwed = false
         availability = .unknown
+        ledger = NoticeLedger()
         notices = []
         next = nil
-        pagesAsked = []
-        unseenTotal = 0
+        claimPin = nil
+        probing.values.forEach { $0.cancel() }
+        probing = [:]
         setKept([])
-        heldPast = []
-        outOfPlace = []
-        answeredDuringRead = []
         typingIn = nil
         tapOpensNext = nil
-        sendStarted = [:]
         listFresh = false
         toldAt = [:]
         onTold = nil
@@ -538,9 +492,6 @@ public final class NoticesCenter {
         sentWords = [:]
         acknowledged = []
         targets = [:]
-        written = [:]
-        removedAt = [:]
-        listedAt = 0
         limitedUntil = [:]
         listEpoch += 1
         asked = []
@@ -612,6 +563,8 @@ public final class NoticesCenter {
     public func rowDisappeared(_ id: String) {
         guard let n = rowsShown[id] else { return }
         rowsShown[id] = n > 1 ? n - 1 : nil
+        // An entry the list no longer places goes with its last view.
+        derive()
     }
 
     /// Someone can see this entry now: drawn in view, or its placeholder on screen.
@@ -627,6 +580,7 @@ public final class NoticesCenter {
         if typingIn == screen.map({ TypingIn(screen: $0, id: id) }), let entry = notice(id), !isDrawable(entry) {
             typingIn = nil
         }
+        derive()
     }
 
     /// The screen closed: nothing it asked for and did not draw is acknowledged. `screen` is the
@@ -638,6 +592,7 @@ public final class NoticesCenter {
         asking?.cancel()
         asking = nil
         askingID &+= 1
+        derive()
     }
 
     /// Try Again: the placeholders on screen are asked for again.
@@ -669,10 +624,18 @@ public final class NoticesCenter {
     public func acknowledge(
         _ entries: [ModerationNotice], stillShown: (@MainActor (String) -> Bool)? = nil, asking: (([ModerationNotice.Key]) -> Void)? = nil
     ) async -> Bool {
+        await acknowledging(entries, stillShown: stillShown, asking: asking).agreed
+    }
+
+    /// `acknowledge`'s rounds, with the server's last word on each entry asked (`said`): what the
+    /// last answer that named it said, or nothing when it left the entry out.
+    private func acknowledging(
+        _ entries: [ModerationNotice], stillShown: (@MainActor (String) -> Bool)?, asking: (([ModerationNotice.Key]) -> Void)?
+    ) async -> (agreed: Bool, said: [String: ModerationNotice]) {
         let generation = self.generation
         var pending = entries.map(\.key)
         var owed: [Toast] = []
-        var inconclusive = false
+        var said: [String: ModerationNotice] = [:]
         for _ in 0..<FixedChoices.noticesSeenRounds {
             if let stillShown { pending.removeAll { !stillShown($0.id) } }
             if pending.isEmpty { break }
@@ -680,59 +643,35 @@ public final class NoticesCenter {
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
                 // A screen that went away (its task cancelled) acknowledges nothing more: what
                 // nobody can read is never counted seen, nor its appeal window started.
-                guard !Task.isCancelled else { return false }
+                guard !Task.isCancelled else { return (false, said) }
                 var batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
                 if let stillShown { batch.removeAll { !stillShown($0.id) } }
                 if batch.isEmpty { continue }
                 if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]
-                let started = nextTick()
+                let started = ledger.start()
                 do {
                     answer = try await client.seen(batch)
                 } catch {
-                    guard generation == self.generation, !Task.isCancelled else { return false }
+                    guard generation == self.generation, !Task.isCancelled else { return (false, said) }
                     handle(error, line: true)
-                    return false
+                    return (false, said)
                 }
-                guard generation == self.generation else { return false }
+                guard generation == self.generation else { return (false, said) }
+                // An entry the answer leaves out is gone, with its words (unless a later request
+                // had it: the ledger's order decides).
+                apply(.seen(asked: batch, answered: answer), at: started, words: true)
                 let byID = Dictionary(answer.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
                 for key in batch {
-                    guard let now = byID[key.id] else {
-                        remove(key.id, at: started)
-                        continue
-                    }
-                    put(now, at: started)
-                    if notice(key.id) == nil, started < listedAt, (removedAt[key.id] ?? 0) < started {
-                        // A first page asked for after this request left the entry out: retracted,
-                        // or further down the list. The server says which, so a toast owed for it
-                        // is neither lost nor told for a decision that is gone.
-                        let probed = nextTick()
-                        do {
-                            let entry = try await client.one(key.id)
-                            guard generation == self.generation else { return false }
-                            put(entry, at: probed)
-                            // Yet another first page left it out meanwhile: still not known
-                            // whether it went. Not agreed, so a toast owed stays owed.
-                            if notice(key.id) == nil { inconclusive = true }
-                        } catch {
-                            guard generation == self.generation, !Task.isCancelled else { return false }
-                            guard error == .notFound else {
-                                handle(error, line: true)
-                                return false
-                            }
-                            remove(key.id, at: probed)
-                        }
-                    }
-                    guard let local = notice(key.id) else { continue }
+                    said[key.id] = byID[key.id]
+                    guard let now = byID[key.id], let local = ledger.entry(key.id) else { continue }
                     if now.rev == key.rev, local.rev == key.rev {
                         acknowledged.insert(key)
-                    } else if local.rev > key.rev, !isDrawable(local) {
-                        // Moved on, in this answer or a read meanwhile: the revision held now is
-                        // what will be drawn, so it is the one acknowledged in turn.
-                        newer.append(local.key)
                     } else if !isDrawable(local) {
-                        // An answer older than what was asked (never the server's contract):
-                        // asked again, and Try Again once the rounds run out.
+                        // Moved on, in this answer or a read meanwhile, or an answer older than
+                        // what was asked (never the server's contract): the revision held now is
+                        // what will be drawn, so it is the one acknowledged in turn, and Try Again
+                        // once the rounds run out.
                         newer.append(local.key)
                     }
                 }
@@ -744,8 +683,8 @@ public final class NoticesCenter {
         // A server that kept moving past the last round: Try Again asks once more.
         line = pending.isEmpty ? nil : .couldNotLoad
         // Acknowledged entries whose window did not open after all lose their field.
-        pruneAppeals()
-        return pending.isEmpty && !inconclusive
+        derive()
+        return (pending.isEmpty, said)
     }
 
     // MARK: The toast
@@ -771,10 +710,10 @@ public final class NoticesCenter {
     /// The toast still speaks for this session and this decision: checked just before it shows.
     public func stillCurrent(_ toast: Toast) -> Bool {
         guard toast.session == session, availability == .available else { return false }
-        guard let now = notice(toast.id) else {
+        guard let now = ledger.entry(toast.id) else {
             // Past the pages read since: nothing here says it changed (`claimToast` asks the
-            // server before a held one shows), unless an answer removed it.
-            return next != nil && removedAt[toast.id] == nil
+            // server before a held one shows), unless the server said it went.
+            return next != nil && !ledger.isGone(toast.id)
         }
         // Shown only once the server agreed it was seen: a toast kept from a claim whose answer
         // was lost is not, if the server never got it.
@@ -834,34 +773,44 @@ public final class NoticesCenter {
         // means nobody would see the toast, so nothing is acknowledged (no window starts) and
         // the entry waits for the next free moment.
         guard eligible() else { return nil }
+        // On the list while the server is asked, whatever pages arrive meanwhile.
+        claimPin = candidate.id
+        defer {
+            if claimID == mine {
+                claimPin = nil
+                derive()
+            }
+        }
         var spending: Toast?
+        var sent = candidate.key
         // Each later round too: a sheet or Plain leaving the front while a round was on its way
         // stops the newer revision's acknowledgment (its window would start unseen).
-        let agreed = await acknowledge([candidate], stillShown: { _ in eligible() }) { [self] keys in
+        let answer = await acknowledging([candidate], stillShown: { _ in eligible() }) { [self] keys in
             guard generation == self.generation else { return }
             if let spending { release(spending) }
             spending = nil
-            if let key = keys.first(where: { $0.id == candidate.id }), let entry = notice(key.id), entry.rev == key.rev,
-               let kind = NoticeRules.toastKind(entry), !told(key, since: claimedAt) {
+            guard let key = keys.first(where: { $0.id == candidate.id }) else { return }
+            sent = key
+            if let entry = ledger.entry(key.id), entry.rev == key.rev, let kind = NoticeRules.toastKind(entry), !told(key, since: claimedAt) {
                 let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: claimedAt)
                 spending = toast
                 keep(toast)
             }
         }
         guard generation == self.generation else { return nil }
-        guard agreed else {
+        guard answer.agreed else {
             // No answer: kept for the next open, which shows it only if the server did count it
-            // seen (a claim it never got is claimed again then, as any unseen entry). An entry
-            // missing from the list now may only be past the pages read: the next open asks.
-            // Notices showing it meanwhile already ended it (`told`).
+            // seen (a claim it never got is claimed again then, as any unseen entry). Notices
+            // showing it meanwhile already ended it (`told`).
             return nil
         }
         if let spending { release(spending) }
-        // The answer may have moved the entry on (a newer revision acknowledged in turn), to one
-        // that gets no toast: the server's word, nothing owed.
-        // Another phone's acknowledgment counted it first: that phone shows the toast.
-        guard let now = notice(candidate.id), acknowledged.contains(now.key), !(now.seen && !now.claimed),
-              let kind = NoticeRules.toastKind(now)
+        // The server's word for its entry decides, not whether the list still places it: seen
+        // at the revision this claim sent, counted by this phone's acknowledgment (another
+        // phone's counted it first: that phone shows the toast), and a decision that gets one.
+        // A newer word since (the entry moved on, or went) ends it.
+        guard let now = answer.said[candidate.id], now.rev == sent.rev, now.seen, now.claimed,
+              let kind = NoticeRules.toastKind(now), ledger.entry(now.id)?.rev == now.rev
         else {
             return nil
         }
@@ -914,7 +863,7 @@ public final class NoticesCenter {
         var out = owed.filter { !ids.contains($0.id) }
         for key in batch {
             // Drawn before at this revision: told already, nothing owed.
-            guard toldAt[key] == nil, let entry = notice(key.id), entry.rev == key.rev, entry.toast, !entry.seen,
+            guard toldAt[key] == nil, let entry = ledger.entry(key.id), entry.rev == key.rev, entry.toast, !entry.seen,
                   let kind = NoticeRules.toastKind(entry) else { continue }
             let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: toldTick)
             keep(toast)
@@ -942,44 +891,35 @@ public final class NoticesCenter {
         case unknown
     }
 
-    /// A kept toast against the decision as it stands. The list is the evidence: an entry past
-    /// the pages read since is read on to, page by page, until it is found or the list ends
-    /// (gone). Past `noticesToastPages` pages, the entry's own answer decides. Ended only on the
-    /// server's word that the entry moved on or is gone; never on "unseen", which a call still
-    /// on its way may turn into seen.
+    /// A kept toast against the decision as it stands. Only a word as new as the list's first
+    /// page counts: an entry past the pages read is read on to, page by page, until a page holds
+    /// it or the list ends; past `noticesToastPages` pages, or not found at the list's end, the
+    /// entry's own answer decides. Ended only on the server's word that the entry moved on or is
+    /// gone; never on "unseen", which a call still on its way may turn into seen.
     private func stillStands(_ held: Toast) async -> Standing {
         guard held.session == session else { return .ended }
         // The list says nothing of now unless this open read it: a read that failed leaves an
         // older one, where an entry since changed or retracted still looks as it was.
-        guard listFresh, availability == .available, !heldPast.contains(held.id) else { return .unknown }
+        guard listFresh, availability == .available else { return .unknown }
         var pages = 0
-        while notice(held.id) == nil, removedAt[held.id] == nil, next != nil, pages < FixedChoices.noticesToastPages {
-            let before = notices.count
+        while !ledger.isCurrent(held.id), next != nil, pages < FixedChoices.noticesToastPages {
+            let before = ledger.listedCount
             await loadMore()
             guard held.session == session else { return .ended }
             // Notices off (a 404 on the page), a page that failed, or a read already under way.
-            guard availability == .available, !pageFailed, notices.count > before || next == nil else { return .unknown }
+            guard availability == .available, !pageFailed, ledger.listedCount > before || next == nil else { return .unknown }
             pages += 1
         }
-        if let now = notice(held.id) { return standing(of: held, now, seen: isDrawable(now)) }
-        // Removed by an answer, or not in a list read to its end: gone.
-        if removedAt[held.id] != nil || next == nil { return .ended }
-        let now: ModerationNotice
-        do {
-            now = try await client.one(held.id)
-        } catch {
+        if !ledger.isCurrent(held.id) {
+            await probe(held.id)
             guard held.session == session else { return .ended }
-            switch error {
-            case .notFound: return .ended
-            default:
-                // Offline, the server failing, or the session needing a sign-in again (a sign-out's
-                // reset ends the toast): kept.
-                return .unknown
-            }
+            guard availability == .available else { return .unknown }
         }
-        guard held.session == session else { return .ended }
-        guard availability == .available else { return .unknown }
-        return standing(of: held, now, seen: now.seen)
+        // Offline, the server failing, or the session needing a sign-in again (a sign-out's
+        // reset ends the toast): kept.
+        guard ledger.isCurrent(held.id) else { return .unknown }
+        guard let now = ledger.entry(held.id) else { return .ended }
+        return standing(of: held, now, seen: isDrawable(now))
     }
 
     private func standing(of held: Toast, _ now: ModerationNotice, seen: Bool) -> Standing {
@@ -1017,10 +957,10 @@ public final class NoticesCenter {
     /// read.
     private func toastCandidate() async -> ModerationNotice? {
         var pages = 1
-        while next != nil, unseenTotal > notices.count(where: { !$0.seen }), pages < FixedChoices.noticesToastPages {
-            let before = notices.count
+        while next != nil, ledger.unseen > notices.count(where: { !$0.seen }), pages < FixedChoices.noticesToastPages {
+            let before = ledger.listedCount
             await loadMore()
-            guard notices.count > before else { break }
+            guard ledger.listedCount > before else { break }
             pages += 1
         }
         return NoticeRules.toastCandidate(notices)
@@ -1049,6 +989,7 @@ public final class NoticesCenter {
     public func cancelAppeal(_ id: String) {
         guard appeals[id] != .sending else { return }
         appeals[id] = nil
+        derive()
         Signposts.signposter.emitEvent(Signposts.noticesAppealCancel)
     }
 
@@ -1082,11 +1023,12 @@ public final class NoticesCenter {
             return
         }
         let generation = self.generation
-        let started = nextTick()
-        sendStarted[id] = started
+        let started = ledger.start()
         appeals[id] = .sending
         let interval = Signposts.signposter.beginInterval(Signposts.noticesAppeal)
         defer { Signposts.signposter.endInterval(Signposts.noticesAppeal, interval) }
+        // The field's end may end the entry's place on the list (`derive`).
+        defer { if generation == self.generation { derive() } }
         do {
             let answer = try await client.appeal(id, text: text, phase: phase, rev: rev)
             guard generation == self.generation else { return }
@@ -1096,7 +1038,7 @@ public final class NoticesCenter {
                 appeals[id] = .failed(.couldNotSend)
                 return
             }
-            put(answer, at: started)
+            apply(.entry(answer), at: started)
             targets[id] = nil
             if answer.seen { acknowledged.insert(answer.key) }
             // The field keeps the words while it closes, never an empty prompt for a frame.
@@ -1110,14 +1052,14 @@ public final class NoticesCenter {
             case .changed(let moved):
                 // A new decision: show it once acknowledged, and keep the draft; the field stays
                 // open if the new decision can be appealed.
-                put(moved, at: started)
+                apply(.entry(moved), at: started)
                 // Only while the entry is in view: an answer that comes after the person left
                 // starts no window unseen (the next look at it acknowledges it).
                 let asked = await acknowledge([moved], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
                 // Not asked for (the person had left) is not acknowledged: drawn is the proof.
-                let shown = asked && (notice(id).map { isDrawable($0) } ?? true)
-                if let now = notice(id), now.canAppeal, let phase = now.appealPhase {
+                let shown = asked && (ledger.entry(id).map { isDrawable($0) } ?? true)
+                if let now = ledger.entry(id), now.canAppeal, let phase = now.appealPhase {
                     targets[id] = (phase, now.rev)
                     appeals[id] = .editing
                 } else if !shown {
@@ -1131,27 +1073,27 @@ public final class NoticesCenter {
             case .appealExists(let entry):
                 // A lost answer: the appeal is in.
                 targets[id] = nil
-                put(entry, at: started)
+                apply(.entry(entry), at: started)
                 await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
                 drafts[id] = nil
                 appeals[id] = nil
             case .appealClosed(let entry):
                 targets[id] = nil
-                put(entry, at: started)
+                apply(.entry(entry), at: started)
                 await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
                 appeals[id] = nil
             case .notFound:
                 // The entry is gone, or the server turned Notices off (§12b: every route answers
-                // 404 then). The words stay until the list says which: off keeps them for when
+                // 404 then). The words stay until the server says which: off keeps them for when
                 // Notices come back; on, the entry really went. The field stays sending until the
                 // server says which: no second send meanwhile, and no failure shown for a moment.
                 //
                 // Still there, or the server couldn't say: the words stay and the arrow tries
                 // again, on a field kept open only while the entry can be appealed.
                 func stays(_ failure: AppealFailure = .couldNotSend) {
-                    appeals[id] = notice(id)?.canAppeal == true ? .failed(failure) : nil
+                    appeals[id] = ledger.entry(id)?.canAppeal == true ? .failed(failure) : nil
                 }
                 func probeFailed(_ error: NoticesError) {
                     switch error {
@@ -1161,6 +1103,7 @@ public final class NoticesCenter {
                     default: stays()
                     }
                 }
+                let listed = ledger.start()
                 let page: NoticesPage
                 do {
                     page = try await client.list()
@@ -1170,20 +1113,19 @@ public final class NoticesCenter {
                     return
                 }
                 guard generation == self.generation else { return }
-                // Notices are on: the entry itself says whether it went. Still there (Notices came
-                // back on between the calls): the words stay and the arrow tries again.
-                if let listed = page.notices.first(where: { $0.id == id }) {
-                    put(listed, at: started)
+                // Notices are on: the entry itself says whether it went. A page read only to look
+                // for it orders nothing. Still there (Notices came back on between the calls): the
+                // words stay and the arrow tries again.
+                apply(.firstPage(page, ordered: false), at: listed)
+                if page.notices.contains(where: { $0.id == id }) {
                     stays()
                     return
                 }
-                // The probe's own tick: its 404 is newer than any read before it, older than any
-                // read that starts after it.
-                let probed = nextTick()
+                let probed = ledger.start()
                 do {
                     let entry = try await client.one(id)
                     guard generation == self.generation else { return }
-                    put(entry, at: probed)
+                    apply(.entry(entry), at: probed)
                     stays()
                     return
                 } catch {
@@ -1193,13 +1135,13 @@ public final class NoticesCenter {
                         return
                     }
                 }
-                // A later read that confirmed the entry keeps it, with the words: the arrow sends again.
-                guard remove(id, at: probed) else {
+                apply(.gone(id), at: probed, words: true)
+                // A later request that had the entry keeps it, with the words: the arrow sends again.
+                guard ledger.entry(id) == nil else {
                     stays()
                     return
                 }
-                appeals[id] = nil
-                drafts[id] = nil
+                forget(id, words: true)
             case .unavailable:
                 handle(error, line: false)
             case .offline:
@@ -1240,94 +1182,61 @@ public final class NoticesCenter {
 
     // MARK: Pieces
 
-    private func nextTick() -> Int {
-        tick += 1
-        return tick
+    /// Every answer goes through here: the ledger takes it, an entry it made gone loses what hung
+    /// on it (`words`: its draft too, when the answer is the server's word on the entry itself),
+    /// and the list is derived again.
+    private func apply(_ answer: NoticeLedger.Answer, at started: Int, words: Bool = false) {
+        for id in ledger.apply(answer, startedAt: started) { forget(id, words: words) }
+        derive()
     }
 
-    /// What a read started at `started` brings for an entry, against what this app holds: a
-    /// revision older than ours never replaces it; at the same revision ours wins when a later
-    /// request wrote it; an entry a later answer removed stays removed.
-    private func merged(_ incoming: ModerationNotice, at started: Int) -> ModerationNotice? {
-        if let removed = removedAt[incoming.id], started < removed { return nil }
-        guard let local = notice(incoming.id) else {
-            written[incoming.id] = started
-            return incoming
-        }
-        if local.rev > incoming.rev { return local }
-        if local.rev == incoming.rev {
-            written[incoming.id] = max(started, written[incoming.id] ?? 0)
-            return Self.reconciled(local, incoming)
-        }
-        written[incoming.id] = started
-        return incoming
-    }
-
-    /// Two answers about the same revision, in either order: what only moves forward stays
-    /// forward (seen, the window once started, an appeal once in), whichever arrived last.
-    static func reconciled(_ a: ModerationNotice, _ b: ModerationNotice) -> ModerationNotice {
-        var out = b
-        out.seen = a.seen || b.seen
-        out.toast = a.toast && b.toast && !out.seen
-        // Which phone counted the revision seen never changes once it did: a seen answer says.
-        out.claimed = b.seen ? b.claimed : (a.seen ? a.claimed : b.claimed)
-        out.appealUntil = b.appealUntil ?? a.appealUntil
-        out.appeal = advanced(a.appeal, b.appeal)
-        // The later answer says whether the window is open, unless it was taken before the
-        // acknowledgment that opened it. A window the server closed on a seen entry never opens
-        // again at the same revision, whatever order the answers arrive in.
-        let closed = (a.seen && !a.canAppeal && a.appeal == nil) || (b.seen && !b.canAppeal && b.appeal == nil)
-        out.canAppeal = out.appeal == nil && out.state == .active && !closed && (b.canAppeal || (a.canAppeal && !b.seen))
-        return out
-    }
-
-    private static func advanced(_ a: ModerationNotice.Appeal?, _ b: ModerationNotice.Appeal?) -> ModerationNotice.Appeal? {
-        guard let a else { return b }
-        guard let b else { return a }
-        func step(_ x: ModerationNotice.Appeal) -> Int { x.state == .waiting ? 0 : 1 }
-        return step(a) > step(b) ? a : b
-    }
-
-    /// Replaces an entry in place, keeping the server's order; a new one goes first. An answer
-    /// never replaces a newer revision, nor one written by a later request.
-    private func put(_ notice: ModerationNotice, at started: Int) {
-        if let index = notices.firstIndex(where: { $0.id == notice.id }) {
-            let local = notices[index]
-            guard notice.rev >= local.rev else { return }
-            notices[index] = notice.rev == local.rev ? Self.reconciled(local, notice) : notice
-        } else {
-            if let removed = removedAt[notice.id], started < removed { return }
-            // Left out by a first page asked for after this request: that page is newer (the entry
-            // was retracted, or it is further down and comes with its page).
-            if started < listedAt { return }
-            notices.insert(notice, at: 0)
-        }
-        written[notice.id] = max(started, written[notice.id] ?? 0)
-        // The server's word on the entry, as new as the row or newer: it is trusted again.
-        heldPast.remove(notice.id)
-        answeredDuringRead.insert(notice.id)
-    }
-
-    /// An entry an answer left out (retracted, gone). An answer older than what a later request
-    /// wrote for the entry (a read that confirmed it, a newer revision) removes nothing: false.
-    @discardableResult
-    private func remove(_ id: String, at started: Int) -> Bool {
-        if let wrote = written[id], wrote > started { return false }
-        notices.removeAll { $0.id == id }
+    /// An entry the server no longer has: its field closes. Its words stay unless `words`: a 404
+    /// alone can't tell a retraction from Notices turned off for a moment.
+    private func forget(_ id: String, words: Bool) {
         appeals[id] = nil
+        sentWords[id] = nil
+        justSent.remove(id)
+        guard words else { return }
         drafts[id] = nil
         targets[id] = nil
         limitedUntil[id] = nil
         limitTasks[id]?.cancel()
         limitTasks[id] = nil
-        sentWords[id] = nil
-        justSent.remove(id)
-        removedAt[id] = started
-        written[id] = nil
-        heldPast.remove(id)
-        outOfPlace.remove(id)
-        return true
     }
+
+    /// Someone still sees the entry: a row in view, a placeholder on screen, its open field, or
+    /// its toast being claimed.
+    private func isPinned(_ id: String) -> Bool { appeals[id] != nil || isShown(id) || claimPin == id }
+
+    /// The list the screens show, from the ledger: the list's entries that stand, in the server's
+    /// order, and each entry it no longer places that someone still sees, as the server last had
+    /// it, kept after the entry it followed (a row in view never jumps). Fields whose entry moved
+    /// on or went close first.
+    private func derive() {
+        pruneAppeals()
+        let placed = ledger.placed
+        let ids = Set(placed.map(\.id))
+        var first: [ModerationNotice] = []
+        var after: [String: [ModerationNotice]] = [:]
+        var anchor: String?
+        for old in notices {
+            if ids.contains(old.id) {
+                anchor = old.id
+            } else if isPinned(old.id), let now = ledger.entry(old.id) {
+                if let anchor { after[anchor, default: []].append(now) } else { first.append(now) }
+            }
+        }
+        var list = first
+        for entry in placed {
+            list.append(entry)
+            list += after[entry.id] ?? []
+        }
+        if list != notices { notices = list }
+        if next != ledger.next { next = ledger.next }
+    }
+
+    /// Two answers about the same revision (`NoticeLedger.reconciled`).
+    static func reconciled(_ a: ModerationNotice, _ b: ModerationNotice) -> ModerationNotice { NoticeLedger.reconciled(a, b) }
 
     private func handle(_ error: NoticesError, line shows: Bool) {
         switch error {
@@ -1340,9 +1249,12 @@ public final class NoticesCenter {
             asking = nil
             askingID &+= 1
             availability = .unavailable
+            ledger = NoticeLedger()
             notices = []
             next = nil
             appeals = [:]
+            probing.values.forEach { $0.cancel() }
+            probing = [:]
             line = nil
             // The calls under way end with the old generation and leave these alone: cleared
             // here, so Notices coming back never meet a spinner stuck from this answer.

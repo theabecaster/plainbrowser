@@ -36,9 +36,14 @@ type BannedObject struct {
 	Tags      []B64 `json:"tags"`
 }
 
+// sanctionLock is the advisory lock class of a deleted account's
+// sanctions (lockForSanction); the floors' lock is 31032.
+const sanctionLock = 31033
+
 // lockForSanction takes 7.1's locks: the accounts rows of the account and
-// of its inviter in ascending id order, then the account's pending case,
-// then its account_guard, all FOR UPDATE.
+// of its inviter in ascending id order (for a deleted account, its
+// advisory lock), then the account's pending case, then its
+// account_guard, all FOR UPDATE.
 func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inviter *ids.ID, caseTags [][]byte, caseHandle *string, caseHandleTag []byte, hasCase bool, err error) {
 	// The inviter is read first without a lock, then both rows are locked
 	// in id order and the inviter is checked again.
@@ -68,6 +73,15 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 	}
 	if a, err = lockAccount(ctx, tx, id); err != nil {
 		return nil, nil, nil, nil, nil, false, err
+	}
+	if a == nil {
+		// A deleted account has no row to lock: its sanctions take the
+		// account's own advisory lock instead, so two of them run one at a
+		// time and the second reads what the first did (review 109). An id
+		// is never used again, so the row cannot come back meanwhile.
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, sanctionLock, id.String()); err != nil {
+			return nil, nil, nil, nil, nil, false, err
+		}
 	}
 	err = tx.QueryRow(ctx, `SELECT tags, handle, handle_tag FROM pending_cases WHERE account_id = $1 FOR UPDATE`, id).Scan(&caseTags, &caseHandle, &caseHandleTag)
 	switch {

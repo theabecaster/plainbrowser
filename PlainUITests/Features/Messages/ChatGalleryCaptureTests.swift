@@ -13,8 +13,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
     }
 
     func testCapture1Gallery() throws {
-        let app = launch("gallery")
-        openInfo(app)
+        let app = launchInInfo("gallery")
         pause(2.5)
         shot("gallery-a-info")
         // B: up the sheet and down the list, the tabs pinned under the bar.
@@ -40,8 +39,7 @@ final class ChatGalleryCaptureTests: XCTestCase {
     }
 
     func testCapture2Cover() throws {
-        let app = launch("hidden")
-        openInfo(app)
+        let app = launchInInfo("hidden")
         pause(1.5)
         let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
         list.swipeUp(velocity: .slow)
@@ -98,11 +96,15 @@ final class ChatGalleryCaptureTests: XCTestCase {
 
     // MARK: Pieces
 
-    private func launch(_ scenario: String) -> XCUIApplication {
+    /// Info open at launch (`info:0`): the side pane's header is not always hittable on the
+    /// Duo's inner screen, where a tap on it left Info closed (2026-12-10).
+    private func launchInInfo(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "conversation:0", "-PlainFixturePhotos"]
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "info:0", "-PlainFixturePhotos"]
         app.launch()
-        dismissSearch(app)
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        _ = app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 30)
         return app
     }
 

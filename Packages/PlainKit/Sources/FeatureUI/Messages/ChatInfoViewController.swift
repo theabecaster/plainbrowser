@@ -385,6 +385,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
             guard let self else { return }
+            self.updatePinRoom()
             self.placeTabs()
             self.reportFold()
             self.endOpenInterval()
@@ -426,11 +427,41 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// A tab comes back where it was, the tabs still pinned; one never seen starts under them.
+    /// A tab shorter than the screen gets room below it, so the tabs stay where they were
+    /// instead of the list falling back to Info's top (captures, 2026-12-10).
     private func restoreOffset() {
-        guard let pin = tabsPinY, let current = galleryOffset, current > 0 else { return }
+        guard let pin = tabsPinY, let current = galleryOffset, current > 0 else {
+            keepsPinned = false
+            updatePinRoom()
+            return
+        }
+        keepsPinned = true
         let wanted = max(0, tabs[selectedTab]?.offset ?? 0)
+        pinnedAt = wanted
+        updatePinRoom()
         let maxY = max(0, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         collectionView.contentOffset.y = min(maxY, pin + wanted - collectionView.adjustedContentInset.top)
+    }
+
+    /// The tabs stay pinned under the bar after a tab change, until the list is scrolled back
+    /// above them.
+    private var keepsPinned = false
+    /// Room added below a short tab while the tabs stay pinned.
+    private var pinRoom: CGFloat = 0
+    /// How far below the tabs the shown tab stands while they stay pinned.
+    private var pinnedAt: CGFloat = 0
+
+    private func updatePinRoom() {
+        let wanted = pinnedAt
+        var room: CGFloat = 0
+        if keepsPinned, let pin = tabsPinY {
+            let inset = collectionView.adjustedContentInset
+            let visible = collectionView.bounds.height - inset.top - (inset.bottom - pinRoom)
+            room = max(0, visible + wanted - (collectionView.contentSize.height - pin))
+        }
+        guard abs(room - pinRoom) > 0.5 else { return }
+        collectionView.contentInset.bottom += room - pinRoom
+        pinRoom = room
     }
 
     // MARK: The tabs, pinned under the bar
@@ -738,6 +769,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeTabs()
+        // Back above the tabs by hand: the room below a short tab goes at the next change.
+        if keepsPinned, scrollView.isDragging, let offset = galleryOffset, offset < 0 { keepsPinned = false }
         // Near the end, the next page: also past a run of covered pages, where no new cell
         // comes on screen to ask (review round 3).
         guard scrollView.isDragging || scrollView.isDecelerating else { return }

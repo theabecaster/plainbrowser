@@ -19,6 +19,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNotificationsAskTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSafetyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSetupTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/Passport/ScannerPresentationWidthTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ReadingListModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift

@@ -43,14 +43,15 @@ import UIKit
         }
     }
 
-    /// Turns the main run loop (SwiftUI's updates, the reader's task) until `done`, for at most
-    /// ten seconds: it waits for the event, never a fixed time.
+    /// Waits until `done`, for at most ten seconds: the main thread is left free between polls,
+    /// so SwiftUI's updates and the reader's task run. A run loop turned by hand cannot be used
+    /// from an async test.
     private func settle(_ window: UIWindow, until done: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(10)
-        while !done(), Date() < deadline {
+        for _ in 0..<200 where !done() {
             window.layoutIfNeeded()
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-            await Task.yield()
+            // The poll's interval inside a bounded wait (scripts/lib/test-sleeps.txt): nothing
+            // reports the reader's next update to wait on.
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 

@@ -15519,7 +15519,9 @@ and performant bad message scrolling shows bad quality right off the bat."
   Rows held under a message's menu in a long history are measured again when it closes (from
   the cache, off the main thread), and a measure whose plan other rows have overtaken is made
   again the same way: no plan for a long history is made on the main thread (Codex review on
-  d01f5bc30). What
+  d01f5bc30). Uploads and downloads are watched for the messages on screen only (the
+  cells read their ring when filled in): a message coming in never looks at every photo still on
+  its way (Codex review on 4e1ca7328). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

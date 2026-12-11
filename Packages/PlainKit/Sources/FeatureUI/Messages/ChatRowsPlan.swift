@@ -45,7 +45,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var keyChanges: [UUID: Bool] = [:]
     /// Messages whose photos or file are on their way up or down (`ConversationViewController.moves`):
     /// the only ones whose rings the screen watches.
-    var moving: [UUID] = []
+    var moving: Set<UUID> = []
     /// The piles of photos the rows were measured open (a grid's reveal waits for its own rows).
     var expanded: Set<UUID> = []
     /// The first and last row ids, for the earlier page's signpost.
@@ -61,9 +61,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var index: [UUID: Int] = [:]
         index.reserveCapacity(new.count)
         var keyChanges: [UUID: Bool] = [:]
-        var moving: [UUID] = []
+        var moving: Set<UUID> = []
         for (i, row) in new.enumerated() {
-            if case .bubble(_, let bubble) = row.row, ConversationViewController.moves(bubble.message) { moving.append(bubble.message.id) }
+            if case .bubble(_, let bubble) = row.row, ConversationViewController.moves(bubble.message) { moving.insert(bubble.message.id) }
             tops.append(y)
             heights.append(row.height)
             y += row.height

@@ -7,10 +7,12 @@ import QuickLook
 import UIKit
 import os
 
-/// The messages a conversation watches the transfers of (`ConversationViewController.updateTransfers`).
+/// The messages a conversation watches the transfers of (`ConversationViewController.updateTransfers`):
+/// those on screen that move. A cell reads its ring when it is filled in, so one scrolled into
+/// view needs no watch before it shows.
 @Observable
 final class TransferWatch {
-    var ids: [UUID] = []
+    var ids: Set<UUID> = []
 }
 
 /// What a conversation asks of whoever shows it (the shell).
@@ -105,7 +107,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var hasShownFirstRows = false
     /// The messages whose rings move, as the last rows shown have them: `updateTransfers` watches
     /// these only, so a message that comes in does not make it look at the whole history.
-    private let transferWatch = TransferWatch()
+    private(set) var transferWatch = TransferWatch()
     private var openInterval: OSSignpostIntervalState?
     private var sendInterval: OSSignpostIntervalState?
     /// The message the send under way made: `messages.send` ends when its row shows, whatever
@@ -977,7 +979,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Haptic.success.play(in: view)
         }
         indexByMessage = plan.indexByMessage
-        if transferWatch.ids != plan.moving { transferWatch.ids = plan.moving }
+        // The messages that move, worked out with the rows (off the main thread in a long
+        // history): only those on screen are watched, so a message coming in costs the rows in
+        // view here, not every photo still on its way (Codex review on 4e1ca7328).
+        moving = plan.moving
+        watchVisibleTransfers()
         // Messages that came in below what stayed (a send, someone's, the user's own from another
         // device), wherever the rows put them (an earlier page comes in above the first kept row).
         if hasShownFirstRows, let newest = plan.freshNewest {
@@ -1380,17 +1386,43 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         )
     }
 
-    /// The rings of messages on their way up or down follow `transfer(of:)`. Reads every such
-    /// message's (so a change to any of them, or to which move, runs this again), and touches only
-    /// visible cells.
+    /// The messages that move (`moves`), as the last rows shown have them.
+    private var moving: Set<UUID> = []
+
+    /// Watches the transfers of the messages on screen that move, by the cells' own messages:
+    /// after rows show, and as cells come into view (`willDisplay`). Costs the rows in view.
+    private func watchVisibleTransfers() {
+        var ids = Set<UUID>()
+        if !moving.isEmpty {
+            for case let cell as ChatMessageCell in collectionView.visibleCells {
+                if let id = cell.message?.id, moving.contains(id) { ids.insert(id) }
+            }
+        }
+        if transferWatch.ids != ids { transferWatch.ids = ids }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard !moving.isEmpty, let id = (cell as? ChatMessageCell)?.message?.id, moving.contains(id),
+              !transferWatch.ids.contains(id) else { return }
+        transferWatch.ids.insert(id)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard let id = (cell as? ChatMessageCell)?.message?.id, transferWatch.ids.contains(id) else { return }
+        transferWatch.ids.remove(id)
+    }
+
+    /// The rings of messages on their way up or down follow `transfer(of:)`. Reads each watched
+    /// message's (so a change to any of them, or to which are watched, runs this again), and
+    /// touches only visible cells.
     private func updateTransfers() {
         #if DEBUG
         let started = ContinuousClock.now
         defer { lastTransfers = ContinuousClock.now - started }
         #endif
         var fractions: [UUID: Double?] = [:]
-        // Only the messages that move (worked out with the rows, off the main thread in a long
-        // history); reading the watch makes a new set run this again.
+        // Only the messages on screen that move (`watchVisibleTransfers`); reading the watch makes
+        // a new set run this again.
         for id in transferWatch.ids {
             fractions[id] = model.transfer(of: id)
         }

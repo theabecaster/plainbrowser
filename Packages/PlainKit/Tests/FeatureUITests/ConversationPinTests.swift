@@ -969,6 +969,27 @@ import UIKit
         )
     }
 
+    /// Photos still coming down far up a long history are not watched; one on screen is: a
+    /// message that comes in costs the rows in view, not every photo on its way (Codex review on
+    /// 4e1ca7328).
+    @Test func onlyMessagesOnScreenThatMoveAreWatched() async throws {
+        var messages = history(260)
+        func loading(_ index: Int) {
+            messages[index].media = [ChatMedia(id: "\(messages[index].id)", index: 0, kind: .photo, aspect: 1.5, state: .loading)]
+        }
+        for index in stride(from: 0, to: 200, by: 10) { loading(index) }
+        loading(259)
+        let onScreen = messages[259].id
+        let screen = try await open(messages)
+        try await settle(screen) { $0.controller.transferWatch.ids == [onScreen] }
+        // A message comes in: still only the one on screen.
+        var window = screen.model.messages(in: conversation)
+        window.append(incoming(51))
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen, until: lastRowIs(MessagesFixtureModel.id(70_051)))
+        #expect(screen.controller.transferWatch.ids.isSubset(of: [onScreen]), "watched off screen: \(screen.controller.transferWatch.ids.count)")
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).

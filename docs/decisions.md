@@ -15381,7 +15381,7 @@ and performant bad message scrolling shows bad quality right off the bat."
 - **The fix: one owner of the scroll position.** The screen keeps where the history stands as
   two values, changed only by named transitions: `place` (following the newest message, with the
   message it keeps in sight; or reading further up) and `mover` (nothing, the person's finger and
-  its throw, or this screen's own glide to the newest message or to a message). Every change
+  its throw (a tap on the status bar's scroll to the top counts as one), or this screen's own glide to the newest message or to a message). Every change
   (rows, the keyboard and the composer, the typing bubble) asks them where the view goes; no
   change decides it from the geometry. Following is set at open, by a send (wherever its row
   lands), by the user's own message from another device, by Jump to Latest, and by a scroll that
@@ -15477,7 +15477,8 @@ and performant bad message scrolling shows bad quality right off the bat."
   tops, the rows found again by the index. Replaced histories are freed on a background thread.
   The model's change walks no history either: sends under way, Retries and messages that failed
   again are found with each measure (off the main thread for a long history) and settle when its
-  rows show; a send the history no longer holds (cancelled, deleted after it failed) is no longer
+  rows show, judged as they stood when it began (an older look never undoes a newer "Couldn't
+  send"); a send the history no longer holds (cancelled, deleted after it failed) is no longer
   watched (Codex review on 3ed2fb811: it was looked for all the way up at every arrival); the @
   suggestions' recent writers are looked for in the newest 120 messages
   (`FixedChoices.messagesMentionRecentMessages`). The store's read makes the screen's messages
@@ -15486,8 +15487,9 @@ and performant bad message scrolling shows bad quality right off the bat."
   the adapter then finds them in a step (the same array). On the main actor only what changes
   the window there makes them again: a send's bubble before the store has it, the cut back to one
   page. The store hashes the page's ids only while a send waits to be stored. The window and the
-  conversion each read replaces, as long as the history, are let go off the main actor too
-  (`releaseOffMain`, BrowserCore).
+  conversion each read replaces, or a newer read makes useless, and the rows held under an open
+  menu that newer ones replace, all as long as the history, are let go off the main actor too
+  (`releaseOffMain`, BrowserCore; Codex reviews on 3ed2fb811 and aa347c39c).
   `ConversationCostTests` asserts the shape: a message coming in at 3,000 messages costs the main
   thread within twice what it costs at 60 (or 2 ms over it); `ThreadDropEarlierTests` that each
   read is made off the main actor from the last. The read also says whether the window holds a

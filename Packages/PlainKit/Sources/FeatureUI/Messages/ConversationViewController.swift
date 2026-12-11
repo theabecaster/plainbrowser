@@ -93,7 +93,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// measured for, the width or the text size, changed since), so a busy chat on a slow phone,
     /// whose messages come faster than a measure, still moves on rather than measuring again and
     /// again and never showing (chat-send-scroll lane: a package test caught it on a loaded Mac).
-    private var measureInFlight = false
+    private(set) var measureInFlight = false
     private var measureQueued = false
     /// Counts changes of what rows are measured for (the width, the text size, what may show of a
     /// hidden message): a measure made for another never shows.
@@ -686,7 +686,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// settled: its footer changes, so the rows are measured again (Codex review on 3ed2fb811: a
     /// send deleted after it failed, or a message that failed again, made every arrival walk the
     /// history).
-    private func settleWatched(_ found: [UUID: Watched]) -> Bool {
+    /// `retrying` and `failedAgain` are as they stood when the measure began: a Retry tapped, or
+    /// one that failed again, since then waits for the next measure, so an older look never
+    /// undoes it (Codex review on aa347c39c: a measure begun while the Retry was "Sending" came
+    /// back after its settle wait had said "Couldn't send", and took that away).
+    private func settleWatched(_ found: [UUID: Watched], retrying: [UUID: Date], failedAgain: Set<UUID>) -> Bool {
         guard !found.isEmpty else { return false }
         if !sendsInFlight.isEmpty {
             var left: [UUID] = [], gone: [UUID] = []
@@ -703,25 +707,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if isVisible { host?.conversationDidDeliverSend(self) }
             }
         }
-        return settleRetries(found)
+        return settleRetries(found, retrying: retrying, failedAgain: failedAgain)
     }
 
     /// Where each Retry stands now: sent (done), on its way (seen), or failed again after it was
-    /// on its way. True when a footer changes. Only those `found` looked for are judged (a Retry
-    /// tapped since its measure began waits for the next).
-    private func settleRetries(_ found: [UUID: Watched]) -> Bool {
+    /// on its way. True when a footer changes. Only what stood as the measure began is judged
+    /// (`settleWatched`).
+    private func settleRetries(_ found: [UUID: Watched], retrying asOf: [UUID: Date], failedAgain wasFailedAgain: Set<UUID>) -> Bool {
         guard !retrying.isEmpty || !failedAgain.isEmpty else { return false }
         var moved = false
         for id in Array(retrying.keys) {
-            guard let entry = found[id] else { continue }
+            guard let since = asOf[id], retrying[id] == since, let entry = found[id] else { continue }
             switch entry.delivery {
             case .sending?, .waitingForAccept?:
                 retrySawSending.insert(id)
             case .failed?:
                 // "Sending…" stays readable: a failure that comes back at once shows when the
                 // settle wait ends (`retry`), never as a flicker.
-                guard retrySawSending.contains(id), let since = retrying[id],
-                      Date().timeIntervalSince(since) >= FixedChoices.messagesRetrySettle else { continue }
+                guard retrySawSending.contains(id), Date().timeIntervalSince(since) >= FixedChoices.messagesRetrySettle else { continue }
                 endRetry(id, failed: true)
                 moved = true
             default:
@@ -730,7 +733,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         // A message that left "Not sent" by any way loses its "Couldn't send".
-        for id in failedAgain where found[id].map({ $0.delivery != .failed }) == true {
+        for id in failedAgain where wasFailedAgain.contains(id) && found[id].map({ $0.delivery != .failed }) == true {
             failedAgain.remove(id)
             moved = true
         }
@@ -774,7 +777,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let group = isGroup
         let fonts = fonts
         let now = Date()
-        let retrying = Set(retrying.keys), failedAgain = failedAgain
+        let retryingAsOf = self.retrying, failedAgainAsOf = failedAgain
+        let retrying = Set(retryingAsOf.keys), failedAgain = failedAgainAsOf
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         // Who a held message waits for: a DM's other person, by first name (the header has the
         // whole one), as the notifications line names them.
@@ -794,7 +798,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The first rows of a long one are its newest window only: the whole one follows.
             guard messages.count > window else {
                 shownGeneration = generation
-                if settleWatched(Self.watched(watchedIDs, in: messages)) { measure(measuredMessages, width: measuredWidth) }
+                if settleWatched(Self.watched(watchedIDs, in: messages), retrying: retryingAsOf, failedAgain: failedAgainAsOf) {
+                    measure(measuredMessages, width: measuredWidth)
+                }
                 return
             }
         }
@@ -835,7 +841,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.shownGeneration = generation
                 self.apply(plan)
                 // A Retry that settled changes its footer: measured again below.
-                if self.settleWatched(found) { self.measureQueued = true }
+                if self.settleWatched(found, retrying: retryingAsOf, failedAgain: failedAgainAsOf) { self.measureQueued = true }
             } else {
                 Self.retire((plan.rows, cache))
             }
@@ -890,6 +896,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // landed. A change in place (a reaction, an edit, who read it) shows at once: it fills
         // the rows that are there and reloads nothing.
         if menuHoldsRows, hasShownFirstRows, plan.shape != .same {
+            // The rows held before these, as long as the history, are let go off the main thread
+            // (Codex review on aa347c39c: each arrival under an open menu freed them here).
+            if let replaced = rowsAfterMenu { Self.retire(replaced) }
             rowsAfterMenu = new
             // The loaded window let go of a message on screen (it slid as messages came in, with
             // the person at the top of what is loaded): its row must go, since nothing tells the
@@ -898,7 +907,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if onScreen.contains(where: { plan.indexByMessage[$0] == nil }) { collectionView.contextMenuInteraction?.dismissMenu() }
             return
         }
-        rowsAfterMenu = nil
+        if let replaced = rowsAfterMenu {
+            rowsAfterMenu = nil
+            Self.retire(replaced)
+        }
         let old = rows
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
@@ -1464,6 +1476,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endUserScroll() }
+
+    /// The status bar's tap takes the history to its top: the person's own move, as a throw is,
+    /// so the page it loads or a message coming in meanwhile never takes the view back to the end
+    /// (Codex review on aa347c39c: it left the screen following the newest message). Already at
+    /// the top, nothing moves and UIKit says nothing more.
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView.contentOffset.y > -scrollView.adjustedContentInset.top + 1 else { return false }
+        scrollViewWillBeginDragging(scrollView)
+        return true
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { endUserScroll() }
 
     /// The person's scroll has come to rest: where it rests decides the place.
     private func endUserScroll() {
@@ -2052,12 +2076,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // says so (a send refused on the phone itself may never publish "Sending" at all).
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.messagesRetrySettle))
-            guard let self, self.retrying[id] != nil else { return }
-            let messages = self.shownMessages()
-            guard messages.first(where: { $0.id == id })?.delivery == .failed else { return }
-            self.endRetry(id, failed: true)
-            self.measure(messages, width: self.columnWidth)
+            self?.retrySettleWaitEnded(id)
         }
+    }
+
+    /// A Retry's settle wait is over: a message still "Not sent" failed again and says so.
+    func retrySettleWaitEnded(_ id: UUID) {
+        guard retrying[id] != nil else { return }
+        let messages = shownMessages()
+        guard messages.first(where: { $0.id == id })?.delivery == .failed else { return }
+        endRetry(id, failed: true)
+        measure(messages, width: columnWidth)
     }
 
     /// VoiceOver's actions on a message (review M31): every link in its text, then each item of

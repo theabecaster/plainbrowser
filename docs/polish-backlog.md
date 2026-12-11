@@ -26,6 +26,12 @@ New items go under "Open" or "New".
   3,000 messages read (`MessagesFixtureModel`, scenario `scrollDeep`, round 9), so it never runs
   `MessagesThread`'s reads or the ShellUI adapter's conversion (4.2 ms at 3,000 in Debug, off the
   measured rows' path). Seed a store-backed long conversation for it.
+- **A real finger held across an arrival is not checked while it holds (2026-12-11,
+  chat-send-scroll, Codex review on 3ed2fb811):**
+  `ChatSendScrollTests.testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows` holds a drag
+  over the next message and checks only the send after it; XCUITest's press-and-hold gives no
+  look mid-gesture. The package tests check rows under the finger through the delegate calls,
+  not UIKit's own drag state. Check a row's frame during the hold, from a recording's frames.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

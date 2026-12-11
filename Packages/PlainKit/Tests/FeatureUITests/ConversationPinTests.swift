@@ -872,6 +872,70 @@ import UIKit
         try await settle(screen) { !self.footers($0, failed.id).contains { $0.contains(MessagesWording.couldNotSend) } }
     }
 
+    /// A Retry's settle wait says "Couldn't send" while a measure begun when it was still
+    /// "Sending" is under way: that older measure never takes "Couldn't send" away (Codex review
+    /// on aa347c39c). The wait's end is called in the rows' own moment, before the older
+    /// measure's settle, so the order is the same on every run.
+    @Test func aMeasureFromBeforeAFailedRetryKeepsCouldNotSend() async throws {
+        var messages = history(260)
+        messages[101].delivery = .failed
+        let failed = messages[101]
+        let screen = try await open(messages)
+        screen.controller.retry(failed)
+        try await settle(screen) { self.delivery($0, failed.id) == .sending }
+        try await settle(screen) { self.footers($0, failed.id).contains { $0.hasPrefix(MessagesWording.sending) } }
+        var window = screen.model.messages(in: conversation)
+        // A message comes in while it is still "Sending": its measure sees it so.
+        window = Array(window.dropFirst()) + [incoming(47)]
+        let before = window
+        var ended = false
+        screen.controller.onRowsShownForTests = { controller in
+            guard !ended, controller.rows.last?.id.message == MessagesFixtureModel.id(70_047) else { return }
+            ended = true
+            // Before that measure settles its Retries: the send failed again, and the wait is over.
+            var failedNow = before
+            guard let index = failedNow.firstIndex(where: { $0.id == failed.id }) else { return }
+            failedNow[index].delivery = .failed
+            screen.model.replaceHistory(failedNow, in: conversation)
+            controller.retrySettleWaitEnded(failed.id)
+        }
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen) { _ in ended }
+        screen.controller.onRowsShownForTests = nil
+        try await settle(screen) { self.delivery($0, failed.id) == .failed }
+        // Every measure under way back, and the rows of the last shown.
+        try await settle(screen) { !$0.controller.measureInFlight }
+        #expect(
+            footers(screen, failed.id).contains { $0.contains(MessagesWording.couldNotSend) },
+            "an older measure took \"Couldn't send\" away: \(footers(screen, failed.id))"
+        )
+    }
+
+    /// A tap on the status bar takes the history to its top: a message that comes in on the way,
+    /// or after, never takes the view back to the end (Codex review on aa347c39c).
+    @Test func theStatusBarsScrollToTheTopStaysThere() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        let delegate: any UIScrollViewDelegate = screen.controller
+        #expect(delegate.scrollViewShouldScrollToTop?(list) ?? true, "the status bar's tap scrolls")
+        // UIKit's move, part of the way: a package test has no display to run its animation.
+        list.contentOffset.y = (screen.controller.layout.contentHeight - list.bounds.height) / 2
+        screen.controller.scrollViewDidScroll(list)
+        var window = screen.model.messages(in: conversation)
+        window.append(incoming(48))
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen, until: lastRowIs(MessagesFixtureModel.id(70_048)))
+        #expect(screen.distanceFromEnd > 200, "a message on the way took the view back to the end: \(describe(screen))")
+        list.contentOffset.y = -list.adjustedContentInset.top
+        screen.controller.scrollViewDidScroll(list)
+        delegate.scrollViewDidScrollToTop?(list)
+        #expect(!screen.controller.followsNewest, "at the top, it still follows the newest message")
+        window.append(incoming(49))
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen, until: lastRowIs(MessagesFixtureModel.id(70_049)))
+        #expect(!screen.controller.followsNewest && screen.distanceFromEnd > 200, "a message took the view back to the end: \(describe(screen))")
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).

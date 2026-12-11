@@ -90,6 +90,8 @@ extension ConversationViewController {
         // Rows waiting under a message's menu cover as well: shown later, they never bring back
         // what was just covered.
         if var held = rowsAfterMenu {
+            // Held here alone, the rows cover in place without a copy of them all.
+            rowsAfterMenu = nil
             for index in held.indices {
                 guard case .bubble(_, let bubble) = held[index].row else { continue }
                 if ids.contains(bubble.message.id), held[index].cover == nil {

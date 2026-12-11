@@ -712,8 +712,12 @@ public final class MessagesThread {
         generation += 1
         let mine = generation
         let page = await backend.messages(conversationID: conversationID, limit: limit)
-        // A newer read started meanwhile: its answer wins.
-        guard mine == generation else { return false }
+        // A newer read started meanwhile: its answer wins (and this one's page, as long as the
+        // history, goes off the main actor).
+        guard mine == generation else {
+            releaseOffMain(page)
+            return false
+        }
         if let derive {
             // Off the main actor: which waiting bubbles the store has now, the window, whether it
             // changed (a compare that walks it when an edit is near the end), and what the screen
@@ -731,7 +735,12 @@ public final class MessagesThread {
                 let stale = last.map { $0.items != merged } ?? true
                 return (stillWaiting, merged, changed, stale ? derive(merged, last) : nil)
             }.value
-            guard mine == generation else { return false }
+            guard mine == generation else {
+                // A newer read wins: this one's window and conversion, as long as the history,
+                // go off the main actor too (Codex review on aa347c39c).
+                releaseOffMain((merged, output))
+                return false
+            }
             if optimistic != optimisticBefore {
                 // A send (or its failure) during the work: the bubbles the store has go, the new
                 // one stays, and the screen makes that window on the main actor (`derived` is for

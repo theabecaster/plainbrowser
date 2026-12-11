@@ -15379,13 +15379,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   once its rows are measured) is one pending move, and any newer wish of the person's replaces
   it: a drag, a send, Jump to Latest, another jump or grid. A quote search whose tap is older than
   one of those (another quote's tap included) stops reading pages, and neither jumps nor says it
-  found nothing. A grid opened
+  found nothing; a search looks at what is loaded before it reads a page. A grid opened
   during a jump ends the jump.
 - **This screen's own moves.** Jump to Latest that a change or a resize meets is over: the change
   places the view at the newest message. A jump to a message (a quote) that a change meets goes
   on to where that message is then. A send or the user's own message ends either.
 - **Back at the newest message** with nothing moving the history (a scroll rests there, Jump to
-  Latest arrives, a send), the earlier pages read on the way up go. After each change the screen
+  Latest arrives, a send's row shown there), the earlier pages read on the way up go; not at the
+  send's tap, so a drag that begins before its row shows keeps what is under the finger. After each change the screen
   checks the rule and emits `messages.followBroken` when it does not hold (never expected; the
   tests assert none). `messages.send` ends when the sent message's row shows, whatever shape the
   change took. No delay, no second scroll.

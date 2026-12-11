@@ -729,7 +729,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let newIDs = new.map(\.id)
         // This screen's own move gives way to the change: Jump to Latest is over (the change
         // places the view at the newest message), a jump to a message goes on after it.
-        let paused = hasShownFirstRows ? pauseGlide() : nil
+        if hasShownFirstRows { pauseGlide() }
         // A group's faces where they stand now, before the rows change: those that move glide
         // from here (group-seen).
         let facesBefore = hasShownFirstRows && isGroup ? seenFaces(old) : [:]
@@ -959,8 +959,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         updateEdges()
         checkFollow("rows")
         lastSeenDistance = distanceFromEnd
-        // Back at the newest message by a Jump to Latest the rows cut short.
-        if paused == .newest { arrivedAtNewest() }
+        // At the newest message with nothing moving the history (a send shown, a Jump to Latest
+        // the rows cut short): the earlier pages go.
+        arrivedAtNewest()
         endSendIntervalIfShown()
         if let earlierInterval, newIDs.first != oldIDs.first {
             self.earlierInterval = nil
@@ -1551,8 +1552,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Earlier pages come in until a message `matches` (at most `pages` of them), then the view
     /// goes to it; `notFound` when the history ends first.
     private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
-        // This tap is the newest wish: a search still under way stops at its next step.
+        // This tap is the newest wish: a search still under way stops at its next step, and a move
+        // still waiting for its rows (an older quote found, a grid) gives way.
         intents += 1
+        pending = nil
         let intentsAtTap = intents
         let previous = search
         search = Task { [weak self] in
@@ -1566,12 +1569,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             while self.loadingEarlier, !superseded { try? await Task.sleep(for: .milliseconds(50)) }
             guard !superseded else { return }
             self.loadingEarlier = true
-            var found: UUID?
-            for _ in 0..<pages {
+            // What is loaded first (an older search's pages may hold it), then a page at a time.
+            var found = self.shownMessages().last(where: matches)?.id
+            for _ in 0..<pages where found == nil {
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
                 found = self.shownMessages().last(where: matches)?.id
-                if found != nil { break }
             }
             self.loadingEarlier = false
             guard !superseded else { return }
@@ -1690,7 +1693,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         place = .newest(shown: id)
         newBelow = 0
         updateJump()
-        arrivedAtNewest()
+        // The earlier pages go once the view stands at the newest message (`apply`), not before:
+        // a drag that begins first keeps what is under the finger.
     }
 
     /// `messages.send` ends when the sent message's row is in sight, whatever shape the rows'

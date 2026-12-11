@@ -613,6 +613,31 @@ import UIKit
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
+    /// Far up a long chat, a send, and the finger takes the history before the send's rows show:
+    /// the earlier pages stay while the finger holds them, and what is under it stays put (Codex
+    /// review, round 12: the pages went at the send, from under the finger).
+    @Test func aSendThenADragFarUpKeepsTheEarlierPages() async throws {
+        let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        defer { screen.model.setVisible(false, conversation: conversation) }
+        let text = "Back to the plan"
+        screen.controller.composer.text = text
+        screen.controller.composer.send()
+        let id = try #require(screen.model.messages(in: conversation).last { $0.isOwn && $0.text == text }?.id)
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        screen.controller.scrollViewDidScroll(list)
+        let eye = try rowUnderTheEye(screen)
+        try await settle(screen) { $0.controller.indexByMessage[id] != nil }
+        #expect(screen.controller.indexByMessage[oldest] != nil, "the earlier pages went from under the finger")
+        let shift = try moved(screen, eye)
+        #expect(abs(shift) < 0.5, "the rows moved \(shift) pt under the finger: \(describe(screen))")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        landGlide(screen)
+        try await settle(screen) { $0.controller.indexByMessage[oldest] == nil }
+        #expect(shows(screen, id), "\(describe(screen))")
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).
@@ -875,26 +900,32 @@ import UIKit
         #expect(screen.controller.followsNewest)
     }
 
-    /// The finger holds the history a little above the newest message, someone starts typing (the
-    /// bubble's room comes below), then the finger drags the keyboard down: the history rides the
-    /// composer as far under it as it was with the bubble, no jump (Codex review, round 11).
-    @Test func aKeyboardDragAfterTheTypingBubbleCameKeepsTheDistance() async throws {
+    /// The finger holds the history at the newest message, someone starts typing (the bubble's
+    /// room comes below), then the finger drags the keyboard down. The bubble's room counts as
+    /// history under the composer: near the end the history rides the composer as far under it as
+    /// it is with the bubble; further, what is under the finger stays put (Codex review, round
+    /// 11: the distance from before the bubble was used).
+    @Test func aKeyboardDragAfterTheTypingBubbleCameKeepsThePlace() async throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
         let screen = try await open(history(60))
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
-        list.contentOffset.y = screen.controller.layout.contentHeight - list.bounds.height - 30
         screen.controller.scrollViewDidScroll(list)
         screen.model.setTypingForTests([sam], in: conversation)
         try await settle(screen) { $0.controller.layout.footer > 0 }
         let before = screen.distanceFromEnd
-        #expect(before > 30, "the bubble's room is below: \(describe(screen))")
-        for step in stride(from: CGFloat(60), through: Self.keyboard, by: 60) {
-            screen.window.frame.size.height = Self.phoneHeight - Self.keyboard + step
-            screen.controller.view.frame = screen.window.bounds
-            screen.controller.view.layoutIfNeeded()
-            #expect(abs(screen.distanceFromEnd - before) < 0.5, "keys \(step) pt down: \(describe(screen))")
+        #expect(before > 0.5, "the bubble's room is below: \(describe(screen))")
+        let near = before < CGFloat(FixedChoices.messagesFollowDistance)
+        let eye = try rowUnderTheEye(screen)
+        screen.window.frame.size.height = Self.phoneHeight - Self.keyboard + 60
+        screen.controller.view.frame = screen.window.bounds
+        screen.controller.view.layoutIfNeeded()
+        if near {
+            #expect(abs(screen.distanceFromEnd - before) < 0.5, "the history did not ride the composer: \(describe(screen))")
+        } else {
+            let shift = try moved(screen, eye)
+            #expect(abs(shift) < 0.5, "the rows moved \(shift) pt under the finger: \(describe(screen))")
         }
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }

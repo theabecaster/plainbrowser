@@ -158,7 +158,8 @@ struct ResetProofTests {
             }
             try await old.engine.signOut()
             await old.engine.leavingTask?.value
-            #expect(await old.probe.account == .signedOut)
+            // The probe hears the engine's events on its own task: wait for it (tests-55, mac2).
+            try await eventually("signed out") { await old.probe.account == .signedOut }
             // Signed out, the next start still asks about it.
             await old.engine.checkEndedAccount()
             #expect(try proofs(old, account) == [oldToken], "Keychain back: \(keychainBack)")

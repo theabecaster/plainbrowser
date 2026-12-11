@@ -354,6 +354,8 @@ actor MessagesEngine: MessagesBackend {
             guard session != nil, blocksSyncOwed != newValue || !blocksOwedSaved else { return }
             session?.blocksSyncOwed = newValue ? true : nil
             blocksOwedSaved = saveSession()
+            // Whatever the network does next, the write goes again until it holds.
+            if newValue, !blocksOwedSaved { scheduleBlocksRetry() }
         }
     }
     /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.

@@ -1157,6 +1157,36 @@ import Testing
         await stop(ana)
     }
 
+    /// An owed block sync whose session-file write failed while the network was down too is
+    /// written again: the failed list read leaves a retry waiting, not only a failed read here.
+    @Test func anOwedBlocksSyncIsWrittenAgainWhenTheNetworkIsDownToo() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+        let owedInFile: @Sendable () -> Bool = {
+            guard let data = try? Data(contentsOf: sessionFile) else { return false }
+            return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
+        }
+
+        // The session file cannot be written, and the block list cannot be fetched.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        await server.fail("/v1/blocks", times: Int.max, of: "ana")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        #expect(!owedInFile(), "not in the file yet")
+
+        // The file can be written again; the network is still down.
+        try FileManager.default.removeItem(at: sessionFile)
+        try await eventually("the owed sync is in the session file") { owedInFile() }
+        await server.fail("/v1/blocks", times: 0, of: "ana")
+        await stop(ana)
+    }
+
     /// A settings write and a history upload that failed go again with the next connection, not
     /// only with the next change (sync minors).
     @Test func failedWritesGoAgainOnReconnect() async throws {

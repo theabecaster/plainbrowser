@@ -797,6 +797,11 @@ extension MessagesEngine {
     /// This phone's storage failed under a block sync: it goes again after a rest.
     private func retryBlocksSyncLater() {
         blocksSyncOwed = true
+        scheduleBlocksRetry()
+    }
+
+    /// One retry waits at a time.
+    func scheduleBlocksRetry() {
         guard blocksRetry == nil else { return }
         let epoch = sessionEpoch, sleep = config.sleep
         blocksRetry = Task { [weak self] in
@@ -812,12 +817,12 @@ extension MessagesEngine {
         guard blocksSyncOwed else { return }
         // The session file does not hold the owed sync yet: written again, and again after a
         // rest until it holds, so a relaunch still sends it.
-        if !blocksOwedSaved { blocksOwedSaved = saveSession() }
-        // Away from Plain, the owed sync itself waits for the next connect (`didConnect`).
-        guard active, let token else {
-            if !blocksOwedSaved { retryBlocksSyncLater() }
-            return
+        if !blocksOwedSaved {
+            blocksOwedSaved = saveSession()
+            if !blocksOwedSaved { scheduleBlocksRetry() }
         }
+        // Away from Plain, the owed sync itself waits for the next connect (`didConnect`).
+        guard active, let token else { return }
         await syncBlocks(token: token)
     }
 

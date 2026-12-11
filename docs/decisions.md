@@ -15358,9 +15358,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   lands), by the user's own message from another device, by Jump to Latest, and by a scroll that
   rests within `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll
   away, a jump to an older message, or a grid opened above the view ends it. Following, the view
-  stands at the end, or at the newest message's top when what comes after it is taller than the
-  view (the user's messages still waiting to be stored stay last): that message is never pushed
-  above the header. The keyboard and the composer set the offset where it belongs, not moved by
+  stands at the end, or at the top of the message it keeps in sight when what comes after it is
+  taller than the view (the user's messages still waiting to be stored stay last): that message
+  is never pushed above the header. It is the newest that came in, but the user's own message
+  wins over what came with it, so a send is never pushed away before it was seen. The keyboard and the composer set the offset where it belongs, not moved by
   the change (UIKit may already have pulled it in as the room grew; moving it again left 60 pt
   under the composer, a test caught that).
 - **Under the finger nothing moves, and nothing waits.** Rows that change during a drag or its
@@ -15377,7 +15378,8 @@ and performant bad message scrolling shows bad quality right off the bat."
 - **A move that waits for its rows** (a quote's original read from further back, a grid's top
   once its rows are measured) is one pending move, and any newer wish of the person's replaces
   it: a drag, a send, Jump to Latest, another jump or grid. A quote search whose tap is older than
-  one of those stops reading pages, and neither jumps nor says it found nothing. A grid opened
+  one of those (another quote's tap included) stops reading pages, and neither jumps nor says it
+  found nothing. A grid opened
   during a jump ends the jump.
 - **This screen's own moves.** Jump to Latest that a change or a resize meets is over: the change
   places the view at the newest message. A jump to a message (a quote) that a change meets goes
@@ -15396,8 +15398,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   of findings. The hold is gone: it never covered the common case anyway (an earlier page comes
   in under an upward fling and was always shown at once), and Hide now covers under a scroll as
   it does at rest. A hidden message shown in rows the loaded window let go of (under a message's
-  menu) is judged with the loaded window: a Hide or Hide Media covers it, Hide Again stays while
-  it shows, and the visit does not end, so leaving and the app switcher cover it.
+  Under a message's menu the rows wait as before; when the loaded window lets go of a message on
+  screen meanwhile (it slid as messages came in, the person at the top of what is loaded),
+  nothing tells the screen any more whether it was hidden since, so the menu closes and the rows
+  show without it.
 - **The cost, measured.** Debug build, iPhone 17 simulator on the job queue's local slot, medians
   of five, in ms; a long group's history of text short and long, photos, cards, quotes, reactions
   and mentions (`ConversationCostTests`, `WindowReadCostTests`, `MessagesAdapterCostTests`; the

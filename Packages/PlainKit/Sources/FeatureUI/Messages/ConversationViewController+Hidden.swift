@@ -21,39 +21,23 @@ extension ConversationViewController {
     /// went), Hide Again follows, and the history to show comes back.
     func hiddenModelChanged() -> [ChatMessage] {
         let raw = model.messages(in: conversationID)
-        // Under a message's menu the rows stay as they were, and may still show messages the
-        // loaded window let go of (it slid): the visit judges them with the window's, so a Hide or
-        // Hide Media covers them too, Hide Again stays while one shows, and the visit does not end.
-        let retained = menuHoldsRows ? retainedOutside(raw) : []
-        let all = retained.isEmpty ? raw : raw + retained
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
-        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(all, hidesMedia: hidesMedia) {
+        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(raw, hidesMedia: hidesMedia) {
             updateHideAgain(raw)
             return raw
         }
-        hiddenVisit.settle(all)
-        hiddenVisit.coverRehidden(all, hidesMedia: hidesMedia)
-        hiddenVisit.endIfNothingHidden(all, hidesMedia: hidesMedia)
-        updateHideAgain(all)
-        let shownAll = hiddenVisit.apply(all, hidesMedia: hidesMedia)
+        hiddenVisit.settle(raw)
+        hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
+        hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
+        updateHideAgain(raw)
+        let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
         // nothing of them stays on screen or open.
-        let covered = Set(shownAll.lazy.filter(\.isCovered).map(\.id))
+        let covered = Set(shown.lazy.filter(\.isCovered).map(\.id))
         let newly = covered.subtracting(lastCovered)
         lastCovered = covered
         if !newly.isEmpty { revoke(newly, animated: true) }
-        return retained.isEmpty ? shownAll : Array(shownAll.prefix(raw.count))
-    }
-
-    /// Messages in the rows on screen or waiting under a menu that `window` no longer holds (only
-    /// the slow path reads this: a chat with something hidden, shown or covered).
-    func retainedOutside(_ window: [ChatMessage]) -> [ChatMessage] {
-        let loaded = Set(window.map(\.id))
-        var seen = Set<UUID>()
-        return (rows + (rowsAfterMenu ?? [])).compactMap { row in
-            guard case .bubble(_, let bubble) = row.row, !loaded.contains(bubble.message.id), seen.insert(bubble.message.id).inserted else { return nil }
-            return bubble.message
-        }
+        return shown
     }
 
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,
@@ -90,8 +74,8 @@ extension ConversationViewController {
                 changed.append(index)
             }
         }
-        // Rows waiting (a message's menu, a scroll) cover as well: shown later, they never bring
-        // back what was just covered.
+        // Rows waiting under a message's menu cover as well: shown later, they never bring back
+        // what was just covered.
         if var held = rowsAfterMenu {
             for index in held.indices {
                 guard case .bubble(_, let bubble) = held[index].row else { continue }
@@ -225,12 +209,7 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         // Every hidden message covers: what is open of them closes, and their rows cover now. On
         // screen (Hide Again) the covers then close over their messages; off it, at once.
-        var hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
-        // Also those still on screen or waiting to show that the loaded window no longer holds
-        // (it slid under a message's menu): their rows cover too.
-        for row in rows + (rowsAfterMenu ?? []) {
-            if case .bubble(_, let bubble) = row.row, hiddenVisit.isHidden(bubble.message, hidesMedia: hidesMedia) { hidden.insert(bubble.message.id) }
-        }
+        let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
         lastCovered.formUnion(hidden)
         let animated = isShowing && view.window != nil
         // What was shown, loaded or not: a reply quoting it covers its quote too.

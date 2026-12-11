@@ -859,6 +859,46 @@ import UIKit
         #expect(!screen.controller.scrollAnimates && screen.controller.lastScrollTarget == target, "the old jump started again: \(describe(screen))")
     }
 
+    /// Sent while reading above, and the store's answer brings the send with a burst of messages
+    /// taller than the view: the send is what shows, at the top, not pushed away by what came
+    /// with it (Codex review, round 11).
+    @Test func aSendWithATallBurstInOneChangeShowsTheSend() async throws {
+        let messages = history(60)
+        let screen = try await open(messages)
+        scroll(screen, toDistanceFromEnd: 300)
+        let id = try #require(send(screen, "Wait for me at the bridge"))
+        let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
+        let burst = (40..<50).map { incoming($0, text: "Look at this view, the whole valley is clear today and you can see the lake from the top.") }
+        screen.model.replaceHistory(Array(messages.dropFirst(11)) + [sent] + burst, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[id] != nil && $0.controller.rows.last?.id.message == burst.last?.id }
+        #expect(shows(screen, id), "the burst pushed the send away: \(describe(screen))")
+        #expect(screen.controller.followsNewest)
+    }
+
+    /// The finger holds the history a little above the newest message, someone starts typing (the
+    /// bubble's room comes below), then the finger drags the keyboard down: the history rides the
+    /// composer as far under it as it was with the bubble, no jump (Codex review, round 11).
+    @Test func aKeyboardDragAfterTheTypingBubbleCameKeepsTheDistance() async throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        let screen = try await open(history(60))
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = screen.controller.layout.contentHeight - list.bounds.height - 30
+        screen.controller.scrollViewDidScroll(list)
+        screen.model.setTypingForTests([sam], in: conversation)
+        try await settle(screen) { $0.controller.layout.footer > 0 }
+        let before = screen.distanceFromEnd
+        #expect(before > 30, "the bubble's room is below: \(describe(screen))")
+        for step in stride(from: CGFloat(60), through: Self.keyboard, by: 60) {
+            screen.window.frame.size.height = Self.phoneHeight - Self.keyboard + step
+            screen.controller.view.frame = screen.window.bounds
+            screen.controller.view.layoutIfNeeded()
+            #expect(abs(screen.distanceFromEnd - before) < 0.5, "keys \(step) pt down: \(describe(screen))")
+        }
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+    }
+
     /// The perf test's worst case holds what it claims: all 3,000 messages read (Codex review,
     /// round 9: the gate never showed it reached the expensive window).
     @Test func theDeepScrollScenarioHoldsTheWholeHistory() {

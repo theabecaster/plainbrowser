@@ -141,6 +141,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Each newer wish of the person's (a drag, a send, Jump to Latest, another jump): a quote
     /// looked for further back does not jump once one came after its tap.
     private var intents = 0
+    /// The quote (or key change) looked for further back, page by page.
+    private var search: Task<Void, Never>?
     /// Times the rule was found broken after a change (`messages.followBroken`), for tests.
     private(set) var followBreaks = 0
     /// Where the newest message last stood under the view's bottom, from the last scroll or
@@ -183,7 +185,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A message's menu is up, or closing: rows that come or go wait (`rowsAfterMenu`). A message
     /// that arrives then reloads the list, which would hand the lifted message's row to another
     /// message under the menu and drop the message onto the wrong place.
-    var menuHoldsRows: Bool { menuPhase != .none }
+    private var menuHoldsRows: Bool { menuPhase != .none }
     /// Where a hold stands: the press that lifts the message, its menu up, its menu closing.
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
@@ -710,6 +712,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the rows that are there and reloads nothing.
         if menuHoldsRows, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
             rowsAfterMenu = new
+            // The loaded window let go of a message on screen (it slid as messages came in, with
+            // the person at the top of what is loaded): its row must go, since nothing tells the
+            // screen any more whether it was hidden since. The menu closes, and the rows show.
+            let kept = Set(new.lazy.filter { $0.id.part == .message }.map(\.id.message))
+            let onScreen = collectionView.visibleCells.compactMap { ($0 as? ChatMessageCell)?.message?.id } + [menuMessage].compactMap { $0 }
+            if onScreen.contains(where: { !kept.contains($0) }) { collectionView.contextMenuInteraction?.dismissMenu() }
             return
         }
         rowsAfterMenu = nil
@@ -767,10 +775,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let kept = Set(oldIDs)
             let firstKept = new.indices.first { kept.contains(new[$0].id) } ?? new.count
             let fresh = new.indices.filter { $0 > firstKept && new[$0].id.part == .message && !kept.contains(new[$0].id) }
-            let ownNew = fresh.contains { index in
+            let ownLast = fresh.last { index in
                 if case .bubble(_, let bubble) = new[index].row { bubble.message.isOwn } else { false }
             }
-            if let newest = fresh.last { arrived(fresh.count, newest: new[newest].id.message, own: ownNew) }
+            if let newest = fresh.last {
+                arrived(fresh.count, newest: new[newest].id.message, own: ownLast.map { new[$0].id.message })
+            }
         }
         // Whether the view follows the newest message with nothing else moving it.
         let follows: Bool = if case .none = mover { followsNewest } else { false }
@@ -1028,6 +1038,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // on screen moves.
         guard follows, view.window != nil else {
             if jumpCut { arrivedAtNewest() }
+            // The newest message is further under the view now: a keyboard dragged on keeps it so.
+            lastSeenDistance = distanceFromEnd
             updateJump()
             updateEdges()
             return
@@ -1054,6 +1066,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         } completion: {
             Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
         }
+        lastSeenDistance = distanceFromEnd
         updateEdges()
     }
 
@@ -1085,6 +1098,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if self.userScrolls || self.glidesToMessage {
                 self.layout.footer = 0
                 self.collectionView.layoutIfNeeded()
+                self.lastSeenDistance = self.distanceFromEnd
                 self.updateJump()
                 self.updateEdges()
                 Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
@@ -1114,6 +1128,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             } completion: {
                 Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
             }
+            self.lastSeenDistance = self.distanceFromEnd
             self.updateJump()
             self.updateEdges()
         }
@@ -1301,22 +1316,31 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endScrollInterval()
     }
 
-    /// Messages came in below what stayed: `count` of them, `newest` last, the user's own among
-    /// them or not. Following, the view keeps the newest in sight. The user's own message (a
-    /// send, or one from their other device) brings the view back to the newest. Under the finger
-    /// they are noted for the release; reading further up, Jump to Latest counts them.
-    private func arrived(_ count: Int, newest: UUID, own: Bool) {
+    /// Messages came in below what stayed: `count` of them, `newest` last, `own` the last of the
+    /// user's own among them (a send, or one from their other device). The user's own message
+    /// brings the view back to the newest and is the one kept in sight: what came with it, taller
+    /// than the view, never pushes it away before it was seen. Otherwise, following, the view
+    /// keeps the newest in sight. Under the finger they are noted for the release (a send made
+    /// during the drag stays the one kept); reading further up, Jump to Latest counts them.
+    private func arrived(_ count: Int, newest: UUID, own: UUID?) {
         switch mover {
         case .person(var drag):
-            drag.newest = newest
+            if let own {
+                drag.newest = own
+            } else if drag.sent == nil || drag.newest != drag.sent {
+                drag.newest = newest
+            }
             mover = .person(drag)
             newBelow += count
-        case .glide where own:
+        case .glide where own != nil:
             // A jump to a message gives way to the user's own message.
             mover = .none
             fallthrough
         case .none, .glide:
-            if followsNewest || own {
+            if let own {
+                place = .newest(shown: own)
+                newBelow = 0
+            } else if followsNewest {
                 place = .newest(shown: newest)
                 newBelow = 0
             } else {
@@ -1527,15 +1551,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Earlier pages come in until a message `matches` (at most `pages` of them), then the view
     /// goes to it; `notFound` when the history ends first.
     private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
-        guard !loadingEarlier else { return }
-        loadingEarlier = true
+        // This tap is the newest wish: a search still under way stops at its next step.
+        intents += 1
         let intentsAtTap = intents
-        Task { [weak self] in
+        let previous = search
+        search = Task { [weak self] in
+            await previous?.value
             guard let self else { return }
-            var found: UUID?
-            // The person scrolled, sent or jumped since the tap: that is where they are now. The
-            // search stops reading pages then, and neither jumps nor says it found nothing.
+            // The person scrolled, sent or jumped since the tap (or tapped another quote): that is
+            // where they are now. The search stops reading pages then, and neither jumps nor says
+            // it found nothing.
             var superseded: Bool { self.intents != intentsAtTap }
+            // A page the scroll asked for is still being read: this search reads after it.
+            while self.loadingEarlier, !superseded { try? await Task.sleep(for: .milliseconds(50)) }
+            guard !superseded else { return }
+            self.loadingEarlier = true
+            var found: UUID?
             for _ in 0..<pages {
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)

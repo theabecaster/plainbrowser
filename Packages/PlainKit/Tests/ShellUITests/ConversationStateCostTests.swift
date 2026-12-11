@@ -63,14 +63,17 @@ import UIKit
     private static let repeats = 7
 
     /// The class bound: at 3,000 loaded messages, the median main-thread cost of a change is at
-    /// most this many times the median of the same change at 60. Why 3: the spread of the same
-    /// work on a loaded test Mac. Medians of five timed minutes apart differed by up to 3.1x for
-    /// one and the same path (aa347c39c, mac1 under other lanes' runs: 1.83 against 5.64 ms);
-    /// taken in turn, the spread is the host's for both sizes at once (each case prints its
-    /// ratio; the runs are in `build/chat-send-scroll-proof/costs/`). The cheapest walk of the history that matters,
-    /// building 3,000 messages' rows (`walk`, 13 ms at 3,000 against about 5 for an arrival at
-    /// 60), is past it: each case prints its own `walk` and `teeth` beside the bound.
-    static let flatFactor = 3.0
+    /// most this many times the median of the same change at 60. Why 2, from the spread of the
+    /// same work on a loaded test Mac: medians of five timed minutes apart differed by up to 3.1x
+    /// for one and the same path (aa347c39c, mac1 under other lanes' runs: 1.83 against 5.64 ms),
+    /// which is why the sizes are now taken in turn. Taken in turn, single samples still spread
+    /// up to 2.1x within one size (the suites at 931a2b80c on the local slot beside other lanes'
+    /// builds: a send 14.6 to 31.0 ms, an arrival with every side state 8.5 to 16.2), but the
+    /// medians of seven at 3,000 against 60 stayed within 0.87x to 1.19x in all nine cases. Twice
+    /// leaves 1.7 times that. One history walk on the main thread, building 3,000 messages' rows
+    /// (`walk`, 12 to 16 ms), is past the bound wherever the change at 60 costs less than the walk
+    /// (every arrival and the cut; not the send, 16.6 ms): each case prints `walk` and `teeth`.
+    static let flatFactor = 2.0
     /// Below this, a median at 60 counts as this much: noise is not a factor of nothing.
     private static let floorMs = 1.0
 

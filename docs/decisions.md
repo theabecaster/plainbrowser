@@ -15631,11 +15631,13 @@ and performant bad message scrolling shows bad quality right off the bat."
   change until the screen is quiet, so a walk or a free anywhere on the main thread counts. The
   bound states the class, flat in history size (lead, 2026-12-11: a borderline bound is
   tomorrow's flaky test): seven samples at each size, the sizes taken in turn in one run, and
-  the median at 3,000 within `flatFactor` (3) of the median at 60 (the cut: against the same cut
-  with 120 read). The factor is the spread of the same work on a loaded test Mac (medians timed
-  minutes apart differed by up to 3.1x on one path; taken in turn, every flat case stayed within
-  the spread recorded in `build/chat-send-scroll-proof/costs/`), and building 3,000 messages'
-  rows once, the cheapest history walk that matters, is past it; each case prints its walk.
+  the median at 3,000 within `flatFactor` (2) of the median at 60 (the cut: against the same cut
+  with 120 read). The factor comes from the spread of the same work on a loaded test Mac: medians
+  timed minutes apart differed by up to 3.1x on one path, so the sizes are taken in turn; then
+  single samples still spread up to 2.1x, but the medians at 3,000 against 60 stayed within 0.87x
+  to 1.19x in all nine cases (931a2b80c). One history walk on the main thread (building 3,000
+  messages' rows, 12 to 16 ms) is past the bound for every arrival and the cut; each case prints
+  its walk and whether the bound would see it.
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
   in a row found new holes).** A measure off the main thread takes the history as it shows and
   what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had

@@ -1648,8 +1648,14 @@ import UIKit
         // A history this short is measured where it changes: the grid is there at once.
         screen.controller.openStackForTests(pile.id)
         let opened = "glide \(screen.controller.scrollAnimates) target \(screen.controller.lastScrollTarget ?? .nan) follows \(screen.controller.followsNewest) \(describe(screen))"
-        // The glide to the grid's top lands; where the view stands is decided there.
-        landGlide(screen)
+        // The glide to the grid's top lands, UIKit's own animation to its end; where the view
+        // stands is decided there. Not `landGlide`: its jump of the offset stops UIKit's animation,
+        // and UIKit reports that end from inside the call, before the offset moved, so the glide
+        // ended at the newest message it started from (the suites at 931a2b80c: following, 357 pt
+        // from the end).
+        let target = try #require(screen.controller.lastScrollTarget)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        #expect(abs(screen.list.contentOffset.y - target) < 0.5, "the glide landed on the grid's top: \(describe(screen)); opened: \(opened)")
         let gridHeight = try #require(screen.controller.rows.last?.height)
         #expect(gridHeight > screen.list.bounds.height + 60 && gridHeight > pileHeight, "a grid taller than the view: \(gridHeight) pt, view \(screen.list.bounds.height)")
         let index = try #require(screen.controller.indexByMessage[pile.id])

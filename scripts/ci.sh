@@ -114,6 +114,26 @@ find_run() {
   return 1
 }
 pushed=0
+# Attempt 1's whole log, every job's, as "<job>\t-\t<time> <line>" (the shape of
+# `gh run view --log`, which this replaces: it skips a step's log it can't fetch and still
+# succeeds, which hid flaky-id lines). Each job's log comes whole from the API; one that can't be
+# fetched fails this, and every caller then keeps the run (a skipped job has none and is left
+# out). Read once into $tmp/run.log.
+run_log() {
+  if [[ ! -s $tmp/run.log ]]; then
+    local jobs id name part=$tmp/run.log.part
+    jobs=$(gh api "repos/$repo/actions/runs/$run/attempts/1/jobs?per_page=100" --paginate \
+      -q '.jobs[] | select(.conclusion != "skipped") | "\(.id)\t\(.name)"' 2>/dev/null) && [[ -n $jobs ]] || return 1
+    : > $part || return 1
+    while IFS=$'\t' read -r id name; do
+      gh api --allow-escape-sequences "repos/$repo/actions/jobs/$id/logs" 2>/dev/null > $tmp/job.log || return 1
+      [[ -s $tmp/job.log ]] || return 1
+      awk -v j="$name" '{ sub(/\r$/, ""); print j "\t-\t" $0 }' $tmp/job.log >> $part || return 1
+    done <<< $jobs
+    mv $part $tmp/run.log || return 1
+  fi
+  cat $tmp/run.log
+}
 # A run that did not pass, or passed with a flaky test, is never deleted unsaved: its failed steps'
 # logs and its whole log, the failing and flaky tests and their lines, the job table and
 # every artifact go to build/ci-runs/<lane>-<run>/ first. Fails (and the run stays) when any of
@@ -125,7 +145,7 @@ save_run() {
   # The failed steps' logs (none in a cancelled run, or a flaky one that passed), and the whole
   # log, where every job's summary is, the flaky ones that passed included.
   gh run view $run -R $repo --attempt 1 --log-failed > $part/failed.log 2>/dev/null || return 1
-  gh run view $run -R $repo --attempt 1 --log > $part/run.log 2>/dev/null || return 1
+  run_log > $part/run.log || return 1
   [[ -s $part/run.log ]] || return 1
   gh run view $run -R $repo --attempt 1 --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $part/jobs.txt 2>/dev/null \
     || return 1
@@ -197,7 +217,7 @@ save_run() {
 # failure inside a command substitution in the EXIT trap could read as success.
 note_flaky() {
   local log ids
-  log=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null) || return 1
+  log=$(run_log) || return 1
   [[ -n $log ]] || return 1
   ids=$(print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ flaky-id: /) { sub(/^[0-9TZ:.-]+ flaky-id: /, "", $3); print $3 }' \
     | sort -u) || return 1
@@ -229,9 +249,9 @@ record_tier2() {
   conclusion=$(gh run view $run -R $repo --attempt 1 --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] || return 1
   [[ $conclusion == success ]] || return 0
   local log result=pass file
-  log=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null) && [[ -n $log ]] || return 1
+  log=$(run_log) && [[ -n $log ]] || return 1
   print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ flaky-id: / { f = 1 } END { exit !f }' && result=flaky
-  (( flaky_from_artifacts )) && result=flaky
+  (( flaky_from_artifacts )) || [[ -n $flaky_ids ]] && result=flaky
   file=$(git rev-parse --git-common-dir)/plain-check.log
   print -r -- "$(date +%Y-%m-%dT%H:%M) $lane(ci) 2 $source_tree $source_sha $result" >> ${file:A} || return 1
   print -u2 "ci: tier 2 $result recorded for ${source_sha:0:10} (scripts/check.sh --status)"
@@ -423,12 +443,12 @@ gh run view $run -R $repo --attempt 1 --json jobs -q '.jobs[] | "\(.conclusion /
   | column -t -s $'\t' || true
 # Each test job's scripts/test.sh summary lines (PASS, FLAKY, FAIL and their test ids), and the
 # Smoke jobs' failed tests.
-gh run view $run -R $repo --attempt 1 --log 2>/dev/null \
+{ run_log 2>/dev/null || true; } \
   | grep -E $'^[^\t]*\t[^\t]*\t[0-9TZ:.-]+ ((PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed )' \
   | sed -E $'s/\t[^\t]*\t[0-9TZ:.-]+ /: /' | awk '!seen[$0]++' | head -80 || true
 # What did not pass there (failed twice, timed out, or never ran): the hosted runners are slow
 # (3 cores), so confirm these on a test Mac before treating them as failures.
-reruns=$(gh run view $run -R $repo --attempt 1 --log 2>/dev/null \
+reruns=$({ run_log 2>/dev/null || true; } \
   | awk -F'\t' '$1 ~ /^smoke / && match($3, /^[0-9TZ:.-]+ rerun: -only-testing:[A-Za-z0-9_\/]+$/) { sub(/^[0-9TZ:.-]+ rerun: /, "", $3); print $1 "\t" $3 }' \
   | sort -u) || reruns=""
 if [[ -n $reruns ]]; then

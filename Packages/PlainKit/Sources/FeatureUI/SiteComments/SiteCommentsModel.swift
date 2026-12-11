@@ -994,8 +994,9 @@ public struct SiteCommentPerson: Identifiable {
                 withAnimation(SiteCommentsMotion.quick) {
                     self.update(pending.id) { $0 = stored }
                     self.isPosting = false
-                    // The page left out was for that draft; the next one shows it again.
-                    if mentioning != nil { self.pageRemoved = false }
+                    // The page left out was for that draft, whether or not it still named
+                    // anyone at Post; the next one shows it again.
+                    self.pageRemoved = false
                 }
                 Haptic.success.play()
                 // The post's cards count against today's limit.

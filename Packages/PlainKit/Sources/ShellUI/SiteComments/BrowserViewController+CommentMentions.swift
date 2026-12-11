@@ -21,6 +21,28 @@ extension BrowserViewController: CommentMentionWindow {
         AnyHashable([currentTab?.id.uuidString ?? "", isShowingGallery ? "gallery" : "", isEditingAddress ? "editing" : ""])
     }
 
+    /// What the person started in this window (design §3, "the person starts something else
+    /// first"): a tap or a press anywhere in the window (`PersonActivityWatcher`), a key, Back or
+    /// Forward, the address field or the switcher opened, and a link or form followed, or Back or
+    /// Forward in a page (the pool's counts). Each only grows, so the sum changes with any of them.
+    public var commentMentionActions: Int {
+        siteCommentsUI.personActions &+ session.pool.tappedNavigations &+ session.pool.historyNavigations
+    }
+
+    /// The person started something in the window.
+    func notePersonAction() {
+        siteCommentsUI.personActions &+= 1
+    }
+
+    /// Watches the window for the person's taps and presses, once it has one.
+    func watchPersonActivity() {
+        guard siteCommentsUI.activityWatcher == nil, let window = view.window else { return }
+        let watcher = PersonActivityWatcher()
+        watcher.onAction = { [weak self] in self?.notePersonAction() }
+        window.addGestureRecognizer(watcher)
+        siteCommentsUI.activityWatcher = watcher
+    }
+
     /// A mention row's tap, checked: whatever covers the window gives way (a sheet, the switcher,
     /// Messages on a phone, the address field), then the page loads as content arriving from
     /// outside Plain in a regular tab with no opener (the window's fallback on screen, else a new

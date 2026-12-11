@@ -59,6 +59,10 @@ import WebEngine
     var foregroundObserver: (any NSObjectProtocol)?
     /// A mention's tap waiting for its sheet's first answer (`comments.mention.open`).
     var mentionOpen: CommentMentionSignpost?
+    /// What the person started in the window that the pool does not count (`commentMentionActions`).
+    var personActions = 0
+    /// Counts the window's taps and presses (`watchPersonActivity`).
+    var activityWatcher: PersonActivityWatcher?
 }
 
 extension BrowserViewController {

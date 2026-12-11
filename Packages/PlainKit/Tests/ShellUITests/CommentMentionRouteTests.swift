@@ -36,6 +36,9 @@ import UIKit
         var isReadyForCommentMention = false
         var mark = "tab 1"
         var commentMentionMark: AnyHashable { mark }
+        /// What the person started in the window (a tap, a key, Back, a link they followed).
+        var actions = 0
+        var commentMentionActions: Int { actions }
         var opened: [CommentMentionTarget] = []
         /// What the check in the opening turn said.
         var checks: [Bool] = []
@@ -370,6 +373,72 @@ import UIKit
         try await settled(route)
         #expect(window.opened.isEmpty)
         #expect(script.chats.isEmpty)
+    }
+
+    /// Codex code round 3, item 2: following a link or going Back in the same tab during the
+    /// catch-up left the window's mark as it was, and the route took the screen from them.
+    @Test func test31e_c3_2_aNavigationInTheSameTabDuringTheCatchUpWins() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        // Same tab, no switcher, no address field: only what the person started moves.
+        script.onCatchUp = { [unowned window] in window.actions += 1 }
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await settled(route)
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.isEmpty, "cancelled, not the chat path")
+    }
+
+    /// Codex code round 3, item 2: something the person starts while a sheet gives way, before
+    /// the opening turn, wins too.
+    @Test func test31e_c3_2_anActionDuringTheSheetsDismissalWins() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        window.defers = true
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("handed to the window") { window.deferred.count == 1 }
+        window.actions += 1
+        window.runDeferred()
+        #expect(window.checks == [false])
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.isEmpty, "cancelled, not the chat path")
+        #expect(!route.isPending)
+    }
+
+    /// Codex code round 3, item 3: a sign-out while the route waited for the window took the
+    /// chat path; after the account step it cancels.
+    @Test func test31f_c3_3_aSignOutWhileWaitingForTheWindowCancelsTheRoute() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("waiting for the window") { script.log == ["catchUp", "target"] }
+        script.account = .elsewhere
+        window.isReadyForCommentMention = true
+        try await settled(route)
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.isEmpty, "cancelled, not the chat path")
+    }
+
+    /// Codex code round 3, item 3: an account switch while a sheet gives way took the chat path
+    /// through `otherwise`; it cancels.
+    @Test func test31f_c3_3_anAccountSwitchDuringTheSheetsDismissalCancelsTheRoute() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        window.defers = true
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("handed to the window") { window.deferred.count == 1 }
+        script.account = .ready("00000000-0000-7000-8000-0000000000ff")
+        window.runDeferred()
+        #expect(window.checks == [false])
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.isEmpty, "cancelled, not the chat path")
+        #expect(!route.isPending)
     }
 
     @Test func test31f_aSignOutAfterTheAccountStepCancelsTheRoute() async throws {

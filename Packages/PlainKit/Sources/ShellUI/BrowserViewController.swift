@@ -847,6 +847,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.viewDidAppear(animated)
         // The screenshot editor's Full Page for this window's scene.
         claimScreenshotService()
+        // What the person starts in the window, for a mention row's tap waiting meanwhile.
+        watchPersonActivity()
         guard !didWarmUp else { return }
         didWarmUp = true
         // A dispatch to the main queue can run before Core Animation commits the first frame.
@@ -881,6 +883,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func pillTapped() {
         // Locked private tabs open nothing until they are unlocked (⌘L comes here too).
         guard !isPrivateLocked else { return }
+        notePersonAction()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
         let restingProgress = snap.isRunning ? snap.target : collapse.progress
@@ -2024,12 +2027,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func goBack() {
         guard canGoBack else { return Haptic.nothingThere.play() }
         Signposts.signposter.emitEvent(Signposts.navBack)
+        notePersonAction()
         performBack()
     }
 
     func goForward() {
         guard let tab = currentTab, !isShowingReader, tab.canGoForward else { return Haptic.nothingThere.play() }
         Signposts.signposter.emitEvent(Signposts.navForward)
+        notePersonAction()
         dropLaunchCover(animated: true)
         tab.goForward()
     }

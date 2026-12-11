@@ -157,6 +157,7 @@ extension BrowserViewController: GalleryHost {
         gallery.showArchiveNotice(animated: false)
         gallery.view.isHidden = false
         tabsUI.gallery = gallery
+        notePersonAction()
         updatePrivateShield(animated: true)
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
         // so its column keeps its width and nothing under the gallery lays out again.

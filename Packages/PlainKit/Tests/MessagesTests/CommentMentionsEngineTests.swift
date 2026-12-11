@@ -621,6 +621,42 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Codex code round 3, item 1: a delete that reached this phone through the settings record
+    /// removed the card but left its chat's change count as it was, so a tap's route that waited
+    /// meanwhile still opened the deleted card's page. A newer message keeps the chat listed.
+    @MainActor @Test func test28_c3_1_aDeleteFromTheSettingsRecordCountsAsAChangeOfTheChat() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let message = try #require(await cards(ben.device, in: ben.dm).first?.id)
+        let tap = CommentMentionTap(accountID: ben.id, conversationID: ben.dm, messageID: message, host: Self.host, comment: id)
+        #expect(await ben.device.engine.commentMentionTarget(for: tap) != nil)
+        // The delete reaches up to the card; a later message keeps the chat.
+        let store = try #require(await ben.device.engine.store)
+        let server = try #require(ID16(uuidString: ben.dm))
+        let through = try #require(try await store.read { db -> Int64? in
+            guard let row = try db.conversationRowID(server) else { return nil }
+            return try db.int("SELECT last_seq FROM conversation WHERE id = ?", [row])
+        })
+        let service = MessagesService(backend: ben.device.engine)
+        let thread = service.thread(for: ben.dm)
+        let later = await ana.send("later", in: ben.dm)
+        // The open thread reads again on each change of the chat: once it shows the later
+        // message, that change has been counted.
+        try await eventually("ben's thread has the later message") { await MainActor.run { thread.message(later) != nil } }
+        let looked = service.messageChangeCount(for: ben.dm)
+        #expect(await ben.device.engine.applySettings(["cleared": [ben.dm: NSNumber(value: through)]]))
+        #expect(await ben.device.engine.commentMentionTarget(for: tap) == nil, "the card is gone")
+        #expect(await ben.device.texts(in: ben.dm).contains("later"), "the chat stays")
+        try await eventually("the chat's count moved", seconds: 10) {
+            await MainActor.run { service.messageChangeCount(for: ben.dm) != looked }
+        }
+        await stop([ana, ben.device])
+    }
+
     @Test func test51b_removeMyNameIsRememberedOnlyOnTheServersYes() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]

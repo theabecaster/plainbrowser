@@ -1126,6 +1126,9 @@ extension BrowserViewController {
         }
         view.bringSubviewToFront(chromeGlass)
         state.zoom = transition
+        // Messages owns the keys from here: the page shrinking away gives them up (Codex r62:
+        // Return on its focused link navigated it mid-swipe and turned Back around).
+        messagesTakesTheKeys(from: surface.view)
         return transition
     }
 
@@ -1197,6 +1200,8 @@ extension BrowserViewController {
             surface.view.isHidden = true
             setMessagesOpen(false, motion: .placed)
             setChromeHiddenForGallery(false, animated: true)
+            // And its keys come back (`messagesBeginBack` took them).
+            claimKeyFocusIfFree(fromBrowser: true)
         }
     }
 

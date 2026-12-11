@@ -50,8 +50,13 @@ func fakeClient() {
 				"articles": []string{}, "places": []string{}, "lang": b["lang"], "help_hash": "h", "prompt_hash": "p", "model": "m", "help_build": b["build"],
 				"cost_nusd": 7, "usage": map[string]any{"in": 1, "out": 1}})})
 		case "team_eval_grade":
+			// A faithfulness grade's members come back in the reason.
+			reason := "ok"
+			if b["check"] != nil {
+				reason = fmt.Sprintf("%v %v %v %v", b["check"], b["build"], b["articles"], b["abe"])
+			}
 			enc.Encode(evalwire.Line{Op: "recv", Body: mustJSON(map[string]any{"t": "team_eval_grade_r", "v": 1, "in_reply_to": id,
-				"pass": true, "reason": "ok", "model": "gpt-6.1-terra", "cost_nusd": 3})})
+				"pass": true, "reason": reason, "model": "gpt-6.1-terra", "cost_nusd": 3})})
 		}
 	}
 }
@@ -406,8 +411,15 @@ func TestLiveBotRelay(t *testing.T) {
 		}
 	}
 	g, err := b.Grade(context.Background(), GradeAsk{Run: "r1", Tier: "release", Lang: "en", Question: "q", Reply: "r", Rubric: "x"})
-	if err != nil || !g.Pass || g.Model != "gpt-6.1-terra" {
+	if err != nil || !g.Pass || g.Model != "gpt-6.1-terra" || g.Reason != "ok" {
 		t.Fatalf("grade %+v %v", g, err)
+	}
+	// A faithfulness grade carries its check, the build (the run's when the
+	// row has none), the trace's articles and the owner's replies.
+	g, err = b.Grade(context.Background(), GradeAsk{Run: "r1", Tier: "release", Lang: "en", Question: "q", Reply: "r",
+		Check: assist.GradeCheckFaith, Articles: []string{"favorites"}, Abe: []string{"Soon."}})
+	if err != nil || g.Reason != "faith 1 [favorites] [Soon.]" {
+		t.Fatalf("faith grade %+v %v", g, err)
 	}
 }
 

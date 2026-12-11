@@ -38,6 +38,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
       - The "your device" clause: "…your name or your device, unless you tap Share when it asks".
     - "dont mention anythgin about or llm provider in the UI as that cold change int he future" and, for the consent card, "No name, link to privacy" (2026-12-10). No provider name in anything the app shows or ships, Spanish included. The card says "an AI provider" and links the privacy policy, which names it. The retention facts leave the card for the privacy policy. Consent stays tied to the provider on the server, so a new provider asks again. The new card text goes to him once more.
   - Design: docs/research/team-assistant-next.md. The consent card's new text and privacy sentence e await his approval; production variables stay off until then.
+- **Delete my copy too (owner, 2026-12-10):** when a person deletes the Plain Team chat, Plain Team deletes its copy too: the reading log, the AI thread and the device details kept with it, at once. Its backup may hold them up to 7 days longer, as the account-delete sentence says. Blocking alone deletes nothing. Built on branch `tfd-forget` (docs/decisions.md, "Deleting the Plain Team chat deletes Plain Team's copy"). The privacy sentence about deleting the chat awaits his approval: docs/research/team-assistant-next.md §3, draft 5.
 - **Embeddings retrieval, on dev first (owner, 2026-12-10):** approved "Yes, on dev first", behind PLAIN_TEAM_RETRIEVAL=bm25|embed. Dev uses embed; production stays bm25 until he sees the fresh-set number. The cost counts inside the existing dev limit. A fresh, unseen set of at least 300 questions, locked by hash, is measured once at the end. docs/decisions.md, "Plain Team's retrieval".
 - **The assistant knows the whole app (owner, 2026-12-10):** "the assistant must know details about the UI and functionality of the app and answer users questions properly on how to use the app etc plus all the other features i asked you for the assistant". This means: the help covers every user-facing feature and screen of the current app (where each thing is, the exact control names, the steps), mapped from the code; retrieval is measured (the needed article is among the 3 sent) and gated; and every feature gets "how do I" and "where is" eval cases in English and Spanish. Being built on branch `team-friend-design`.
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
@@ -52,6 +53,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   ends whole in the small pill. A spring for the widening was built and recorded beside it and
   rejected (it moved the pill on its own, up to 54 pt a frame). docs/decisions.md, "The bar's
   collapse follows the finger".
+
+- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
+  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
+  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
+  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
+  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
+  "Messages: group mentions".
 
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
@@ -78,7 +86,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
   members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
-  name (a wash when it is you), a tap opens you your Passport and anyone else their person card
+  name, a tap opens you your Passport and anyone else their person card
   (as a commenter's name does); a mention of you alerts in a muted group
   (as `@username` already did), at most 10 times an hour per sender. Design:
   docs/research/group-mentions-design.md; decision: "Messages: group mentions".

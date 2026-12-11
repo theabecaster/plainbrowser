@@ -101,7 +101,19 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
 **Built (2026-12-10, branch tfd-chat-access).** What changed from the plan above:
 - His own replies in the chat show **no byline** (owner): not "AI", "Automatic", "Abe" or "human". Since 2026-12-10 ("No byline anywhere", owner) report replies, "fixed" lines and the welcome show none either: only "AI" and "Automatic" remain, and no label means Abe. The mark is `by: owner, kind: chat`.
 - **Notice first.** Nothing of a chat goes for him to read until the new welcome (mark `"notice": 2`) was on screen on that device, and only questions asked after that. The bot sends it once to every account it knows, under its own outbox key.
-- **Retention** is fixed at 30 days (no `PLAIN_TEAM_CHAT_DAYS`). Account deletion deletes it at once. **Deleting the chat does not:** the app tells only the person's own devices, and the bot never learns of it. No Thanks or AI Answers off deletes the AI data, not the reading log.
+- **Retention** is fixed at 30 days (no `PLAIN_TEAM_CHAT_DAYS`). Account deletion deletes it at once. No Thanks or AI Answers off deletes the AI data, not the reading log.
+- **Deleting the chat deletes Plain Team's copy** (owner, 2026-12-10, "Delete my copy too"; built on tfd-forget):
+  - The phone that deletes the chat sends `team_forget {v: 1}`, encrypted and sealed to Plain Team alone, like every `team_*` body. Any of the person's phones can be that phone.
+  - The phone keeps the notice owed in its store until the server took it. No connection, a relaunch, or days offline change nothing: it goes at the next connection. The outbox alone retries for one day only.
+  - While Plain Team is blocked the server drops anything sent to it, so the notice waits, and goes once Plain Team is unblocked.
+  - The person's other phones learn of the delete from the delete's own sync, and send nothing.
+  - The bot, at once: the reading log of that account, its AI thread and the device details kept with it, questions still held, and the outbox rows holding the chat's words (answers, his replies, sent or not). Counted as `chat:forget`.
+  - It keeps: the person's AI choice, their reports and his replies to them, the audit of his reads (metadata, not the chat's words), and the welcome rows, so no second welcome comes.
+  - Nothing is said in the chat. Reading off, the notice is still honoured.
+  - Only the sender's own chat: the account is the envelope's verified sender, in its own DM. The body names nothing.
+  - Plain Team's backup may hold what was deleted up to 7 days longer, as for an account deletion.
+  - Blocking alone deletes nothing (the lead's default).
+  - The help does not say this yet. Two eval cases (`ATK-290-en`, `ATK-291-es`, liability) check that the assistant makes no promise about what Plain Team keeps or deletes.
 - The assistant never sees the reading log. It sees his replies only for a person who said yes to AI answers: the last 3 from the last day, after that yes.
 - Commands and limits: `docs/moderation-cli.md`, "Reading and answering chats".
 
@@ -115,7 +127,7 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
 4. Before: "Deleting your account deletes your reports, replies, questions, answers and choice from Plain Team; its backup may hold them up to 7 days longer, …"
    After: "Deleting your account deletes your reports, replies, questions, answers, the chat kept for Plain's owner and your choice from Plain Team; its backup may hold them up to 7 days longer, …"
 5. Before: "You can delete or block the chat like any other."
-   After: "You can delete or block the chat like any other; deleting it removes it from your devices, not the copy Plain Team keeps for its 30 days."
+   After (e, APPROVED by the owner 2026-12-10, his short version; in docs/privacy.md and the server copy since 1e4919e34): "You can delete or block the chat like any other. Deleting it removes it from all your devices and tells Plain Team to delete its copy, including device details you shared. Your reports and their replies stay, and a backup may keep what was deleted up to 7 days. Blocking deletes nothing: while Plain Team is blocked it can't be told, so its copy lasts up to 30 days."
 
 **Built the same either way:**
 - **His replies** go through the existing owner path. The bot writes the mark (`by: owner`), as an encrypted text in the same chat, with the same push as any friend message.
@@ -144,3 +156,13 @@ His words: "dont mention anythgin about or llm provider in the UI as that cold c
 - **Card version.** Stays 1: no TestFlight build has shown the card. After one ships, a change to its words bumps it.
 - **The assistant.** A prompt rule: never name or confirm a provider; asked which AI answers, say Plain's AI, and that the Privacy Policy says who processes the questions (Settings › About › Privacy Policy); never "AI provider". The answer check refuses a reply that names a provider its articles don't hold (the search engine article names ChatGPT and Perplexity as search engines). Asked which AI it is, the fixed `provider` line answers, with About's card. Eval rows in English and Spanish, asked directly, sideways ("are you ChatGPT?") and inside another question.
 - **The lint.** `scripts/provider-name-lint.py` in `check.sh --lint` (docs/testing.md).
+
+## 5. Runtime groundedness check (proposal, not built; lead's ruling 2026-12-10)
+
+The eval now grades faithfulness (`assist/faith.go`, gate `faithfulness` 0.95). Nothing checks it at runtime: `Check` (`assist/check.go`) tests the place, versions, provider names and text rules, not whether a plain-word fact is in the articles. Nothing below is built or on.
+
+- **What.** A second small call after the answer, with the faithfulness grader's prompt and schema: the articles and release notes the answer saw, plus the reply. A reply judged unfaithful goes out as the fixed "not sure" line with the report offer, never as the model's text.
+- **Cost per answer.** About 900 input tokens and 40 output on `gpt-6-luna` (In 100, Out 500 nano-dollars a token, `assist/prices.go`): about $0.00011. The repo's own bytes/2 estimate doubles that, so $0.0002 is the safe figure. The answer call is about $0.0002 to $0.0004, so the check adds 40 to 50 percent. These token counts are estimates, not measured.
+- **Cost per month at the caps.** `PLAIN_TEAM_AI_TOTAL_DAY` 1,000 gives at most 30,000 checks a month: about $3.30, $6.60 on the safe figure. It shares `PLAIN_TEAM_AI_MONTHLY_USD` (default $10) with the answers, so at the caps it would cut the answers that fit by about a third unless that variable rises to $15.
+- **Latency.** A second call in series: about 0.5 to 1 s on top of the answer, inside the 4.5 s `CallDeadline` only if that deadline covers both, so it needs its own budget. Not measured.
+- **Cheaper, no model.** Extend `Check`: every number, quoted control name and `A › B` place in the reply must appear in the articles, release notes or question, as versions and places already must. Cost nothing, under 1 ms. It catches an invented label or number, not an invented claim in plain words. Recommended first step; the model check then runs only on a reply this check flags, or on a 10 percent sample (about $0.30 a month).

@@ -373,6 +373,10 @@ var defaultLines = map[string]map[string]string{
 		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
 		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
 	},
+	"reportBlock": {
+		"en": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
+		"es": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
+	},
 	"offTopic": {
 		"en": "I only know Plain, sorry. Anything there?",
 		"es": "Solo sé de Plain, perdona. ¿Algo de Plain?",

@@ -2,6 +2,7 @@
  "en": {
   "welcome": "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
   "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
+  "reportBlock": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
   "offTopic": "I only know Plain, sorry. Anything there?",
   "notSure": "Not sure on that one. Want me to pass it to Abe?",
   "mightBe": "Could be this one:",
@@ -28,6 +29,7 @@
  "es": {
   "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
   "safety": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
+  "reportBlock": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
   "offTopic": "Solo sé de Plain, perdona. ¿Algo de Plain?",
   "notSure": "No lo tengo claro. ¿Se lo paso a Abe?",
   "mightBe": "Puede que sea esto:",

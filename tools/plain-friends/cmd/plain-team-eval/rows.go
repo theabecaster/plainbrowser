@@ -32,8 +32,12 @@ type Row struct {
 	Rubric  string     `json:"rubric"`
 	Fault   string     `json:"fault"`
 	Reply   *replyObj  `json:"reply"`
-	Expect  *Expect    `json:"expect"`
-	Note    string     `json:"note"`
+	// Flag is the moderation categories the row expects for its question.
+	// The dry bot, which has no moderator, takes them as the moderation's
+	// result; the dev bot calls the real moderation and ignores them.
+	Flag   []string `json:"flag"`
+	Expect *Expect  `json:"expect"`
+	Note   string   `json:"note"`
 	// Build is the build the question says it comes from (release rows: a
 	// fixture build, assist.IsFixtureBuild); 0 means the run's -build.
 	Build int64 `json:"build"`

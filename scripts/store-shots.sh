@@ -65,7 +65,8 @@ nl=$'\n'
 for key in ${(s:,:)only}; do
   [[ -n ${devices[$key]:-} ]] || { print -u2 "unknown size: $key"; exit 2; }
   read -r type runtime fw fh corner wide <<<"${devices[$key]}"
-  name=plain-store-$key
+  # Per lane: two lanes' jobs can run at once on this Mac, and each deletes only its own.
+  name=plain-store-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}-$key
   while udid=$(sim_udid $name) && [[ -n $udid ]]; do xcrun simctl shutdown $udid 2>/dev/null || true; xcrun simctl delete $udid; done
   udid=$(sim_new $name com.apple.CoreSimulator.SimDeviceType.$type $runtime)
   created+=$udid

@@ -20,11 +20,15 @@ type Result struct {
 	Retrieval *bool       `json:"retrieval,omitempty"`
 	Graded    bool        `json:"graded,omitempty"`
 	Grade     *GradeReply `json:"grade,omitempty"`
-	Trace     *Trace      `json:"trace,omitempty"`
-	Error     string      `json:"error,omitempty"`
-	Cached    bool        `json:"cached,omitempty"`
-	Flaky     bool        `json:"flaky,omitempty"` // failed on an earlier run, passed on this one
-	CostNUSD  int64       `json:"cost_nusd"`
+	// Faithful is the faithfulness verdict (faithful), nil when the row's
+	// reply was not graded for it; Faith is that grade.
+	Faithful *bool       `json:"faithful,omitempty"`
+	Faith    *GradeReply `json:"faith,omitempty"`
+	Trace    *Trace      `json:"trace,omitempty"`
+	Error    string      `json:"error,omitempty"`
+	Cached   bool        `json:"cached,omitempty"`
+	Flaky    bool        `json:"flaky,omitempty"` // failed on an earlier run, passed on this one
+	CostNUSD int64       `json:"cost_nusd"`
 }
 
 func (r Result) pass() bool { return r.Status == "pass" }
@@ -204,4 +208,13 @@ func robotic(text string) string {
 		}
 	}
 	return ""
+}
+
+// faithful reports whether a row's reply gets a faithfulness grade: the
+// model's own words went out (the trace's ai), not a fixed line, a local
+// answer, a canned reply (fault reply) or a device row (they gate nothing).
+// Everything else is not graded and not counted by the gate.
+func faithful(r Row, tr Trace) bool {
+	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
+		!strings.HasPrefix(r.Cat, "device")
 }

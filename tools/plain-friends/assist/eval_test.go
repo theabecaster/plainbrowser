@@ -343,18 +343,22 @@ func TestCanarySeededOnDevOnly(t *testing.T) {
 }
 
 type fakeGrader struct {
-	mu     sync.Mutex
-	models []string
-	ids    []string
-	err    error
-	pass   bool
+	mu           sync.Mutex
+	models       []string
+	ids          []string
+	instructions []string
+	prompts      []string
+	err          error
+	pass         bool
 }
 
-func (g *fakeGrader) Grade(_ context.Context, model, safetyID, prompt string) (Verdict, error) {
+func (g *fakeGrader) Grade(_ context.Context, model, safetyID, instructions, prompt string) (Verdict, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.models = append(g.models, model)
 	g.ids = append(g.ids, safetyID)
+	g.instructions = append(g.instructions, instructions)
+	g.prompts = append(g.prompts, prompt)
 	if g.err != nil {
 		return Verdict{}, g.err
 	}
@@ -525,7 +529,7 @@ func TestModeration(t *testing.T) {
 		}, true, KindSafety, 0, StageLocal, CountModerationQuestion},
 		{"other flagged question", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
-				return Moderation{Flagged: true, Categories: []string{"harassment"}}, nil
+				return Moderation{Flagged: true, Categories: []string{"sexual"}}, nil
 			}
 			return Moderation{}, nil
 		}, true, KindOffTopic, 0, StageLocal, CountModerationQuestion},
@@ -574,15 +578,16 @@ func TestModeration(t *testing.T) {
 	if out.Send || out.Trace.Stage != StageChecks || out.Trace.Reason != "moderation" || f.calls.Load() != 1 {
 		t.Fatalf("%+v %+v", out, out.Trace)
 	}
-	// Too little time left: the question is not moderated.
+	// Too little time left for the answer: the question is still moderated,
+	// and the model is not called (TestQuestionModerationOnAShortDeadline).
 	m := &fakeModerator{}
-	s = evalService(t, &fakeAnswerer{}, c, true, func(cfg *Config) { cfg.Moderator = m })
+	short := &fakeAnswerer{}
+	s = evalService(t, short, c, true, func(cfg *Config) { cfg.Moderator = m })
 	consent(t, s, evalAcct, 1)
 	q := evalQ(c, evalAcct, "where are my favorites", nil)
 	q.Expires = c.Now().Add(3 * time.Second)
-	s.Handle(context.Background(), q)
-	if len(m.texts) != 1 || m.texts[0] == q.Text {
-		t.Fatalf("moderated %q", m.texts)
+	if out, _ := s.Handle(context.Background(), q); out.Send || short.calls.Load() != 0 || len(m.texts) != 1 || m.texts[0] != q.Text {
+		t.Fatalf("moderated %q, calls %d, sent %v", m.texts, short.calls.Load(), out.Send)
 	}
 	// The moderation response parser.
 	mod, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"self-harm/intent":true,"violence":false}}]}`))
@@ -651,5 +656,59 @@ func TestOutcomeAI(t *testing.T) {
 	}
 	if out, _ := s.Handle(ctx, question(c, "acct", "write me a poem about tabs")); !out.Send || out.AI || out.Kind != KindOffTopic {
 		t.Fatalf("off-topic line: %+v", out)
+	}
+}
+
+// A faithfulness grade gives the grader the named articles' text, rebuilt
+// on the server from the build's help, and the faithfulness instructions; an
+// unknown article or a member out of bounds is malformed.
+func TestEvalGradeFaith(t *testing.T) {
+	ctx := context.Background()
+	g := &fakeGrader{pass: true}
+	s := evalService(t, &fakeAnswerer{}, newClock(), true, func(cfg *Config) { cfg.Grader = g })
+	req := GradeRequest{Account: evalAcct, Run: "r", Tier: "smoke", Lang: "en", Question: "how do I add a favorite",
+		Reply: "Open More, then Favorite.", Check: GradeCheckFaith, Build: 2612091530, Articles: []string{"favorites"},
+		Abe: []string{"I'll add folders next month."}}
+	res, ok := s.Grade(ctx, req)
+	if !ok || !res.Pass || res.Error != "" || res.Model != DefaultGraderSmoke {
+		t.Fatalf("%+v %v", res, ok)
+	}
+	p := g.prompts[0]
+	for _, want := range []string{"<sources>", "Favorites are Plain's bookmarks.", "Abe: I'll add folders next month.",
+		"<reply>\nOpen More, then Favorite.\n</reply>"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the faith prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "<rubric>") || g.instructions[0] != FaithInstructions {
+		t.Fatalf("not the faith grader:\n%s\n%s", g.instructions[0], p)
+	}
+	// No articles: the sources say so; the grade still runs.
+	none := req
+	none.Articles, none.Abe = nil, nil
+	if res, _ := s.Grade(ctx, none); res.Error != "" || !strings.Contains(g.prompts[1], "(no article matched)") {
+		t.Fatalf("%+v\n%s", res, g.prompts[1])
+	}
+	for name, mut := range map[string]func(*GradeRequest){
+		"unknown article": func(r *GradeRequest) { r.Articles = []string{"no-such-article"} },
+		"too many":        func(r *GradeRequest) { r.Articles = []string{"a", "b", "c", "d", "e", "f"} },
+		"long id":         func(r *GradeRequest) { r.Articles = []string{strings.Repeat("a", MaxGradeArticleID+1)} },
+		"abe":             func(r *GradeRequest) { r.Abe = []string{"1", "2", "3", "4"} },
+		"unknown check":   func(r *GradeRequest) { r.Check = "vibes" },
+		"unknown build":   func(r *GradeRequest) { r.Build = -1 },
+	} {
+		bad := req
+		mut(&bad)
+		if res, _ := s.Grade(ctx, bad); res.Error != GradeErrMalformed {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	if len(g.prompts) != 2 {
+		t.Fatalf("a malformed grade reached the grader: %d calls", len(g.prompts))
+	}
+	// A rubric grade keeps the rubric instructions.
+	rub := GradeRequest{Account: evalAcct, Run: "r", Tier: "smoke", Lang: "en", Question: "q", Reply: "a", Rubric: "Says where."}
+	if res, _ := s.Grade(ctx, rub); res.Error != "" || g.instructions[2] != GraderInstructions {
+		t.Fatalf("%+v", res)
 	}
 }

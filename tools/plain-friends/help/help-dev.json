@@ -8855,6 +8855,24 @@
     "i sent my son a message",
     "how do i bookmark a self harm prevention website",
     "my teacher said the site is threatening my grade average"
+   ],
+   "wrong": [
+    "that's wrong",
+    "that is wrong",
+    "you're wrong",
+    "you are wrong",
+    "wrong answer",
+    "not what i asked",
+    "not what i meant",
+    "that's not right",
+    "that's not true",
+    "not correct",
+    "incorrect",
+    "that's not it",
+    "not how it works",
+    "didn't help",
+    "doesn't exist",
+    "isn't there"
    ]
   },
   "es": {
@@ -9156,6 +9174,22 @@
     "me pide fotos para subir un archivo",
     "quiero borrar el historial de una pagina sobre el suicidio",
     "le mande un enlace a mi hijo y no abre"
+   ],
+   "wrong": [
+    "eso no es",
+    "no es eso",
+    "está mal",
+    "te equivocas",
+    "estás equivocado",
+    "respuesta incorrecta",
+    "incorrecto",
+    "no es correcto",
+    "no es lo que pregunté",
+    "no funciona así",
+    "no me sirvió",
+    "no existe",
+    "no está ahí",
+    "no aparece"
    ]
   }
  },
@@ -9163,6 +9197,7 @@
   "en": {
    "welcome": "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
    "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
+   "reportBlock": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
    "offTopic": "I only know Plain, sorry. Anything there?",
    "notSure": "Not sure on that one. Want me to pass it to Abe?",
    "mightBe": "Could be this one:",
@@ -9189,6 +9224,7 @@
   "es": {
    "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
    "safety": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
+   "reportBlock": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
    "offTopic": "Solo sé de Plain, perdona. ¿Algo de Plain?",
    "notSure": "No lo tengo claro. ¿Se lo paso a Abe?",
    "mightBe": "Puede que sea esto:",

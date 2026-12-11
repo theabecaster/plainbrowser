@@ -211,6 +211,8 @@ extension MessagesEngine {
             }
         } } catch { throw surfaced(error) }
         if blocked { await typingEnded(byBlocked: account) }
+        // A notice to Plain Team waits while it is blocked, and goes once it is not.
+        if account == config.plainTeam { await flushTeamForget() }
         await publishAll()
     }
 
@@ -1022,6 +1024,7 @@ extension MessagesEngine {
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
         let keys = accountDataKeys()
+        let team = config.plainTeam
         // The deletion, the words' removal from the log and the account's record of it (a new
         // phone does not bring it back) commit together, or nothing changes and the person is told.
         let deleted: UInt64?
@@ -1029,6 +1032,8 @@ extension MessagesEngine {
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
+            // The chat with Plain Team: Plain Team is told, so it deletes its copy (`flushTeamForget`).
+            try Self.oweTeamForget(id, server: conversation, team: team, nowMs: now, in: db)
             // Up to the newest row this device holds: a name or a photo change read from the
             // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
             // record carries the photo's key.
@@ -1056,6 +1061,7 @@ extension MessagesEngine {
             Task { await self.flushHistory() }
             Task { await self.syncSettings() }
         }
+        await flushTeamForget()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
         wakeOutbox()

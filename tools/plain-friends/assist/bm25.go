@@ -143,7 +143,9 @@ type Hit struct {
 func (ix *bm25Index) search(query string) []Hit {
 	n := float64(len(ix.tf))
 	terms := map[string]bool{}
-	for _, t := range Tokens(query) {
+	// A mask is not the person's word: "[phone]" must not pull the phone
+	// articles (mask.go).
+	for _, t := range Tokens(unmasked(query)) {
 		terms[t] = true
 	}
 	var hits []Hit

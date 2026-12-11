@@ -59,6 +59,7 @@
 3 Packages/PlainKit/Tests/MessagesTests/ShareMemoryTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/ShareSendTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/ShareSnapshotTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/TeamForgetTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/TrustDeliveryTests.swift
 11 Packages/PlainKit/Tests/MessagesTests/TypingTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/WriteFailureTests.swift

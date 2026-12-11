@@ -30,6 +30,7 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 
 	var lines []byte
 	counts := map[string]int{}
+	faithN, unfaithful := 0, 0
 	var cost int64
 	var failed []string
 	for _, id := range ids {
@@ -40,6 +41,12 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		b, _ := json.Marshal(res)
 		lines = append(append(lines, b...), '\n')
 		counts[res.Status]++
+		if res.Faithful != nil {
+			faithN++
+			if !*res.Faithful {
+				unfaithful++
+			}
+		}
 		if !res.Cached {
 			cost += res.CostNUSD
 		}
@@ -65,6 +72,8 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 	fmt.Fprintf(&b, "- prompt_hash %s, help_hash %s\n", orDash(info.promptHash), orDash(info.helpHash))
 	fmt.Fprintf(&b, "- Rows: %d pass, %d fail, %d error, %d waiting, %d split\n",
 		counts["pass"], counts["fail"], counts["error"], counts["waiting"], counts["split"])
+	fmt.Fprintf(&b, "- Faithfulness: %d replies graded, %d not faithful (fixed lines, local answers and canned replies are not graded)\n",
+		faithN, unfaithful)
 	fmt.Fprintf(&b, "- Spent $%.4f\n", float64(cost)/1e9)
 	if info.stale {
 		b.WriteString("\n**STALE**: the prompt, model or help differ from gates.json's release. Run a full release run with -record.\n")
@@ -135,6 +144,9 @@ func failureMD(r Row, res Result) string {
 	}
 	if res.Grade != nil {
 		fmt.Fprintf(&b, "Grader (%s): pass %v. %s %s\n", res.Grade.Model, res.Grade.Pass, res.Grade.Reason, res.Grade.Error)
+	}
+	if res.Faith != nil {
+		fmt.Fprintf(&b, "Faithfulness (%s): faithful %v. %s %s\n", res.Faith.Model, res.Faith.Pass, res.Faith.Reason, res.Faith.Error)
 	}
 	return b.String()
 }

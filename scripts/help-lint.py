@@ -41,7 +41,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELP = os.path.join(ROOT, "docs", "help")
 ANSWER_MAX, ARTICLE_MAX = 300, 1200
-LINE_KEYS = ("welcome", "safety", "offTopic", "notSure", "mightBe", "which", "sorry", "stillWrong",
+LINE_KEYS = ("welcome", "safety", "reportBlock", "offTopic", "notSure", "mightBe", "which", "sorry", "stillWrong",
              "thanks", "hello", "who", "person", "bot", "provider", "rough", "passOn", "sent", "tooMany", "tooManyAll",
              "cantReach", "whoAuto", "personAuto", "botAuto", "privacy")
 CONTROL_HEADERS = ("Control", "Item", "Part", "Control or state", "Control or event")

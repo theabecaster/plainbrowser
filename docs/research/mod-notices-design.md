@@ -391,8 +391,9 @@ reports).
 with `not_before` 10 minutes ahead. The job reads a due row without a lock, then locks the
 event's row and the outbox row in that order (§6's order),
 drops the row if the event has moved on (a newer `rev`, a retraction, a deleted account), sends
-with a 10-second limit while it holds the lock, marks it and commits (a run stops taking rows
-after 20 seconds, so a provider that never answers holds the minute jobs only that long; the
+with a 10-second limit while it holds the lock, marks it and commits (each step reads the row
+under its lock, so a row the backfill moved to a new revision is sent, review 71; a run stops
+taking rows after 20 seconds on the service's clock, so a provider that never answers holds the minute jobs only that long; the
 rest wait for the next run); a reversal therefore waits
 for a send in flight and is then told as a reversal. A crash between the send and the commit can
 send one notice twice: the email carries an idempotency key (event and revision) and the push a
@@ -888,10 +889,12 @@ Where the build differs from the text above, and why:
   decision's own time; `appeals reverse` needs a waiting appeal and `unban` checks it before the
   `banned/` object goes; `reports close` with the same outcome changes nothing.
 - After round 2: a decision's last revision is kept in `mod_targets` when its row goes (a
-  trigger), so revisions never restart after retention or a backfill; for comments one row,
-  `floor`, the highest revision any deleted comment decision reached, which names no comment
-  (reviews 68, 69: a client picks comment ids, and an author can post again under one once
-  everything about the old comment is gone; a new comment decision starts past the floor); repaired reversals queue
+  trigger), so revisions never restart after retention or a backfill; for comments the table
+  `mod_floor` holds the highest revision any deleted comment decision reached and names no
+  comment (reviews 68, 69, 71: a client picks comment ids, and an author can post again under
+  one once everything about the old comment is gone; a new comment decision starts past the
+  floor; rows are only added, above the highest, so deletions never wait on each other); the
+  operator's `target_rev` is the comment's own last revision, 0 once its decisions are gone; repaired reversals queue
   the push and email an ordinary one would; operator moves lock the open reporters' account rows
   before any comment row (Delete Account's order); `reports close` rechecks under the report's
   lock; `status` lists bans without decisions and decisions without bans; one 10-second limit
@@ -915,8 +918,8 @@ Where the build differs from the text above, and why:
   decisions during the deploy overlap, and each fix guessed for one more transition whether a
   decision still described its target (lifted holds, the author, `banned_at` in the outbox).
   Replaced by one rule (2026-12-10). Triggers from `0031` count every change of a target in
-  `target_changes`, whichever build writes it: a comment's insert, delete, state and whether it
-  has text (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
+  `target_changes`, whichever build writes it: a comment's insert, delete, state (any write of
+  held or removed, even one that leaves it, review 72) and whether it has text (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
   revisions (`changes_seen`, a trigger from `0032`); this build changes the target first and
   the decision after, in one transaction. A decision is its target's while the two agree, or
   while the only change since is its comment's deletion (a thread that expired: the decision

@@ -1722,7 +1722,7 @@ struct NewDeviceJoinTests {
         let chat = try await starter.engine.openConversation(withAccount: benAccount.id)
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
         await starter.engine.setPinned(true, conversationID: chat)
-        await starter.engine.signOut()
+        try await starter.engine.signOut()
         await starter.engine.leavingTask?.value
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         // The first key's list, shown again.

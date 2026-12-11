@@ -29,8 +29,9 @@ enum CommentMentionState: Int64 {
 enum CommentMentionFreeze: Sendable, Equatable {
     /// No recipients and no rows: the post only posts.
     case none
-    /// The comment has rows to settle.
-    case frozen
+    /// The comment has rows to settle. `earlierUnknown`: an earlier post of this comment may have
+    /// landed (read before this one was marked), so a refusal of this one proves nothing.
+    case frozen(earlierUnknown: Bool)
     /// The reservations could not be written: the post must not be sent (a name is never
     /// published without its notification work).
     case failed
@@ -195,6 +196,11 @@ extension MessagesEngine {
         _ draft: CommentMentionDraft, post: @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError> {
         await boot()
+        // The account that tapped Post, checked before anything is written: from here the work
+        // is bound to its store, and the request is signed only as it.
+        if let account = draft.account, session?.accountID.lowercased() != account.lowercased() {
+            return .failure(.notSignedIn)
+        }
         let key = Self.commentKey(draft.commentID)
         let session = commentWorkSession()
         let frozen = await freezeCommentMentions(draft)
@@ -206,7 +212,7 @@ extension MessagesEngine {
         // that account's, and nothing is sent (the sheet keeps the words).
         if let session, !isCurrent(session) { return .failure(.notSignedIn) }
         // No rows of this comment: the post only posts, as the account that tapped Post.
-        guard frozen == .frozen, let session else { return await Self.sending(as: session, post) }
+        guard case .frozen(let earlierUnknown) = frozen, let session else { return await Self.sending(as: session, post) }
         commentPostsInFlight[key, default: 0] += 1
         let result = await Self.sending(as: session, post)
         // Signed out or another account meanwhile: the rows went with the old store (and the
@@ -218,7 +224,7 @@ extension MessagesEngine {
         case .success(let comment):
             await deliverCommentMentions(comment, host: draft.host)
         case .failure(let error):
-            await postFailed(key, error, store: session.store)
+            await postFailed(key, error, earlierUnknown: earlierUnknown, store: session.store)
         }
         // A card whose enqueue failed, or a lost answer, leaves its row `waiting`.
         scheduleCommentUpkeep()
@@ -242,7 +248,11 @@ extension MessagesEngine {
         let recipients = Array(named.filter { $0 != own.account.uuidString }.prefix(FixedChoices.commentMentionsPerComment))
         let now = nowMs
         let chosen = recipients
-        let done = await store.attempt("messages.commentMentionFreeze") { db -> Bool in
+        // Every row this post may settle is marked as possibly sent (`post_unknown`) in the same
+        // transaction, before the request leaves: an answer that is lost is never forgotten, even
+        // when nothing can be written after it. What was marked before this post is read first.
+        let done = await store.attempt("messages.commentMentionFreeze") { db -> (rows: Bool, earlierUnknown: Bool) in
+            let earlierUnknown = try db.int("SELECT 1 FROM comment_mention WHERE comment_id = ? AND post_unknown = 1 LIMIT 1", [key]) != nil
             let existing = try Row.fetchAll(
                 db, sql: "SELECT recipient_account, state FROM comment_mention WHERE comment_id = ?", arguments: [key]
             ).map { (account: $0["recipient_account"] as String, state: $0["state"] as Int64) }
@@ -250,7 +260,7 @@ extension MessagesEngine {
                 if chosen.contains(row.account) {
                     try db.execute(
                         sql: """
-                            UPDATE comment_mention SET page = ?, last_attempt_at = ?, state = ?
+                            UPDATE comment_mention SET page = ?, last_attempt_at = ?, state = ?, post_unknown = 1
                             WHERE comment_id = ? AND recipient_account = ? AND state NOT IN (?, ?)
                             """,
                         arguments: [
@@ -271,38 +281,36 @@ extension MessagesEngine {
             for account in chosen where !existing.contains(where: { $0.account == account }) {
                 try db.execute(
                     sql: """
-                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, state)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, state, post_unknown)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
                         """,
                     arguments: [key, host, page, Int64(now), Int64(now), account, CommentMentionState.waiting.rawValue]
                 )
             }
-            return try db.int("SELECT 1 FROM comment_mention WHERE comment_id = ? LIMIT 1", [key]) != nil
+            return (try db.int("SELECT 1 FROM comment_mention WHERE comment_id = ? LIMIT 1", [key]) != nil, earlierUnknown)
         }
         guard let done else { return chosen.isEmpty ? .none : .failed }
-        return done ? .frozen : .none
+        return done.rows ? .frozen(earlierUnknown: done.earlierUnknown) : .none
     }
 
-    /// Step 3, and step 4's unknown outcome. A refusal of a post whose id never had an unknown
-    /// outcome: the rows go `idle`. After an unknown outcome, a refusal proves nothing (the lost
-    /// one may have landed): the rows stay `waiting` and the reconcile decides.
-    private func postFailed(_ key: String, _ error: CommentsError, store: MessagesStore) async {
-        let unknown: Bool = switch error {
-        case .offline, .server: true
-        default: false
+    /// Step 3, and step 4's unknown outcome. The rows were marked possibly sent before the post
+    /// left (`freezeCommentMentions`), so an unknown outcome needs no write: they stay `waiting`
+    /// and the reconcile decides. A refusal of a post whose id had no earlier unknown outcome,
+    /// with no other post of it on its way: the rows go `idle` (that write failing leaves them
+    /// `waiting`, and the reconcile settles them). After an earlier unknown outcome a refusal
+    /// proves nothing (the lost one may have landed): they stay `waiting`.
+    private func postFailed(_ key: String, _ error: CommentsError, earlierUnknown: Bool, store: MessagesStore) async {
+        switch error {
+        case .offline, .server: return
+        default: break
         }
+        guard !earlierUnknown, commentPostsInFlight[key] == nil else { return }
         await store.attempt("messages.commentMentionPostFailed") { db -> Void in
-            if unknown {
-                try db.execute(
-                    sql: "UPDATE comment_mention SET post_unknown = 1 WHERE comment_id = ? AND state = ?",
-                    arguments: [key, CommentMentionState.waiting.rawValue]
-                )
-            } else {
-                try db.execute(
-                    sql: "UPDATE comment_mention SET state = ? WHERE comment_id = ? AND state = ? AND post_unknown = 0",
-                    arguments: [CommentMentionState.idle.rawValue, key, CommentMentionState.waiting.rawValue]
-                )
-            }
+            try db.execute(
+                // Definite: this post did not land, and no earlier one may have.
+                sql: "UPDATE comment_mention SET state = ?, post_unknown = 0 WHERE comment_id = ? AND state = ?",
+                arguments: [CommentMentionState.idle.rawValue, key, CommentMentionState.waiting.rawValue]
+            )
         }
     }
 

@@ -290,7 +290,7 @@ final class MessagesStore: Sendable {
         // Comment mentions (2026-12-10, docs/research/comment-mentions-design.md §2.2, §1.4).
         // `comment_mention`: one row per friend a comment's post told, until its card is in the
         // outbox (`state` is `CommentMentionState`; `post_unknown` 1 once a post of that comment
-        // had no answer). `comment_retraction`: a Delete within 2 minutes, owned by the engine
+        // may have left: marked before it is sent, cleared only by a definite refusal). `comment_retraction`: a Delete within 2 minutes, owned by the engine
         // until the server's answer is definite (`phase`: 0 deleting, 1 confirmed; `unknown` 1
         // after a request with no answer; `needs_mine` 1 once a later one was refused or never
         // left, so `GET …/mine` settles it; `unsends_done` 1 once the cards were taken back).

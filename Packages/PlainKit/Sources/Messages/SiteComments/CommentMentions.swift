@@ -19,12 +19,17 @@ public struct CommentMentionDraft: Hashable, Sendable {
     /// The friends the field's tokens name (account ids), at most
     /// `FixedChoices.commentMentionsPerComment`. Nobody outside this set is ever told.
     public var recipients: [String]
+    /// The account that tapped Post (its account id); the post is sent only while it is the
+    /// account signed in, and its request is signed only as it. Nil: the account signed in when
+    /// the post reaches Messages.
+    public var account: String?
 
-    public init(commentID: UUID, host: String, page: String?, recipients: [String]) {
+    public init(commentID: UUID, host: String, page: String?, recipients: [String], account: String? = nil) {
         self.commentID = commentID
         self.host = host
         self.page = page
         self.recipients = recipients
+        self.account = account
     }
 }
 

@@ -191,6 +191,33 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(stored.mentions == [SiteCommentMention(accountID: Self.ana, handle: "ana", start: 0, length: 4, name: "Ana")])
     }
 
+    /// Review C6 item 1: every post from the sheet, with names or without (a draft whose names
+    /// all went at the daily limit), reaches Messages with the account that tapped Post, so
+    /// Messages sends it only as that account.
+    @Test func livePostCarriesTheTappingAccountWithOrWithoutNames() async throws {
+        let session = Session()
+        let owner = Owner()
+        let client = LiveSiteCommentsClient(feed: feed(session), mentions: owner)
+        let plain = client.makeID()
+        _ = try await client.post(
+            SiteComment(id: plain, handle: "abe", isOwn: true, body: "look", created: Date(), isPending: true),
+            host: Self.host, parent: nil, replyTo: nil, mentioning: nil, as: Self.me
+        )
+        let named = client.makeID()
+        let mentioning = SiteCommentMentionPost(
+            mentions: [CommentMentionOut(accountID: Self.ana, start: 0, length: 4, name: "Ana")], recipients: [Self.ana], page: nil
+        )
+        _ = try await client.post(
+            SiteComment(id: named, handle: "abe", isOwn: true, body: "@ana look", created: Date(), isPending: true),
+            host: Self.host, parent: nil, replyTo: nil, mentioning: mentioning, as: Self.me
+        )
+        #expect(owner.drafts == [
+            CommentMentionDraft(commentID: plain, host: Self.host, page: nil, recipients: [], account: Self.me),
+            CommentMentionDraft(commentID: named, host: Self.host, page: nil, recipients: [Self.ana], account: Self.me),
+        ])
+        #expect(session.requests.filter { $0.httpMethod == "POST" }.count == 2, "each post went, through Messages")
+    }
+
     @Test func livePostThroughTheMessagesServiceKeepsTheMentions() async throws {
         let session = Session()
         let client = LiveSiteCommentsClient(feed: feed(session), mentions: MessagesService.preview())

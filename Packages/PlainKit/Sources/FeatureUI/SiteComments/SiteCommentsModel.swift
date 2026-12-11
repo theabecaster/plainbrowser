@@ -73,6 +73,12 @@ nonisolated public protocol SiteCommentsClient: Sendable {
     func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
     ) async throws(SiteCommentsPostFailure) -> SiteComment
+    /// The post of a comment (with its mentions, if any) as `account`, the account that tapped
+    /// Post (its id; nil when the sheet does not know it): the client sends it only while that
+    /// account is signed in, and signs it only as that account.
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
+    ) async throws(SiteCommentsPostFailure) -> SiteComment
     /// Remove My Name (design §1.4): this account's mention leaves the comment, for good.
     func removeMyName(from comment: UUID) async throws(SiteCommentsActionError)
     /// A Delete of one's own comment (design §2.2 step 5, D5): within 2 minutes of the comment's
@@ -82,6 +88,14 @@ nonisolated public protocol SiteCommentsClient: Sendable {
 }
 
 extension SiteCommentsClient {
+    /// A client that does not bind a post to an account (the fixtures) posts as before.
+    public func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        if let mentioning { return try await post(comment, host: host, parent: parent, replyTo: replyTo, mentioning: mentioning) }
+        return try await post(comment, host: host, parent: parent, replyTo: replyTo)
+    }
+
     public func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
     ) async throws(SiteCommentsPostFailure) -> SiteComment {
@@ -896,7 +910,9 @@ public struct SiteCommentPerson: Identifiable {
     public func post() {
         guard canPost, case .signedIn(let handle, _) = account else { return }
         let snapshot = fieldStore?.snapshot() ?? (text: draft, tokens: [])
-        guard mentionsOn, !snapshot.tokens.isEmpty else { return send(as: handle, text: snapshot.text, tokens: []) }
+        // The account that tapped Post: the post is sent only as it, however late it leaves.
+        let poster = ownAccountID()?.lowercased()
+        guard mentionsOn, !snapshot.tokens.isEmpty else { return send(as: handle, account: poster, text: snapshot.text, tokens: []) }
         // The daily counts, read once more before the recipients freeze (design §2.3): a friend
         // at the limit becomes `@handle` first. The field is held meanwhile.
         let posted = SiteCommentMentions.posted(snapshot.text, tokens: snapshot.tokens)
@@ -919,13 +935,13 @@ public struct SiteCommentPerson: Identifiable {
             let over = Set(accounts.filter { counts[$0, default: 0] >= FixedChoices.commentMentionsPerFriendPerDay })
             self.fieldStore?.unname(over)
             let fresh = self.fieldStore?.snapshot() ?? snapshot
-            self.send(as: handle, text: fresh.text, tokens: fresh.tokens)
+            self.send(as: handle, account: poster, text: fresh.text, tokens: fresh.tokens)
             self.refreshFriends()
         }
     }
 
     /// The post itself: the words with every name as `@handle`, shown at once, faded.
-    private func send(as handle: String, text raw: String, tokens: [CommentToken]) {
+    private func send(as handle: String, account poster: String?, text raw: String, tokens: [CommentToken]) {
         let sent = SiteCommentMentions.posted(raw, tokens: tokens)
         let text = sent.body
         guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else { return }
@@ -984,13 +1000,9 @@ public struct SiteCommentPerson: Identifiable {
             let result: Result<SiteComment, SiteCommentsPostFailure>
             let interval = Signposts.signposter.beginInterval(Signposts.commentsPost, id: Signposts.signposter.makeSignpostID())
             do throws(SiteCommentsPostFailure) {
-                if let mentioning {
-                    result = .success(try await self.client.post(
-                        pending, host: self.host, parent: target?.thread, replyTo: replyToAccount, mentioning: mentioning
-                    ))
-                } else {
-                    result = .success(try await self.client.post(pending, host: self.host, parent: target?.thread, replyTo: replyToAccount))
-                }
+                result = .success(try await self.client.post(
+                    pending, host: self.host, parent: target?.thread, replyTo: replyToAccount, mentioning: mentioning, as: poster
+                ))
             } catch {
                 result = .failure(error)
             }

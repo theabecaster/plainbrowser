@@ -826,6 +826,61 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
+    /// Review C6 item 1: the account that tapped Post comes with the draft, and the engine checks
+    /// it before it writes anything. A draft of Ana's that reaches the engine once Cara is signed
+    /// in is refused: no reservation, no request. Ana's own draft posts.
+    @Test func test2_c6_1_aDraftOfAnotherAccountIsRefusedBeforeAnythingIsWritten() async throws {
+        let (ana, friends, _) = try await scene()
+        let anaID = await ana.accountID
+        let mine = newComment()
+        var own = draft(mine, friends)
+        own.account = anaID.uppercased()
+        let ok = await post(ana, own) { .success(self.comment(mine, by: anaID, mentioning: [friends[0].id])) }
+        #expect((try? ok.get()) != nil, "Ana's own draft posts (the id in any case)")
+        try await switchToCara(ana)
+        let id = newComment()
+        var late = draft(id, friends)
+        late.account = anaID
+        let sent = Counter()
+        let result = await post(ana, late) {
+            await sent.add()
+            return .success(self.comment(id, by: anaID, mentioning: [friends[0].id]))
+        }
+        #expect({ if case .failure(.notSignedIn) = result { true } else { false } }(), "refused")
+        #expect(await sent.value == 0, "never sent")
+        #expect(await rowCount(ana, "comment_mention") == 0, "nothing in Cara's store")
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C6 item 2: the rows are marked possibly sent before the post leaves. A post that
+    /// landed but whose answer was lost, while nothing could be written, stays unknown: Try
+    /// Again's refusal proves nothing, and the reconcile finds the comment and sends the card.
+    /// Before, the mark was written after the answer; that write failing let the refusal end
+    /// the rows, and the card was lost.
+    @Test func test13d_c6_2_aLostAnswerStaysUnknownWhenNothingCanBeWrittenAfterIt() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        // The post lands; its answer is lost; from the freeze on, the rows cannot be written.
+        remote.keep(stored)
+        let device = ana
+        await ana.engine.setCommentMentionAfterFreeze { try? await device.failWrites(.update, on: "comment_mention") }
+        let first = await post(ana, draft(id, friends)) { .failure(.offline) }
+        #expect({ if case .failure(.offline) = first { true } else { false } }())
+        await ana.engine.setCommentMentionAfterFreeze(nil)
+        try await ana.healWrites(.update, on: "comment_mention")
+        #expect(await states(ana, id) == [ben.id: .waiting])
+        // Try Again is refused: the lost one may have landed, so the rows still wait.
+        _ = await post(ana, draft(id, friends)) { .failure(.limited(seconds: 60)) }
+        #expect(await states(ana, id) == [ben.id: .waiting])
+        // The reconcile reads the comment and sends the card.
+        await ana.engine.reconcileCommentMentions()
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        #expect(await states(ana, id) == [ben.id: .queued])
+        await stop([ana, ben.device])
+    }
+
     /// Review C5 item 1: the post's own request is signed only as the account that tapped Post.
     /// The account changes while the post is on its way to the network: the request is refused
     /// before it leaves (not signed in), never signed as Cara. The same request with no switch

@@ -76,6 +76,29 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         }
     }
 
+    /// Every post from the sheet, with or without names: Messages sends it only while `account`
+    /// (the account that tapped Post) is signed in, and signs its request only as that account
+    /// (`MessagesEngine.sending(as:_:)`); with names, it also freezes the recipients first.
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        let draft = CommentMentionDraft(
+            commentID: comment.id, host: host, page: mentioning?.page, recipients: mentioning?.recipients ?? [], account: account
+        )
+        let feed = feed
+        let (id, body, sent) = (comment.id, comment.body, mentioning?.mentions ?? [])
+        do {
+            let posted = try await mentions.postComment(draft) { () async throws(CommentsError) -> Comment in
+                try await feed.post(id: id, host: host, parent: parent, replyTo: replyTo, body: body, mentions: sent).comment
+            }
+            var stored = Self.comment(posted, isOwn: true, isLiked: false)
+            if stored.replyTo == nil, parent != nil { stored.replyTo = comment.replyTo }
+            return stored
+        } catch {
+            throw Self.postFailure(error)
+        }
+    }
+
     func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
         do {
             try await mentions.removeMyName(fromComment: comment)

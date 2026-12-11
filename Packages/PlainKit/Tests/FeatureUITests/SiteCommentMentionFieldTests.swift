@@ -62,6 +62,9 @@ import UIKit
         var postHold: Hold?
         private var _postsAsked = 0
         var postsAsked: Int { lock.withLock { _postsAsked } }
+        private var _accounts: [String?] = []
+        /// The account each post was sent as.
+        var accounts: [String?] { lock.withLock { _accounts } }
         private var _removesAnswered = 0
         var removesAnswered: Int { lock.withLock { _removesAnswered } }
         var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
@@ -84,6 +87,14 @@ import UIKit
         func post(
             _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
         ) async throws(SiteCommentsPostFailure) -> SiteComment {
+            await held()
+            return try record(comment, mentioning)
+        }
+
+        func post(
+            _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
+        ) async throws(SiteCommentsPostFailure) -> SiteComment {
+            lock.withLock { _accounts.append(account) }
             await held()
             return try record(comment, mentioning)
         }
@@ -610,6 +621,28 @@ import UIKit
         #expect(model.threads.isEmpty, "the faded comment went")
         #expect(model.draft == "hi @robin", "the words, the name as plain words")
         #expect(field.tokens.isEmpty, "no names of the old account's friends")
+    }
+
+    /// Review C6 item 1: the account that tapped Post goes with the post, with names, without
+    /// them, and when the daily limit took every name at Post.
+    @Test func row2_c6_1_everyPostCarriesTheAccountThatTappedPost() async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        type("plain words", in: field)
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.posts.count == 2 && !model.isPosting }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.mentionCounts = { _, _ in [Self.robinID: FixedChoices.commentMentionsPerFriendPerDay] }
+        model.post()
+        await until { client.posts.count == 3 && !model.isPosting }
+        #expect(client.posts[2].mentioning == nil, "the limit took the only name")
+        #expect(client.accounts == Array(repeating: Optional(Self.me.lowercased()), count: 3))
     }
 
     // MARK: The page capsule (D3)

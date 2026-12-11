@@ -428,7 +428,7 @@ struct TierTests {
         // A pick whose entry is no longer in the list opens nothing and leaves no OK behind.
         let gone = HistoryStep(title: "", url: harness.server.url("/form"), offset: -1, entry: ObjectIdentifier(NSObject()))
         restored.go(to: gone)
-        #expect(!slot.userFormLoad)
+        #expect(slot.userFormLoads == 0)
         #expect(restored.isAwaitingResubmit)
         #expect(posts(harness) == 1)
     }

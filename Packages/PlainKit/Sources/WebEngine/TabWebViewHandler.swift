@@ -80,18 +80,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A form's result waiting for the user (a restore answered Don't Send, a page whose process
         // ended) never sends a form on its own: WebKit loads the history item when the page's
         // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only a load
-        // the user asked for goes (`WebViewPool.performUserLoad`).
+        // the user asked for goes (`WebViewPool.performUserLoad`), and its redirects with it.
         if let slot = pool.slot(for: tab), slot.holdsForm,
            action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
-            if slot.userFormLoad {
-                slot.userFormLoad = false
+            if slot.userFormLoads > 0 {
+                slot.endFormHold()
             } else {
                 tab.heldFormResends &+= 1
                 decisionHandler(.cancel, preferences)
-                // WebKit's own load came and is held: the user's commands may go.
-                Task { @MainActor [weak pool, weak slot] in
-                    if let pool, let slot { pool.heldPageSettled(slot) }
-                }
+                settled(slot, pool)
                 return
             }
         }
@@ -210,6 +207,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             slot.postView.pending = nil
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
             slot.endFormHold()
+            settled(slot, pool)
             tab.set(\.isAwaitingResubmit, false)
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: true)
@@ -286,6 +284,16 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !NavigationRules.isSilentError(error) else { return }
         tab?.set(\.loadError, LoadError(error))
         tab?.loadFailures += 1
+    }
+
+    /// The held page's load was decided (held, or a page committed): the user's commands that
+    /// waited for it run, after this callback. A failed load does not count: the warm web view's
+    /// stopped page fails too.
+    private func settled(_ slot: WebViewPool.Slot, _ pool: WebViewPool) {
+        guard slot.settlesHeldPage else { return }
+        Task { @MainActor [weak pool, weak slot] in
+            if let pool, let slot { pool.heldPageSettled(slot) }
+        }
     }
 
     private func endRestore() {

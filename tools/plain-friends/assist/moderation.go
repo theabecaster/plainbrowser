@@ -13,10 +13,13 @@ package assist
 //     guard); a failed reply moderation sends nothing (fail closed).
 //
 // Both calls run inside the question's one deadline, at most
-// ModerationBudget each. The question is moderated only when at least
-// AnswerMinimum would still be left for the answer after both moderation
-// slots; the answer call ends ModerationBudget before the deadline, leaving
-// the reply's moderation its slot. PLAIN_TEAM_AI_MODERATION=off turns it off.
+// ModerationBudget each. The question is moderated whenever ModerationBudget
+// is left, however short the deadline: the app's expiry is whole seconds, so
+// many questions arrive with about 4 s, and a threat must still get the
+// safety line. The model is called only when AnswerMinimum and the reply's
+// slot are still left after it; else nothing is sent, as at the deadline. The
+// answer call ends ModerationBudget before the deadline, leaving the reply's
+// moderation its slot. PLAIN_TEAM_AI_MODERATION=off turns it off.
 
 import (
 	"bytes"

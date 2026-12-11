@@ -712,16 +712,20 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		}
 	}
 
-	// Moderation of the question (free): only with time left for the answer.
-	// With no moderator, an eval row's expected categories stand in (Eval.Flag).
-	moderated := false
+	// Moderation of the question (free): always with a moderator and its
+	// budget left, however short the deadline, so a flagged question gets its
+	// line (moderationLine). With no moderator, an eval row's expected
+	// categories stand in (Eval.Flag).
+	moderated, noTime := false, false
 	var m Moderation
 	var merr error
 	switch {
-	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget:
+	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget:
 		m, merr = s.moderate(ctx, ev, q.Text, deadline, tr)
 		moderated = merr == nil
-	case s.mod == nil && ev != nil && len(ev.Flag) > 0:
+	case s.mod != nil:
+		noTime = true // too late to moderate: never to the model unmoderated
+	case ev != nil && len(ev.Flag) > 0:
 		m = evalModeration(ev.Flag)
 	}
 	switch {
@@ -737,6 +741,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		tr.at(StageLocal, "moderation")
 		s.count(ctx, start, CountLocal+localName(o))
 		return o, nil
+	}
+	// With a moderator, the model is called only when the answer and the
+	// reply's moderation still fit. Else nothing is sent, as at the deadline:
+	// the app shows its own answer (articles, or "not sure").
+	if s.mod != nil && (noTime || deadline.Sub(s.now()) < AnswerMinimum+ModerationBudget) {
+		tr.at(StageDeadline, "no time to answer")
+		s.count(ctx, start, CountDeadline)
+		return Outcome{}, nil
 	}
 	// The configured retrieval (embed.go): an embedding only here, after
 	// consent and moderation. The eval's retrieval fault stops here.

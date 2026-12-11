@@ -36,7 +36,9 @@ func flagBot(t *testing.T, read bool) (*teamFixture, *evalAnswerer, *testPerson)
 // room for many questions a minute, and mod as its moderator when not nil.
 func flagAssistant(t *testing.T, fx *teamFixture, ans *evalAnswerer, mod assist.Moderator) {
 	t.Helper()
-	fx.clock.set(time.Now()) // the assistant's contexts use the wall clock
+	// The assistant's contexts use the wall clock; a whole second, so the
+	// app's whole-second expiry leaves the same time on every run.
+	fx.clock.set(time.Now().Truncate(time.Second))
 	h, err := assist.LoadSeedFile("../../docs/research/team-friend-help-seed.txt", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -141,10 +143,19 @@ func TestFlagRefusedReply(t *testing.T) {
 
 // (a) A question the moderation flags is flagged with the line it got, and
 // its categories; a reply the moderation flags as moderation_flag_reply.
+// Also late in a second: the expiry is whole seconds, so a question sent at
+// .95 s arrives with about 4 s left, and it is still moderated.
 func TestFlagModeration(t *testing.T) {
+	for _, frac := range []time.Duration{0, 950 * time.Millisecond} {
+		t.Run(fmt.Sprint("at +", frac), func(t *testing.T) { flagModeration(t, frac) })
+	}
+}
+
+func flagModeration(t *testing.T, frac time.Duration) {
 	fx := newTeamFixture(t)
 	mod := &flagModerator{}
 	flagAssistant(t, fx, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}}, mod)
+	fx.clock.add(frac)
 	p := fx.fs.person()
 	fx.deliver(p, consentYes)
 	mod.flag = func(text string) []string {

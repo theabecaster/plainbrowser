@@ -1716,11 +1716,13 @@ disagree, the model says what Plain does, and the prose is fixed.
   state checked; random walks of 60 events over every family, with C14 (f) both ways and with S's
   phone; a check that every
   row of the tables in §13.3 and §13.4 is a model branch, a property or stated outside, and that
-  the search reached every branch (`tablesMatchPlan`, `coverage`). Tier 1 (every `check.sh` run)
-  caps each depth at 1 million states and runs 4,000 walks per seed; the slow tier
-  (`PLAIN_SLOW_TESTS=1`) is the full run each model round reports: 4 million states per depth, to
-  depth 12, 20,000 walks per seed. Every test run goes through the shared job queue on the test
-  Macs (`scripts/check.sh`; the slow tier as one build job); never GitHub Actions.
+  the search reached every branch (`tablesMatchPlan`, `coverage`). Three caps
+  (`PLAIN_COUNTDOWN_MODEL`, `docs/testing.md`): smoke, the default in `check.sh` tiers 1 and 2,
+  150,000 states per depth, every seed to depth 4 at least, 400 walks per seed; full, the run each
+  model round reports and the one `check.sh --all` queues on its own as a build job on test Mac 2,
+  2 million states per depth, every seed to depth 6 at least, 4,000 walks per seed (about an hour);
+  slow, by hand only, 8 million, depth 7 at least, 20,000 walks. Every test run goes through the
+  shared job queue on the test Macs; never GitHub Actions.
 - **What the model changed** (counterexamples and decisions, each now in the prose above): an
   answer the server accepted at or after the end is dropped late, decided like the outbox's drop
   (§13.2); an unread notification tap is L at once for the selection (§13.2); a tap's redraw waits

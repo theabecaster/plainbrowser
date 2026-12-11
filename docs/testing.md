@@ -22,7 +22,8 @@ test Mac through the shared job queue (`~/.claude/scripts/plain-remote.zsh`), in
 - `--base <ref>` compares with something other than `dev`.
 - The lane is `PLAIN_LANE` or the checkout's folder name. Its simulators are `plain-<lane>-*`;
   `scripts/test.sh` makes and deletes them.
-- When you are done, remove the lane on the test Mac: `ssh <host> 'rm -rf ~/plain-lanes/<lane>'`.
+- When you are done, remove the lane on the test Mac: `ssh <host> 'rm -rf ~/plain-lanes/<lane>'`
+  (after `--all`, also `<lane>-countdown` on test Mac 2).
 - Tier 2 prints whether the perf A/B is needed: it is when app sources changed
   (`Packages/PlainKit/Sources`, `Plain/`, `PlainWidgets/`, `project.yml`). Test-, script- and
   doc-only changes skip it. The lead runs it, `scripts/perf-ab.sh perf-baseline` (against the tag
@@ -87,6 +88,25 @@ does not exist.
 
 Tests too slow for every round (the full cookie-banner index check, the long fuzz cases, the large
 seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave it off.
+
+## The countdown model
+
+`CountdownModelTests` (the executable specification of the chat countdown,
+`docs/research/chat-timer-plan.md` §13.8) searches every interleaving of its events to a cap set by
+`PLAIN_COUNTDOWN_MODEL`, never by `PLAIN_SLOW_TESTS`:
+
+| Cap | Value | Where | Size and time |
+|---|---|---|---|
+| smoke | unset (default) | tiers 1 and 2, and tier 3's package run | 150,000 states per depth, every seed to depth 4, 400 walks per seed; minutes |
+| full | `full` | `check.sh --all` only, as its own job | 2 million states per depth, every seed to depth 6, 4,000 walks per seed; about an hour |
+| slow | `slow` | by hand only | 8 million states per depth, every seed to depth 7, 20,000 walks per seed; hours |
+
+- `check.sh --all` queues the full cap as a second job, alongside the main one: build kind
+  (`PLAIN_REMOTE_KIND=build`, no simulator), pinned to test Mac 2 (`mac2`, or
+  `PLAIN_COUNTDOWN_HOST`), in its own lane folder (`<lane>-countdown`). An hour-long search never
+  holds this Mac's single slot or a simulator slot, so other lanes do not wait behind it.
+- A change to the model runs tier 1 as usual (smoke). Before the model lane is called ready, it
+  runs the full cap once on its final commit, the same way: one build job on test Mac 2.
 
 ## CI
 

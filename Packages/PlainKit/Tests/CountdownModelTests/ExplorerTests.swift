@@ -88,14 +88,16 @@ struct ExplorerTests {
             .map { ("\($0.0)\($0.1.tierB && !$0.1.lateStartGetsStoredEnd ? " (C14 f fails)" : "")", $0.1) }
     }
 
-    /// Tier 1 must fit the shared unit job beside every other package test; the slow tier is the
-    /// full run each model round reports (plan §13.8).
-    /// Three caps (docs/testing.md): smoke by default, so lanes that do not touch countdowns pay
-    /// seconds; full (PLAIN_COUNTDOWN_MODEL=full) when the model or countdown code changed; slow at
-    /// tier 3 and for each model round's report (plan §13.8).
+    /// Three caps (docs/testing.md, "The countdown model"), chosen only by PLAIN_COUNTDOWN_MODEL,
+    /// never by PLAIN_SLOW_TESTS: smoke by default, in tiers 1 and 2 and in tier 3's package run;
+    /// full (`full`, about an hour) as its own build job of `check.sh --all` on test Mac 2; slow
+    /// (`slow`, hours) only by hand.
     enum Cap { case smoke, full, slow }
-    static let cap: Cap = SlowTests.enabled ? .slow
-        : ProcessInfo.processInfo.environment["PLAIN_COUNTDOWN_MODEL"] == "full" ? .full : .smoke
+    static let cap: Cap = switch ProcessInfo.processInfo.environment["PLAIN_COUNTDOWN_MODEL"] {
+        case "full": .full
+        case "slow": .slow
+        default: .smoke
+    }
     static let maxDepth = cap == .slow ? 12 : 10
     static let maxStates = switch cap { case .slow: 8_000_000; case .full: 2_000_000; case .smoke: 150_000 }
     /// Every seed of every scenario is searched completely at least this deep.

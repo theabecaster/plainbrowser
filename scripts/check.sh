@@ -7,7 +7,9 @@
 #   scripts/check.sh --merge      tier 2, before merging into dev: all package tests (macOS and an
 #                                 iOS simulator), the Check plan on the iPhone 17 and iPhone Duo,
 #                                 and the Wide tests the change touches on an iPad
-#   scripts/check.sh --all        tier 3, nightly and before TestFlight: everything, slow tests too
+#   scripts/check.sh --all        tier 3, nightly and before TestFlight: everything, slow tests too,
+#                                 and the countdown model at its full cap as a second job: build
+#                                 kind, on test Mac 2 (PLAIN_COUNTDOWN_HOST to change it)
 #
 #   --wide          tier 1 also runs the Wide tests the change touches (iPad simulator)
 #   --dry-run       print what would run, and why; run nothing
@@ -131,11 +133,17 @@ for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
 done
 cmd+='; exit $rc'
 
+# Tier 3 only: the countdown model at its full cap (about an hour, docs/testing.md, "The countdown
+# model") as its own build job pinned to test Mac 2, so it never holds a simulator slot or this Mac.
+cd_host=${PLAIN_COUNTDOWN_HOST:-mac2}
+cd_cmd='cd Packages/PlainKit && PLAIN_COUNTDOWN_MODEL=full swift test --filter CountdownModelTests'
+
 if (( dry )); then
   print "why:"
   jq -r '.reasons[] | "  " + .' <<<$plan
   print "job on $host, lane $lane:"
   print -r -- "  $cmd"
+  (( tier == 3 )) && print "countdown model, full cap: a build job on $cd_host, lane $lane-countdown"
   exit 0
 fi
 if [[ $(jq '.runs | length' <<<$plan) == 0 ]]; then
@@ -150,9 +158,22 @@ queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
 start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)
-trap 'rm -f $joblog' EXIT
+cdlog=$(mktemp -t plain-check-countdown)
+cd_pid=""
+trap 'rm -f $joblog $cdlog; [[ -n $cd_pid ]] && kill $cd_pid 2>/dev/null' EXIT
+if (( tier == 3 )); then
+  print "check: countdown model, full cap: its own build job on $cd_host (lane $lane-countdown)"
+  PLAIN_REMOTE_KIND=build $queue $cd_host $lane-countdown "$cd_cmd" > $cdlog 2>&1 &
+  cd_pid=$!
+fi
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
 $queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+if [[ -n $cd_pid ]]; then
+  cd_rc=0
+  wait $cd_pid || cd_rc=$?
+  cd_pid=""
+  (( cd_rc )) && rc=1
+fi
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 
@@ -163,6 +184,14 @@ excl=(--exclude '*.xcresult')
 rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
 ln -sfn ${out:t} build/check/latest
+if (( tier == 3 )); then
+  cp $cdlog $out/countdown-full.log
+  if (( cd_rc )); then
+    print "FAIL countdown model, full cap on $cd_host (exit $cd_rc): $out/countdown-full.log" >> $out/summary.txt
+  else
+    print "PASS countdown model, full cap on $cd_host" >> $out/summary.txt
+  fi
+fi
 if [[ -s $out/flaky.txt ]]; then
   sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" $out/flaky.txt >> build/flaky.log
 fi

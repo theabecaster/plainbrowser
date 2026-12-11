@@ -84,7 +84,6 @@ extension MessagesEngine {
                     wakeOutbox()
                     connects += 1
                     let reconnect = connects > 1
-                    connectPasses += 1
                     startAcceptWork { await $0.didConnect(reconnect: reconnect) }
                     end = await readStream(chunks)
                 } else {

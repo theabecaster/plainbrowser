@@ -158,8 +158,8 @@ actor FakeServer: MessagesTransport {
     private(set) var requests: [String] = []
     private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
-    /// Streams opened for each device (`stream(for:)`): a test knows a device connected again,
-    /// and that its `didConnect` started, from the engine's `connectPasses` reaching it.
+    /// Streams opened for each device (`stream(for:)`), by every engine that ran with its
+    /// identity: a test knows a device connected again from the count going up.
     private var deviceStreams: [ID16: Int] = [:]
     func streamOpens(_ device: ID16) -> Int { deviceStreams[device] ?? 0 }
     private(set) var acceptedBundles = 0

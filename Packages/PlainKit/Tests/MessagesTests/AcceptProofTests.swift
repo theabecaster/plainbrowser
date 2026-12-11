@@ -8,6 +8,11 @@ import Testing
 extension MessagesEngine {
     /// Moves the day from which an accept needs proof (0: passed; `.max`: never).
     func setAcceptProofFrom(_ ms: UInt64) { acceptProofFrom = ms }
+
+    /// Connected, and nothing a connect or a row started is still under way, read in one step.
+    /// The step that marks the stream connected also counts that connect's `didConnect` in
+    /// `acceptWorkRunning`, and every new try marks it `connecting` first.
+    var idleOnline: Bool { connection == .connected && acceptWorkRunning == 0 && loopsWorkEnded }
 }
 
 extension MessagesEngine {
@@ -92,17 +97,15 @@ extension MessagesEngine {
 
     /// `d` did all it would with what it holds now, so a check that something did not happen
     /// means it (never a wait on the clock): it handled every row the server queued for it (a
-    /// mark queued after them came through), each of its connects' `didConnect` started, and
-    /// the work those and the rows started off their path ended (`acceptWorkRunning`: a request
-    /// recheck, owed statements, a DM's own accept, the name after an accept, a history read).
+    /// mark queued after them came through), its stream is up, and the work its connect and the
+    /// rows started off their path ended (`acceptWorkRunning`: a request recheck, owed
+    /// statements, a DM's own accept, the name after an accept, a history read). Connected is
+    /// read after the mark: whether the mark came through the stream or the catch-up before it,
+    /// that connect's `didConnect` is counted by then.
     private func settled(_ d: TestDevice) async throws {
         let device = try await deviceID(d), mark = await server.mark(device), engine = d.engine
-        try await eventually("the phone settled") {
-            guard await engine.committedQueue() >= mark else { return false }
-            guard await engine.connectPasses >= server.streamOpens(device) else { return false }
-            guard await engine.acceptWorkRunning == 0 else { return false }
-            return await engine.loopsWorkEnded
-        }
+        try await eventually("the phone handled every row queued for it") { await engine.committedQueue() >= mark }
+        try await eventually("the phone online with no work under way") { await engine.idleOnline }
     }
 
     /// The server drops every stream: each of `devices` opens a new one and settles.

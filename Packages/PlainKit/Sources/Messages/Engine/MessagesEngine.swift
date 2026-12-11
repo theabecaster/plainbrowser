@@ -237,11 +237,9 @@ actor MessagesEngine: MessagesBackend {
     /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
     var accountDataSyncs = 0
     /// Work a connect or a row starts off its path that can end a wait for an accept, sign an
-    /// accept or send this account's name (`startAcceptWork`), still under way; and the connects
-    /// whose `didConnect` started. Tests wait for both before they check that something did not
-    /// happen, instead of waiting on the clock.
+    /// accept or send this account's name (`startAcceptWork`), still under way. Tests wait for it
+    /// to end before they check that something did not happen, instead of waiting on the clock.
     var acceptWorkRunning = 0
-    var connectPasses = 0
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.

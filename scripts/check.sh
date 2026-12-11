@@ -158,9 +158,11 @@ if [[ $(jq '.runs | length' <<<$plan) == 0 ]]; then
 fi
 (( tier == 3 )) && print "check: tier 3 takes hours; it holds one job slot on $host until it ends"
 
-# The repo copy of the queue (the installed ~/.claude/scripts/plain-remote.zsh is a copy of it;
-# both take the same slot locks), so its messages name the alias even before it is installed.
-queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
+# The installed queue, ~/.claude/scripts/plain-remote.zsh (a copy of scripts/lib/plain-remote.zsh),
+# the one every lane runs whatever its checkout holds, so a new queue holds for every lane as soon
+# as it is installed; the repo copy only where none is installed.
+queue=(zsh $HOME/.claude/scripts/plain-remote.zsh)
+[[ -f $queue[2] ]] || queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
 start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)

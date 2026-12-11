@@ -47,7 +47,13 @@ remote_lane() {
 # command's exit status.
 remote_run() {
   local host=$1 lane=$2 cmd=$3
-  (cd $ROOT && zsh $ROOT/scripts/lib/plain-remote.zsh $host $lane $cmd)
+  (cd $ROOT && zsh $(queue_script) $host $lane $cmd)
+}
+# The installed queue, ~/.claude/scripts/plain-remote.zsh, the one every lane runs whatever its
+# checkout holds (a new queue holds for every lane once installed); else this checkout's copy.
+queue_script() {
+  if [[ -f $HOME/.claude/scripts/plain-remote.zsh ]]; then print -r -- $HOME/.claude/scripts/plain-remote.zsh
+  else print -r -- $ROOT/scripts/lib/plain-remote.zsh; fi
 }
 
 # Runs <command> on this Mac (the owner's) in the checkout, in its slot shared by every lane
@@ -56,7 +62,7 @@ remote_run() {
 local_slot_run() {
   local mode=$1 cmd=$2 lane
   lane=$(remote_lane) || return 2
-  (cd $ROOT && PLAIN_REMOTE_TRY=$([[ $mode == try ]] && print 1 || print 0) zsh $ROOT/scripts/lib/plain-remote.zsh local $lane $cmd)
+  (cd $ROOT && PLAIN_REMOTE_TRY=$([[ $mode == try ]] && print 1 || print 0) zsh $(queue_script) local $lane $cmd)
 }
 
 # Copies <path> from the lane to <dest> here; extra arguments go to rsync.

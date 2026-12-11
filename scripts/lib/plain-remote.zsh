@@ -431,7 +431,9 @@ if [ "$n" = w ]; then
   r=$?; [ $r -eq 75 ] && busy; ended $r
 fi
 order="1 2"; [ "$n" = b ] && order="2 1"; [ "$n" = s ] && [ "${plain_cap:-2}" = 1 ] && order=1
+# A slot that an older job needs (inner: 77 with .stale, nothing ran) leaves the next one to try.
 for s in $order; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label" "$ticket"; r=$?
+  [ $r -eq 77 ] && [ -e "$ran.stale" ] && { rm -f "$ran.stale"; continue; }
   [ $r -ne 75 ] && ended $r; done
 busy'
 
@@ -557,8 +559,8 @@ run_local() {
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
-    # 77 with $ran.stale: an older job needs this slot (see inner), nothing ran: ask the gate again.
-    if (( r == 77 )) && [[ -e $ran.stale ]]; then rm -f $ran.stale; return 75; fi
+    # 77 with $ran.stale: an older job needs this slot (see inner), nothing ran: the next slot.
+    if (( r == 77 )) && [[ -e $ran.stale ]]; then rm -f $ran.stale; continue; fi
     rm -f $ran.rc $ran.stale
     (( r != 75 )) && return $r
   done
@@ -661,6 +663,8 @@ while true; do
       # stops the sync.
       ( trap - EXIT HUP INT ALRM TERM; sync_to $h ) & syncer=$!; wait $syncer; sr=$?; syncer=""
       (( sr )) || synced+=($h)
+      # A sync that ran past PLAIN_REMOTE_WAIT starts nothing: the round ends, and give_up says so.
+      (( wait_limit && EPOCHSECONDS - queued >= wait_limit )) && break
       if (( sr )); then
         # Out of this host's line for 3 rounds (the ticket comes back after, with its old place).
         echo "plain-remote: could not sync to ${label[$h]}; trying again in a minute" >&2

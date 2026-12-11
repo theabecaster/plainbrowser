@@ -79,7 +79,9 @@ Every job, from an agent or a script, goes through one queue: `scripts/lib/plain
 installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
 `scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
 already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`),
-`scripts/perf-ab.sh` and `scripts/check.sh` call the repo copy, so the slot protocol lives in one file.
+`scripts/perf-ab.sh` and `scripts/check.sh` call the installed copy too (the repo copy only where
+none is installed), so every lane runs the same queue whatever its checkout holds, and a new one
+holds for all of them once it is installed.
 
 ```sh
 ~/.claude/scripts/plain-remote.zsh mac1 <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'

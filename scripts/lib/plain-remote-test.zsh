@@ -317,6 +317,31 @@ test_sim_cap() {
   check "a kind other than sim or build is refused" eval "( cd $T/repo && PLAIN_REMOTE_KIND=ui zsh $queue mac2 x true 2>/dev/null ); [[ \$? == 2 ]]"
 }
 
+# With one simulator slot, a build job whose first try (the build-only slot) an older build job
+# needs takes the simulator slot instead, in the same try: no slot stays idle while both wait.
+test_build_backfill() {
+  export PLAIN_SIM_SLOTS="mac2=1"
+  local q=$T/hosts/fake2/tmp/plain-queue g=1.1000.1.b.olderbuild
+  mkdir -p $q; : >$q/$g
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do touch $q/$g; sleep 0.5; done ) &
+  pids+=($!)
+  go bb
+  job bb mac2 PLAIN_REMOTE_KIND=build
+  check "the build job runs at once beside the older one's slot" wait_for "started bb" 6
+  : >$T/b-dead
+  check "it exits 0" wait_for "finished bb && [[ \$(rc_of bb) == 0 ]]" 10
+  check "in the simulator slot, the build-only one left to the older job" eval "[[ \$(cut -f3 $T/hosts/fake2/home/plain-lanes/.queue.log 2>/dev/null) == 1 ]]"
+}
+
+# PLAIN_REMOTE_WAIT bounds the wait to start, a sync too: a sync that ends past it starts nothing.
+test_wait_sync() {
+  : >$T/slow-sync
+  go ws
+  job ws mac1 PLAIN_REMOTE_SYNC=1 PLAIN_REMOTE_WAIT=3
+  check "the job ends after its sync" wait_for "finished ws" 20
+  check "with 75, not run" eval "[[ \$(rc_of ws) == 75 ]] && ! started ws && grep -q 'not run' $T/out.ws"
+}
+
 # A priority mark holds older queue copies off only while its job refreshes it: its time is set
 # 2 minutes short of the 3 hours they honor a mark for.
 test_mark_age() {
@@ -561,7 +586,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older sim_cap late_put hung_host stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older sim_cap build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

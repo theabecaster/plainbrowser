@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/proto"
@@ -194,6 +195,33 @@ func TestTeamForgetForeignOrForged(t *testing.T) {
 	st, _ := s.Status(fx.ctx)
 	if st.CountsToday["chat:forget"] != 0 {
 		t.Errorf("counted: %v", st.CountsToday)
+	}
+}
+
+// The flag log: a flagged row goes with the rest of the chat, and the memory
+// of the last AI answer goes too, so a Send to Abe or a "wrong" within 10
+// minutes after the delete flags nothing, not even as metadata.
+func TestTeamForgetDropsTheFlagLogsMemory(t *testing.T) {
+	fx, _, p := flagBot(t, true)
+	first := flagAsk(t, fx, p, "where are my favorites")
+	flagAsk(t, fx, p, "that's wrong, there is no Favorites button")
+	if f := logFlag(t, fx, p, first); f.flag != "wrong" {
+		t.Fatalf("the setup has no flagged row: %+v", f)
+	}
+	flagAsk(t, fx, p, "where is my reading list") // an AI answer, remembered
+	if err := fx.deliver(p, forgetBody); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.count(`SELECT count(*) FROM chat_log WHERE account = ?`, p.id.String()); n != 0 {
+		t.Fatalf("kept %d reading-log rows, flagged ones included", n)
+	}
+	fx.clock.add(time.Minute)
+	if err := fx.deliver(p, reportBody(proto.NewV4().String(), "Reading list", "I can't find it", false)); err != nil {
+		t.Fatal(err)
+	}
+	flagAsk(t, fx, p, "that's wrong")
+	if n := fx.count(`SELECT count(*) FROM flag_log`) + fx.count(`SELECT count(*) FROM chat_log WHERE flag != ''`); n != 0 {
+		t.Fatalf("%d flags on an answer from the deleted chat", n)
 	}
 }
 

@@ -64,6 +64,9 @@ func (t *Team) onForget(ctx context.Context, f *Friend, in *Incoming) error {
 			return later(fmt.Errorf("team_forget: %w", err))
 		}
 	}
+	// The flag log's memory of the last AI answer goes too: no "wrong" or
+	// Send to Abe after the delete flags an answer from the deleted chat.
+	t.recent.forget(account)
 	tx, err := t.db.Begin()
 	if err != nil {
 		return t.fail(f, "team_forget", err)

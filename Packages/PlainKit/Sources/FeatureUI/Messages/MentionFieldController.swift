@@ -59,6 +59,8 @@ import os
     var onListShown: ((Bool) -> Void)?
     /// The view whose superview lays out as the strip opens and closes.
     weak var animationHost: UIView?
+    /// What VoiceOver hears as the strip arrives: how many people it offers. A test listens here.
+    var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
 
     /// Each pick's token (the `.plainMention` value on its characters) and its person and words.
     var tokens: [String: (person: ChatPerson, name: String)] = [:]
@@ -402,7 +404,7 @@ import os
         let changed = list.show(found)
         if arriving {
             setList(shown: true)
-            UIAccessibility.post(notification: .announcement, argument: MessagesWording.mentionPeople(found.count))
+            announce(MessagesWording.mentionPeople(found.count))
         } else if changed, onListShown == nil {
             // Fewer or more people: the card's height follows on the same spring.
             animateList { self.animationHost?.superview?.layoutIfNeeded() }

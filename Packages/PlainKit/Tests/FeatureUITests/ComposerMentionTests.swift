@@ -105,6 +105,32 @@ import DesignSystem
         #expect(composer.mentions.isEmpty, "Sam left: his name is words")
     }
 
+    /// Codex round 6, item 5, in the chat (the same controller): the members change while the
+    /// suggestions show and the text does not. They follow at once: someone who left or was
+    /// blocked leaves them, nobody left closes them, someone back opens them, as the strip
+    /// arrives it says how many it offers.
+    @Test func theSuggestionsFollowTheMembersWithTheTextUnchanged() {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        var said: [String] = []
+        composer.mentionField.announce = { said.append($0) }
+        type("hi @", in: composer)
+        #expect(!composer.mentionList.isHidden)
+        #expect(composer.mentionList.people == [Self.sam, Self.noor])
+        #expect(said == [MessagesWording.mentionPeople(2)])
+
+        composer.mentionPeople = [Self.noor]
+        #expect(composer.text == "hi @")
+        #expect(!composer.mentionList.isHidden)
+        #expect(composer.mentionList.people == [Self.noor], "Sam left the open suggestions without a keystroke")
+        composer.mentionPeople = []
+        #expect(composer.mentionList.isHidden, "nobody left: they close")
+        composer.mentionPeople = [Self.sam]
+        #expect(!composer.mentionList.isHidden, "Sam is back: they open for the same @")
+        #expect(composer.mentionList.people == [Self.sam])
+        #expect(said == [MessagesWording.mentionPeople(2), MessagesWording.mentionPeople(1)])
+    }
+
     @Test func pastedWordsBesideANameArePlainWords() async throws {
         let (composer, window) = composer()
         defer { window.isHidden = true }

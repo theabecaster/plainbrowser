@@ -267,6 +267,65 @@ import UIKit
         #expect(model.stripHeight == full)
     }
 
+    /// Codex round 6, item 5: the friends or the daily counts change while the strip is open and
+    /// the text does not (only `@` typed). The strip follows at once: a friend blocked, removed or
+    /// at the daily limit leaves it, and with nobody left it closes; a friend eligible again comes
+    /// back. Nothing waits for another keystroke.
+    @Test func c6_5_theStripFollowsAFriendsChangeWithTheTextUnchanged() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(Set(field.strip.people.map(\.handle)) == ["robin", "leo"])
+
+        // Robin blocked: she leaves the open strip.
+        var friends = Self.friends
+        friends[0].isBlocked = true
+        let blocked = friends
+        model.mentionFriends = { blocked }
+        model.friendsChanged()
+        #expect(field.text == "hi @", "the text did not change")
+        #expect(field.mentions.isListShown, "Leo is still offered")
+        #expect(field.strip.people.map(\.handle) == ["leo"], "Robin left the strip without a keystroke")
+
+        // Leo reaches the daily limit (the counts are read off the main actor): the last one
+        // offered leaves, and the strip closes.
+        model.mentionCounts = { _, _ in [Self.leoID: FixedChoices.commentMentionsPerFriendPerDay] }
+        model.friendsChanged()
+        await until { !field.mentions.isListShown }
+        #expect(field.text == "hi @")
+        #expect(!field.mentions.isListShown, "nobody left to offer: the strip closed")
+        #expect(field.stripContainer.accessibilityElementsHidden, "and VoiceOver no longer reaches its rows")
+
+        // Robin unblocked: the strip opens again for the same `@`.
+        model.mentionFriends = { Self.friends }
+        model.friendsChanged()
+        await until { field.mentions.isListShown }
+        #expect(field.text == "hi @")
+        #expect(field.mentions.isListShown)
+        #expect(field.strip.people.map(\.handle) == ["robin"], "Leo is still at the limit")
+    }
+
+    /// Row 48, the strip as in a chat (design §5, "Accessibility"): as it arrives VoiceOver hears
+    /// how many people it offers; narrowing it says nothing more; a new arrival says it again.
+    @Test func row48_theStripSaysHowManyItOffersAsItArrives() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        var said: [String] = []
+        field.mentions.announce = { said.append($0) }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(said == [MessagesWording.mentionPeople(2)], "Robin and Leo: 2 people")
+        type("r", in: field)
+        #expect(field.strip.people.map(\.handle) == ["robin"])
+        #expect(said.count == 1, "narrowing the open strip says nothing new")
+        type(" ", in: field)
+        #expect(!field.mentions.isListShown)
+        type("@le", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(said == [MessagesWording.mentionPeople(2), MessagesWording.mentionPeople(1)], "a new arrival: 1 person")
+    }
+
     @Test func row10_aFriendAlreadyNamedIsNotOfferedAndASecondTokenBecomesTheirHandle() async {
         let (model, field, window) = await sheet()
         defer { window.isHidden = true; model.close() }

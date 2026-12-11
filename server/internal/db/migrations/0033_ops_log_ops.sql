@@ -22,6 +22,12 @@ ALTER TABLE ops_log ADD COLUMN changed boolean DEFAULT true;
 -- A pending op's arguments (a digest), so a run of it again with its token
 -- resumes only the same effect.
 ALTER TABLE ops_log ADD COLUMN op_args text;
+-- On a claim: true once an attempt may have changed the bucket. Committed
+-- before every bucket change, and only while the claim is pending, so a
+-- claim that was finalized or removed never gets one after it; a claim
+-- with it is never removed, and its op never records "no change". NULL on
+-- every other row.
+ALTER TABLE ops_log ADD COLUMN op_bucket boolean;
 
 -- The token's unique index is 0034, a migration of its own: this one holds
 -- the table's lock only for the column adds.

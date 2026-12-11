@@ -294,9 +294,12 @@ func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, accoun
 	var id int64
 	var err error
 	if e.op.claim {
+		// Changed, too, when an attempt of the op may have changed the
+		// bucket (op_bucket): a resume never says "no change" after one.
 		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $1::timestamptz, command = $2::text, account_id = $3::uuid, report_id = $4::uuid,
-			changed = $6::boolean FROM own WHERE op_id = $5::text AND changed IS NULL RETURNING ops_log.id`,
-			e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id)
+			changed = $6::boolean OR coalesce(op_bucket, false) FROM own WHERE op_id = $5::text AND changed IS NULL
+			RETURNING ops_log.id, ops_log.changed`,
+			e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id, &changed)
 	} else {
 		err = q.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, op_id, changed)
 			SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::text, $6::boolean FROM own RETURNING id`,
@@ -312,19 +315,61 @@ func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, accoun
 	return nil
 }
 
-// claimHold is the bucket writes' check in their transaction, under the
-// account's lock and before the bucket changes: the op's claim is still
-// pending, and stays so (FOR UPDATE) until the transaction makes it final.
+// claimHold is the bucket writes' first check in their transaction, under
+// the account's lock: the op's claim is still pending. It takes no lock on
+// the row: the fence (committed apart) and the final write (only while
+// pending) decide.
 func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
 	if e.op == nil || !e.op.claim {
 		return nil
 	}
 	var pending bool
-	err := tx.QueryRow(ctx, `SELECT changed IS NULL FROM ops_log WHERE op_id = $1 FOR UPDATE`, e.op.token).Scan(&pending)
+	err := tx.QueryRow(ctx, `SELECT changed IS NULL FROM ops_log WHERE op_id = $1`, e.op.token).Scan(&pending)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !pending) {
 		return errOpUsed
 	}
 	return err
+}
+
+// fence runs right before every bucket change of a claimed op (a repair and
+// a leftover's removal included), committed on its own: it marks the claim
+// op_bucket, and only while the claim is pending. A claim finalized or
+// removed meanwhile never gets a bucket change after it (op_used).
+func (e *Env) fence(ctx context.Context) error {
+	if e.op == nil || !e.op.claim {
+		return nil
+	}
+	if e.BeforeFence != nil {
+		e.BeforeFence()
+	}
+	tag, err := e.Pool.Exec(ctx, `UPDATE ops_log SET op_bucket = true WHERE op_id = $1 AND changed IS NULL`, e.op.token)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errOpUsed
+	}
+	e.op.bucket = true
+	return nil
+}
+
+// dropClaim removes a claim this run made, after a refusal, only while it
+// is pending and no attempt marked it op_bucket: under FOR UPDATE, so an
+// attempt's fence either comes first (and the claim stays) or finds no
+// claim (and leaves the bucket alone).
+func (e *Env) dropClaim(ctx context.Context, token string) error {
+	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var untouched bool
+		err := tx.QueryRow(ctx, `SELECT changed IS NULL AND op_bucket IS NOT TRUE FROM ops_log WHERE op_id = $1 FOR UPDATE`, token).Scan(&untouched)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !untouched) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM ops_log WHERE op_id = $1`, token)
+		return err
+	})
 }
 
 // argsDigest is a digest of what decides a write's effect: its words and
@@ -684,12 +729,12 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 			e.AfterClaim()
 		}
 		if err := e.dispatch(ctx, pos, flags); err != nil {
-			if r.created && !r.bucket {
-				// Nothing outside the database changed: the claim goes, as
-				// if the write never ran (a failure here leaves it pending).
+			if r.created {
+				// When no attempt may have changed the bucket, the claim goes,
+				// as if the write never ran (a failure here leaves it pending).
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				_, _ = e.Pool.Exec(dctx, `DELETE FROM ops_log WHERE op_id = $1 AND changed IS NULL`, token)
+				_ = e.dropClaim(dctx, token)
 			}
 			return err
 		}

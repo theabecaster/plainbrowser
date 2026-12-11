@@ -455,7 +455,7 @@ func TestABanRefusesEvidenceGoneOrReplaced(t *testing.T) {
 	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
 		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, c, cy.id, host, ana.id, e.clock.Now())
 	before := e.snapshot()
-	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, nil, "comments", "owner", nil, nil, nil); err == nil || !strings.Contains(err.Error(), "gone or changed") {
+	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, nil, "comments", "owner", nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "gone or changed") {
 		t.Fatalf("a replaced report: %v", err)
 	}
 	if e.snapshot() != before {
@@ -464,7 +464,7 @@ func TestABanRefusesEvidenceGoneOrReplaced(t *testing.T) {
 	// Purged, nothing in its place.
 	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
 	before = e.snapshot()
-	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, nil, "comments", "owner", nil, nil, nil); err == nil || !strings.Contains(err.Error(), "gone or changed") {
+	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, nil, "comments", "owner", nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "gone or changed") {
 		t.Fatalf("a purged report: %v", err)
 	}
 	if e.snapshot() != before || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, ana.id) != 0 {

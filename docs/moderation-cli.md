@@ -55,8 +55,9 @@ ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" b
   (`reports show`, `comments show`, `appeals show`) on the service's own database, with or
   without `--json`: who looked at what is part of the record. The others write nothing.
 - Flags: `--json`, `--silent` and `--mistake` take no value; every other flag takes one. A flag
-  given twice is refused (exit 1, nothing runs). A value never starts with `--`: `--note --json`
-  is refused (`--note needs a value`), so a switch is never taken for a value. Free text that
+  given twice is refused (exit 1, nothing runs). A value never starts with `--` (`--database`'s
+  included): `--note --json` is refused (`--note needs a value`), so a switch is never taken for
+  a value. Free text that
   starts with `--` goes as `--note-b64` or `--reason-b64`.
 - Free text (a note, a reason) may be sent as base64url of UTF-8, padded or not:
   `--note-b64 <b64>` for `--note`, `--reason-b64 <b64>` for `--reason`. Only these two. Giving
@@ -540,12 +541,17 @@ the command prints and behaves exactly as above.
   unique index on the token stays the backstop: a second row with it rolls the write back whole.
 - `ban`, `unban` and `appeals reverse`, which change the bucket outside the database, first
   commit a claim: the token's row, pending (`changed` null), with a digest of the arguments.
-  Their transaction then makes that row final, only while it is still pending (refused `op_used`
-  before the bucket changes otherwise). A refusal before the bucket changes removes the claim. A
-  failure after it leaves the row pending for good, whatever becomes of the command or its lock:
-  the error says `"changed": null`. The same command sent again with the same token and the same
-  arguments resumes it: the bucket change is made again (writing or removing the `banned/`
-  object twice is harmless) and the row made final, with the success object. Other arguments are
+  Right before each bucket change (a repair of a missing `banned/` object and a leftover's removal
+  included) an attempt commits a mark on its claim, only while the claim is still pending;
+  without one it is refused `op_used` and leaves the bucket alone. So a claim made final or
+  removed never gets a bucket change after it. Their transaction then makes the row final, only
+  while it is still pending. A refusal removes the claim only when it is pending and no attempt
+  marked it; a failure after a bucket change leaves the row pending for good, whatever becomes
+  of the command or its lock (two attempts that overlap after a lost lock included): the error
+  says `"changed": null`. The same command sent again with the same token and the same arguments
+  resumes it: the bucket change is made again (writing or removing the `banned/` object twice is
+  harmless) and the row made final, with the success object. Once any attempt marked the claim,
+  the op's `changed` is true, though the resume found nothing left to do. Other arguments are
   refused `invalid`; another command with the token, `op_used`.
 - A write that changes nothing in the database (a comment held already, an account banned already
   or not banned, the same close again) still records its token, on a row of its own, in its own

@@ -85,6 +85,9 @@ type Env struct {
 	// AfterClaim, when set, is called once a bucket write's op is claimed
 	// (or resumed), before the write runs: a test seam.
 	AfterClaim func()
+	// BeforeFence, when set, is called right before each fence (a test
+	// seam).
+	BeforeFence func()
 }
 
 // NeedsBucket reports whether a command always changes a banned/ object
@@ -1091,7 +1094,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 			return nil
 		}
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), e.claimHold, audit, after)
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), e.claimHold, e.fence, audit, after)
 	if err != nil {
 		if e.op != nil {
 			e.op.bucket = res.BucketChanged
@@ -1129,7 +1132,7 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
 		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
 	}
-	u := auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Claim: e.claimHold, Log: audit}
+	u := auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Claim: e.claimHold, Fence: e.fence, Log: audit}
 	if e.op != nil {
 		// Last in the unban's transaction, on every path: the op's row when
 		// the unban wrote none, and the object's members as the transaction

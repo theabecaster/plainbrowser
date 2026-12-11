@@ -149,13 +149,16 @@ type BanResult struct {
 // ops/invariant_test.go).
 // claim, when set, runs in the ban's transaction once the account is locked
 // and checked, before anything changes (the bucket included): an error from
-// it changes nothing.
+// it changes nothing. fence, when set, runs right before each bucket write
+// (a repair's included), outside the transaction: an error from it leaves
+// the bucket untouched.
 // log, when set, writes the command's audit row in the ban's own
 // transaction, only when it bans (never for "already banned"). after, when
 // set, runs last in the transaction on every path that succeeds, with the
 // result so far.
 func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, gen *string, basis, by string,
-	claim, log func(context.Context, pgx.Tx) error, after func(context.Context, pgx.Tx, BanResult) error) (BanResult, error) {
+	claim func(context.Context, pgx.Tx) error, fence func(context.Context) error,
+	log func(context.Context, pgx.Tx) error, after func(context.Context, pgx.Tx, BanResult) error) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
 		return BanResult{}, errors.New("the rule is 1 to 11")
@@ -163,7 +166,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 	var res BanResult
 	touched := false
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if err := s.ban(ctx, tx, &res, &touched, id, rule, report, rev, gen, basis, by, claim, log); err != nil {
+		if err := s.ban(ctx, tx, &res, &touched, id, rule, report, rev, gen, basis, by, claim, fence, log); err != nil {
 			return err
 		}
 		if after != nil {
@@ -177,7 +180,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 
 // ban is Ban's transaction.
 func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *bool, id ids.ID, rule int, report *Evidence, rev *int, gen *string,
-	basis, by string, claim, log func(context.Context, pgx.Tx) error) error {
+	basis, by string, claim func(context.Context, pgx.Tx) error, fence func(context.Context) error, log func(context.Context, pgx.Tx) error) error {
 	var res BanResult
 	defer func() { *resp = res }()
 	{
@@ -214,7 +217,7 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 				if a.BanRule != rule {
 					return fmt.Errorf("refused: already banned under rule %d; unban first to change the rule. Nothing changed", a.BanRule)
 				}
-				wrote, err := s.rewriteBanObject(ctx, tx, a, handle)
+				wrote, err := s.rewriteBanObject(ctx, tx, a, handle, fence)
 				if wrote {
 					res.Rewrote, *touched = true, true
 				}
@@ -329,6 +332,9 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 		for _, t := range tags {
 			obj.Tags = append(obj.Tags, t)
 		}
+		if err := runFence(ctx, fence); err != nil {
+			return err
+		}
 		*touched = true // a failed put may have landed too
 		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
 			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
@@ -362,7 +368,7 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 // lost it), from the database's record. An object that exists is left as
 // it is.
 // wrote: the object was written (or its write tried: it may have landed).
-func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string) (wrote bool, err error) {
+func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string, fence func(context.Context) error) (wrote bool, err error) {
 	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 	defer cancel()
 	_, err = s.Bucket.Get(gctx, bannedKey(a.ID))
@@ -383,6 +389,9 @@ func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, h
 	obj := BannedObject{V: 1, AccountID: a.ID, At: at.UnixMilli(), Rule: a.BanRule, Handle: handle, Tags: []B64{}}
 	for _, t := range tags {
 		obj.Tags = append(obj.Tags, t)
+	}
+	if err := runFence(ctx, fence); err != nil {
+		return false, err
 	}
 	if err := s.putObject(ctx, bannedKey(a.ID), obj); err != nil {
 		return true, errors.New("the bucket did not confirm the write; run status")
@@ -413,6 +422,9 @@ type Unbanning struct {
 	// locked and checked, before anything changes (the bucket included): an
 	// error from it changes nothing.
 	Claim func(ctx context.Context, tx pgx.Tx) error
+	// Fence, when set, runs right before each bucket change, outside the
+	// transaction: an error from it leaves the bucket untouched.
+	Fence func(ctx context.Context) error
 	// Log, when set, writes the command's audit rows in the unban's own
 	// transaction, whenever it unbans; note is the result's Note.
 	Log func(ctx context.Context, tx pgx.Tx, note string) error
@@ -506,6 +518,9 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 			defer cancel()
 			if _, err := s.Bucket.Get(gctx, bannedKey(id)); err == nil {
+				if err := runFence(ctx, u.Fence); err != nil {
+					return err
+				}
 				*touched = true // a failed delete may have landed too
 				if err := s.Bucket.Delete(gctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
 					return errors.New("the bucket did not confirm; nothing changed")
@@ -557,6 +572,9 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 		}
 		dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 		defer cancel()
+		if err := runFence(ctx, u.Fence); err != nil {
+			return err
+		}
 		*touched = true // a failed delete may have landed too
 		if err := s.Bucket.Delete(dctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
 			return errors.New("the bucket did not confirm; nothing changed")
@@ -692,4 +710,12 @@ func (s *Service) ApplyBanObject(ctx context.Context, tx pgx.Tx, obj BannedObjec
 		}
 	}
 	return nil
+}
+
+// runFence runs a bucket change's fence, when there is one.
+func runFence(ctx context.Context, fence func(context.Context) error) error {
+	if fence == nil {
+		return nil
+	}
+	return fence(ctx)
 }

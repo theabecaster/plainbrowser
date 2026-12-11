@@ -212,3 +212,105 @@ func TestStartupFailureJSON(t *testing.T) {
 		t.Fatalf("a pending row: %v", m)
 	}
 }
+
+// A repeat whose only change is the bucket (a ban's missing object written
+// again, an unban's leftover removed) fails after it: the op stays pending,
+// and its resume, finding nothing left to do, still says it changed.
+func TestOpPendingBucketOnlyRepeats(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	anaKey, benKey := "banned/"+ana.id.String()+".json", "banned/"+ben.id.String()+".json"
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	if err := e.bucket.Delete(t.Context(), anaKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.bucket.Put(t.Context(), benKey, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args   []string
+		token  string
+		result string
+		done   func() bool
+	}{
+		{[]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, e.tok("repair"), "already_banned", func() bool { return e.bucket.Has(anaKey) }},
+		{[]string{"unban", "@ben"}, e.tok("leftover"), "not_banned", func() bool { return !e.bucket.Has(benKey) }},
+	} {
+		lift := e.failFinal()
+		if m := e.opsJSON(withOp(c.args, c.token)...); m["code"] != "internal" || m["changed"] != nil || !c.done() {
+			t.Fatalf("%v failing after the bucket: %v", c.args, m)
+		}
+		if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, c.token) != "pending true" {
+			t.Fatalf("%v: the claim", c.args)
+		}
+		lift()
+		m := e.opsJSON(withOp(c.args, c.token)...)
+		if m["ok"] != true || m["changed"] != true || m["result"] != c.result ||
+			e.str(`SELECT changed::text FROM ops_log WHERE op_id = $1`, c.token) != "true" {
+			t.Fatalf("%v: the resume: %v", c.args, m)
+		}
+	}
+}
+
+// Two attempts of one op overlap: A claims and loses its lock's connection;
+// B resumes, changes the bucket and fails; A is then refused and tries to
+// remove its claim. The claim stays pending: a bucket change may stand.
+func TestOpOverlappingAttempts(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	token := e.tok("overlap")
+	args := withOp([]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, token)
+	lift := e.failFinal()
+	var b string
+	out, err := e.runEnv(func(env *ops.Env) {
+		env.AfterClaim = func() {
+			if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
+				SELECT count(*) FROM l WHERE pg_terminate_backend(pid)`); n != 1 {
+				t.Errorf("A's lock: %d killed", n)
+			}
+			b, _ = e.runOps(nil, args...)
+			// A is refused next: the handle is gone.
+			e.exec(`UPDATE accounts SET handle = 'renamed' WHERE id = $1`, ana.id)
+		}
+	}, args...)
+	lift()
+	if m := decode(t, b); m["code"] != "internal" || m["changed"] != nil || !e.bucket.Has("banned/"+ana.id.String()+".json") {
+		t.Fatalf("B: %s", b)
+	}
+	if m := decode(t, out); !errors.Is(err, ops.ErrReported) || m["code"] != "not_found" || m["changed"] != nil || m["log_id"] == nil {
+		t.Fatalf("A: %v %s", err, out)
+	}
+	if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token) != "pending true" {
+		t.Fatal("A removed the claim B changed the bucket under")
+	}
+	if l := decode(t, e.mustOps("log", "--op", token, "--json")); l["status"] != "pending" {
+		t.Fatalf("log --op: %v", l)
+	}
+	if c := e.opsJSON("ops", "cancel", "--op", token, "--json"); c["status"] != "pending" {
+		t.Fatalf("cancel: %v", c)
+	}
+}
+
+// An attempt whose fence finds no pending claim (finalized or removed since
+// its transaction checked it) never touches the bucket.
+func TestOpFenceRefuses(t *testing.T) {
+	e := newEnv(t)
+	for i, w := range e.bucketWrites() {
+		for _, how := range []string{`UPDATE ops_log SET changed = false WHERE op_id = $1`, `DELETE FROM ops_log WHERE op_id = $1`} {
+			args, _, done := w.setup()
+			token := e.tok("fence" + itoa(i) + map[bool]string{true: "u", false: "d"}[how[0] == 'U'])
+			objects := e.world()
+			out, err := e.runEnv(func(env *ops.Env) {
+				env.BeforeFence = func() { e.exec(how, token) }
+			}, withOp(args, token)...)
+			m := decode(t, out)
+			if !errors.Is(err, ops.ErrReported) || m["code"] != "op_used" || done() {
+				t.Fatalf("%s (%s): %v %s", w.name, how, err, out)
+			}
+			e.exec(`DELETE FROM ops_log WHERE op_id = $1`, token)
+			if e.world() != objects {
+				t.Fatalf("%s (%s): the fenced attempt changed something", w.name, how)
+			}
+		}
+	}
+}

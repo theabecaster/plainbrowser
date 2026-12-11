@@ -489,14 +489,26 @@ final class MessagesButtonTapsTests: XCTestCase {
         // Undo, on every fresh simulator). Past a tip, if the undo did not go through, one more
         // shake: Undo again, or Redo (nothing left to undo), cancelled. A tip before the alert is
         // passed the same way.
+        // The tip is not one of the app's alerts (the red run, 2026-12-11: `app.alerts` never saw
+        // it while it stayed up 25 s): its OK is looked for in the app and in SpringBoard, as an
+        // alert's button or any button, and both trees are attached once after the Undo.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func tipOK() -> XCUIElement? {
+            for root in [app, springboard] as [XCUIApplication] {
+                for candidate in [root.alerts.buttons["OK"].firstMatch, root.buttons["OK"].firstMatch] where candidate.exists {
+                    return candidate
+                }
+            }
+            return nil
+        }
         let cancel = app.alerts.buttons["Cancel"].firstMatch
-        let tip = app.alerts.buttons["OK"].firstMatch
         let undo = app.alerts.buttons["Undo"].firstMatch
         let page = app.webViews.staticTexts["Page A"]
         var offered = false
+        var traced = false
         for attempt in 0..<3 {
             if attempt > 0 { XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake again") }
-            guard waitUntil(timeout: 5, { cancel.exists || tip.exists }) else { continue }
+            guard waitUntil(timeout: 5, { cancel.exists || tipOK() != nil }) else { continue }
             if cancel.exists {
                 // Nothing left to undo (the undo went through past the tip): Redo, not Undo.
                 guard undo.exists else {
@@ -505,15 +517,27 @@ final class MessagesButtonTapsTests: XCTestCase {
                 }
                 offered = true
                 undo.tap()
-                guard tip.waitFor(timeout: 3) else { break }
+                let tipped = waitUntil(timeout: 4) { tipOK() != nil }
+                if !traced {
+                    traced = true
+                    for (name, root) in [("app", app), ("springboard", springboard)] as [(String, XCUIApplication)] {
+                        let tree = XCTAttachment(string: root.debugDescription)
+                        tree.name = "after-undo-\(name)-tree"
+                        tree.lifetime = .keepAlways
+                        add(tree)
+                    }
+                }
+                guard tipped else { break }
             }
-            tip.tap()
+            guard let ok = tipOK() else { continue }
+            ok.tap()
             pause(1.5)
             // Past the tip the undo may go through: seen when the page shows or Messages left.
             if offered, page.exists || !messagesOnScreen(app) { break }
         }
         XCTAssertTrue(offered, "a shake offers Undo Close Tab")
         XCTAssertFalse(app.alerts.firstMatch.exists, "no alert is left")
+        XCTAssertNil(tipOK(), "no tip is left")
         pause(1.5)
         attachScreenInUse(app, "undo-close")
         if wide {

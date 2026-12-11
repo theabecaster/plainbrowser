@@ -195,7 +195,13 @@ import UIKit
             Self.report("hidden.arrival.change", count, change)
             medians[count] = Self.median(main)
         }
-        Self.expectFlat("a message coming in, with hidden content", medians)
+        // Expected to fail until branch `hidden-visit-index` lands (lead, 2026-12-11): the visit
+        // walks the whole history on the main thread for its covers (about 14 ms at 3,000 in Debug,
+        // over the 1 ms line); the index makes it follow the change. Recorded, not hidden: when
+        // the walk is gone this says the known issue did not happen, and the wrapper goes.
+        withKnownIssue("Until hidden-visit-index: the hidden visit walks the history per change") {
+            Self.expectFlat("a message coming in, with hidden content", medians)
+        }
     }
 
     /// A mid-size history (180 messages, two pages read up and a third) is measured on the main

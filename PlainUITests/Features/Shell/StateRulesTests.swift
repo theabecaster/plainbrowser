@@ -364,8 +364,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 3), "the chip opens a new tab with its field")
         app.submit(server.address("/c"))
         app.waitForPage("Page C")
-        // And the tabs menu's first item.
-        tabs.press(forDuration: 1)
+        // And the tabs menu's first item: More's hold, where the grabber in the pill stands for Tabs.
+        more.press(forDuration: 1)
         XCTAssertTrue(app.buttons["menu.newTab"].waitFor(timeout: 3), "the tabs menu has New Tab")
         XCTAssertLessThan(app.buttons["menu.newTab"].frame.minY, app.buttons["menu.newPrivateTab"].frame.minY, "first in the menu")
     }
@@ -394,7 +394,10 @@ final class StateRulesTests: XCTestCase {
         // The Duo's outer screen: the system's vertical bar holds the buttons, the row the pill.
         try XCTSkipIf(order == ["address"], "the system's vertical bar orders its own buttons")
         let newTab = order.contains("newTab") ? ["newTab"] : []
-        XCTAssertEqual(order, ["back", "forward", "address", "tabs"] + newTab + ["more"], "VoiceOver's order: \(order)")
+        // The phone bar has no Tabs element: the grabber in the pill draws only (the address
+        // carries the tab count).
+        let tabs = order.contains("tabs") ? ["tabs"] : []
+        XCTAssertEqual(order, ["back", "forward", "address"] + tabs + newTab + ["more"], "VoiceOver's order: \(order)")
     }
 
     /// One page tab: the slot is Tabs, and a tap opens the switcher the swipe up opens, with the

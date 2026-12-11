@@ -8,7 +8,7 @@ import PlainSQLite
 // §1.4): the frozen recipients, the cards a post's answer authorizes, a lost answer settled by
 // reading the comment, a Delete within 2 minutes owned here until the server's answer is
 // definite, the 24-hour count, and Remove My Name's record. The rows live in the Messages store
-// (`m15.comment-mentions`), so Sign Out and Delete Account take them with everything else.
+// (`m16.comment-mentions`), so Sign Out and Delete Account take them with everything else.
 
 /// `comment_mention.state` (design §2.2): `waiting ⇄ idle`, `waiting → queued`, any but `queued`
 /// → `cancelled`, `queued → unsent`. Raw values are never renumbered.

@@ -412,7 +412,7 @@ extension MessagesEngine {
                         sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
                         arguments: [Int64(seq), Int64(seq), Int64(at), message]
                     )
-                    try Self.bumpConversation(item.conversationRow, seq: seq, at: at, unread: false, in: db)
+                    try Self.bumpConversation(item.conversationRow, seq: seq, unread: false, in: db)
                     try Self.keepSentAttachments(message: message, in: db)
                     // Unsent while it was on its way: the unsend follows it now.
                     if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
@@ -537,6 +537,7 @@ extension MessagesEngine {
                    try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                     try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
+                    try Self.relist(item.conversationRow, in: db)
                 }
             }
         } != nil

@@ -262,6 +262,13 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var passportAvatar: ChatAvatarView?
     private var setup: ChatSetup?
     private var requestCount = 0
+    /// New activity would move rows while the person scrolls or swipes one: the list keeps its
+    /// order until their hands are off it, then moves once (docs/state-rules.md, "Messages: list
+    /// order").
+    private var reorderWaits = false
+    /// A look again at a waiting order is due: a finger resting on the list ends with no scroll
+    /// callback, so the wait checks every `FixedChoices.messagesReorderRecheck` until it is gone.
+    private var reorderRecheck = false
 
     nonisolated enum Item: Hashable, Sendable {
         case search
@@ -349,6 +356,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let row = UICollectionView.CellRegistration<ConversationRowCell, UUID> { [weak self] cell, _, id in
             guard let self, let summary = self.summaries[id] else { return }
             cell.show(summary, now: Date(), showsPin: summary.isPinned && self.pinned.isEmpty)
+            // A swipe put away: an order that waited for it moves now, after the row has settled.
+            cell.onSwipeEnded = { [weak self] in DispatchQueue.main.async { self?.reorderIfWaiting() } }
         }
         let search = UICollectionView.CellRegistration<ListSearchCell, Int> { [weak self] cell, _, _ in
             cell.field.delegate = self
@@ -438,7 +447,20 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             self.openInterval = nil
         }
         hasDrawn = true
+        #if DEBUG
+        // Frame strips (`-PlainAnimationSpeed`, `MessagesListOrderTests`): the window's animations
+        // run at that share of their speed, so screenshots sample a row's move.
+        if let speed = Self.debugAnimationSpeed, speed > 0 { view.window?.layer.speed = speed }
+        #endif
     }
+
+    #if DEBUG
+    private static let debugAnimationSpeed: Float? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainAnimationSpeed"), index + 1 < arguments.count else { return nil }
+        return Float(arguments[index + 1])
+    }()
+    #endif
 
     // MARK: Rows
 
@@ -460,8 +482,17 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let grid = !searching && !large
         pinned = grid ? Array(shown.filter(\.isPinned).prefix(FixedChoices.messagesMaxPinned)) : []
         let pinnedIDs = Set(pinned.map(\.id))
-        let rows = shown.filter { !pinnedIDs.contains($0.id) }.sorted { first, second in
-            first.isPinned != second.isPinned ? first.isPinned : first.date > second.date
+        var rows = Self.ordered(shown.filter { !pinnedIDs.contains($0.id) }, engineOrder: all.map(\.id))
+        let before = dataSource.snapshot().itemIdentifiers.compactMap { item -> UUID? in
+            if case .conversation(let id) = item { id } else { nil }
+        }
+        let moves = Self.moves(rows.map(\.id), from: before)
+        reorderWaits = false
+        if moves, hasDrawn, !searching, isHandsOn {
+            rows = Self.held(rows, places: before)
+            reorderWaits = true
+            scheduleReorderRecheck()
+            Signposts.signposter.emitEvent(Signposts.messagesListReorder, "waits")
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
@@ -484,7 +515,78 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                 && dataSource.snapshot().indexOfItem(fixed) != nil { changed.append(fixed) }
             snapshot.reconfigureItems(changed)
         }
+        if moves, !reorderWaits, animated, hasDrawn, !searching {
+            // A row moving up with new activity: the list's own move, once; under Reduce Motion
+            // the rows take their places inside one crossfade.
+            Signposts.signposter.emitEvent(Signposts.messagesListReorder, "moved")
+            if Motion.prefersCrossfade {
+                Motion.crossfade(collectionView) { [dataSource] in dataSource?.apply(snapshot, animatingDifferences: false) }
+            } else {
+                dataSource.apply(snapshot, animatingDifferences: true)
+            }
+            return
+        }
         dataSource.apply(snapshot, animatingDifferences: animated && !Motion.prefersCrossfade)
+    }
+
+    /// The list's rows in their order (docs/state-rules.md, "Messages: list order"): pinned
+    /// people past the grid's room first, then newest activity first (`ChatSummary.date`, the
+    /// engine's stored time of the latest message); equal times keep the engine's order.
+    static func ordered(_ rows: [ChatSummary], engineOrder: [UUID]) -> [ChatSummary] {
+        let place = Dictionary(engineOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.sorted { first, second in
+            if first.isPinned != second.isPinned { return first.isPinned }
+            if first.date != second.date { return first.date > second.date }
+            return place[first.id, default: .max] < place[second.id, default: .max]
+        }
+    }
+
+    /// Whether `rows` puts any two rows the list shows now (`shown`) in another order.
+    static func moves(_ rows: [UUID], from shown: [UUID]) -> Bool {
+        let kept = Set(rows), wasShown = Set(shown)
+        return rows.filter { wasShown.contains($0) } != shown.filter { kept.contains($0) }
+    }
+
+    /// `rows` while the person's hands are on the list: the rows it shows keep their places, and
+    /// one new to it leads (it is the newest).
+    static func held(_ rows: [ChatSummary], places shown: [UUID]) -> [ChatSummary] {
+        let place = Dictionary(shown.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.filter { place[$0.id] == nil } + rows.filter { place[$0.id] != nil }.sorted { place[$0.id]! < place[$1.id]! }
+    }
+
+    /// The person is moving the list or has a row's swipe actions out.
+    private var isHandsOn: Bool {
+        collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
+            || collectionView.visibleCells.contains { $0.configurationState.isSwiped }
+    }
+
+    /// The order that waited for the person's hands takes its place now.
+    private func reorderIfWaiting() {
+        guard reorderWaits, !isHandsOn else { return }
+        refresh(animated: true)
+    }
+
+    private func scheduleReorderRecheck() {
+        guard !reorderRecheck else { return }
+        reorderRecheck = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesReorderRecheck) { [weak self] in
+            guard let self else { return }
+            self.reorderRecheck = false
+            guard self.reorderWaits else { return }
+            if self.isHandsOn { self.scheduleReorderRecheck() } else { self.reorderIfWaiting() }
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+        DispatchQueue.main.async { [weak self] in self?.reorderIfWaiting() }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { reorderIfWaiting() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        reorderIfWaiting()
     }
 
     static func matches(_ summary: ChatSummary, _ query: String) -> Bool {
@@ -749,10 +851,16 @@ final class ConversationRowCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The row's swipe actions went away (`isSwiped` true, then false).
+    var onSwipeEnded: () -> Void = {}
+    private var wasSwiped = false
+
     override func updateConfiguration(using state: UICellConfigurationState) {
         var background = UIBackgroundConfiguration.clear()
         background.backgroundColor = state.isHighlighted || state.isSelected ? Palette.pressed : .clear
         backgroundConfiguration = background
+        if wasSwiped, !state.isSwiped { onSwipeEnded() }
+        wasSwiped = state.isSwiped
     }
 
     func show(_ summary: ChatSummary, now: Date, showsPin: Bool) {
@@ -839,6 +947,11 @@ final class ListSearchCell: UICollectionViewListCell {
         field.textColor = Palette.ink
         field.borderStyle = .none
         field.backgroundColor = Palette.iconLetterFill
+        // A capsule by its own shape, not a radius read from a height: the cell's layout used to
+        // read the field's height before Auto Layout had placed it (zero on a first pass, the
+        // old height after a text-size change), and the field drew square until the next
+        // layout (owner, 2026-12-09).
+        field.cornerConfiguration = .capsule()
         field.clipsToBounds = true
         field.clearButtonMode = .whileEditing
         let glass = UIImageView(image: UIImage(systemName: "magnifyingglass"))
@@ -877,12 +990,6 @@ final class ListSearchCell: UICollectionViewListCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        // A capsule at every text size.
-        field.layer.cornerRadius = field.bounds.height / 2
-    }
 }
 
 /// One quiet line in the list: why nothing sends, how many requests wait, no matches.

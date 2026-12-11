@@ -43,7 +43,7 @@ lists who learns what; the new privacy sentences there are **not approved** unti
 - **Group mentions** (`docs/research/group-mentions-design.md`): `@` opens `ComposerMentionList`
   (the strip) above the chat field, `MentionSuggestions` filters, a pick puts the person's name in
   the field's text storage as a `.plainMention` token (one unit, Backspace removes it whole, the
-  caret never rests inside), semibold accent; the wash for "you"; signposts `messages.mention.*`.
+  caret never rests inside), semibold accent; signposts `messages.mention.*`.
 - **Friends, on the phone** (`MessagesEngine+Read`): the peers of this account's **active DMs**
   (not a pending request either way, not a group-only acquaintance), minus the accounts this
   account blocked. Every friend has a DM, so an end-to-end encrypted channel exists.
@@ -235,8 +235,9 @@ reader, the name the reader's phone knows. **The card never shows the name the c
 that is the writer's words about the person, not the person's own. Not a button on a deleted or
 pending comment, for a banned reader, or in a window without Messages.
 
-The reader's own mention carries the "you" wash (`FixedChoices.messagesMentionWash*`) wherever it
-is read, as a group mention of you.
+The reader's own mention looks like any other: semibold in the accent, with no wash behind it,
+as a group mention of you (owner, 2026-12-10: "keep the styling except the highlighted part";
+dev's `mention-no-wash`).
 
 ### 1.6 The field
 
@@ -525,8 +526,8 @@ chat.
    (`Motion.modeChange`).
 6. Over it, `showSiteComments(host:openAt:)` (the sheet only) with one `one` read and the
    shared-comment behavior (scrolled to it, accent 12 % for 1 s then faded, VoiceOver focus on it; a
-   reply under its parent with its sub-thread opened). The reader's own mention carries the wash
-   (1.5).
+   reply under its parent with its sub-thread opened). The reader's own mention is drawn as any
+   mention, with no wash (1.5).
 7. **Nothing is marked read** (read marking is positional; see "not built yet").
 
 The **card in the chat**: today's tap, plus the page, only for a **mention card** (2.1's
@@ -537,7 +538,7 @@ mode change first and no opener.
 
 | What the tap meets | Result |
 |---|---|
-| Comment visible | Sheet at the comment, highlighted, your name drawn as a mention with the wash |
+| Comment visible | Sheet at the comment, highlighted, your name drawn as a mention (no wash) |
 | You removed your name earlier | Sheet at the comment; the words `@yourhandle`, plain |
 | Deleted, expired, held, removed, author banned | Thread at the top with "This comment is no longer here." |
 | Host `off`, opted out, global off | That off state alone |
@@ -743,7 +744,7 @@ Friend's device
 | 27 | `notify` | `normal` | engine |
 | 28 | Tap after Unsend, Hide, Hide Media, Block, sign-out | Chat path | app route unit |
 | 29 | Tap before the message is stored | Waits, then the tab | app route unit |
-| 30 | Tap, warm | Regular tab on the page, sheet at the comment, hold, own mention washed | UI test |
+| 30 | Tap, warm | Regular tab on the page, sheet at the comment, hold, own mention drawn as a mention | UI test |
 | 31 | Tap, cold launch, slow window and engine | The route opens when ready; restore does not replace it | UI test |
 | 31a | Warm tap, old catch-up | A fresh catch-up first | app route unit |
 | 31b | Message absent after catch-up, or offline | Chat path at once | app route unit |
@@ -794,7 +795,7 @@ Friend's device
 | S18 | Server: thread answers (`read`, `one`), an empty thread included, flag on / off | `"mentions": true` / absent | server |
 | S17 | Server: the comment held, or its author banned, between the comments read and the mentions read | No mentions in that answer | server |
 | 49 | Reader: mention drawn, tappable; signed out → sign-in; own → Passport; other → card with `@handle`, never the comment's name | As listed | unit, model |
-| 50 | Reader: own mention washed in any thread | Wash | unit |
+| 50 | Reader: own mention in any thread | Semibold accent, no wash | unit |
 | 51 | Remove My Name: in the comment menu for the mentioned account; on the mention card's menu; tap → plain words | As listed | unit, model, UI test |
 | 51a | Remove My Name on a sent mention card | Not offered | unit |
 | 51f | The mark of a removed name: card held / chat deleted / Clear History and Data | Kept / pruned at upkeep / gone | engine |
@@ -831,7 +832,7 @@ Friend's device
    count; `NotificationPlan` row, `msg.cm`, `userInfo`; the store lookup the tap revalidates with.
 4. **FeatureUI:** the shared mention controller extracted from `ChatComposerView+Mentions` (chat
    unchanged, its tests green); the comment field as a `UIViewRepresentable`; mentions drawn in
-   comments, the tap, the wash, Remove My Name; the page capsule.
+   comments, the tap, Remove My Name; the page capsule.
 5. **ShellUI / app:** the pending route; the regular tab without opener; the card tap's page.
 6. Signposts, `FixedChoices`, docs (decisions, feedback, state-rules, ui-reference, protocol §9 card
    member and the `profile` sentence, notifications §8, privacy), UI tests, matrix `--quick` (`se`,

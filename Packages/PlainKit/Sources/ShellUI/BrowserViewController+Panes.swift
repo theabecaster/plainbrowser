@@ -121,6 +121,7 @@ extension BrowserViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(tabDragDidEnd(_:)), name: TabDrag.didEnd, object: nil)
         #if DEBUG
         installPaneProbe()
+        installChromeProbe()
         #endif
     }
 

@@ -276,6 +276,17 @@ final class MessagesStore: Sendable {
         m.registerMigration("m14.mentions") { db in
             try db.execute(sql: "ALTER TABLE message ADD COLUMN mentions TEXT; ALTER TABLE draft ADD COLUMN mentions TEXT")
         }
+        m.registerMigration("m15.list-time") { db in
+            // The list's time was the later of the time this phone wrote a conversation and its
+            // newest message, so every chat restored from the history log after a reinstall
+            // showed the time of the restore, in the order they were restored (owner,
+            // 2026-12-09). Every conversation with messages takes its latest one's time again
+            // (`MessagesEngine.listTime`); one with none keeps its own. Once, in the migration's
+            // transaction, before the list reads anything. First, any message whose server
+            // place is known takes it (`repairThreadOrder`): the list's time reads that order.
+            try MessagesEngine.repairThreadOrder(in: db)
+            try MessagesEngine.repairListTimes(in: db)
+        }
         // Comment mentions (2026-12-10, docs/research/comment-mentions-design.md §2.2, §1.4).
         // `comment_mention`: one row per friend a comment's post told, until its card is in the
         // outbox (`state` is `CommentMentionState`; `post_unknown` 1 once a post of that comment
@@ -285,7 +296,7 @@ final class MessagesStore: Sendable {
         // left, so `GET …/mine` settles it; `unsends_done` 1 once the cards were taken back).
         // `comment_mention_removed`: the comments this account removed its name from, by a card.
         // Ids are lowercase UUID text, as the comments API spells them.
-        m.registerMigration("m15.comment-mentions") { db in
+        m.registerMigration("m16.comment-mentions") { db in
             try db.execute(sql: """
                 CREATE TABLE comment_mention (
                   comment_id TEXT NOT NULL,
@@ -319,9 +330,9 @@ final class MessagesStore: Sendable {
         // Comment mentions, review C1 (2026-12-10, design §2.2 steps 1 and 2): a row is the
         // reservation, keyed by comment and recipient; its card's `client_id` (a UUIDv7 the
         // server refuses after 30 days, the NSE after 7) is minted only when the card first
-        // enters the outbox, so `client_id` is NULL until then. Rows from m15 that never had a
+        // enters the outbox, so `client_id` is NULL until then. Rows from m16 that never had a
         // card lose the id minted at Post; `queued` and `unsent` rows keep theirs.
-        m.registerMigration("m16.comment-mention-client-at-enqueue") { db in
+        m.registerMigration("m17.comment-mention-client-at-enqueue") { db in
             try db.execute(sql: """
                 CREATE TABLE comment_mention_new (
                   comment_id TEXT NOT NULL,

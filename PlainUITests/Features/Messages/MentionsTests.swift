@@ -19,7 +19,7 @@ final class MentionsTests: XCTestCase {
     func testSuggestPickSendAndOpen() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
-        // The list's `@` and the user's own mention, with its wash (a shot).
+        // The list's `@` and the user's own mention (a shot).
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5), "the field")
         field.tap()
@@ -104,6 +104,35 @@ final class MentionsTests: XCTestCase {
         XCTAssertTrue(bubble("Mira said she'd pace us", in: app).exists, "Mira's words stay")
         pause(1)
         shot("mention-history")
+    }
+
+    /// The user's own mention in Ivy's bubble, on every screen the matrix has: the name is
+    /// semibold in the accent with no wash behind it (owner, 2026-12-10). The conversation is
+    /// opened at launch (`-PlainMessagesOpen conversation:<n>`), so a wide screen's side pane
+    /// needs no row tap; n is found by trying the list's first rows (it follows their dates).
+    func testCaptureMentionOfTheUser() throws {
+        for index in 0..<6 {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", "mentions", "-PlainMessagesOpen", "conversation:\(index)"]
+            app.launch()
+            guard bubble("Abe, can you bring the map?", in: app).waitFor(timeout: 8) else { app.terminate(); continue }
+            // A wide screen launches with the address field focused over the pane: close it.
+            if app.keyboards.firstMatch.waitFor(timeout: 3) {
+                let cancel = app.buttons["search.cancel"].firstMatch
+                if cancel.exists { cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                if !app.keyboards.firstMatch.waitForNonExistence(timeout: 4) {
+                    app.closeSearchSheet()
+                    _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 4)
+                }
+            }
+            pause(1)
+            shot("mention-of-me")
+            let closed = !app.keyboards.firstMatch.exists
+            app.terminate()
+            XCTAssertTrue(closed, "the address sheet is closed, the conversation is in view")
+            return
+        }
+        XCTFail("Run club did not open in the list's first six rows")
     }
 
     /// The frame strips, at a quarter speed: the suggestions arriving and leaving; a mention of

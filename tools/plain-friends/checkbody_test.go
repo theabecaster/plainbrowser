@@ -24,15 +24,14 @@ func TestCheckBody(t *testing.T) {
 		{`{"t":"unsend","target":"01a23e59-d788-77ed-85e7-19a7d552df44","target_seq":3}`, proto.ClassMessage, proto.NotifyNormal, false},
 		{`{"t":"card","url":"http://x.com/a"}`, proto.ClassMessage, proto.NotifyNormal, false},
 		{`{"t":"met","n":"x"}`, proto.ClassMessage, proto.NotifyNone, true}, // unknown kind
-		{`{"t":"sync","op":"prefs"}`, proto.ClassControl, proto.NotifyNone, false},
+		{`{"t":"sync","op":"prefs","read_receipts":true}`, proto.ClassControl, proto.NotifyNone, false},
+		{`{"t":"sync","op":"prefs","read_receipts":true}`, proto.ClassSelf, proto.NotifyNone, true},
 	}
 	for _, c := range cases {
+		// A body that breaks its kind's members fails the parse itself.
 		b, err := proto.ParseBody([]byte(c.body))
-		if err != nil {
-			t.Fatalf("%s: %v", c.body, err)
-		}
-		if got := checkBody(c.class, c.notify, b) == nil; got != c.ok {
-			t.Errorf("%s class %d notify %d: ok %v, want %v", c.body, c.class, c.notify, got, c.ok)
+		if got := err == nil && checkBody(c.class, c.notify, b) == nil; got != c.ok {
+			t.Errorf("%s class %d notify %d: ok %v, want %v (parse: %v)", c.body, c.class, c.notify, got, c.ok, err)
 		}
 	}
 	for _, bad := range []string{`{"t":"text","text":"a","text":"b"}`, `{"t":"text","n":1.5}`, `[1]`, `{"t":1}`, `{"t":"text"} {}`} {

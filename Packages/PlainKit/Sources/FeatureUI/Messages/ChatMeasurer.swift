@@ -25,9 +25,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let ownText: UIColor
     let theirText: UIColor
     let quietText: UIColor
-    /// A mention in someone else's bubble, and the wash behind a mention of the user.
+    /// A mention in someone else's bubble.
     let mentionText: UIColor
-    let mentionWash: UIColor
 
     @MainActor
     init(category: UIContentSizeCategory) {
@@ -36,11 +35,6 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         quietText = Palette.inkSecondary
         let accent = Palette.accentOnPaper
         mentionText = accent
-        mentionWash = UIColor { traits in
-            accent.resolvedColor(with: traits).withAlphaComponent(
-                CGFloat(traits.userInterfaceStyle == .dark ? FixedChoices.messagesMentionWashDark : FixedChoices.messagesMentionWashLight)
-            )
-        }
         self.category = category
         let traits = UITraitCollection(preferredContentSizeCategory: category)
         body = ChatMetrics.font(.body, traits: traits)
@@ -546,10 +540,9 @@ nonisolated enum ChatMeasurer {
                 for span in shown?.mentions ?? [] {
                     guard let mention = message.mentions.first(where: { $0.person.uuidString.lowercased() == span.account.uuidString }) else { continue }
                     // Semibold always; the accent on someone else's bubble (it fails contrast
-                    // on the own bubble's ink), and a wash when it is the user.
+                    // on the own bubble's ink). No wash, also when it is the user.
                     attributed.addAttribute(.font, value: fonts.mention, range: span.range)
                     if !own { attributed.addAttribute(.foregroundColor, value: fonts.mentionText, range: span.range) }
-                    if !own, mention.isMe { attributed.addAttribute(.backgroundColor, value: fonts.mentionWash, range: span.range) }
                     var tapped = mention
                     tapped.range = span.range
                     layout.mentions.append((span.range, tapped))

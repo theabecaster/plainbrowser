@@ -578,18 +578,20 @@ import UIKit
         model.close()
     }
 
-    @Test func row50_onesOwnMentionIsWashed() async {
+    /// Owner, 2026-12-10 (dev's `mention-no-wash`): one's own mention keeps the semibold accent
+    /// and its tap, with no wash behind it.
+    @Test func row50_onesOwnMentionHasNoWash() async {
         let client = Client()
         let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
         model.ownAccountID = { Self.me.uppercased() }
         #expect(model.isOwnMention(mine))
         #expect(!model.isOwnMention(robinMention))
         let text = SiteCommentText.attributed(
-            "@me and @robin, look", accent: .blue, quiet: .gray, mentions: [mine, robinMention], tappable: true,
-            isMine: { model.isOwnMention($0) }, wash: .yellow
+            "@me and @robin, look", accent: .blue, quiet: .gray, mentions: [mine, robinMention], tappable: true
         )
-        let washed = text.runs.filter { $0.backgroundColor != nil }.map { String(text[$0.range].characters) }
-        #expect(washed == ["Me Myself"])
+        #expect(text.runs.allSatisfy { $0.backgroundColor == nil }, "no wash anywhere")
+        let named = text.runs.filter { $0.foregroundColor == .blue }.map { String(text[$0.range].characters) }
+        #expect(named == ["Me Myself", "Robin G"], "both in the accent")
         let tappable = text.runs.compactMap { $0.link }.compactMap { SiteCommentText.mentionAccount($0) }
         #expect(tappable == [Self.me, Self.robinID], "each mention is a button")
         model.close()

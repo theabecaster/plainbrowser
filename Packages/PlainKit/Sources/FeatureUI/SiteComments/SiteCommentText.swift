@@ -8,8 +8,8 @@ import SwiftUI
 /// reader sees where a tap goes (docs/research/site-comments.md, sections 7 and 8). The links
 /// are `CommentLinks`': the parser the app and the server share as fixtures. A friend the comment
 /// mentions shows by the name the writer's phone knew (`@handle` without one), semibold in the
-/// accent, with the "you" wash on the reader's own (docs/research/comment-mentions-design.md
-/// §1.5).
+/// accent; the reader's own looks the same, with no wash behind it (owner, 2026-12-10;
+/// docs/research/comment-mentions-design.md §1.5).
 nonisolated enum SiteCommentText {
     /// The address a mention's run carries: the row's link handler opens the person, never a page.
     static let mentionScheme = "plain-mention"
@@ -51,10 +51,9 @@ nonisolated enum SiteCommentText {
     /// The row's text. `prefix` is the replied-to handle ("@ana"), drawn quieter before the words.
     /// - Parameters:
     ///   - tappable: a mention opens its person (its run carries `mentionURL`).
-    ///   - isMine: the reader's own mention, washed.
     static func attributed(
         _ body: String, prefix: String? = nil, accent: Color, quiet: Color, mentions: [SiteCommentMention] = [],
-        tappable: Bool = false, isMine: (SiteCommentMention) -> Bool = { _ in false }, wash: Color = .clear
+        tappable: Bool = false
     ) -> AttributedString {
         var result = AttributedString()
         if let prefix {
@@ -76,7 +75,6 @@ nonisolated enum SiteCommentText {
                 shown.font = Font.body.weight(.semibold)
                 shown.foregroundColor = accent
                 if tappable { shown.link = mentionURL(mention) }
-                if isMine(mention) { shown.backgroundColor = wash }
                 result += shown
             }
         }

@@ -33,7 +33,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     /// Signed in, this phone still setting up Messages (review §4).
     case settingUp = "setting-up"
     /// Comment mentions on (docs/research/comment-mentions-design.md): friends to name, a
-    /// comment naming the reader (washed, Remove My Name) and one naming a friend, the page to
+    /// comment naming the reader (Remove My Name) and one naming a friend, the page to
     /// send.
     case mentions
 
@@ -244,7 +244,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         let ana = UUID(), sam = UUID(), theo = UUID(), gone = UUID()
         let jules: UUID, miraReply: UUID
         var roots: [SiteComment]
-        /// The `mentions` state's comments: Leo naming the reader (washed), Ana naming Leo.
+        /// The `mentions` state's comments: Leo naming the reader, Ana naming Leo.
         var mentioning: [SiteComment] = []
         var replies: [UUID: [SiteComment]]
 

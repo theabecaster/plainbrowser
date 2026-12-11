@@ -304,7 +304,7 @@ public struct SiteCommentPerson: Identifiable {
     /// The mention cards each friend got in the last 24 hours, a comment's own rows left out
     /// (`MessagesService.commentMentionCounts`).
     @ObservationIgnored public var mentionCounts: (_ accounts: [String], _ excluding: UUID?) async -> [String: Int] = { _, _ in [:] }
-    /// This account's id: one's own mention is washed and opens one's own Passport. Nil: the
+    /// This account's id: one's own mention opens one's own Passport. Nil: the
     /// handle decides.
     @ObservationIgnored public var ownAccountID: () -> String? = { nil }
     /// A comment Messages is still deleting (`MessagesService.commentsDeleting`): reads keep it
@@ -1372,7 +1372,7 @@ public struct SiteCommentPerson: Identifiable {
 
     // A mention in a comment (design §1.5).
 
-    /// One's own mention: washed, and a tap opens one's own Passport.
+    /// One's own mention: a tap opens one's own Passport.
     public func isOwnMention(_ mention: SiteCommentMention) -> Bool {
         if let own = ownAccountID() { return mention.accountID == own.lowercased() }
         guard case .signedIn(let handle, _) = account, let mentioned = mention.handle else { return false }

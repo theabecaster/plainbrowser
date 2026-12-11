@@ -23,7 +23,6 @@ struct SiteCommentRow: View {
     /// A root's thread, for its sub-thread button; nil for a reply.
     var thread: SiteCommentThread?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var colorScheme
     /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
     /// The comment the sheet opened at: its ground holds the accent, in and out on its own
@@ -116,14 +115,11 @@ struct SiteCommentRow: View {
     private var mentions: [SiteCommentMention] { SiteCommentMentions.drawable(comment.mentions, in: comment.body) }
 
     /// The text: links in the accent, each mention by its name, semibold in the accent, the
-    /// reader's own on the "you" wash. A mention is a button where a tap opens the person.
+    /// reader's own the same, with no wash. A mention is a button where a tap opens the person.
     private var text: AttributedString {
-        let wash = Style.accent.opacity(colorScheme == .dark ? FixedChoices.messagesMentionWashDark : FixedChoices.messagesMentionWashLight)
-        let mentions = mentions
-        let mine = Set(mentions.filter { model.isOwnMention($0) })
-        return SiteCommentText.attributed(
+        SiteCommentText.attributed(
             comment.body, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary, mentions: mentions,
-            tappable: true, isMine: { mine.contains($0) }, wash: wash
+            tappable: true
         )
     }
 

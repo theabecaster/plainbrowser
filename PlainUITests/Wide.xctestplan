@@ -43,6 +43,7 @@
         "TabReorderTests",
         "TopBarOrderTests",
         "CommentMentionTapTests/test40_aWideWindowOpensInTheFocusedPane()",
+        "PassportDialogAnchorTests",
         "DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip()",
         "DownloadsTests/testDownloadFromASplitPane()",
         "GestureTests/testPinchInASplitSummarizesTheFocusedPane()",

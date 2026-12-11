@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.comment-mentions", "m16.comment-mention-client-at-enqueue"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -33,11 +33,11 @@ import Testing
         #expect(try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) } == applied)
     }
 
-    /// Review C1 item 10: a dev database from m15 keeps every reservation; only rows that never
+    /// Review C1 item 10: a dev database from m16 keeps every reservation; only rows that never
     /// had a card lose the id minted at Post (each gets a fresh one at enqueue).
-    @Test func test10d_c1_10_m16KeepsTheRowsAndClearsIdsOfCardsNeverQueued() throws {
+    @Test func test10d_c1_10_m17KeepsTheRowsAndClearsIdsOfCardsNeverQueued() throws {
         let db = try InMemoryDatabase()
-        try MessagesStore.migrator.migrate(db, upTo: "m15.comment-mentions")
+        try MessagesStore.migrator.migrate(db, upTo: "m16.comment-mentions")
         let minted = Identifiers.makeClientID(nowMs: 1_000).bytes
         try db.bootstrapWrite { db in
             for (account, state) in [("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)] {

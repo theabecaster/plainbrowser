@@ -540,7 +540,13 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE gallery_pin SET pinned_order = pinned_order + ? WHERE local_only = 1", arguments: [order])
         for op in pending {
             guard case .galleryPin(let chat, let item, let on) = op else { continue }
-            try mirrorGalleryPin(chat, item: item, on, in: db)
+            if on {
+                try mirrorGalleryPin(chat, item: item, true, in: db)
+            } else {
+                // A pin this phone kept alone since (made while the account's were full) is newer
+                // than the unpin on its way (review round 2).
+                try db.execute(sql: "DELETE FROM gallery_pin WHERE conversation = ? AND item = ? AND local_only = 0", arguments: [chat, item])
+            }
         }
         return changed
     }

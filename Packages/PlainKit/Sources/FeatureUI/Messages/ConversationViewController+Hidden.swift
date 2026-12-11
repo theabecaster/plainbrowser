@@ -27,11 +27,8 @@ extension ConversationViewController {
             return raw
         }
         hiddenVisit.settle(raw)
-        let rehidden = hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
-        let generation = hiddenVisit.generation
+        hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
         hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
-        // Info's gallery follows the visit's change.
-        if !rehidden.isEmpty || generation != hiddenVisit.generation { onHiddenVisitChange?() }
         updateHideAgain(raw)
         let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
@@ -135,7 +132,6 @@ extension ConversationViewController {
         updateHideAgain()
         Haptic.tap.play(in: view)
         model.setHidden(true, message: id, in: conversationID)
-        onHiddenVisitChange?()
     }
 
     /// Unhide: a lasting change, so it always asks, even with the visit's shows granted.
@@ -167,7 +163,6 @@ extension ConversationViewController {
         animateNextLayout = true
         measure(shownMessages(), width: columnWidth)
         updateHideAgain(raw)
-        onHiddenVisitChange?()
     }
 
     /// Runs `granted` once the device's owner is confirmed: at once while the visit may show
@@ -179,9 +174,7 @@ extension ConversationViewController {
         let owner = DeviceOwner.shared
         guard owner.availability().canAsk else {
             hiddenVisit.confirm()
-            granted()
-            onHiddenVisitChange?()
-            return
+            return granted()
         }
         hiddenAsking = true
         let generation = hiddenVisit.generation
@@ -196,7 +189,6 @@ extension ConversationViewController {
             case .confirmed:
                 self.hiddenVisit.confirm()
                 granted()
-                self.onHiddenVisitChange?()
             case .cancelled:
                 break
             case .failed:
@@ -211,10 +203,9 @@ extension ConversationViewController {
     /// window going to the background. What was opened from a hidden message closes.
     func endHiddenVisit(_ why: StaticString) {
         let shown = hiddenVisit.shown
-        guard hiddenVisit.mayShow || !shown.isEmpty || hiddenAsking || galleryShowAllThrough != nil else { return }
+        guard hiddenVisit.mayShow || !shown.isEmpty || hiddenAsking else { return }
         Signposts.signposter.emitEvent(Signposts.messagesHiddenCover, "\(why)")
         hiddenVisit.end()
-        galleryShowAllThrough = nil
         let raw = model.messages(in: conversationID)
         // Every hidden message covers: what is open of them closes, and their rows cover now. On
         // screen (Hide Again) the covers then close over their messages; off it, at once.
@@ -225,37 +216,6 @@ extension ConversationViewController {
         revoke(hidden, quoting: shown, animated: animated)
         measure(shownMessages(), width: columnWidth)
         updateHideAgain(raw)
-        onHiddenVisitChange?()
-    }
-
-    // MARK: Info's gallery (chat-gallery design §6.2: the gallery is part of this visit)
-    // Interim: lane hidden-rework adds the visit's own per-item answer, Show All scope and change
-    // signal; these three then call it (`ChatGalleryBridge` is the one file that changes).
-
-    /// The visit covers this item now: hidden by its mark (this visit's Hide or Unhide first) or
-    /// by Hide Media, and neither shown in this visit nor inside a Show All's scope.
-    func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-        let marked = hiddenVisit.marks[item.message] ?? item.isMarked
-        guard marked || (hidesMedia && item.carriesMedia) else { return false }
-        if hiddenVisit.shown.contains(item.message) { return false }
-        if let through = galleryShowAllThrough, item.date <= through { return false }
-        return true
-    }
-
-    var galleryShowsAll: Bool { galleryShowAllThrough != nil }
-
-    /// The gallery's Show All: every hidden message of the chat that exists at the tap, loaded or
-    /// not (the chat's loaded ones uncover too); the visit's ask, once per visit.
-    func galleryShowAll() {
-        Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll, "gallery")
-        let at = Date()
-        let ids = model.messages(in: conversationID).filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
-        withOwner(always: false) { [weak self] in
-            guard let self else { return }
-            self.galleryShowAllThrough = at
-            self.reveal(ids)
-            self.onHiddenVisitChange?()
-        }
     }
 
     /// A message's content opened over the conversation (Quick Look, a post): it closes if the

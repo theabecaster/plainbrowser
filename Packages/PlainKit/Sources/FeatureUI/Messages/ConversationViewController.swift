@@ -161,11 +161,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// This screen's visit to the chat's hidden messages (`HiddenVisit`).
     var hiddenVisit = HiddenVisit()
-    /// Info's gallery follows the visit: it runs this when an ask is granted and when the visit ends.
-    var onHiddenVisitChange: (() -> Void)?
-    /// The gallery's Show All ran in this visit: what was hidden when it ran shows (interim,
-    /// until the visit carries the scope itself; lane hidden-rework).
-    var galleryShowAllThrough: Date?
     /// The device's owner is being asked: a second tap waits for that answer.
     var hiddenAsking = false
     /// Over the window while the app is not active and the visit may show (the app switcher).

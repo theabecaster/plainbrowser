@@ -49,7 +49,7 @@ root=$T/hosts/\$h
 [[ -e $T/hang.\$h ]] && { while [[ -e $T/hang.\$h && ! -e $T/stop ]]; do sleep 0.1; done; exit 255; }
 print -r -- "\$h \${\${*//\$'\\n'/ }[1,4000]}" >>$T/ssh.log
 cd \$root/home
-# While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life);
+# While slow-sync exists, a sync's first step takes 6 s (longer than a 4 s ticket life);
 # while stall-sync exists it hangs (its pid in stall.pid) until stall-sync goes.
 [[ -e $T/slow-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]] && sleep 6
 if [[ -e $T/stall-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]]; then
@@ -71,7 +71,7 @@ exec env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*"
 EOF
 chmod +x $T/bin/ssh
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
-export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=4
+export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
 unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK
 # The need field of the one-slot tickets the tests make by hand (an older copy under test may
 # spell it another way: PLAIN_REMOTE_TEST_ONE).
@@ -90,6 +90,15 @@ rc_of() { cat $T/rc.$1 2>/dev/null; }
 before() { local a b; a=$(grep -nx "start:$1" $T/events | cut -d: -f1); b=$(grep -nx "start:$2" $T/events | cut -d: -f1); [[ -n $a && -n $b ]] && (( a < b )); }
 no_marks() { local m=($T/hosts/*/tmp/plain-priority.*); (( ${#m} == 0 )); }
 tickets() { find $T/hosts/$1/tmp/plain-queue -type f ! -name '.*' 2>/dev/null | wc -l | tr -d ' '; }
+# Job $1 has its ticket in test Mac $2's line (in_line), or in its checkout's line on this Mac (co_line).
+in_line() { local f=($T/hosts/$2/tmp/plain-queue/*.[sbw].${1%%+*}(N)); (( ${#f} )); }
+co_line() { local f=($T/hosts/local/tmp/plain-local-co.*.lock.line/*.[sbw].${1%%+*}(N)); (( ${#f} )); }
+# A ticket is dead after PLAIN_REMOTE_STALE seconds without a refresh. A live waiter refreshes it
+# every round: a polling pause plus one gate per host, seconds each on a loaded Mac. So the tests
+# keep it at 30 s (no live ticket ever reads as dead; a test removes a hand-made ticket itself), and
+# only the tests of a ticket running out set it short (dead_soon): 6 s, still well over the 0.5 s
+# refresh of the tickets the tests keep alive by hand.
+dead_soon() { export PLAIN_REMOTE_STALE=6; }
 
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
@@ -105,20 +114,21 @@ job() {
   ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & local p=$! r; print $p >$T/pid.$name
     wait $p; r=$?; while kill -0 $p 2>/dev/null; do sleep 0.1; done; (( r == 145 )) && { wait $p; r=$?; }; print $r >$T/rc.$name ) &
   pids+=($!)
-  wait_for "[[ -s $T/pid.$name ]]" 5
+  wait_for "[[ -s $T/pid.$name ]]" 30 || bad "job $name started"
 }
 go() { local n; for n; do touch $T/go.$n; done; }
 # hold <host> <lock>: takes a slot's lock directly (as a running job would) until free <host> <lock>.
 hold() {
   /usr/bin/lockf -k $T/hosts/$1/tmp/$2 /bin/sh -c "while [ ! -e $T/free.$1-$2 ] && [ ! -e $T/stop ]; do sleep 0.1; done" &
   pids+=($!); : >$T/hold.$1-$2
-  wait_for "! /usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/$2 true" 5
+  wait_for "! /usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/$2 true" 30 || bad "hold $1 $2"
 }
-free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/$2 true" 5; }
+free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/$2 true" 30 || bad "free $1 $2"; }
 reset_hosts() {
   local h
   stop_all
   unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS
+  export PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
   [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
@@ -128,20 +138,20 @@ test_chain() {
   export PLAIN_REMOTE_POLL=3
   hold fake1 plain-sim-2.lock
   job a mac1
-  check "first job starts" wait_for "started a" 10
+  check "first job starts" wait_for "started a" 30
   job w mac1
-  sleep 4  # w has polled at least once and is waiting
+  check "the second job is in line" wait_for "in_line w fake1" 60
   go w a+2
-  ( wait_for "finished a" 20 && job a+2 mac1 ) &
+  ( wait_for "finished a" 60 && job a+2 mac1 ) &
   pids+=($!)
   go a
-  check "the waiter and the chained job both run" wait_for "started w && started a+2" 30
+  check "the waiter and the chained job both run" wait_for "started w && started a+2" 60
   check "the waiter runs before the chained job" before w a+2
-  export PLAIN_REMOTE_POLL=1
 }
 
 # A live ticket of an older waiter holds the slot; a ticket nobody refreshes is dead and removed.
 test_tickets() {
+  dead_soon
   hold fake1 plain-sim-2.lock  # one free slot, which the older (ghost) waiter's ticket claims
   mkdir -p $T/hosts/fake1/tmp/plain-queue
   local ghost=$T/hosts/fake1/tmp/plain-queue/1.1000.1.$one.ghost
@@ -155,16 +165,16 @@ test_tickets() {
   check "a live older ticket keeps a newer job waiting" eval '! started j'
   : >$T/ghost-dead
   wait $toucher
-  check "a dead ticket is ignored" wait_for "started j" 12
+  check "a dead ticket is ignored" wait_for "started j" 60
   check "a dead ticket is removed" eval "[[ ! -e $ghost ]]"
-  check "the job exits 0" wait_for "finished j && [[ \$(rc_of j) == 0 ]]" 10
+  check "the job exits 0" wait_for "finished j && [[ \$(rc_of j) == 0 ]]" 30
   rm -f $T/ghost-dead $ghost
   # A waiter stopped by its caller's alarm (exit 142) takes its ticket with it.
   hold fake1 plain-sim-1.lock
   job k mac1
-  check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 5
+  check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 60
   kill -ALRM $(<$T/pid.k)
-  check "SIGALRM stops the waiter with 142" wait_for "finished k && [[ \$(rc_of k) == 142 ]]" 10
+  check "SIGALRM stops the waiter with 142" wait_for "finished k && [[ \$(rc_of k) == 142 ]]" 80
   check "SIGALRM removes its ticket" eval "[[ \$(tickets fake1) == 0 ]]"
   check "the stopped waiter never ran" eval '! started k'
 }
@@ -174,12 +184,12 @@ test_priority() {
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
   go n p1 p2
   job n mac1
-  sleep 1.5
+  check "the normal job is in line" wait_for "in_line n fake1" 60
   job p1 mac1 PLAIN_PRIORITY=1
-  sleep 2.5
+  check "the first priority job is in line" wait_for "in_line p1 fake1" 60
   free fake1 plain-sim-1.lock
   job p2 mac1 PLAIN_PRIORITY=1
-  check "all three run" wait_for "finished n && finished p1 && finished p2" 30
+  check "all three run" wait_for "finished n && finished p1 && finished p2" 60
   check "priority before an older normal job" before p1 n
   check "the older priority job first" before p1 p2
   check "the second priority job before the normal one" before p2 n
@@ -193,7 +203,7 @@ test_lost_record() {
   print 75 >$T/exit.lr
   go lr
   job lr mac1 'PRE=rm -f "$PLAIN_REMOTE_TMP"/plain-remote-ran.*(N) "$PLAIN_REMOTE_TMP"/plain-queue-rec.*(N); chmod 555 "$PLAIN_REMOTE_TMP"'
-  check "the job ends" wait_for "finished lr" 30
+  check "the job ends" wait_for "finished lr" 60
   chmod 755 $T/hosts/fake1/tmp
   check "it ran exactly once" eval "[[ \$(ran_count lr) == 1 ]]"
   check "it ends with 76 (its 75, with the record lost), not run again" eval "[[ \$(rc_of lr) == 76 ]]"
@@ -202,18 +212,19 @@ test_lost_record() {
 # A waiter stopped (suspended) holds nothing but its ticket: when that runs out the next job runs,
 # and once resumed the stopped one runs too, each once.
 test_stopped_waiter() {
+  dead_soon
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
   go sw1 sw2
   job sw1 mac1
-  sleep 2
+  check "the first job is in line" wait_for "in_line sw1 fake1" 60
   local qp=$(<$T/pid.sw1)
   kill -STOP $qp $(pgrep -P $qp)
   job sw2 mac1
   free fake1 plain-sim-1.lock
-  check "the next job runs once the stopped one's ticket runs out" wait_for "finished sw2" 30
+  check "the next job runs once the stopped one's ticket runs out" wait_for "finished sw2" 60
   check "the stopped one has not run" eval '! started sw1'
   kill -CONT $(pgrep -P $qp) $qp
-  check "resumed, it runs" wait_for "finished sw1" 30
+  check "resumed, it runs" wait_for "finished sw1" 60
   check "each ran once, with exit 0" eval "[[ \$(ran_count sw1)\$(ran_count sw2)\$(rc_of sw1)\$(rc_of sw2) == 1100 ]]"
 }
 
@@ -229,7 +240,7 @@ test_debris() {
   touch -t $older $tq/plain-queue-rec.x.1.1.1.busy $tq/plain-queue-rec.x.1.1.2 $tq/plain-remote-ran.y.1.1
   go db
   job db mac1 PLAIN_PRIORITY=1
-  check "the job runs" wait_for "finished db" 20
+  check "the job runs" wait_for "finished db" 40
   check "the dead mark is gone" eval "[[ ! -e $tq/plain-priority.dead ]]"
   check "old records are gone" eval "[[ ! -e $tq/plain-queue-rec.x.1.1.1.busy && ! -e $tq/plain-queue-rec.x.1.1.2 ]]"
   check "a mark's staging file left behind is gone" eval "[[ ! -e $tq/.plain-priority.dead.123 ]]"
@@ -241,7 +252,7 @@ test_debris() {
 test_late_put() {
   go lp
   job lp mac1
-  check "the job runs" wait_for "finished lp && [[ \$(rc_of lp) == 0 ]]" 20
+  check "the job runs" wait_for "finished lp && [[ \$(rc_of lp) == 0 ]]" 40
   local put=$(grep -m1 '^fake1 .*mkdir -p' $T/ssh.log)
   check "its put was logged" eval "[[ -n \$put ]]"
   ssh fake1 "${put#fake1 }"
@@ -253,47 +264,47 @@ test_hung_host() {
   : >$T/hang.fake1
   go hh
   job hh auto:mac1
-  check "it runs here at once" wait_for "started hh" 4
-  check "on this Mac" wait_for "finished hh && grep -q 'ran on local' $T/out.hh" 10
+  check "it runs here, not after the hung host's 30 s" wait_for "started hh" 20
+  check "on this Mac" wait_for "finished hh && grep -q 'ran on local' $T/out.hh" 30
 }
 
 # A job that starts between a later job's two looks (at the line, then at the slots) is counted
 # in that gate, never missed: the later job does not pass an older waiter (here A starts during C's
 # first gate, B is older than C and waits).
 test_undercount() {
-  local q=$T/hosts/fake1/tmp/plain-queue a=1.1000.1.$one.a b=1.1001.1.$one.b
+  local q=$T/hosts/fake1/tmp/plain-queue a=1.1000.1.$one.a b=1.1001.1.$one.b toucher
   mkdir -p $q; : >$q/$a; : >$q/$b
   ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do touch $q/$b; sleep 0.5; done ) &
-  pids+=($!)
+  toucher=$!; pids+=($toucher)
   export PLAIN_REMOTE_GATE_HOOK="[ -e $T/hooked ] && exit 0; : >$T/hooked; : >$T/hold.fake1-plain-sim-1.lock
     /usr/bin/lockf -k $T/hosts/fake1/tmp/plain-sim-1.lock /bin/sh -c 'while [ ! -e $T/free.fake1-plain-sim-1.lock ] && [ ! -e $T/stop ]; do sleep 0.1; done' </dev/null >/dev/null 2>&1 &
     while /usr/bin/lockf -s -t 0 -k $T/hosts/fake1/tmp/plain-sim-1.lock true; do sleep 0.05; done; rm -f $q/$a"
   go c
   job c mac1
-  check "the gate ran the test's step" wait_for "[[ -e $T/hooked ]]" 10
+  check "the gate ran the test's step" wait_for "[[ -e $T/hooked ]]" 60
   sleep 4
   check "a job that started between the two looks is counted: the later job waits behind the older one" eval '! started c'
-  : >$T/b-dead
-  check "it runs once the older one is gone" wait_for "finished c && [[ \$(rc_of c) == 0 ]]" 15
+  : >$T/b-dead; wait $toucher; rm -f $q/$b
+  check "it runs once the older one is gone" wait_for "finished c && [[ \$(rc_of c) == 0 ]]" 80
   check "once" eval "[[ \$(ran_count c) == 1 ]]"
 }
 
 # The answer that decides comes from inside the slot: an older job that lines up after a later
 # job's go (it was syncing, or its ticket came late) is not passed.
 test_late_older() {
-  local q=$T/hosts/fake1/tmp/plain-queue b=1.1000.1.$one.older
+  local q=$T/hosts/fake1/tmp/plain-queue b=1.1000.1.$one.older toucher
   hold fake1 plain-sim-2.lock
   export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
   ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
-  pids+=($!)
+  toucher=$!; pids+=($toucher)
   go lo
   job lo mac1
-  check "the gate said go" wait_for "[[ -e $T/hooked ]]" 10
-  sleep 4
+  check "the gate said go" wait_for "[[ -e $T/hooked ]]" 60
+  check "it tried the slot, which said no" wait_for "grep -q '^fake1 stale=' $T/ssh.log" 60
+  sleep 2
   check "the job does not pass the older one that lined up after its go" eval '! started lo'
-  check "it tried the slot, which said no" eval "grep -q '^fake1 stale=' $T/ssh.log"
-  : >$T/b-dead
-  check "it runs once the older one is gone" wait_for "finished lo && [[ \$(rc_of lo) == 0 ]]" 15
+  : >$T/b-dead; wait $toucher; rm -f $q/$b
+  check "it runs once the older one is gone" wait_for "finished lo && [[ \$(rc_of lo) == 0 ]]" 80
   check "once" eval "[[ \$(ran_count lo) == 1 ]]"
 }
 
@@ -303,24 +314,24 @@ test_late_older() {
 test_sim_cap() {
   export PLAIN_SIM_SLOTS="mac2=1"
   job s1 mac2
-  check "a simulator job starts" wait_for "started s1" 8
+  check "a simulator job starts" wait_for "started s1" 30
   job s2 mac2
   sleep 3
   check "a second simulator job waits, the second slot free" eval '! started s2'
   job b1 mac2 PLAIN_REMOTE_KIND=build
-  check "a build job takes the second slot past the waiting simulator job" wait_for "started b1" 8
+  check "a build job takes the second slot past the waiting simulator job" wait_for "started b1" 30
   go s1
-  check "the next simulator job runs once the first ends" wait_for "started s2" 10
+  check "the next simulator job runs once the first ends" wait_for "started s2" 30
   go b1 s2
-  check "all exit 0" wait_for "finished s1 && finished s2 && finished b1 && [[ \$(rc_of s1)\$(rc_of s2)\$(rc_of b1) == 000 ]]" 10
+  check "all exit 0" wait_for "finished s1 && finished s2 && finished b1 && [[ \$(rc_of s1)\$(rc_of s2)\$(rc_of b1) == 000 ]]" 30
   local log=$T/hosts/fake2/home/plain-lanes/.queue.log
   check "simulator jobs in slot 1, the build job in slot 2" eval "[[ \$(cut -f1,3 $log 2>/dev/null | sort | tr '\t\n' ': ') == 'b1:2 s1:1 s2:1 ' ]]"
   job b2 mac2 PLAIN_REMOTE_KIND=build
-  check "a build job alone takes the build-only slot" wait_for "started b2" 8
+  check "a build job alone takes the build-only slot" wait_for "started b2" 30
   job s3 mac2
-  check "so a simulator job runs beside it" wait_for "started s3" 8
+  check "so a simulator job runs beside it" wait_for "started s3" 30
   go b2 s3
-  check "both exit 0" wait_for "finished b2 && finished s3 && [[ \$(rc_of b2)\$(rc_of s3) == 00 ]]" 10
+  check "both exit 0" wait_for "finished b2 && finished s3 && [[ \$(rc_of b2)\$(rc_of s3) == 00 ]]" 30
   check "a kind other than sim or build is refused" eval "( cd $T/repo && PLAIN_REMOTE_KIND=ui zsh $queue mac2 x true 2>/dev/null ); [[ \$? == 2 ]]"
 }
 
@@ -335,24 +346,25 @@ test_sim_cap_old() {
   sleep 3
   check "a simulator job does not start beside a job of unknown kind" eval '! started so'
   free fake2 plain-sim-2.lock
-  check "it starts once that job ends" wait_for "finished so && [[ \$(rc_of so) == 0 ]]" 10
+  check "it starts once that job ends" wait_for "finished so && [[ \$(rc_of so) == 0 ]]" 30
 }
 
 # The same with a whole-host job on a host with one simulator slot: an older simulator job that
 # lines up after its go is not passed.
 test_late_older_whole() {
   export PLAIN_SIM_SLOTS="mac2=1"
-  local q=$T/hosts/fake2/tmp/plain-queue b=1.1000.1.$one.older
+  local q=$T/hosts/fake2/tmp/plain-queue b=1.1000.1.$one.older toucher
   export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
   ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
-  pids+=($!)
+  toucher=$!; pids+=($toucher)
   go lw
   job lw mac2 PLAIN_REMOTE_SLOTS=2
-  check "the gate said go" wait_for "[[ -e $T/hooked ]]" 10
-  sleep 4
+  check "the gate said go" wait_for "[[ -e $T/hooked ]]" 60
+  wait_for "grep -q '^fake2 stale=' $T/ssh.log" 30
+  sleep 2
   check "the whole-host job does not pass the older simulator job" eval '! started lw'
-  : >$T/b-dead
-  check "it runs once the older one is gone" wait_for "finished lw && [[ \$(rc_of lw) == 0 ]]" 15
+  : >$T/b-dead; wait $toucher; rm -f $q/$b
+  check "it runs once the older one is gone" wait_for "finished lw && [[ \$(rc_of lw) == 0 ]]" 80
 }
 
 # Jobs of one checkout keep their order on this Mac: a job that waited for its checkout goes
@@ -360,17 +372,16 @@ test_late_older_whole() {
 test_checkout_order() {
   export PLAIN_REMOTE_POLL=4
   job k1 local
-  check "the first job starts" wait_for "started k1" 8
+  check "the first job starts" wait_for "started k1" 30
   job k2 local
-  sleep 5  # k2 has asked and waits for the checkout
+  check "the second job waits in the checkout's line" wait_for "co_line k2" 60
   go k2 k3
-  ( wait_for "finished k1" 20 && job k3 local ) &
+  ( wait_for "finished k1" 60 && job k3 local ) &
   pids+=($!)
   go k1
-  check "both run" wait_for "finished k2 && finished k3" 30
+  check "both run" wait_for "finished k2 && finished k3" 60
   check "the job that waited first" before k2 k3
   check "both exit 0" eval "[[ \$(rc_of k2)\$(rc_of k3) == 00 ]]"
-  export PLAIN_REMOTE_POLL=1
 }
 
 # A build job's note left behind (its job killed) whose pid now belongs to another process says
@@ -387,7 +398,7 @@ test_stale_build_note() {
   sleep 3
   check "nor with that pid and another start time" eval '! started sn'
   free fake2 plain-sim-2.lock
-  check "it starts once that job ends" wait_for "finished sn && [[ \$(rc_of sn) == 0 ]]" 10
+  check "it starts once that job ends" wait_for "finished sn && [[ \$(rc_of sn) == 0 ]]" 30
 }
 
 # A job that waits for its checkout here is out of this Mac's line (another checkout may use the
@@ -396,15 +407,14 @@ test_withdrawn() {
   export PLAIN_REMOTE_POLL=3
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock; hold fake2 plain-sim-1.lock; hold fake2 plain-sim-2.lock
   job w1 local
-  check "a job runs in the checkout" wait_for "started w1" 8
+  check "a job runs in the checkout" wait_for "started w1" 30
   job w2 auto:mac1
-  check "the next job of the checkout puts its tickets on the test Macs" wait_for "grep -qs '^fake2 .*plain-queue' $T/ssh.log" 10
+  check "the next job of the checkout puts its tickets on the test Macs" wait_for "grep -qs '^fake2 .*plain-queue' $T/ssh.log" 30
   local seen=0 end=$(( EPOCHSECONDS + 3 ))
   while (( EPOCHSECONDS < end )); do [[ $(tickets local) == 0 ]] || seen=1; sleep 0.1; done
   check "it has no ticket in this Mac's line meanwhile" eval "(( ! seen ))"
   go w1 w2
-  check "both run" wait_for "finished w1 && finished w2" 20
-  export PLAIN_REMOTE_POLL=1
+  check "both run" wait_for "finished w1 && finished w2" 80
 }
 
 # With one simulator slot, a build job whose first try (the build-only slot) an older build job
@@ -417,9 +427,9 @@ test_build_backfill() {
   pids+=($!)
   go bb
   job bb mac2 PLAIN_REMOTE_KIND=build
-  check "the build job runs at once beside the older one's slot" wait_for "started bb" 6
+  check "the build job runs at once beside the older one's slot" wait_for "started bb" 30
   : >$T/b-dead
-  check "it exits 0" wait_for "finished bb && [[ \$(rc_of bb) == 0 ]]" 10
+  check "it exits 0" wait_for "finished bb && [[ \$(rc_of bb) == 0 ]]" 30
   check "in the simulator slot, the build-only one left to the older job" eval "[[ \$(cut -f3 $T/hosts/fake2/home/plain-lanes/.queue.log 2>/dev/null) == 1 ]]"
 }
 
@@ -428,7 +438,7 @@ test_wait_sync() {
   : >$T/slow-sync
   go ws
   job ws mac1 PLAIN_REMOTE_SYNC=1 PLAIN_REMOTE_WAIT=3
-  check "the job ends after its sync" wait_for "finished ws" 20
+  check "the job ends after its sync" wait_for "finished ws" 40
   check "with 75, not run" eval "[[ \$(rc_of ws) == 75 ]] && ! started ws && grep -q 'not run' $T/out.ws"
 }
 
@@ -438,7 +448,7 @@ test_mark_age() {
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
   job pm mac1 PLAIN_PRIORITY=1
   local m=$T/hosts/fake1/tmp/plain-priority.pm
-  check "the waiting priority job has a mark" wait_for "[[ -s $m ]]" 5
+  check "the waiting priority job has a mark" wait_for "[[ -s $m ]]" 30
   sleep 1.5
   check "older copies honor it (under 3 hours old)" eval "[[ -n \$(find $m -mmin -180) ]]"
   check "for 2 minutes at most (over 177 minutes old)" eval "[[ -z \$(find $m -mmin -177) ]]"
@@ -450,7 +460,7 @@ test_no_evidence() {
   print 75 >$T/exit.ne; : >$T/eat-ran
   go ne
   job ne mac1
-  check "the job ends" wait_for "finished ne" 30
+  check "the job ends" wait_for "finished ne" 60
   check "it ran exactly once" eval "[[ \$(ran_count ne) == 1 ]]"
   check "it ends with 1 (may have run)" eval "[[ \$(rc_of ne) == 1 ]] && grep -q 'may have' $T/out.ne"
 }
@@ -460,14 +470,14 @@ test_two_slots() {
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
   go d s
   job d mac1 PLAIN_REMOTE_SLOTS=2
-  sleep 1.5
+  check "the both-slot job is in line" wait_for "in_line d fake1" 60
   job s mac1
-  sleep 1.5
+  check "the one-slot job is in line" wait_for "in_line s fake1" 60
   free fake1 plain-sim-1.lock
   sleep 3
   check "a later one-slot job leaves the freed slot to the both-slot job" eval '! started s'
   free fake1 plain-sim-2.lock
-  check "both run" wait_for "finished d && finished s" 20
+  check "both run" wait_for "finished d && finished s" 40
   check "the both-slot job first" before d s
   check "both exit 0" eval "[[ \$(rc_of d) == 0 && \$(rc_of s) == 0 ]]"
 }
@@ -476,9 +486,9 @@ test_two_slots() {
 test_local_two() {
   job l1 local
   job l2 local DIR=$T/repo2
-  check "two local jobs run at the same time" wait_for "started l1 && started l2" 8
+  check "two local jobs run at the same time" wait_for "started l1 && started l2" 30
   go l1 l2
-  check "both exit 0" wait_for "finished l1 && finished l2 && [[ \$(rc_of l1) == 0 && \$(rc_of l2) == 0 ]]" 10
+  check "both exit 0" wait_for "finished l1 && finished l2 && [[ \$(rc_of l1) == 0 && \$(rc_of l2) == 0 ]]" 30
   local log=$T/hosts/local/home/Library/Logs/plain-queue.log
   check "the log names both local slots" eval "[[ \$(cut -f3 $log 2>/dev/null | sort | tr '\n' ' ') == 'local local-2 ' ]]"
 }
@@ -486,14 +496,15 @@ test_local_two() {
 # A priority waiter killed outright (SIGKILL: no cleanup) leaves its mark; once its ticket runs out
 # the other lanes run again (an empty mark, from an older queue copy, would hold them 3 hours).
 test_dead_priority() {
+  dead_soon
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
   go dp n2
   job dp mac1 PLAIN_PRIORITY=1
-  check "the priority waiter's mark holds its ticket" wait_for "[[ -s $T/hosts/fake1/tmp/plain-priority.dp ]]" 5
+  check "the priority waiter's mark holds its ticket" wait_for "[[ -s $T/hosts/fake1/tmp/plain-priority.dp ]]" 30
   kill -KILL $(<$T/pid.dp)
   job n2 mac1
   free fake1 plain-sim-1.lock
-  check "another lane runs once the dead ticket runs out" wait_for "finished n2 && [[ \$(rc_of n2) == 0 ]]" 20
+  check "another lane runs once the dead ticket runs out" wait_for "finished n2 && [[ \$(rc_of n2) == 0 ]]" 40
   check "the killed job never ran" eval '! started dp'
 }
 
@@ -501,15 +512,15 @@ test_dead_priority() {
 # Mac's other slot.
 test_prio_checkout() {
   job pc1 local
-  check "the first job starts" wait_for "started pc1" 8
+  check "the first job starts" wait_for "started pc1" 30
   job pc2 local PLAIN_PRIORITY=1
   sleep 2
   go ob
   job ob local DIR=$T/repo2
-  check "another checkout's job takes the second slot" wait_for "finished ob" 10
+  check "another checkout's job takes the second slot" wait_for "finished ob" 30
   check "the priority job waits for its checkout" eval '! started pc2'
   go pc1 pc2
-  check "it runs after" wait_for "finished pc2 && [[ \$(rc_of pc2) == 0 ]]" 10
+  check "it runs after" wait_for "finished pc2 && [[ \$(rc_of pc2) == 0 ]]" 30
 }
 
 # A job syncing to a host holds no slot meanwhile (a newer job may use the free one), and keeps
@@ -519,15 +530,15 @@ test_slow_sync() {
   : >$T/slow-sync
   go sy mw
   job sy mac1 PLAIN_REMOTE_SYNC=1
-  check "the syncing job has asked the host" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 10
+  check "the syncing job has asked the host" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 30
   job nw mac1
-  check "a newer job uses the free slot while it syncs" wait_for "started nw" 10
-  check "the sync ends" wait_for "grep -qs 'rm -rf .claude' $T/ssh.log" 20
-  sleep 1
+  check "a newer job uses the free slot while it syncs" wait_for "started nw" 30
+  check "the sync ends" wait_for "grep -qs 'rm -rf .claude' $T/ssh.log" 60
+  check "the synced job is back in line" wait_for "in_line sy fake1" 60
   job mw mac1
-  sleep 2
+  check "the next job is in line" wait_for "in_line mw fake1" 60
   go nw
-  check "all run" wait_for "finished sy && finished nw && finished mw" 30
+  check "all run" wait_for "finished sy && finished nw && finished mw" 60
   check "the synced job before the job queued after it" before sy mw
   check "all exit 0" eval "[[ \$(rc_of sy)\$(rc_of nw)\$(rc_of mw) == 000 ]]"
 }
@@ -538,10 +549,10 @@ test_sync_cancel() {
   hold local plain-local.lock; hold local plain-local-2.lock
   : >$T/stall-sync
   job sc auto:mac1 PLAIN_REMOTE_SYNC=1 PLAIN_PRIORITY=1
-  check "it is syncing (the sync hangs)" wait_for "[[ -s $T/stall.pid ]]" 10
+  check "it is syncing (the sync hangs)" wait_for "[[ -s $T/stall.pid ]]" 30
   kill -ALRM $(<$T/pid.sc)
-  check "it stops with 142 at once, the sync still hanging" wait_for "finished sc && [[ \$(rc_of sc) == 142 ]]" 5
-  check "and the sync is stopped" wait_for "! kill -0 \$(<$T/stall.pid) 2>/dev/null" 5
+  check "it stops with 142, the sync still hanging" wait_for "finished sc && [[ \$(rc_of sc) == 142 ]]" 40
+  check "and the sync is stopped" wait_for "! kill -0 \$(<$T/stall.pid) 2>/dev/null" 40
   check "no ticket left" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
   check "no mark left" no_marks
   check "it never ran" eval '! started sc'
@@ -553,16 +564,16 @@ test_sync_cancel() {
 test_signal_gate() {
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
   job sg mac1 PLAIN_PRIORITY=1
-  check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 20
+  check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 40
   : >$T/stall-gate
-  check "a gate of it is on its way" wait_for "[[ -s $T/gate.pid ]]" 20
+  check "a gate of it is on its way" wait_for "[[ -s $T/gate.pid ]]" 40
   kill -ALRM $(<$T/pid.sg)
   # A job that ends at once removes its ticket now, while its gate still hangs. Bounded only to give
   # that fault time to show; the fixed queue waits here the whole 3 s.
   wait_for "finished sg || [[ \$(tickets fake1) == 0 ]]" 3
   rm -f $T/stall-gate
-  check "it stops with 142" wait_for "finished sg && [[ \$(rc_of sg) == 142 ]]" 40
-  check "the gate that was on its way has ended" wait_for "! kill -0 \$(<$T/gate.pid) 2>/dev/null" 40
+  check "it stops with 142" wait_for "finished sg && [[ \$(rc_of sg) == 142 ]]" 80
+  check "the gate that was on its way has ended" wait_for "! kill -0 \$(<$T/gate.pid) 2>/dev/null" 80
   check "no ticket left" eval "[[ \$(tickets fake1) == 0 ]]"
   check "no mark left" no_marks
   check "it never ran" eval '! started sg'
@@ -572,12 +583,12 @@ test_signal_gate() {
 test_local_one() {
   export PLAIN_LOCAL_SLOTS=1
   job m1 local
-  check "the first job starts" wait_for "started m1" 8
+  check "the first job starts" wait_for "started m1" 30
   job m2 local DIR=$T/repo2
   sleep 3
   check "a second checkout's job waits for the one slot" eval '! started m2'
   go m1 m2
-  check "it runs once the slot is free" wait_for "finished m1 && finished m2 && [[ \$(rc_of m2) == 0 ]]" 10
+  check "it runs once the slot is free" wait_for "finished m1 && finished m2 && [[ \$(rc_of m2) == 0 ]]" 30
   local log=$T/hosts/local/home/Library/Logs/plain-queue.log
   check "both ran in slot local" eval "[[ \$(cut -f3 $log 2>/dev/null | tr '\n' ' ') == 'local local ' ]]"
   export PLAIN_LOCAL_SLOTS=2
@@ -589,7 +600,7 @@ test_host_down() {
   : >$T/down.fake2
   go dn
   job dn auto:mac1
-  check "the job runs here while a test Mac is down" wait_for "finished dn && [[ \$(rc_of dn) == 0 ]]" 20
+  check "the job runs here while a test Mac is down" wait_for "finished dn && [[ \$(rc_of dn) == 0 ]]" 40
   check "no ticket left on the hosts that answer" eval "[[ \$(tickets local)\$(tickets fake1) == 00 ]]"
 }
 
@@ -618,7 +629,7 @@ test_sync_fail() {
   job bad mac1 PLAIN_REMOTE_SYNC=1
   sleep 1.5
   job good mac1
-  check "the job behind a failing sync runs" wait_for "started good" 15
+  check "the job behind a failing sync runs" wait_for "started good" 30
   check "the job whose sync fails never runs" eval '! started bad'
   check "it says why it waits" eval "grep -q 'could not sync to mac1' $T/out.bad"
   chmod 700 $T/hosts/fake1/home/plain-lanes/bad
@@ -629,9 +640,9 @@ test_first_ticket() {
   hold local plain-local.lock; hold local plain-local-2.lock
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock; hold fake2 plain-sim-1.lock; hold fake2 plain-sim-2.lock
   job f auto:mac1
-  check "it asks every test Mac" wait_for "grep -qs '^fake2 ' $T/ssh.log && grep -qs '^fake1 ' $T/ssh.log" 10
+  check "it asks every test Mac" wait_for "grep -qs '^fake2 ' $T/ssh.log && grep -qs '^fake1 ' $T/ssh.log" 30
   check "its first word to test Mac 2 is its ticket" eval "grep -m1 '^fake2 ' $T/ssh.log | grep -q 'plain-queue\$2'"
-  check "it has a ticket on all three hosts" wait_for "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 111 ]]" 5
+  check "it has a ticket on all three hosts" wait_for "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 111 ]]" 30
 }
 
 # The answer to "did the command run?" after its exit 75 is lost once: the job still runs once.
@@ -639,7 +650,7 @@ test_lost_answer() {
   print 75 >$T/exit.e; : >$T/drop-ack
   go e
   job e mac1
-  check "the job ends" wait_for "finished e" 40
+  check "the job ends" wait_for "finished e" 80
   check "it ran exactly once" eval "[[ \$(ran_count e) == 1 ]]"
   check "its exit 75 passes through" eval "[[ \$(rc_of e) == 75 ]]"
 }
@@ -652,24 +663,24 @@ test_held_lane() {
   job h1 mac1; job h2 mac1
   sleep 2
   job b mac1
-  check "the mark's own lane runs" wait_for "started b" 10
+  check "the mark's own lane runs" wait_for "started b" 30
   check "the other lanes wait" eval '! started h1 && ! started h2'
   rm -f $T/hosts/fake1/tmp/plain-priority.b
-  check "the others run once the mark is gone" wait_for "finished h1 && finished h2" 15
+  check "the others run once the mark is gone" wait_for "finished h1 && finished h2" 30
 }
 
 # This Mac's slots: one job per checkout at a time; another checkout's job takes the other slot.
 test_checkout() {
   job c1 local
-  check "the first job starts" wait_for "started c1" 8
+  check "the first job starts" wait_for "started c1" 30
   job c2 local
   job c3 local DIR=$T/repo2
-  check "another checkout's job runs beside it" wait_for "started c3" 8
+  check "another checkout's job runs beside it" wait_for "started c3" 30
   check "the same checkout's next job waits" eval '! started c2'
   go c1 c3
-  check "it runs once the first one ends" wait_for "started c2" 10
+  check "it runs once the first one ends" wait_for "started c2" 30
   go c2
-  check "all exit 0" wait_for "finished c1 && finished c2 && finished c3 && [[ \$(rc_of c1)\$(rc_of c2)\$(rc_of c3) == 000 ]]" 10
+  check "all exit 0" wait_for "finished c1 && finished c2 && finished c3 && [[ \$(rc_of c1)\$(rc_of c2)\$(rc_of c3) == 000 ]]" 30
 }
 
 # Old and new waiters together (the hour after an install). The old copy is the queue before

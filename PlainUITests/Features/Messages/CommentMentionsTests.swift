@@ -1,4 +1,5 @@
 #if DEBUG
+import UIKit
 import XCTest
 
 /// Comment mentions in the Site Comments sheet (docs/research/comment-mentions-design.md §1.5,
@@ -31,8 +32,16 @@ final class CommentMentionsTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "Thanks Ana Martín " }, "her name, one token, then a space")
         XCTAssertEqual(field.value as? String, "Thanks Ana Martín ")
         let page = app.descendants(matching: .any)["siteComments.page"].firstMatch
-        XCTAssertTrue(page.waitFor(timeout: 5), "with a mention, the page that will be sent shows")
-        XCTAssertEqual(page.label, "Page, www.nytimes.com/2026/12/09/technology/reader-mode-review.html?page=2")
+        // Design §2.1: an address too long for 3 lines is never sent and shows no capsule. This
+        // one takes about 4 at the accessibility sizes the matrix runs (its ax3 rows); the runner
+        // shares the simulator's text size.
+        let pageFits = UIApplication.shared.preferredContentSizeCategory < .accessibilityExtraLarge
+        if pageFits {
+            XCTAssertTrue(page.waitFor(timeout: 5), "with a mention, the page that will be sent shows")
+            XCTAssertEqual(page.label, "Page, www.nytimes.com/2026/12/09/technology/reader-mode-review.html?page=2")
+        } else {
+            XCTAssertFalse(page.waitFor(timeout: 3), "too long for 3 lines at this text size: no capsule, no page")
+        }
         attachEveryScreen("comment-mention-token-page")
 
         // Backspace takes the name whole; the page goes with the last mention.
@@ -46,12 +55,14 @@ final class CommentMentionsTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard is up")
         XCTAssertTrue(row.waitForStableFrame(timeout: 5), "the strip has settled above the keyboard")
         row.tap()
-        XCTAssertTrue(page.waitFor(timeout: 5))
-
-        let leaveOut = app.buttons["siteComments.removePage"].firstMatch
-        XCTAssertEqual(leaveOut.label, "Leave Out Page")
-        leaveOut.tap()
-        XCTAssertTrue(page.waitForAbsence(timeout: 5), "left out: the capsule goes for this draft")
+        XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "Thanks Ana Martín " }, "picked again")
+        if pageFits {
+            XCTAssertTrue(page.waitFor(timeout: 5))
+            let leaveOut = app.buttons["siteComments.removePage"].firstMatch
+            XCTAssertEqual(leaveOut.label, "Leave Out Page")
+            leaveOut.tap()
+            XCTAssertTrue(page.waitForAbsence(timeout: 5), "left out: the capsule goes for this draft")
+        }
         field.typeText("for the tip")
         app.buttons["siteComments.post"].firstMatch.tap()
         let posted = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "siteComment.mention", "Ana Martín")).firstMatch
@@ -140,7 +151,11 @@ final class CommentMentionsTests: XCTestCase {
         XCTAssertTrue(address.waitFor(timeout: 20))
         address.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
-        XCTAssertTrue(app.descendants(matching: .any)["siteCommentsSheet"].firstMatch.waitFor(timeout: 30), "the thread opens")
+        let sheet = app.descendants(matching: .any)["siteCommentsSheet"].firstMatch
+        XCTAssertTrue(sheet.waitFor(timeout: 30), "the thread opens")
+        // The screens attached for review show the sheet in place, not on its way up (the
+        // 2026-12-11 matrix caught the thread mid-reveal on 4 rows).
+        XCTAssertTrue(sheet.waitForStableFrame(timeout: 5), "the sheet has settled")
         return app
     }
 }

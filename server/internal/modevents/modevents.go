@@ -829,12 +829,13 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 
 // repairStaleBan reverses an active ban decision that is not the account's
 // ban now (a previous build lifted the ban, or lifted it and banned again,
-// during a deploy), and answers its waiting appeal. The push and the email
-// ("open again") go only when the account is open: a ban in force gets its
-// own decision, and nobody is told it ended.
+// during a deploy), and answers its waiting appeal. The toast, the push and
+// the email ("open again") go only when the account is open: a ban in force
+// gets its own decision, and nobody is told the old one ended.
 func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now time.Time) error {
-	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', reversed_at = $2, rev = rev + 1, toast_rev = rev + 1, changed_at = $2
-		WHERE id = $1`, e.ID, now); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', reversed_at = $2, rev = rev + 1,
+		toast_rev = CASE WHEN $3 THEN toast_rev ELSE rev + 1 END, changed_at = $2
+		WHERE id = $1`, e.ID, now, banned); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE mod_appeals SET state = 'reversed', answered_at = $2, answered_by = 'server' WHERE event_id = $1 AND state = 'waiting'`, e.ID, now); err != nil {

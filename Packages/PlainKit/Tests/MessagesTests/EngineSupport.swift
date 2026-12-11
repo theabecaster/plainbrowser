@@ -209,19 +209,14 @@ struct TestDevice: Sendable {
         return TestDevice(engine: engine, probe: probe, secrets: secrets)
     }
 
-    /// Plain closed and its store shut, before a test removes the folder the store lives in (or
-    /// opens another engine on it). A folder removed under an open store unlinks files SQLite
-    /// still uses: the engine's work that is still running then fails with SQLITE_IOERR_VNODE
-    /// (6922), logged as "vnode unlinked while in use" and "disk I/O error in PRAGMA
-    /// schema_version", and retried by the orphaned engine for the rest of the run, in whatever
-    /// test runs then. Call it instead of `setActive(false)`, which forgets the stream's task: the
-    /// boot is waited for (it opens the store before the engine holds it), the loops and
-    /// transfers are stopped and waited for, then all the work they started. Every step runs even
-    /// when one before it timed out; a timeout is recorded as an issue. False when one did: the
-    /// caller keeps the folder, since a store may still be open in it.
+    /// Plain closed, and everything it started ended, in this order: the boot (it opens the
+    /// store before the engine holds it); then, in one step, the loops and transfers stopped and
+    /// their tasks taken, with an enrollment or sign-out under way (stopping them forgets them);
+    /// then those tasks and all the side work they started. `setActive(true)` opens Plain again.
+    /// Every step runs even when one before it timed out; a timeout is recorded as an issue and
+    /// the result is false.
     @discardableResult
-    func shutDown() async -> Bool {
-        await probe.stop()
+    func close() async -> Bool {
         let engine = engine
         var clean = true
         func step(_ what: String, _ condition: @Sendable () async -> Bool) async {
@@ -247,6 +242,21 @@ struct TestDevice: Sendable {
         await step("the work under way to end") { await engine.shutDownEnded }
         // A due-transfers pass that ran meanwhile may have set a wake for a later retry.
         await engine.stopTransfers()
+        return clean
+    }
+
+    /// Plain closed (`close`) and its store shut, before a test removes the folder the store
+    /// lives in (or opens another engine on it). A folder removed under an open store unlinks
+    /// files SQLite still uses: the engine's work that is still running then fails with
+    /// SQLITE_IOERR_VNODE (6922), logged as "vnode unlinked while in use" and "disk I/O error in
+    /// PRAGMA schema_version", and retried by the orphaned engine for the rest of the run, in
+    /// whatever test runs then. Call it instead of `setActive(false)`, which forgets the
+    /// stream's task. False when a step timed out or the store did not close: the caller keeps
+    /// the folder, since a store may still be open in it.
+    @discardableResult
+    func shutDown() async -> Bool {
+        await probe.stop()
+        var clean = await close()
         // Its close error, which `MessagesStore.close` drops, decides too: a connection left open
         // keeps the folder.
         if let store = await engine.store {

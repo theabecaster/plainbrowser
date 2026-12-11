@@ -40,6 +40,9 @@ extension MessagesEngine {
         try await d.signUp(name: handle, handle: handle)
         if !name.isEmpty { try await d.engine.setProfile(MessagesProfile(name: name)) }
         try await connect(d)
+        // Nothing the sign-up and connect started (a request recheck, owed statements) still
+        // runs when the test acts.
+        try await settled(d)
         return d
     }
 
@@ -48,11 +51,11 @@ extension MessagesEngine {
         try await eventually("connected", seconds: 30) { await d.probe.connection == .connected }
     }
 
-    /// Plain closed on `d`, and nothing it started still runs (side work, an upload): what the
-    /// test puts in place next is not picked up meanwhile.
+    /// Plain closed on `d`, and nothing it started still runs (`TestDevice.close`: the loops,
+    /// uploads and downloads joined, then the side work): what the test puts in place next is
+    /// not picked up meanwhile.
     private func closed(_ d: TestDevice) async throws {
-        try await d.engine.closeForTest()
-        try await eventually("the phone's work to end") { await d.engine.workEnded }
+        try #require(await d.close())
     }
 
     private func stop(_ devices: TestDevice...) async {
@@ -480,8 +483,7 @@ extension MessagesEngine {
             #expect(await name(t.ben, of: t.anaID) == nil)
             #expect(await queued() == (state < 0 ? nil : 0))
             #expect(await flags(t.ana, t.conversation) == "waits=1 proven=0 owed=0")
-            await t.ana.engine.setActive(false)
-            try await eventually("offline") { await t.ana.probe.connection != .connected }
+            try await closed(t.ana)
         }
         // Ben accepts for real: the name that waited goes.
         try await connect(t.ana)
@@ -711,8 +713,9 @@ extension MessagesEngine {
             }) ?? nil) ?? "gone"
         }
         try await eventually("the photo is up, its message ready", seconds: 30) { let now = await item(); return !now.hasPrefix("6") && now != "gone" }
-        await t.ana.engine.setActive(false)
-        try await eventually("offline") { await t.ana.probe.connection != .connected }
+        // Closed while her bundles are still refused: no post that passed the gate before the
+        // cut-over reaches the server after.
+        try await closed(t.ana)
         await t.ana.engine.setAcceptProofFrom(0)
         await server.holdBundles(of: "ana", false)
         try await connect(t.ana)
@@ -913,6 +916,9 @@ extension MessagesEngine {
         try await ben.acceptRequest(trip)
         let two = try await cat.engine.createGroup(name: "Two", memberAccountIDs: [benID])
         try await ben.acceptRequest(two)
+        // Nothing Ben's phone started so far (owed statements at a connect) can take the lost
+        // answer's place.
+        try await settled(ben)
         // Ana's DM: the statement goes, and its answer never comes.
         await server.loseAnswer("/accept", times: 1)
         let first = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)

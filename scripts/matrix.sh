@@ -407,7 +407,7 @@ for row in $rows; do
   fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
       TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE=$size \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \

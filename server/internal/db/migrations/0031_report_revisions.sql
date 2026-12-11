@@ -142,12 +142,15 @@ CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
 -- A kept report's release time (review 64): while a decision rests on a
 -- report, report_keeps holds its hold_released_at at kept_until, so the
 -- previous build's retention (which skips a report released less than 7
--- days ago) keeps it too. Any write of an earlier release time, by either
--- build (the previous build's `reports hold <id> off` writes now), leaves
--- kept_until in place and is remembered as the report's own release
--- (prev_released_at), which the retention job puts back once nothing rests
--- on the report (modevents.releaseKeeps deletes the keep row first, so its
--- write goes through). Under the report row's lock, then the keep row's:
+-- days ago) keeps it too. Any other release time written while the keep
+-- row exists, by either build (the previous build's `reports hold <id> off`
+-- writes now), is remembered as the report's own release
+-- (prev_released_at, review 65: a release later than kept_until too), and
+-- the report keeps the later of the two, so neither the keep nor the
+-- release's own 7 days is cut short. The retention job puts it back once
+-- nothing rests on the report (modevents.releaseKeeps deletes the keep row
+-- first, so its write goes through). A write of kept_until itself is the
+-- keep's own (KeepReports, 0032's backfill) and changes nothing here. Under the report row's lock, then the keep row's:
 -- the package's order. Here beside the id triggers, on the lock this
 -- migration takes anyway; until mod_notices has made report_keeps it lets
 -- every write through.
@@ -167,10 +170,10 @@ BEGIN
     END IF;
     UPDATE report_keeps k SET prev_released_at = NEW.hold_released_at
     WHERE k.kind = TG_ARGV[0] AND k.report_id = rid
-      AND (NEW.hold_released_at IS NULL OR NEW.hold_released_at < k.kept_until)
+      AND NEW.hold_released_at IS DISTINCT FROM k.kept_until
     RETURNING k.kept_until INTO kept;
     IF FOUND THEN
-        NEW.hold_released_at := kept;
+        NEW.hold_released_at := greatest(NEW.hold_released_at, kept);
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;

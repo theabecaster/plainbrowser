@@ -173,6 +173,28 @@ extension ConversationViewController {
         withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor, all: true, elsewhere: alsoLoaded) }
     }
 
+    /// The chat's gallery tells how every item it has loaded stands now (`isHidden`: its mark as
+    /// the store has it, or `ChatSummary.hiddenMessageIDs`; `carriesMedia`), the whole set each
+    /// time it reads them, and an empty one when it closes: one this visit showed that was hidden
+    /// again since, or that is gone, covers again with its quotes here, and one no longer hidden
+    /// stops keeping the chat open.
+    func noteGalleryItems(_ items: [(id: UUID, isHidden: Bool, carriesMedia: Bool)]) {
+        let hides = hidesMedia
+        let raw = model.messages(in: conversationID)
+        // Those loaded here are the history's own to judge (`coverRehidden`).
+        let loaded = Set(raw.lazy.map(\.id))
+        let gone = hiddenVisit.noteElsewhere(
+            items.filter { !loaded.contains($0.id) }.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) }, loadedHere: loaded
+        )
+        if !gone.isEmpty {
+            // Quotes of them here read "Hidden message" again, and anything open of them closes.
+            revoke(gone, quoting: gone, animated: isShowing && view.window != nil)
+            measure(shownMessages(), width: columnWidth)
+        }
+        if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
+        updateHiddenHeader(raw)
+    }
+
     /// Hide: covered at once, here and on the account's other devices. No ask: covering never
     /// shows anything.
     func hide(_ message: ChatMessage) {
@@ -223,7 +245,9 @@ extension ConversationViewController {
     ///   - elsewhere: hidden messages Show All found loaded outside this history (the gallery's).
     private func reveal(_ ids: [UUID], at anchor: UUID?, all: Bool, elsewhere: Set<UUID> = []) {
         let raw = model.messages(in: conversationID)
-        let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
+        // What the tap found, here or in the gallery, loaded here now (a gallery item may have
+        // paged in during the ask: Codex round 39).
+        let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(Set(ids).union(elsewhere))
         // The gallery's, not loaded here: shown as they are, the history has nothing to move.
         let others = elsewhere.subtracting(raw.lazy.map(\.id)).subtracting(hiddenVisit.shown)
         guard !covered.isEmpty || !others.isEmpty else {
@@ -236,7 +260,8 @@ extension ConversationViewController {
         #if DEBUG
         HiddenTrace.begin(all ? "showAll" : "showOne", target: anchor.flatMap { covered.contains($0) ? $0 : nil } ?? firstOnScreen(covered), in: self)
         #endif
-        hiddenVisit.show(covered.union(others), in: raw, hidesMedia: hidesMedia)
+        hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
+        if !others.isEmpty { hiddenVisit.showElsewhere(others) }
         lastCovered.subtract(covered)
         for id in covered { coverMoves[id] = false }
         hiddenAnchor = anchor

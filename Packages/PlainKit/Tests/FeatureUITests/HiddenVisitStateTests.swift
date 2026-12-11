@@ -45,6 +45,46 @@ import Testing
         #expect(visit.shown.isEmpty && !visit.mayShow)
     }
 
+    /// A gallery item Show All showed keeps the chat open while it is hidden, and covers again
+    /// when it is hidden anew after an Unhide (Codex round 39).
+    @Test func aGalleryItemShownByShowAllFollowsItsHiding() {
+        let state = HiddenVisitState()
+        var visit = HiddenVisit()
+        visit.confirm()
+        let item = UUID()
+        visit.showElsewhere([item])
+        visit.noteElsewhere([(item, true, false)])
+        state.record(visit, hidesMedia: false)
+        #expect(!state.isCovered(id: item, isHidden: true, carriesMedia: false))
+        // Nothing hidden loaded here shows, but the gallery's item does: the chat stays open.
+        visit.closeIfNothingShows([], hidesMedia: false)
+        #expect(visit.mayShow)
+        // Unhidden on another phone, then hidden again: a new Hide, so it covers.
+        visit.noteElsewhere([(item, false, false)])
+        #expect(visit.noteElsewhere([(item, true, false)]) == [item])
+        state.record(visit, hidesMedia: false)
+        #expect(state.isCovered(id: item, isHidden: true, carriesMedia: false))
+        visit.closeIfNothingShows([], hidesMedia: false)
+        #expect(!visit.mayShow, "nothing hidden shows any more")
+    }
+
+    /// A gallery item shown by Show All that is gone (unsent, deleted, the gallery closed) is
+    /// shown no more and keeps nothing open; the header says Hide Again while a gallery item
+    /// shows, even with nothing hidden loaded here (Codex rounds 41 and 42).
+    @Test func aGoneGalleryItemEndsItsGrantAndTheHeaderFollowsTheGallery() {
+        var visit = HiddenVisit()
+        visit.confirm()
+        let item = UUID(), other = UUID()
+        visit.showElsewhere([item])
+        visit.noteElsewhere([(item, false, true), (other, false, false)])
+        #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .hideAgain)
+        #expect(visit.noteElsewhere([(other, false, false)]) == [item])
+        #expect(!visit.shown.contains(item))
+        visit.closeIfNothingShows([], hidesMedia: true)
+        #expect(!visit.mayShow, "nothing hidden shows: the next show asks")
+        #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .none)
+    }
+
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {
         let loaded = [Self.text("b"), Self.text("c")]
         let state = HiddenVisitState()

@@ -105,7 +105,7 @@ func TestOldBuildHoldOffKeepsAKeptReport(t *testing.T) {
 		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, ben.id, m, ben.device, ids.NewV4(), ana.id, e.clock.Now())
 	e.exec(`UPDATE comment_reports SET hold = true, hold_reason = 'lawyer' WHERE id = $1`, cr)
 	e.exec(`UPDATE reports SET hold = true, hold_reason = 'lawyer' WHERE report_id = $1`, m)
-	e.clock.Advance(80 * day)
+	e.clock.Advance(85 * day)
 	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "2")
 	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 2 WHERE id = $1`, ana.id, e.clock.Now())
 	e.exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 2, $2, $3)`, ana.id, m, e.clock.Now())
@@ -117,7 +117,7 @@ func TestOldBuildHoldOffKeepsAKeptReport(t *testing.T) {
 	released := e.clock.Now()
 	e.exec(oldHoldOffCommentReport, cr, released)
 	e.exec(oldHoldOffReport, m, released)
-	// Eight days after the release, 108 after the reports: its purge runs.
+	// Eight days after the release, 93 after the reports: its purge runs.
 	e.clock.Advance(8 * day)
 	e.oldPurge()
 	e.runJob("expire_reports")

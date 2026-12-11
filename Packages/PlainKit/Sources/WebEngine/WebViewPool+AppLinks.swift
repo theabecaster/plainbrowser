@@ -155,6 +155,7 @@ extension WebViewPool {
         guard action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
               isTapped(tab, isLinkActivation: true) else { return }
         tappedNavigations &+= 1
+        tab.pageRequests &+= 1
     }
 
     /// Whether the user tapped for the navigation being decided now (`AppLinkRules.isTapped`).

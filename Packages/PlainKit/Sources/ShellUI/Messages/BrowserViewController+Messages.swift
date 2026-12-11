@@ -836,6 +836,9 @@ extension BrowserViewController {
         }
         state.isOfferingCardToApp = true
         let offer = state.cardOfferGeneration
+        // The page beside (or under) Messages now, and how many pages had been asked of it.
+        let page = currentTab
+        let pageRequests = page?.pageRequests
         let scene = view.window?.windowScene
         Task { [weak self, weak controller] in
             let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
@@ -843,8 +846,10 @@ extension BrowserViewController {
             self.messagesUI.isOfferingCardToApp = false
             // A page asked for meanwhile (a tab picked, an address, a page from outside) is the
             // newer intent: the post does not open over it.
-            // So does Messages closed or another section in the pane meanwhile (Codex r54).
-            guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen else { return }
+            // So does Messages closed or another section in the pane meanwhile (Codex r54), and
+            // any page asked of that tab, by whatever door (Codex r55).
+            guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen,
+                  self.currentTab === page, self.currentTab?.pageRequests == pageRequests else { return }
             self.messagesOpenPostInPlain(post, from: controller)
         }
     }
@@ -870,11 +875,11 @@ extension BrowserViewController {
             return
         }
         guard event.type == .touches, let touches = event.allTouches else { return }
-        let messagesViews = [messagesUI.surface?.view, sidePaneUI.controller?.view, sidePaneUI.divider?.touchArea].compactMap { $0 }
+        let messagesViews = [messagesUI.surface?.view, sidePaneUI.controller?.view].compactMap { $0 }
         for touch in touches where touch.phase == .began {
-            guard let hit = touch.view, messagesViews.contains(where: { hit.isDescendant(of: $0) }) else {
-                return messagesNewerPageAsked()
-            }
+            if let hit = touch.view, messagesViews.contains(where: { hit.isDescendant(of: $0) }) { continue }
+            if sidePaneUI.divider?.takesTouch(at: touch.location(in: view)) == true { continue }
+            return messagesNewerPageAsked()
         }
     }
 

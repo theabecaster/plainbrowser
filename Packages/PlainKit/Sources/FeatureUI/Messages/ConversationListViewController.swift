@@ -185,8 +185,12 @@ final class ChatHeaderView: UIView {
             configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
                 .font: UIFont.preferredFont(forTextStyle: .headline),
             ]))
+            // One line at its full width: the title in the middle gives way first. At an
+            // accessibility size on the SE, Spanish "Listo" broke into "Lis-/to" (spanish matrix).
+            configuration.titleLineBreakMode = .byClipping
         }
         button.configuration = configuration
+        button.setContentCompressionResistancePriority(title == nil ? .defaultHigh : .required, for: .horizontal)
         button.contentHorizontalAlignment = alignment
         button.maximumContentSizeCategory = .accessibilityMedium
         button.accessibilityLabel = label

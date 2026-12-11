@@ -226,8 +226,13 @@ public final class PassportHost {
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        top.present(host, animated: true) {
+        top.present(host, animated: true) { [weak host] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
+            #if DEBUG
+            // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while
+            // a presentation is still running (a first tap on Add Friends' field missed that way).
+            host?.view.accessibilityValue = "presented"
+            #endif
         }
     }
 

@@ -41,6 +41,13 @@ struct CardFieldShaperTests {
         #expect(edit("03/29", 5, 0, "5", .expiry) == nil)
     }
 
+    @Test func aDigitTypedIntoAFullExpiryMovesTheCaretOn() {
+        // "12/|22", then "2" and "9": the year becomes 29, the last digit falls off.
+        let two = edit("12/22", 3, 0, "2", .expiry)
+        #expect(two == Edit(text: "12/22", caret: 4))
+        #expect(edit("12/22", 4, 0, "9", .expiry) == Edit(text: "12/29", caret: 5))
+    }
+
     @Test func deleteAtTheEndTakesOneDigitAndTheSlashGoesWithTheMonth() {
         #expect(edit("03/29", 4, 1, "", .expiry) == Edit(text: "03/2", caret: 4))
         #expect(edit("03/2", 3, 1, "", .expiry) == Edit(text: "03/", caret: 3))

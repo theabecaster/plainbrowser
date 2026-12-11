@@ -145,7 +145,8 @@ private struct CardExpiryView: UIViewRepresentable {
 
     func updateUIView(_ field: CardExpiryInput, context: Context) {
         context.coordinator.parent = self
-        if field.currentText != text { field.place(text, caret: (text as NSString).length) }
+        // Text set from outside (the scanner, a saved card); never over text still being composed.
+        if field.currentText != text, field.markedTextRange == nil { field.place(text, caret: (text as NSString).length) }
         field.wantsFocus = isFocused
     }
 
@@ -253,7 +254,8 @@ private struct CardNumberView: UIViewRepresentable {
 
     func updateUIView(_ view: CardNumberInput, context: Context) {
         context.coordinator.parent = self
-        if view.currentText != text { view.place(text, caret: (text as NSString).length) }
+        // Text set from outside (the scanner, a saved card); never over text still being composed.
+        if view.currentText != text, view.markedTextRange == nil { view.place(text, caret: (text as NSString).length) }
         view.wantsFocus = isFocused
     }
 

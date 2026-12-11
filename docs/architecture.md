@@ -454,14 +454,16 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
   `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
   seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
 - **Tasks:** every task the engine starts (loops, wakes, one-shot work, transfers, the publish
-  pump, file and crypto work off the engine) and every request a caller makes
-  (`OwnedMessagesEngine`, what `MessagesService.live` holds) registers with one owner,
-  `EngineTasks`; only `EngineTasks.swift` creates a task (`check.sh` lint). `close()` refuses
-  new tasks, cancels every task and waits until none is left. Sign Out shows the signed-out
-  state at the tap, then behind it waits at most `messagesSignOutTaskWait` for the tasks (one
-  still running is let go and its kind logged), closes the store and removes its files; an erase
-  that cannot wait (an account deleted elsewhere) cancels now and lets the store go when the
-  last task ends, and the next store opens after.
+  pump, file and crypto work off the engine) and every request a caller makes registers with
+  one owner, `EngineTasks`; only `EngineTasks.swift` creates a task (`check.sh` lint). `close()`
+  refuses new tasks, cancels every task and waits until none is left.
+- **Sessions:** `MessagesService.live` holds `OwnedMessagesEngine`, one `MessagesEngine` per
+  signed-in session, each with its store in `<root>/Stores/<name>`. Sign Out, Delete Account and
+  the confirmed switch leave the session at the tap: the old engine's fence shuts (no Keychain,
+  root or App Group write from then on), a fresh engine takes its place and the listeners
+  (`PhoneShared`) hear only it. Behind the screen the old engine flushes (Sign Out), waits at
+  most `messagesSignOutTaskWait` for its tasks, and lets its store and folder go when its last
+  task ended; the next launch removes any folder left.
 - **Receive:** the event stream while the app is active, the queue on every connect. Each row is
   opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
   `ContactTrust`), then its effect, its replay record and the queue cursor commit in one

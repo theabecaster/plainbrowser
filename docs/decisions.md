@@ -15329,29 +15329,55 @@ the screen.
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
 
-## Messages engine: one owner for every task; Sign Out waits behind the screen, 2 s bound (2026-12-11, fix-accept-proof-waits)
+## Messages engine: one owner for every task; Sign Out: one engine per session (2026-12-11, fix-accept-proof-waits)
 
 - **What broke.** Tests removed a store's folder while engine work still ran (1,713 "vnode
   unlinked while in use" lines from 16 suites in one CI run), and Sign Out closed the store and
   removed its files the same way in the app. Ten review rounds of a barrier that listed tasks by
-  name each found one more task it missed.
-- **Chosen.** Every task the engine starts registers with one owner, `EngineTasks`, in the step
-  that starts it: loops, wakes, one-shot work, transfers, the publish pump, file and crypto work
-  off the engine (`tasks.detached`), and every request a caller makes (`OwnedMessagesEngine`,
-  the engine as `MessagesService.live` reaches it). Only `EngineTasks.swift` creates a task;
-  `scripts/lib/engine_tasks.py` (run by `check.sh`) fails on any other. The transport starts no
-  task of its own: the event stream is read in its reader's task, an upload's progress stops
-  with the upload. `close()` works in a fixed order: closed (nothing new starts), every task
-  cancelled, then a wait until none is left. Tests call only that close.
-- **Sign Out (owner: state is never unclear).** The tap takes effect on screen at once: the
-  signed-out state goes out first, the loops stop, events that would show the account are held
-  back and the app's requests wait until the erase is done (they then run on no account). The
-  token is kept as pending first, so a crash from that instant on finishes the erase at the next
-  start. Behind the screen: the flush of what the account lacks (`messagesSignOutFlushWait`),
-  then the wait for the engine's tasks, at most `messagesSignOutTaskWait` (2 s), then the erase.
-  A task still running at the bound is let go: its kind is logged (never its content), it holds
-  nothing up and can start nothing, and the store is closed under it. Delete Account and the
-  confirmed account switch erase the same way.
+  name each found one more task it missed. Then review round 12 showed that a bounded Sign Out
+  in the same engine is not enough: a task let go at the bound still runs engine code, and a
+  late answer (an `adopt`, a `setHandle`) wrote into whatever session the engine held by then;
+  the store's close waited on busy SQLite readers, and two leftovers reads ran outside any
+  deadline.
+- **Chosen: one owner.** Every task the engine starts registers with one owner, `EngineTasks`,
+  in the step that starts it: loops, wakes, one-shot work, transfers, the publish pump, file and
+  crypto work off the engine (`tasks.detached`), and every request a caller makes (`call`).
+  Only `EngineTasks.swift` creates a task; `scripts/lib/engine_tasks.py` (run by `check.sh`)
+  fails on any other. The transport starts no task of its own. `close()` works in a fixed order:
+  closed (nothing new starts), every task cancelled, then a wait until none is left. Tests call
+  only that close.
+- **Chosen: one engine per signed-in session (design B, the lead's ruling).** The app holds
+  `OwnedMessagesEngine`, which holds the current `MessagesEngine` and the phone's listeners
+  (`PhoneShared`). Each session keeps its store in a folder of its own (`<root>/Stores/<name>`,
+  named in `session.json`). Sign Out, Delete Account and the confirmed switch run one at a time
+  and leave the session in one step at the tap (`MessagesEngine.leaveNow`): the old engine
+  refuses requests and cancels its tasks; Sign Out keeps the token as a pending sign-out; the
+  device's Keychain items go (the account key too for a deletion); `session.json`, the profile
+  photo, the App Group session file and the extensions' snapshot say signed out; the screen gets
+  the signed-out state; and the old engine's fence shuts (`EngineFence`): from then on it writes
+  no Keychain item, no root file and no App Group file, and its Keychain reads find nothing but
+  the account key. In the same step the wrapper makes a fresh engine and the listeners hear only
+  it. A new sign-in goes to that engine and opens a new folder at once; it never waits.
+- **Behind the screen, on the old engine.** Sign Out sends what the account lacks with the token
+  it held (`messagesSignOutFlushWait`; the reads of what is left are bounded too), keeps the rest
+  beside the pending sign-out, then waits for its own tasks for at most `messagesSignOutTaskWait`
+  (2 s). A task still running is let go: its kind is logged, it starts nothing, and it can reach
+  only the old engine and the old folder. The old store is closed and its folder removed when
+  its last task ended (off every task's thread, so a busy reader holds nothing up), or at the
+  next launch (the start removes every folder but the current session's). The current engine
+  then sends the server side of the sign-out; its own pass leaves a pending sign-out alone while
+  the old engine's flush runs.
+- **Conditions, each with a test.** (a) Nothing of a signed-out account survives a relaunch
+  (`EngineCloseTests.nothingOfASignedOutAccountOutlivesALaunch`). (b) The extensions' snapshot
+  and the session file flip at the tap (`theExtensionsSeeTheSignOutAtTheTap`). (c) Disk use is
+  bounded: at most `messagesDetachedStoresMax` (1) left folders; a further Sign Out removes the
+  oldest at once (`twoSignOutsKeepAtMostOneLeftFolder`). (d) An upgrade from the single root
+  store keeps the signed-in person's data (`SessionStoreFolderTests`). A stuck task cannot reach
+  the next session (`aStuckTaskCannotReachTheNextSession`). Sign Out returns at the tap, so it
+  never shows a spinner longer than before and never fails because of a stuck task.
 - **Rejected.** Listing tasks by name in the barrier (did not converge); waiting without a bound
-  (one stuck task would keep an account on the phone); refusing the app's requests during Sign
-  Out (a sign-in tapped on the signed-out screen would fail).
+  (one stuck task would keep an account on the phone); a bounded erase inside the same engine
+  (design A: a task let go still wrote into the next session, round 12); a store folder per
+  session without a new engine (the old task reads the engine's current session and token when
+  it resumes); holding the app's requests until the erase (a sign-in after Sign Out waited up to
+  5 s).

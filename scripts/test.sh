@@ -179,20 +179,26 @@ if [[ $swift != none ]]; then
 fi
 
 # keep_failed <bundle or log...>: a run that failed or was FLAKY keeps its evidence (result bundles
-# with their screenshots and recording, and logs) in build/test-kept/<time>-<pid>-<name>/, outside
+# with their screenshots and recording, and logs) in <root>/<time>-<pid>-<name>/, outside
 # build/test, which the next run here and every check.sh clear: a loop of repeats keeps each
 # failure's evidence (a DarkPages bar-swipe failure, 1 of 15, lost its screenshots that way,
-# 2026-12-11). The newest PLAIN_KEEP_FAILED (default 5) are kept (bundles are large); check.sh
-# brings them back and removes them from the test Mac.
+# 2026-12-11). <root> is PLAIN_KEEP_DIR (check.sh gives each job its own, and brings it back), else
+# build/test-kept/loose. The newest PLAIN_KEEP_FAILED (default 5) in <root> are kept (bundles are
+# large). Best effort: nothing here can change a verdict or stop the script.
 keep_failed() {
-  local n=${PLAIN_KEEP_FAILED:-5} src dest=build/test-kept/$(date +%Y%m%d-%H%M%S)-$$-${1:t:r}
+  local n=${PLAIN_KEEP_FAILED:-5} root=${PLAIN_KEEP_DIR:-build/test-kept/loose} src dest
   [[ $n == <-> ]] || n=5
-  mkdir -p $dest || return 0
+  dest=$root/$(date +%Y%m%d-%H%M%S)-$$-${1:t:r}
+  { mkdir -p $dest; } 2>/dev/null || { print -r -- "  could not keep the evidence ($dest)"; return 0; }
   for src in "$@"; do
-    [[ -e $src ]] && cp -R $src $dest/ 2>/dev/null
+    if [[ -e $src ]]; then
+      { cp -R $src $dest/; } 2>/dev/null || print -r -- "  could not keep $src"
+    fi
   done
-  local kept=(build/test-kept/*(N/On))
-  (( ${#kept} > n )) && rm -rf ${kept[$((n + 1)),-1]}
+  local kept=($root/*(N/On))
+  if (( ${#kept} > n )); then
+    { rm -rf ${kept[$((n + 1)),-1]}; } 2>/dev/null || true
+  fi
   print -r -- "  kept for evidence: $dest"
   return 0
 }
@@ -208,6 +214,7 @@ run_tests() {
     failed=1
     note "FAIL $label: no results, the build or the runner failed ($log)"
     grep -E 'error:|failed' $log | sort -u | head -15 || true
+    keep_failed $log
     return
   fi
   read p f s secs <<<"$(python3 $results xcresult-count $bundle)"

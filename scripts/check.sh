@@ -132,7 +132,10 @@ q=$(jq -r '.quarantined | length' <<<$plan)
 # The job: one queued command, every test.sh run in it, whatever fails.
 # First line: the tree the lane holds (plain-remote snapshots what it copied), so the result is
 # recorded only for exactly that content.
-cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
+# Each job keeps its failing runs' evidence in a folder of its own (scripts/test.sh keep_failed), so
+# bringing it back never takes another job's.
+keep_id=$(date +%Y%m%d-%H%M%S)-$$
+cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && export PLAIN_KEEP_DIR=build/test-kept/$keep_id && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
@@ -178,10 +181,15 @@ excl=(--exclude '*.xcresult')
 (( rc )) && excl=()
 rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
-# Failing and FLAKY runs' kept evidence (scripts/test.sh keep_failed): brought back, then removed there.
-if rsync -az --remove-source-files "$ssh_host:plain-lanes/$lane/build/test-kept/" "$out/kept/" 2>/dev/null; then
-  ssh "$ssh_host" "find plain-lanes/$lane/build/test-kept -mindepth 1 -type d -empty -delete" 2>/dev/null || true
-  [[ -n $(ls $out/kept 2>/dev/null) ]] && print "check.sh: failure evidence in $out/kept/" || rmdir $out/kept 2>/dev/null
+# This job's kept evidence of failing and FLAKY runs (scripts/test.sh keep_failed): brought back,
+# then removed there only once the copy is whole. Best effort: never changes the verdict.
+if ssh "$ssh_host" "test -d plain-lanes/$lane/build/test-kept/$keep_id" 2>/dev/null; then
+  if rsync -az "$ssh_host:plain-lanes/$lane/build/test-kept/$keep_id/" "$out/kept/" 2>/dev/null; then
+    ssh "$ssh_host" "rm -rf plain-lanes/$lane/build/test-kept/$keep_id" 2>/dev/null || true
+    print "check.sh: failure evidence in $out/kept/"
+  else
+    print -u2 "check.sh: could not bring back the failure evidence; it stays on $host in plain-lanes/$lane/build/test-kept/$keep_id"
+  fi
 fi
 ln -sfn ${out:t} build/check/latest
 if [[ -s $out/flaky.txt ]]; then

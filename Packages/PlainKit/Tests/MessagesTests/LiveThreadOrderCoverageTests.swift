@@ -515,13 +515,14 @@ struct LiveThreadOrderCoverageTests {
         }
         // Both reactions reached both phones (each on the message it was for), so the order
         // below is read after them, not before they land.
+        let liked = ids["a1"], loved = ids["b1"]
         try await eventually("both phones see both reactions", seconds: 30) {
             for p in [ana, ben] {
                 let items = await p.engine.messages(conversationID: c, limit: 500).items
                 func has(_ emoji: String, on id: String?) -> Bool {
                     items.first { $0.id == id }?.reactions.contains { $0.emoji == emoji } == true
                 }
-                guard has("👍", on: ids["a1"]), has("❤️", on: ids["b1"]) else { return false }
+                guard has("👍", on: liked), has("❤️", on: loved) else { return false }
             }
             return true
         }

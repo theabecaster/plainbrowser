@@ -160,6 +160,13 @@ actor FakeServer: MessagesTransport {
         proofTokens.remove(token)
         endedAccount[token] = nil
     }
+    /// A token of an earlier run, whose first Start Fresh ended its session: the server names it
+    /// a proof for `name`'s account, as `endSessions` does with `proofOnReplace`.
+    func endAsProof(_ token: String, of name: String) {
+        ended[token] = "device_replaced"
+        proofTokens.insert(token)
+        endedAccount[token] = name
+    }
     /// Tokens whose session_invalid answer says "proof": true.
     private(set) var proofTokens: Set<String> = []
     /// Each Start Fresh's `ended` list as sent (nil: absent).

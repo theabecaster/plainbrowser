@@ -585,23 +585,38 @@ struct ResetProofTests {
         #expect(kept)
     }
 
-    /// A full room of older runs' proofs and as many newer tokens that the check finds are proofs
-    /// too (review rx-code10): promoting the newer ones never brings an older one back, and the
-    /// newest eight are what a Start Fresh sends.
-    @Test func aCheckPassKeepsTheNewestProofs() throws {
-        let store = InMemorySecretStore()
-        let vault = ResetProofVault(store)
-        let account = ID16.random()
-        let older = (0..<8).map { _ in Crypto.random32() }
-        let newer = (0..<8).map { _ in Crypto.random32() }
+    /// A full room of older runs' proofs and a full room of newer tokens to ask about, every one
+    /// a proof by the server's word (review rx-code10, rx-code11): the start's check pass promotes
+    /// the newer ones, which push the older out, and never brings an older one back; the Start
+    /// Fresh sends the current run's token and the newest proofs.
+    @Test func aCheckPassKeepsTheNewestProofs() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let current = try #require(try old.secrets.read(.session))
+        // Earlier runs' tokens, kept long before this run (the engine's clock is the real one).
+        let vault = ResetProofVault(old.secrets)
+        let older = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
+        let newer = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
         for (i, t) in older.enumerated() { try vault.record(t, .proof(account), nowMs: 1_000 + UInt64(i)) }
         for (i, t) in newer.enumerated() { try vault.record(t, .unknown(account), nowMs: 2_000 + UInt64(i)) }
-        // The check pass, as checkEndedAccount runs it: every token kept, each answered "proof".
-        for t in try vault.toCheck(nowMs: 3_000) where try vault.holds(t) {
-            try vault.record(t, .proof(account), nowMs: 3_000)
-        }
-        let sent = try vault.startFreshTokens(account, nowMs: 3_000)
-        #expect(Set(sent) == Set(newer), "an older proof came back over a newer one")
+        for t in older + newer { await server.endAsProof(Base64URL.encode(t), of: "ana") }
+        // This run's first Start Fresh, elsewhere: the current token is the newest proof, and the
+        // oldest of the older ones makes room for it.
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        await server.setProofOnReplace(false)
+        try await signedOut(old)
+        await old.engine.checkEndedAccount()
+        // Signed in again, the old phone lacks the new key and starts fresh itself.
+        try await old.engine.signInForDevelopment(name: "ana")
+        try await eventually("the old phone's ask") { await old.probe.setupStep == .keyMissing }
+        try await old.engine.replaceAccountKey()
+        let sent = try #require(await server.replaceEnded.last ?? nil)
+        #expect(sent.contains(Base64URL.encode(current)), "the current run's token went unsent")
+        // The newest of the newer ones fill the room with it; the oldest of them went for it.
+        let newest = Set(([current] + newer.dropFirst()).map(Base64URL.encode))
+        #expect(Set(sent) == newest, "an older proof came back over a newer one")
     }
 
     /// A token asked about, then named a proof after newer proofs were kept (review rx-code10):

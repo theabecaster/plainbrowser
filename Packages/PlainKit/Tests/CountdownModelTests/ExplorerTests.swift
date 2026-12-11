@@ -263,7 +263,9 @@ struct ExplorerTests {
                                              "13.7.readOlderThanTap", "R5.tapWaitsForStart", "R5.waitingTapTaken",
                                              // Round 11: the obligations, the timeout's attempt, the account's settings.
                                              "13.4.unmatchedOwesRead", "13.7.timeoutLeavesNewerTap", "G11.blockCutAtStore",
-                                             "account.blockSynced", "account.hideSynced", "account.muteSynced"])
+                                             "account.blockSynced", "account.hideSynced", "account.muteSynced",
+                                             // Round 12: a read before S's send is accepted.
+                                             "read.beforeAccept"])
             .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
     }
@@ -302,6 +304,65 @@ struct ExplorerTests {
         #expect(done.phones[0].actions.first { $0.lc == lc }?.sent != .ignored, "the In was judged against the old end")
         #expect(done.selection(0, cfg).0 == .inn)
         #expect(done.alwaysFailures(cfg).isEmpty && done.eventualFailures(cfg).isEmpty)
+    }
+
+    /// Round 12 (Codex round 11, class 1): an obligation never waits on a fact that does not bear
+    /// on it. Another countdown's card sits on R's phone and S's send fails: a read still runs (it
+    /// returns no event) and ends the card (row 8). With the read the card owes taken away (the
+    /// reducer's `seenLc` cleared), `unmatchedCardEnds` fails.
+    @Test("an unmatched card ends when S's send failed")
+    func strayEndsWhenSendFails() {
+        guard var cfg = Self.scenarios().first(where: { $0.1.senderPhone })?.1 else {
+            Issue.record("no scenario with S's phone")
+            return
+        }
+        cfg.strayStart = true
+        cfg.budget = Self.walkBudget
+        var all = cfg
+        all.families = Set(Family.allCases)
+        var w = World.initial(cfg)
+        var cov = Coverage()
+        w.apply(.sendFailed, all, &cov)
+        w.apply(.deliverStray(0), all, &cov)
+        if !w.phones[0].unlocked { w.apply(.unlock(0), all, &cov) }
+        if w.phones[0].app != .foreground { w.apply(.launch(0), all, &cov) }
+        // Plain sees the card (its pass), no read yet.
+        while w.enabled(all).contains(.appStep(0)) { w.apply(.appStep(0), all, &cov) }
+        #expect(w.phones[0].cards.contains { $0.stray && $0.traceSeenLc != nil }, "Plain never saw the card")
+        #expect(w.readOwed(0, cfg), "no read is owed for the card")
+        #expect(!w.quiescentFailures(0, cfg).contains { $0.property == "unmatchedCardEnds" })
+        let (done, finished) = w.completed(cfg)
+        #expect(finished)
+        #expect(!done.phones[0].cards.contains(where: \.stray), "the card stayed after S's send failed")
+        #expect(done.alwaysFailures(cfg).isEmpty && done.eventualFailures(cfg).isEmpty,
+                "\(done.alwaysFailures(cfg) + done.eventualFailures(cfg))")
+        var broken = w
+        for i in broken.phones[0].cards.indices { broken.phones[0].cards[i].seenLc = nil }
+        #expect(broken.quiescentFailures(0, cfg).contains { $0.property == "unmatchedCardEnds" })
+    }
+
+    /// Round 12 (Codex round 11, class 2): the properties read facts written at events, never a
+    /// decision of the reducer. From a held countdown with an In, a reminder and a card: a reducer
+    /// that decides the card gone with nothing taken away, or the reminder consumed with no cause,
+    /// fails `cardWhileStartable`, `reminderWhileWanted` and `consumedStaysConsumed`.
+    @Test("a reducer's own decision never excuses a property")
+    func ghostFactsNotDecisions() {
+        var cfg = Self.scenarios()[0].1
+        cfg.budget = Self.walkBudget
+        let (_, w, _) = Explorer.seeds(cfg)[2]
+        #expect(w.phones[0].request != nil && !w.cardsOfR(0).isEmpty, "the seed has no reminder or no card")
+        let names = Set(w.quiescentFailures(0, cfg).map(\.property))
+        #expect(!names.contains("cardWhileStartable") && !names.contains("reminderWhileWanted"))
+        var gone = w
+        gone.phones[0].cards.removeAll()
+        gone.phones[0].goneBoot = gone.phones[0].boot
+        #expect(gone.quiescentFailures(0, cfg).contains { $0.property == "cardWhileStartable" })
+        var consumed = w
+        consumed.phones[0].request = nil
+        consumed.phones[0].rem = .consumed
+        consumed.phones[0].traceRem(.consumed, cause: consumed.consumeCause(0, cfg))
+        #expect(consumed.quiescentFailures(0, cfg).contains { $0.property == "reminderWhileWanted" })
+        #expect(consumed.alwaysFailures(cfg).contains { $0.property == "consumedStaysConsumed" })
     }
 
     @Test("the plan's tables list exactly the model's rows")

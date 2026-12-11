@@ -112,8 +112,9 @@ extension World {
         // An NSE mark consumes the reminder (§13.3, the extension's removals).
         if ph.nseMark && ph.request == nil { rem = .consumed }
         if rem != ph.rem {
+            let cause = consumeCause(p, cfg, resolving: ph.rem)
             ph.rem = rem
-            ph.traceRem(rem)
+            ph.traceRem(rem, cause: cause)
         }
         if let v = ph.verificationEnd, f.held, f.end > v { ph.verificationEnd = f.end }
         // Cards (§13.4 card steps 1 and 2).
@@ -156,7 +157,7 @@ extension World {
         // A tap is drained (validated) only after a queue read that began after it (round 10: its
         // start lc above the tap's) has finished or timed out.
         if let head = ph.journal.first {
-            if case .tap = head.kind, ph.readLc <= head.lc, server.accepted, ph.account == .r {
+            if case .tap = head.kind, ph.readLc <= head.lc, ph.account == .r {
                 // waits for the read; the rest of the queue goes on
             } else {
                 return .drain
@@ -210,7 +211,7 @@ extension World {
     /// the tap's) to finish or time out.
     func waitsForRead(_ p: Int) -> Bool {
         let ph = phones[p]
-        guard runs(p), ph.account == .r, server.accepted, let head = ph.journal.first, ph.readLc <= head.lc else { return false }
+        guard runs(p), ph.account == .r, let head = ph.journal.first, ph.readLc <= head.lc else { return false }
         if case .tap = head.kind { return true }
         return false
     }
@@ -218,9 +219,15 @@ extension World {
     /// A queue read is owed (§13.7, §13.4 row 8, round 11): an event this phone lacks, a tap no
     /// read has validated, or an unmatched card no read has qualified.
     func readOwed(_ p: Int, _ cfg: Config) -> Bool {
-        let all: UInt64 = (1 << UInt64(server.log.count)) - 1
+        let all = visibleLog()
         return phones[p].stored & all != all || tapOwesRead(p) || cardOwesRead(p, cfg)
     }
+
+    /// Round 12: the events a read can return. Before the send is accepted (or after it failed)
+    /// the server holds no countdown for the recipients: a read returns nothing, and it still
+    /// finishes, so every obligation that waits for a read (a tap's validation, an unmatched
+    /// card's end) is met whether or not S's send went through.
+    func visibleLog() -> UInt64 { server.accepted ? (1 << UInt64(server.log.count)) - 1 : 0 }
 
     /// Round 11: an unmatched pushed card (another countdown's, or one this phone does not hold)
     /// that no read to the head begun after Plain first saw it has qualified (§13.4 row 8): a read
@@ -322,13 +329,15 @@ extension World {
                 add(.serverTake(p, accepted: true, replyLost: true))
                 add(.serverTake(p, accepted: false, replyLost: true))
             }
-            if running, ph.account == .r, server.accepted {
+            // Round 12: a read needs only a running Plain signed in (reads are per account); it
+            // never waits for S's send to be accepted (`visibleLog`).
+            if running, ph.account == .r {
                 if ph.readInFlight != nil {
                     add(.queueRead(p))
                 } else if readOwed(p, cfg) {
                     add(.readStart(p))
                     if cfg.individualDelivery && full {
-                        for i in server.log.indices where ph.stored & (1 << UInt64(i)) == 0 { add(.deliver(p, i)) }
+                        for i in server.log.indices where visibleLog() & (1 << UInt64(i)) != 0 && ph.stored & (1 << UInt64(i)) == 0 { add(.deliver(p, i)) }
                     }
                 }
             }
@@ -395,8 +404,7 @@ extension World {
             // done, never between two of its own instant steps.
             if ph.app == .running, !instantWork(p, cfg), ph.waiting.isEmpty { add(.suspend(p)) }
             if ph.deliveredRow != nil, !ph.chatOpened, ph.unlocked { add(.chatOpen(p)) }
-            if running, ph.account == .r, pending(p), server.accepted,
-               ph.stored != (1 << UInt64(server.log.count)) - 1 { add(.readThenCrash(p)) }
+            if running, ph.account == .r, pending(p), ph.stored != visibleLog() { add(.readThenCrash(p)) }
             add(.reboot(p))
             if !ph.unlocked { add(.unlock(p)) }
             if ph.sampled { add(.wallJump(p, 2)) }
@@ -475,10 +483,12 @@ extension World {
         case .readStart(let p):
             // Round 11: a read owed only by an unmatched pushed card (row 8), on a phone that
             // holds every event and has no tap waiting.
-            if phones[p].stored == (1 << UInt64(server.log.count)) - 1, !tapOwesRead(p), cardOwesRead(p, cfg) {
+            if phones[p].stored == visibleLog(), !tapOwesRead(p), cardOwesRead(p, cfg) {
                 cov.hit("13.4.unmatchedOwesRead")
             }
-            phones[p].readInFlight = ReadInFlight(lc: phones[p].nextLc, head: server.log.count)
+            // Round 12: a read before the accept (or after a failed send) returns no event.
+            if !server.accepted { cov.hit("read.beforeAccept") }
+            phones[p].readInFlight = ReadInFlight(lc: phones[p].nextLc, head: server.accepted ? server.log.count : 0)
             phones[p].trace.readStart = phones[p].nextLc
             phones[p].nextLc += 1
         case .queueRead(let p):
@@ -544,7 +554,10 @@ extension World {
             cov.hit("13.3.dueWindow")
         case .crashAfterFirstRemoval(let p):
             // The first removal of a Can't (§13.7) was made; the process died before its record.
+            let held = pending(p)
             _ = cantFirstRemoval(p, cfg, &cov)
+            // Ghost (round 12): it took a pending request and its record died with it (R1b).
+            if held, !pending(p) { phones[p].trace.unrecordedRemoval = true }
             crash(p, cfg, &cov)
             cov.hit("13.7.firstRemovalThenCrash")
         case .appStep(let p):
@@ -588,14 +601,19 @@ extension World {
         case .fire(let p):
             fire(p, cfg, &cov)
         case .swipe(let p, let id):
+            traceGone(p, id)
             phones[p].cards.removeAll { $0.id == id }
         case .dropRequest(let p):
+            // Ghost (round 12): a cause a consumed record may rest on (R34).
+            if phones[p].request != nil { phones[p].trace.requestDropped = true }
             phones[p].request = nil
         case .crash(let p):
             crash(p, cfg, &cov)
         case .launch(let p):
             // Round 9: a refused card start is tried again only when Plain comes to the foreground.
             if phones[p].app != .foreground, phones[p].startRefused { phones[p].startRefused = false; cov.hit("13.4.startRetriedAtForeground") }
+            // Ghost (round 12), the oracle's own copy, written by the events.
+            if phones[p].app != .foreground { phones[p].trace.startRefused = false }
             open(p)
         case .background(let p):
             // Plain holds a background assertion until its pass ends; then it is suspended.
@@ -611,9 +629,10 @@ extension World {
         case .readThenCrash(let p):
             // R1 ordering (3): the read stored a change that ends Wants; the process died before
             // its lock-free removal.
-            store(p, (1 << UInt64(server.log.count)) - 1, cfg, &cov)
-            // A change that ends Wants, or a +5 that makes the pending request ring early.
-            if fold(p, cfg).held, !wants(p, cfg) || (phones[p].request.map { earlyFor(p, $0, cfg) } ?? false) {
+            store(p, visibleLog(), cfg, &cov)
+            // A change that ends Wants, or a +5 that makes the pending request ring early. Round 12:
+            // the witness is the oracle's (Wants from history), never the reducer's predicate.
+            if fold(p, cfg).held, historyWants(p, cfg) != true || (phones[p].request.map { earlyFor(p, $0, cfg) } ?? false) {
                 phones[p].orphaned = true
             }
             crash(p, cfg, &cov)
@@ -621,6 +640,8 @@ extension World {
         case .callFails(let p, let card):
             if card {
                 let c = popA(p)
+                // Ghost (round 12): the system refused a local card start.
+                if case .start = c { phones[p].trace.startRefused = true }
                 callback(p, c.by, failed: true)
             } else {
                 let c = phones[p].nCalls.removeFirst()
@@ -654,8 +675,13 @@ extension World {
             phones[p].notifAuth = on
         case .liveActivities(let p, let on):
             phones[p].laAuth = on
-            // Turning Live Activities off ends this app's live cards (the system's end, not gone).
-            if !on { phones[p].cards = []; cov.hit("la.off") }
+            // Turning Live Activities off ends this app's live cards: the system's end, so a card
+            // Plain had seen is gone for this boot (§13.4 row 11).
+            if !on {
+                for c in phones[p].cards { traceGone(p, c.id) }
+                phones[p].cards = []
+                cov.hit("la.off")
+            }
         case .hide(let p):
             // Hide acts at once, like a stop (§13.9): the request with words is removed without
             // the lock (the pass adds it again redacted), a delivered row with words goes, the
@@ -960,6 +986,8 @@ extension World {
         case .start(let id, let w, let e, let stale, let wall, let by):
             if !phones[p].laAuth {
                 failed = true
+                // Ghost (round 12): the system refused a local card start.
+                phones[p].trace.startRefused = true
             } else {
                 let card = Card(appearing: server.now, id: id, pushed: false, a: .r,
                                 content: Content(e: e, z: false, w: w - 1, end: false),
@@ -1027,6 +1055,7 @@ extension World {
         for i in phones[p].cards.indices.reversed() where phones[p].cards[i].pushed && !phones[p].cards[i].stray {
             guard c.w >= phones[p].cards[i].stamp else { cov.hit("stamp.olderIgnored"); continue }
             if c.end {
+                traceGone(p, phones[p].cards[i].id)
                 phones[p].cards.remove(at: i)
                 cov.hit("13.4#10")
             } else {
@@ -1076,6 +1105,20 @@ extension World {
         return fired
     }
 
+    /// Round 12 ghost: Plain issued the end of these cards (an end intent, a stop's, a call).
+    mutating func issueEnds(_ p: Int, _ ids: [Int]) {
+        for i in phones[p].cards.indices where ids.contains(phones[p].cards[i].id) { phones[p].cards[i].endIssued = true }
+    }
+
+    /// Round 12 ghost, written by the event that takes a card away without Plain's end (a swipe,
+    /// Live Activities off, the channel's end): a card of this countdown that Plain had seen in
+    /// this boot session and had not ended makes the countdown gone for this boot (§13.4 row 11,
+    /// G8). Another countdown's card (the stray) never does.
+    mutating func traceGone(_ p: Int, _ id: Int) {
+        guard let c = phones[p].cards.first(where: { $0.id == id }), !c.stray, c.traceSeenLc != nil, !c.endIssued else { return }
+        phones[p].trace.goneBoot = phones[p].boot
+    }
+
     /// Plain takes a tap: its intake (§13.7), at the moment it arrived.
     mutating func takeTap(_ p: Int, _ lc: Int, _ v: Ans, moment n: Int?, at: Int, fired: Bool = false, fromRow: Bool = false, _ cfg: Config,
                           _ cov: inout Coverage) {
@@ -1087,8 +1130,9 @@ extension World {
         }
         let f = fold(p, cfg)
         let postEnd = v == .none && f.held && f.state == .running && n.map { $0 >= f.end } == true
+        // Round 12 ghost: unread at intake, from the events this phone had stored at the tap.
         phones[p].tapLog.append(TapRecord(lc: lc, value: v, moment: n, at: at, acct: phones[p].account,
-                                          gap: phones[p].historyIncomplete, fromRow: fromRow))
+                                          gap: phones[p].historyIncomplete, unreadAtTap: phones[p].stored & 1 == 0, fromRow: fromRow))
         var firedNow = false
         if v == .cant {
             // The stop's first removal comes before anything else, without the lock (§13.7): a
@@ -1100,6 +1144,7 @@ extension World {
             phones[p].stopMark = true
             phones[p].stopRemoveOpen = true
             phones[p].stopEndOpen = cardsOfR(p).map(\.id)
+            issueEnds(p, phones[p].stopEndOpen)
             if cfg.cantWaitsForStarts {
                 // R5 design (b): the first step ends every card of the countdown too, without the
                 // lock: the end is the system's once made, so a process killed after it has ended them.
@@ -1114,7 +1159,7 @@ extension World {
         phones[p].journal.append(Entry(lc: lc, kind: .tap(v, moment: n, postEnd: postEnd, unread: !f.held)))
         // The Can't's journal append and its reminder record are one write (round 6): an armed
         // reminder it removed is none (a newer In arms it again), or consumed when it had fired.
-        if v == .cant { recordResult(p, .removed(.fired, fired: fired || firedNow, rang: false), byOp: false) }
+        if v == .cant { recordResult(p, .removed(.fired, fired: fired || firedNow, rang: false), byOp: false, cfg) }
         if phones[p].record != nil || !cardsOfR(p).isEmpty {
             writeRecord(p, cfg)
             phones[p].tapRev = phones[p].record?.rev ?? 0
@@ -1281,13 +1326,18 @@ extension World {
     mutating func fire(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
         guard let r = phones[p].request else { return }
         let ph = phones[p]
+        // Ghost (round 12): iOS fired R's request; with notifications on it rang.
+        phones[p].trace.fired = true
+        if ph.notifAuth { phones[p].trace.rang = true }
         phones[p].request = nil
         phones[p].chatOpened = false
         phones[p].op?.sawFire = true
         phones[p].fastOp?.sawFire = true
         guard ph.notifAuth else { cov.hit("fire.silentNotificationsOff"); return }
         let serverFold = foldEvents(server.log, stored: (1 << UInt64(server.log.count)) - 1, cfg)
-        let known = ph.stopMark || ph.nseMark || (fold(p, cfg).held && !wants(p, cfg))
+        // Round 12: a change this phone had processed is judged by the oracle (Wants from
+        // history), never by the reducer's predicate.
+        let known = ph.stopMark || ph.nseMark || (fold(p, cfg).held && historyWants(p, cfg) != true)
         var bad: String?
         if r.redacted == false && ph.hidden {
             bad = "rang with the words of a hidden message"
@@ -1351,7 +1401,7 @@ extension World {
             phones[p].record = nil
             // A record still armed: its request's removal is in flight (a Can't's first removal
             // records nothing, R1b). The sign-out's own result reads it back like any removal.
-            recordResult(p, .removed(.fired, fired: firedEvidence(p), rang: false), byOp: false)
+            recordResult(p, .removed(.fired, fired: firedEvidence(p), rang: false), byOp: false, cfg)
             phones[p].account = .none
             phones[p].signOutOpen = false
             cov.hit("signOut")
@@ -1428,10 +1478,9 @@ extension World {
             let f = fold(p, cfg)
             if let j = phones[p].tapLog.firstIndex(where: { $0.lc == e.lc }) {
                 phones[p].tapLog[j].drained = judgeNow(p)
-                phones[p].tapLog[j].unreadAtDrain = signedInR(p) && unread && !f.held
                 // Ghost, from the trace: a read (or its timeout) that began after the tap had
                 // finished before it was validated (§13.7), when one was owed.
-                phones[p].tapLog[j].readFirst = !(signedInR(p) && server.accepted) || phones[p].trace.readDone > e.lc
+                phones[p].tapLog[j].readFirst = !signedInR(p) || phones[p].trace.readDone > e.lc
             }
             // "A plain reaction after the end" is decided here, after the read to the head, from
             // the tap's own moment: the fold at the tap may have missed a +5.
@@ -1508,6 +1557,7 @@ extension World {
                 phones[p].trace.unmatchedEndedEarly = true
             }
             phones[p].ending.append(id)
+            issueEnds(p, [id])
         case .cardStart(let id, _):
             if phones[p].stopMark {
                 phones[p].lock = nil
@@ -1581,7 +1631,7 @@ extension World {
             switch o.kind {
             case .remAdd:
                 let landed = pending(p)
-                recordResult(p, .added(pending: landed, failed: o.failed, fired: o.sawFire || firedEvidence(p)), byOp: true)
+                recordResult(p, .added(pending: landed, failed: o.failed, fired: o.sawFire || firedEvidence(p)), byOp: true, cfg)
                 if landed {
                     if phones[p].everArmed { cov.hit("13.3#7") }
                     phones[p].everArmed = true
@@ -1600,7 +1650,7 @@ extension World {
                 // The second check ran: this request has been seen by a running Plain.
                 phones[p].request?.checked = true
             case .remRemove(let rb, let stop, _, let andThen):
-                recordResult(p, .removed(rb, fired: o.sawFire, rang: phones[p].deliveredRow != nil), byOp: true)
+                recordResult(p, .removed(rb, fired: o.sawFire, rang: phones[p].deliveredRow != nil), byOp: true, cfg)
                 if phones[p].rem == .consumed {
                     cov.hit(rb == .consumed ? "13.3.graceConsumed" : "13.3#5")
                 } else {
@@ -1633,6 +1683,8 @@ extension World {
                         phones[p].cards[i].drawn = renderCard(p, staleWall: phones[p].cards[i].staleWall)
                         phones[p].cards[i].drawnWall = server.now + phones[p].wallOffset
                     }
+                    // Ghost (round 12): the verification, from the card as it is at its read-back.
+                    phones[p].cards[i].verifiedAtStart = phones[p].cards[i].content.w == w
                     if phones[p].cards[i].content.w == w {
                         phones[p].verified.append(id)
                         cov.hit("13.4#2")
@@ -1651,6 +1703,7 @@ extension World {
                 if desired(p, cfg).ends.contains(where: { $0.id == id && $0.rule == "13.4#8a" }) {
                     next = Op(kind: .cardEnd(id, stop: false))
                     phones[p].ending.append(id)
+                    issueEnds(p, [id])
                 }
             case .redraw(let id, _, _, _, _):
                 // A failed redraw is retried by the next pass (the card keeps what it drew).

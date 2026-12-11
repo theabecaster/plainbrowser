@@ -574,6 +574,13 @@ struct Card: Hashable, Sendable {
     /// Ghost (round 10), the oracle's own: the lc current when Plain first saw this card, written
     /// by the event that saw it, never read by the reducer.
     var traceSeenLc: Int?
+    /// Round 12 ghosts. `verifiedAtStart`: written at the start's read-back from the card as it
+    /// was then, the verification write's stamp is the card's (§13.4 Stamps); `localCardVerified`
+    /// reads it, never the reducer's `verified` list. `endIssued`: Plain issued its end (an end
+    /// intent, a stop's or a call), written where it does; a card that leaves after it is Plain's
+    /// own end, never gone (G13).
+    var verifiedAtStart = false
+    var endIssued = false
     /// Ghost: a running Plain has seen this card since ActivityKit applied its start. False is the
     /// witness of residual R5: a start that completed after Plain died or was suspended (§13.9).
     var checked = true
@@ -854,11 +861,15 @@ struct TapRecord: Hashable, Sendable {
     var at = 0
     var acct = Acct.r
     var gap = false
-    /// What the drain read (`nil` until drained); `unreadAtDrain`: the countdown was not held then,
-    /// so the action waits to be promoted, which reads `promoted`.
+    /// What the drain read (`nil` until drained): the raw facts then (the events stored, the
+    /// session, the history gap), never a decision. The action waits to be promoted (it reads
+    /// `promoted`) when the tap was unread at intake and the drain still held no countdown.
     var drained: Judge?
-    var unreadAtDrain = false
     var promoted: Judge?
+    /// Round 12 ghost, written at intake from the events stored then (the server's read state at
+    /// the tap): the countdown was not held, so the tap is an unread action (§13.2). Never the
+    /// reducer's journal flag.
+    var unreadAtTap = false
     /// What the outbox read when it dispatched the action: this phone's server now and stored events.
     var dispatchNow: Int?
     var dispatchStored: UInt64 = 0
@@ -867,8 +878,9 @@ struct TapRecord: Hashable, Sendable {
     /// Round 9 ghost: made on the delivered reminder's row (§13.7: if it answers nothing, the row goes).
     var fromRow = false
     /// Round 10 ghost, written by its drain from the trace: when it was validated, a queue read
-    /// that began after it had finished (or timed out), or no read was owed (not signed in, the
-    /// countdown not accepted). False is a failure of `tapValidatedAfterItsRead`.
+    /// that began after it had finished (or timed out), or no read was owed (not signed in; round
+    /// 12: a read is owed before S's send is accepted too). False is a failure of
+    /// `tapValidatedAfterItsRead`.
     var readFirst = true
 }
 
@@ -894,12 +906,59 @@ struct Trace: Hashable, Sendable {
     /// Plain issued the end of an unmatched pushed card before a qualifying read, other than by
     /// row 8a, a stop or sign-out (§13.4 row 8).
     var unmatchedEndedEarly = false
+    // Round 12: the facts a consumed reminder (G8) may rest on, each written by the event that
+    // makes it true. iOS fired R's request (`rang`: with notifications on, so it rang).
+    var fired = false
+    var rang = false
+    /// iOS dropped the pending request without anyone's removal.
+    var requestDropped = false
+    /// A Can't's first removal took a pending request, and its record died with it (R1b).
+    var unrecordedRemoval = false
+    /// Why the record was first written consumed, judged at that write from the facts above, the
+    /// NSE's mark, the fire moment Plain asked for and the late grace (`World.consumeCause`); nil
+    /// with `consumed` set: written consumed with no cause, a failure of `consumedStaysConsumed`.
+    var consumedWhy: ConsumeCause?
+    /// The cause the facts gave when Plain recorded its intent to remove (`removing`): the write
+    /// that resolves that intent may come after a restart without a clock sample, so the facts
+    /// Plain decided on are kept with the intent.
+    var intentCause: ConsumeCause?
+    /// Round 12, G8 "gone for this boot": the boot session in which a card of this countdown that
+    /// Plain had seen left without Plain's end (a swipe, Live Activities off, the channel's end),
+    /// written by that event. Never the reducer's `goneBoot`.
+    var goneBoot: Int?
+    /// A local card start was refused by the system, and Plain has not been launched to the
+    /// foreground since (§13.4: a refused start waits for the next foreground), written by those
+    /// events. Never the reducer's `startRefused`.
+    var startRefused = false
+}
+
+/// Round 12: why a reminder may be recorded consumed (§13.3 step 1, G8, R1b, R34).
+enum ConsumeCause: Hashable, Sendable {
+    /// iOS fired the request (it rang, or fired silently with notifications off).
+    case fired
+    /// iOS dropped it.
+    case dropped
+    /// The NSE's mark (§13.3, the extension's removals).
+    case nseMark
+    /// A Can't's first removal took the pending request and its record died with it (R1b).
+    case unrecordedRemoval
+    /// The fire moment Plain asked for is past: Plain cannot tell whether it fired (§13.3 step 1).
+    case pastFire
+    /// Past the late grace on Plain's clock (§13.3 step 4).
+    case pastGrace
 }
 
 extension Phone {
     /// Ghost: the trace's view of a record write (called by the three writers of `rem`).
-    mutating func traceRem(_ new: Rem) {
-        if new == .consumed { trace.consumed = true } else if trace.consumed { trace.leftConsumed = true }
+    /// Round 12: `cause` is the oracle's own judgement, from the facts written at events
+    /// (`World.consumeCause`), taken before the write; the first consumed write keeps it.
+    mutating func traceRem(_ new: Rem, cause: ConsumeCause?) {
+        if new == .consumed {
+            if !trace.consumed { trace.consumedWhy = cause }
+            trace.consumed = true
+        } else if trace.consumed {
+            trace.leftConsumed = true
+        }
     }
 }
 

@@ -400,7 +400,7 @@ extension World {
         let held = pending(p)
         if a.request { submitRemoval(p) }
         if a.row { phones[p].deliveredRow = nil }
-        if record { recordResult(p, .removed(a.why.readback, fired: fired, rang: rang), byOp: false) }
+        if record { recordResult(p, .removed(a.why.readback, fired: fired, rang: rang), byOp: false, cfg) }
         switch a.why {
         case .early:
             cov.hit(ph.lock == nil ? "13.3.obsoleteRemoved" : "13.3.obsoleteRemovedNoLock")
@@ -441,11 +441,13 @@ extension World {
         case .remRemove(let rb, _, _, _):
             guard phones[p].rem != .consumed else { return }
             new = .removing(decidedConsumed: rb == .consumed)
+            // Ghost (round 12): the facts at the decision, for the write that resolves it.
+            phones[p].trace.intentCause = consumeCause(p, cfg)
         default:
             return
         }
         phones[p].rem = new
-        phones[p].traceRem(new)
+        phones[p].traceRem(new, cause: nil)
     }
 
     enum CallResult {
@@ -458,7 +460,7 @@ extension World {
 
     /// (b) A call's result. A removal made at once (`byOp` false) records over `armed` only (and
     /// consumed over none): an intent still open belongs to the call that wrote it.
-    mutating func recordResult(_ p: Int, _ r: CallResult, byOp: Bool) {
+    mutating func recordResult(_ p: Int, _ r: CallResult, byOp: Bool, _ cfg: Config) {
         let old = phones[p].rem
         var new = old
         switch r {
@@ -474,8 +476,9 @@ extension World {
             }
         }
         guard new != old else { return }
+        let cause = consumeCause(p, cfg, resolving: old)
         phones[p].rem = new
-        phones[p].traceRem(new)
+        phones[p].traceRem(new, cause: cause)
     }
 
     // (c) The read-back from iOS's lists is `reconciled`.

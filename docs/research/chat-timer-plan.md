@@ -982,11 +982,13 @@ this order:
    fired, the NSE removed it, iOS dropped it), at any time: **consumed**, for good (G8). A request
    can fire between this read and a removal: so **every removal Plain makes** (steps 2, 3, 4 and
    sign-out) is read back, and one whose identifier is then among the delivered rows, or whose fire
-   moment was 2 s or less ahead or already past, is recorded **consumed**; otherwise none. One
-   exception (model round 9, lead 2026-12-11): a request that a stored +5 made early is removed even
-   when due, and its read-back records consumed only if it rang (its row delivered); otherwise none,
-   and the pass adds it for the new end. If it rings in those 2 s before the removal reaches iOS,
-   that is R1 (1). A
+   moment (the one Plain asked for) is already past, is recorded **consumed**; otherwise none, and
+   the pass adds it again while `Armable` holds. A removal inside the due window, before the fire
+   moment, is consumed only if it rang (its row delivered), else none and added again (model round
+   12, lead-approved: the model's `firedEvidence` reads the row and the fire moment, never the
+   window). A request that a stored +5 made early is removed even when due (model round 9), by the
+   same rule: consumed only if it rang, otherwise none, and the pass adds it for the new end. If it
+   rings in those 2 s before the removal reaches iOS, that is R1 (1). A
    request is **due** when its own fire moment (its trigger's next date) is 2 s or less ahead or
    past.
 2. **Remove.** Plain removes (none, or consumed by the read-back): every armed request whose `Wants`
@@ -1804,7 +1806,21 @@ disagree, the model says what Plain does, and the prose is fixed.
   Hide acts at once there as on the phone that made it, and `blockReachesEveryPhone` requires a
   phone that stored a block to keep no reminder, row or card of the sender's countdown. Answers,
   leaves and Delete Conversation already went through the log; sign-out, notification and Live
-  Activity permission and a history gap are per phone (outside list).
+  Activity permission and a history gap are per phone (outside list). Round 12 (Codex round 11,
+  fixed by class): no obligation depends on a fact that does not bear on it. A read needs only a
+  running Plain signed in: before S's send is accepted, or after it failed, a read returns no
+  event (`visibleLog`) and still finishes, so a tap is validated and an unmatched card ends
+  whether or not the send went through (`unmatchedCardEnds` and the convergence checks no longer
+  skip a send that failed; regression test `strayEndsWhenSendFails`). The properties and the
+  oracle read facts written at events, never a decision of the reducer: a card is gone for this
+  boot when the event that took a seen card away without Plain's end says so (a swipe, Live
+  Activities off, the channel's end); a tap is unread when the events stored at its intake hold no
+  countdown; a consumed record names its cause, judged at the write from the facts (iOS fired or
+  dropped it, the NSE's mark, R1b's unrecorded removal, the fire moment Plain asked for past, the
+  late grace), and a record consumed with no cause fails `consumedStaysConsumed`, which also
+  requires a reminder that rang to be recorded consumed. `Wants`, `Armable`, `CardKept` and
+  `CardStartable` in the properties come from the history oracle and those facts (regression test
+  `ghostFactsNotDecisions`: a reducer that decided gone or consumed on its own fails).
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -2049,7 +2065,10 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   reached iOS at the fire moment (model round 11; the round 8 text said it rang at zero). **An add
   not yet made, or not finished** (no request yet, or the record `arming`): the removal takes what
   the add brings, the read-back finds nothing fired, and the next pass adds it again for the In
-  that is shown, so it rings at zero, as for any In.
+  that is shown. It rings at zero only if that pass runs while the add still has its lead time
+  before zero (`Armable`, §13.6); Plain may stay dead through zero (killed, not
+  launched again), and then no reminder rings, as for any In whose Plain does not run (model round
+  12).
 - **No card after a Can't (owner, 2026-12-11: R5 is not acceptable).** The property
   `noCardAfterCant` (always): no card of the countdown appears on the phone while a Can't's stop
   holds, and every card live when the Can't was taken is already being ended. Design (b), in the
@@ -2108,6 +2127,12 @@ docs/feedback.md has the open item), the zero reminder moves to the server:
 - **What it changes:** residual R1 closes, because no process has to remove anything for a ring to
   stay silent; the cost is no ring without network at zero. The model gets the server ring and the
   extension's decision as events, and `noRingAfterStopOrCancel` loses its R1 exemptions.
+- **The extension's timeout (model round 12).** An extension that has not called its content
+  handler when its time runs out (or that is killed) lets iOS deliver the original push as sent:
+  it rings, after a Can't or a stop too. So option B keeps one stated residual in place of R1: the
+  ring at zero when the extension timed out, and `noRingAfterStopOrCancel` gets that timeout as
+  its witness when option B is modeled. Option A, the model today, has no server ring, so no
+  property changes now.
 
 **Before the first unlock (decided).** The App Group files the NSE and the card view read (the
 verification record, the clock record, the App Group record) use file protection

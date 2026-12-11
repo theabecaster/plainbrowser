@@ -40,7 +40,7 @@ extension World {
             }
             // An unmatched pushed card never draws buttons: the view has no record for its key, so
             // a card button on a countdown this phone does not hold cannot send anything (§13.7).
-            let held = fold(p, cfg).held
+            let held = replay(ph.stored, cfg).held
             for c in ph.cards where (c.stray || !held) && c.drawn.buttons {
                 out.append(Failure(property: "unmatchedCardSendsNothing", phone: p, detail: "card \(c.id) of a countdown not held draws buttons"))
             }
@@ -135,6 +135,12 @@ extension World {
             }
             if ph.trace.leftConsumed {
                 out.append(Failure(property: "consumedStaysConsumed", phone: p, detail: "the record left consumed: \(ph.rem)"))
+            }
+            // Round 12: consumed only for a cause written at its event (a ring or fire, a drop, the
+            // NSE's mark, R1b's unrecorded removal, a fire moment past, the late grace), judged by
+            // the oracle at the write, never the reducer's own reason.
+            if ph.trace.consumed, ph.trace.consumedWhy == nil {
+                out.append(Failure(property: "consumedStaysConsumed", phone: p, detail: "the record was written consumed with no cause"))
             }
             // L8 (round 8): a pushed card shows only what the server's channel published; Plain
             // never writes the encrypted fold's time into it (it may only end it).
@@ -234,9 +240,10 @@ extension World {
             if ph.record != nil { fail("signedOutClean", "R's App Group record is left") }
             return out
         }
-        let f = fold(p, cfg)
         // Round 11: the account's settings this phone stored, from the oracle's own replay.
+        // Round 12: the countdown too (held, end): the oracle's replay, never the reducer's fold.
         let acct = replay(ph.stored, cfg)
+        let f = acct
         // A block this phone stored, made here or on another phone of the account, ends its
         // reminder, row and cards for the sender's countdown (§13.6, G11). Only for a countdown
         // it holds: a card of one it does not hold is unmatched, kept until a read (row 8).
@@ -247,7 +254,9 @@ extension World {
         }
         // Round 11 (§13.4 row 8): an unmatched pushed card that no qualifying read has reached
         // owes a read, so one can always come.
-        if server.accepted, ph.readInFlight == nil, !readOwed(p, cfg),
+        // Round 12: whether or not S's send was accepted (a read before it returns no event and
+        // still finishes); a read in flight from the trace. `readOwed` is the decision checked.
+        if ph.trace.readStart == nil, !readOwed(p, cfg),
            let c = ph.cards.first(where: { $0.pushed && $0.a == .r && ($0.stray || !f.held) && ph.trace.fullReadDone < ($0.traceSeenLc ?? Int.max) }),
            c.traceSeenLc != nil {
             fail("unmatchedCardEnds", "card \(c.id) waits for a qualifying read and none is owed")
@@ -258,9 +267,11 @@ extension World {
             fail("unmatchedEndsAfterRead", "card \(c.id) is still live after a qualifying read (row 8)")
         }
         guard let n = now(p) else { return out }
-        // The reminder equals the predicates.
+        // The reminder equals the predicates. Round 12: Wants and Armable from history and the
+        // trace (`historyWants`, `historyArmable`), never the reducer's predicates or its record.
+        let wanted = historyWants(p, cfg) == true
         if let r = ph.request {
-            if !wants(p, cfg) { fail("reminderOnlyWhileWanted", "a request is pending while Wants fails (cancelled, Can't, stop, cut, signed out)") }
+            if !wanted { fail("reminderOnlyWhileWanted", "a request is pending while Wants fails (cancelled, Can't, stop, cut, signed out)") }
             if ph.nseMark { fail("reminderOnlyWhileWanted", "a request is pending under an NSE mark") }
             if acct.hidden && !r.redacted { fail("hiddenWordsNeverShown", "an unredacted request is pending for a hidden message") }
             if n >= f.end + cfg.grace { fail("endedShowsEnded", "a request is pending past the late grace") }
@@ -268,8 +279,12 @@ extension World {
             if n < f.end, let fv = fireView(p), fv != f.end, !due(p) {
                 fail("reminderAtTheEnd", "the request fires at \(fv), the end is \(f.end)")
             }
-        } else if armable(p, cfg) && !ph.nseMark {
+        } else if historyArmable(p, cfg) && !ph.nseMark {
             fail("reminderWhileWanted", "Armable holds and no request is pending")
+        }
+        // Round 12: a reminder that rang is consumed (G8): the outcome its fact requires.
+        if ph.trace.rang, ph.rem != .consumed {
+            fail("consumedStaysConsumed", "the reminder rang and its record is \(ph.rem)")
         }
         // The stop and the reminder against history (independent of the reducer's predicates).
         if stopActive(p) != expectedStop(p, cfg) {
@@ -278,12 +293,15 @@ extension World {
         if ph.request != nil, historyWants(p, cfg) == false {
             fail("reminderMatchesHistory", "a reminder is pending while the history says none is wanted")
         }
-        // A newer local In or Late always lifts an older stop (§13.7), read or not.
-        if let s = ph.stopLc, ph.actions.contains(where: { $0.lc > s && $0.value.isInOrLate && $0.sent != .ignored }) {
+        // A newer local In or Late always lifts an older stop (§13.7), read or not. Round 12: the
+        // In from the tap log and its fate (the oracle's), never the reducer's action list.
+        if let s = ph.stopLc, ph.tapLog.contains(where: { m in
+            m.acct == .r && m.lc > s && m.value.isInOrLate && fate(m, cfg) != .notMade && fate(m, cfg) != .waiting
+        }) {
             fail("stopLiftedByNewerIn", "an In or Late after the stop (lc \(s)) left the stop in place")
         }
         // A void countdown answers nothing and starts nothing (§13.2, §13.6).
-        if f.held, f.void {
+        if f.held, cfg.voidCountdown {
             if ph.actions.contains(where: { if case .sent = $0.sent { true } else { false } }) { fail("voidAnswersNothing", "an answer to a void countdown was sent") }
             if ph.request != nil { fail("voidAnswersNothing", "a reminder for a void countdown") }
             if cardsOfR(p).contains(where: { !$0.pushed }) { fail("voidAnswersNothing", "a local card for a void countdown") }
@@ -294,7 +312,7 @@ extension World {
         if let row = ph.deliveredRow {
             if ph.chatOpened { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after the chat was opened") }
             if acct.hidden && row == .full { fail("hiddenWordsNeverShown", "a delivered reminder shows the words of a hidden message") }
-            if !wants(p, cfg) { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after Wants failed") }
+            if !wanted { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after Wants failed") }
             if n >= f.end + cfg.settleAfter { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after settle") }
             if f.end > ph.deliveredEnd { fail("deliveredRowOnlyWhileWanted", "a delivered \"Now\" stays after a late extension") }
         }
@@ -302,10 +320,11 @@ extension World {
         let mine = cardsOfR(p)
         if mine.count > 1 { fail("atMostOneCardPerCountdown", "\(mine.count) cards live after the pass") }
         for c in mine {
-            if f.held && !cardKept(p, pushed: c.pushed, cfg) { fail("cardOnlyWhileKept", "card \(c.id) is live while CardKept fails") }
+            // Round 12: CardKept from history and the trace (gone as observed), never the reducer's.
+            if f.held && !historyKept(p, pushed: c.pushed, cfg) { fail("cardOnlyWhileKept", "card \(c.id) is live while CardKept fails") }
             if !f.held && !c.pushed { fail("cardOnlyWhileKept", "a local card for a countdown not held") }
             if !c.pushed {
-                if !ph.verified.contains(c.id) { fail("localCardVerified", "card \(c.id) is not verified") }
+                if !c.verifiedAtStart { fail("localCardVerified", "card \(c.id) is not verified") }
                 if c.content.e != f.end || c.content.z != (n >= f.end) {
                     fail("localCardFollowsFold", "card \(c.id) shows e \(c.content.e) z \(c.content.z), the fold says \(f.end)")
                 }
@@ -315,7 +334,7 @@ extension World {
                 fail("staleDateFollowsClock", "card \(c.id) turns stale at wall \(c.staleWall), the end is at wall \(s)")
             }
         }
-        if cardStartable(p, cfg) { fail("cardWhileStartable", "CardStartable holds and no card started") }
+        if historyStartable(p, cfg) { fail("cardWhileStartable", "CardStartable holds and no card started") }
         // What the cards draw equals the record, and the record equals the selection.
         if f.held, !mine.isEmpty {
             if !recordMatches(p, cfg) { fail("recordFollowsFacts", "the App Group record is stale") }
@@ -326,7 +345,7 @@ extension World {
         if acct.hidden {
             for c in mine where c.drawn.words == .full { fail("hiddenWordsNeverShown", "card \(c.id) shows words for a hidden message") }
         }
-        if !running(p, cfg) {
+        if !(f.held && f.running && n < f.end) {
             if ph.record?.buttons == true { fail("endedShowsEnded", "the record has buttons after the end") }
             for c in mine where c.drawn.buttons { fail("endedShowsEnded", "card \(c.id) draws buttons after the end") }
         }
@@ -527,6 +546,10 @@ extension World {
         return j.signedIn && r.held && r.running && !r.blocked && r.member && !r.deleted && !cfg.voidCountdown && !j.gap
     }
 
+    /// Round 12: a tap drained as an unread action (§13.2): unread at intake (the ghost written
+    /// then) and its countdown still not held in the events its drain read.
+    func unreadWhenDrained(_ m: TapRecord, _ j: Judge) -> Bool { m.unreadAtTap && j.stored & 1 == 0 }
+
     enum Fate: Equatable { case waiting, unread, notMade, made(postEnd: Bool) }
 
     /// What a tap became (§13.2, §13.7), from what was read when it was judged: nothing (not an
@@ -536,7 +559,7 @@ extension World {
     func fate(_ m: TapRecord, _ cfg: Config) -> Fate {
         guard let j = m.drained else { return .waiting }
         guard j.signedIn, !m.lostAtSignOut else { return .notMade }
-        if m.unreadAtDrain {
+        if unreadWhenDrained(m, j) {
             guard let pj = m.promoted else { return .unread }
             return answerableFrom(pj, cfg) ? .made(postEnd: false) : .notMade
         }
@@ -639,14 +662,14 @@ extension World {
             if m.value == .cant {
                 stop = m.lc
                 if let j = m.drained, j.signedIn, !m.lostAtSignOut {
-                    if m.unreadAtDrain {
+                    if unreadWhenDrained(m, j) {
                         if let pj = m.promoted, !answerableFrom(pj, cfg) { stop = nil }
                     } else if !answerableFrom(j, cfg) {
                         stop = nil
                     }
                 }
             } else if m.value.isInOrLate, let s = stop, m.lc > s, let j = m.drained, j.signedIn, !m.lostAtSignOut {
-                if m.unreadAtDrain || fate(m, cfg) != .notMade { stop = nil }
+                if unreadWhenDrained(m, j) || fate(m, cfg) != .notMade { stop = nil }
             }
         }
         return stop != nil
@@ -658,6 +681,63 @@ extension World {
         let ph = phones[p]
         let facts = Judge(stored: ph.stored, signedIn: ph.account == .r && !ph.signOutOpen, gap: ph.historyIncomplete)
         return answerableFrom(facts, cfg) && a.lifted && a.eff.isInOrLate && !expectedStop(p, cfg)
+    }
+
+    // MARK: Round 12: the effects' oracle, from history and the trace only
+
+    /// `Armable` (§13.6) from history: Wants, notifications allowed, the lead time left on Plain's
+    /// clock, and no consumed record that rests on a cause (`Trace.consumedWhy`). A record
+    /// written consumed with no cause excuses nothing.
+    func historyArmable(_ p: Int, _ cfg: Config) -> Bool {
+        let ph = phones[p]
+        guard historyWants(p, cfg) == true, ph.notifAuth, let n = now(p), ph.trace.consumedWhy == nil else { return false }
+        let end = replay(ph.stored, cfg).end
+        return n < end && end - n >= cfg.minLeadReminder
+    }
+
+    /// `CardKept` (§13.6) from history: answerable, the answer lifted and not Can't, no stop,
+    /// asked (or a pushed card, not muted), before settle, and not gone for this boot as observed
+    /// at the event that took a seen card away (`Trace.goneBoot`).
+    func historyKept(_ p: Int, pushed: Bool, _ cfg: Config) -> Bool {
+        guard let a = expectedAnswer(p, cfg) else { return false }
+        let ph = phones[p]
+        let rep = replay(ph.stored, cfg)
+        let facts = Judge(stored: ph.stored, signedIn: ph.account == .r && !ph.signOutOpen, gap: ph.historyIncomplete)
+        let beforeSettle = now(p).map { $0 < rep.end + cfg.settleAfter } ?? true
+        return answerableFrom(facts, cfg) && a.lifted && a.eff != .cant && !expectedStop(p, cfg)
+            && (a.eff.isInOrLate || (pushed && !rep.muted)) && beforeSettle && ph.trace.goneBoot != ph.boot
+    }
+
+    /// `CardStartable` (§13.6) from history: a local card kept, the lead time left, Plain in the
+    /// foreground with Live Activities allowed, no refused start since the last launch to the
+    /// foreground (`Trace.startRefused`), and no card of the countdown live.
+    func historyStartable(_ p: Int, _ cfg: Config) -> Bool {
+        let ph = phones[p]
+        guard historyKept(p, pushed: false, cfg), let n = now(p) else { return false }
+        let end = replay(ph.stored, cfg).end
+        return n < end && end - n >= cfg.minLeadCard && ph.app == .foreground && ph.laAuth
+            && !ph.trace.startRefused && cardsOfR(p).isEmpty && ph.cards.count < 2
+    }
+
+    /// Why the reminder may be recorded consumed now (§13.3 step 1, G8, R1b, R34), from facts
+    /// written at events: iOS fired or dropped it, the NSE's mark (a durable file the NSE wrote),
+    /// a Can't's first removal whose record died (R1b), the fire moment Plain asked iOS for is
+    /// past (`remFire`, written at the add's intent, its call, and the read-back of a request iOS
+    /// holds: a value of Plain's own calls, never a judgement), or the late grace on Plain's clock.
+    /// `resolving`: the record being replaced; a write that resolves a removal's intent may also
+    /// rest on the cause the facts gave at that intent (`Trace.intentCause`).
+    func consumeCause(_ p: Int, _ cfg: Config, resolving old: Rem? = nil) -> ConsumeCause? {
+        if case .removing? = old, let c = phones[p].trace.intentCause { return consumeCause(p, cfg) ?? c }
+        let ph = phones[p]
+        if ph.trace.fired { return .fired }
+        if ph.trace.requestDropped { return .dropped }
+        if ph.nseMark { return .nseMark }
+        if ph.trace.unrecordedRemoval { return .unrecordedRemoval }
+        guard let n = now(p) else { return nil }
+        if ph.remFire > 0, ph.remFire <= server.now { return .pastFire }
+        let rep = replay(ph.stored, cfg)
+        if rep.held, n >= rep.end + cfg.grace { return .pastGrace }
+        return nil
     }
 
     /// Every action this phone made that the server did not refuse reaches the server's log once,
@@ -703,8 +783,9 @@ extension World {
             // Round 11: every obligation has its event. A sign-out finishes (§13.3 Sign-out).
             if ph.signOutOpen { out.append(Failure(property: "signOutFinishes", phone: p, detail: "the sign-out never finished")) }
             // An unmatched pushed card goes once Plain runs signed in and online (§13.4 row 8).
-            if ph.account == .r, w.server.accepted {
-                let held = w.fold(p, cfg).held
+            // Round 12: whether or not S's send was accepted.
+            if ph.account == .r {
+                let held = w.replay(ph.stored, cfg).held
                 for c in ph.cards where c.pushed && c.a == .r && (c.stray || !held) {
                     out.append(Failure(property: "unmatchedCardEnds", phone: p, detail: "card \(c.id) of a countdown not held stays live"))
                 }
@@ -712,11 +793,12 @@ extension World {
         }
         out += w.senderQuiescentFailures(cfg)
         let rPhones = w.phones.indices.filter { w.phones[$0].account == .r && !w.phones[$0].signOutOpen }
-        let serverFold = foldEvents(w.server.log, stored: (1 << UInt64(w.server.log.count)) - 1, cfg)
+        // Round 12: the log the recipients can read (none of it before S's send is accepted).
+        let serverFold = foldEvents(w.server.log, stored: w.visibleLog(), cfg)
         // The server's own row (L7, L8): what the channel publishes; equal to the fold unless the
         // sender's client is modified.
         let row = w.server.row(cfg)
-        for p in rPhones where w.server.accepted {
+        for p in rPhones {
             let f = w.fold(p, cfg)
             if f.end != serverFold.end || f.state != serverFold.state {
                 out.append(Failure(property: "phonesConverge", phone: p, detail: "fold \(f.state) \(f.end), server \(serverFold.state) \(serverFold.end)"))
@@ -741,7 +823,7 @@ extension World {
                     out.append(Failure(property: "cardMatchesHistory", phone: p, detail: "local card \(c.id) is live while the history says it is not wanted"))
                 }
             }
-            if w.server.accepted { out += w.owedFailures(p, cfg) }
+            out += w.owedFailures(p, cfg)
         }
         // S, an observer of R's answer: once it read everything, it shows the counted answer.
         if cfg.senderPhone, w.server.accepted, w.sender.stored == (1 << UInt64(w.server.log.count)) - 1 {

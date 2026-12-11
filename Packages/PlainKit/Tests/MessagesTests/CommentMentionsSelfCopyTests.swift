@@ -257,6 +257,32 @@ import Testing
         await ticker.openAll()
     }
 
+    /// Independent round 6 item 2: a late mention card that reached this phone only through the
+    /// account's history log (not the queue) was never taken back: the take-back ran only for
+    /// queue batches, and this phone's Delete had nothing left to do. The history import takes
+    /// it back too.
+    @Test func test52g6_i6_2_aLateCardFromTheHistoryLogIsTakenBack() async throws {
+        let (ana, ana2, ben, benID, dm) = try await scene()
+        await ana.engine.setActive(false)
+        try await eventually("ana is away") { await ana.probe.connection != .connected }
+        let id = newComment()
+        let stored = comment(id, by: await ana2.accountID, mentioning: [benID])
+        _ = await ana2.engine.postComment(draft(id, to: [benID])) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben, in: dm).count == 1 }
+        let tapped = Date(timeIntervalSince1970: Double(clock.now) / 1000)
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped) == .deleted)
+        #expect(await unsendsDone(ana, id) == 1, "nothing on this phone to take back yet")
+        // The card goes up to the account's history log from the other phone; this phone, still
+        // away from the queue, reads only the log.
+        await ana2.engine.flushHistory()
+        #expect(await ana.engine.readHistory())
+        try await eventually("the card from the log is taken back here", seconds: 30) {
+            await mentionCards(ana, in: dm).isEmpty && unsentCount(ana, in: dm) == 1
+        }
+        #expect(await unsendsDone(ana, id) == 1)
+        await stop([ana, ana2, ben])
+    }
+
     // MARK: The tap's catch-up (§3 step 2; row 29)
 
     /// A tap that comes before the card is stored (the push came, the stream did not): the

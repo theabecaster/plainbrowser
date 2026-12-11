@@ -683,6 +683,9 @@ extension MessagesEngine {
                 }
                 guard ended != nil else { return .pending }
                 publishCommentsDeleting()
+                // Every open sheet hears it, not only the one that tapped: another may have hidden
+                // the comment while the request was on its way.
+                emit(.commentDeleteRefused(id))
                 return .notDeleted(error)
             }
             // After an unknown outcome it proves nothing: the comment's own state settles it.
@@ -731,9 +734,11 @@ extension MessagesEngine {
                     await confirmRetraction(row.key, id: id, session: session)
                 } else {
                     let key = row.key
-                    await store.attempt("messages.commentRetractionRefused") { db -> Void in
+                    let ended: Void? = await store.attempt("messages.commentRetractionRefused") { db -> Void in
                         try db.execute(sql: "DELETE FROM comment_retraction WHERE comment_id = ? AND phase = 0", arguments: [key])
                     }
+                    // Not stored: still pending, and said nowhere; the next run asks again.
+                    guard ended != nil else { continue }
                     publishCommentsDeleting()
                     emit(.commentDeleteRefused(id))
                 }
@@ -964,6 +969,15 @@ extension MessagesEngine {
         commentUpkeepRunning = true
         // The pending Deletes could not be read last time: read and publish them again.
         if commentsDeletingStale { publishCommentsDeleting() }
+        // A banned account keeps its session for the comments API (Delete, `/mine`) but sends
+        // nothing through Messages: only its Deletes are settled, so a comment never stays
+        // hidden for good. The cards wait for an account that may send again.
+        if session?.banned == true {
+            await settleCommentRetractions()
+            commentUpkeepRunning = false
+            scheduleCommentUpkeep()
+            return
+        }
         await pruneCommentMentions()
         await reconcileCommentMentions()
         await settleCommentRetractions()
@@ -1003,7 +1017,7 @@ extension MessagesEngine {
             }
             await sleep(every)
             guard !Task.isCancelled, let self, await self.endCommentUpkeepWait(run, nothingOwed: false),
-                  await self.active, await self.connection == .connected else { return }
+                  await self.commentUpkeepCanRun() else { return }
             await self.commentMentionsUpkeep()
         }
     }
@@ -1014,6 +1028,13 @@ extension MessagesEngine {
             try db.int("SELECT 1 FROM comment_mention WHERE state = 0 LIMIT 1") != nil
                 || db.int("SELECT 1 FROM comment_retraction WHERE phase = 0 OR unsends_done = 0 LIMIT 1") != nil
         }
+    }
+
+    /// The upkeep may run now: Plain in front and Messages connected, or the account banned (its
+    /// loops stop, but its Deletes and `/mine` still answer).
+    func commentUpkeepCanRun() -> Bool {
+        guard active, token != nil else { return false }
+        return connection == .connected || session?.banned == true
     }
 
     /// The armed wait `run` ends. False: it is no longer the current one (a Sign Out cancelled

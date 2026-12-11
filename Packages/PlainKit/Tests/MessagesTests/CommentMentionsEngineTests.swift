@@ -1472,6 +1472,98 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
+    /// The refusals every open sheet hears from now on, up to a marker sent after `body`.
+    private func refusalsHeard(_ engine: MessagesEngine, during body: () async throws -> Void) async rethrows -> [UUID] {
+        let marker = UUID()
+        let subscribed = Gate()
+        let heard = Task {
+            var refused: [UUID] = []
+            for await event in engine.events() {
+                switch event {
+                case .account: await subscribed.open()
+                case .commentDeleteRefused(let id):
+                    if id == marker { return refused }
+                    refused.append(id)
+                default: continue
+                }
+            }
+            return refused
+        }
+        await subscribed.wait()
+        try await body()
+        await engine.emit(.commentDeleteRefused(marker))
+        return await heard.value
+    }
+
+    /// Review C9 item 1: a first DELETE's definite failure answered only the sheet that tapped,
+    /// so another sheet that had hidden the comment kept it hidden. Every open sheet hears it.
+    @Test func test52b9_c9_1_aFirstDeletesRefusalIsHeardByEverySheet() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.refused(.banned)])
+        let engine = ana.engine
+        let heard = await refusalsHeard(engine) {
+            guard case .notDeleted = await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) else {
+                Issue.record("a definite refusal")
+                return
+            }
+        }
+        #expect(heard == [id])
+        #expect(await retraction(ana, id) == nil)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C9 item 2, independent round 6 item 3: `/mine` said the comment is still there but
+    /// the row could not be ended, and the refusal was announced all the same, so the comment
+    /// came back and later hid again. Nothing is said until the row is ended; the next run ends
+    /// it and says so.
+    @Test func test52f9_c9_2_aRefusalIsAnnouncedOnlyOnceItsRowIsEnded() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown, .refused(.banned)])
+        let engine = ana.engine
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        await engine.commentMentionsUpkeep()
+        #expect(await retraction(ana, id)?.needsMine == 1)
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        remote.setMine(true)
+        try await ana.failWrites(.delete, on: "comment_retraction")
+        let before = try await refusalsHeard(engine) {
+            await engine.commentMentionsUpkeep()
+            try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        }
+        #expect(before.isEmpty, "nothing said while the row stands")
+        #expect(await retraction(ana, id)?.phase == 0)
+        try await ana.healWrites(.delete, on: "comment_retraction")
+        let after = await refusalsHeard(engine) { await engine.commentMentionsUpkeep() }
+        #expect(after == [id])
+        #expect(await retraction(ana, id) == nil)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Independent round 6 item 1: a repeated DELETE was answered `account_banned`; the ban stops
+    /// Messages' loops, and the upkeep ran only while connected, so the Delete never settled and
+    /// the comment stayed hidden. A banned account's Deletes are still settled by the scheduler.
+    @Test func test52f10_i6_1_aBannedAccountsDeleteIsStillSettled() async throws {
+        let ticker = Ticker()
+        let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
+        let engine = ana.engine
+        await engine.setCommentUpkeepEvery(Self.every)
+        remote.script(deletes: [.unknown, .refused(.banned)])
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        // The account is banned, as any banned answer does it: the loops stop.
+        let token = await engine.token
+        await engine.handleSessionError(APIError.http(status: 403, code: "account_banned", body: Data(), retryAfter: nil), token: token)
+        try await eventually("messages is off") { await engine.connection != .connected }
+        await ticker.tick()
+        try await eventually("the repeat was refused: /mine decides") { await retraction(ana, id)?.needsMine == 1 }
+        try await eventually("armed again") { await ticker.armed >= 2 }
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        remote.setMine(false)
+        await ticker.tick()
+        try await eventually("the Delete is settled") { await retraction(ana, id)?.phase == 1 }
+        await finish(ticker, [ana, friends[0].device])
+    }
+
     /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
     /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {

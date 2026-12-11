@@ -369,6 +369,9 @@ public struct SiteCommentPerson: Identifiable {
     /// Comments a Delete within the window took out, kept until Messages answers: a refusal puts
     /// one back where it was.
     @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool)] = [:]
+    /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
+    /// nothing (no second line).
+    @ObservationIgnored private var refusalsShown: Set<UUID> = []
 
     /// - Parameters:
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
@@ -1164,6 +1167,10 @@ public struct SiteCommentPerson: Identifiable {
                 self.deletingCopies[comment.id] = (stored, root, reply ?? thread, keepsPlace)
                 return
             case .notDeleted(let error):
+                // Messages tells every open sheet of a refusal, this one too: whichever comes
+                // first puts the comment back, once, with one line.
+                self.deletingCopies[comment.id] = nil
+                if self.refusalsShown.remove(comment.id) != nil { return }
                 failure = error
             case .outsideWindow:
                 do throws(SiteCommentsActionError) {
@@ -1527,6 +1534,7 @@ public struct SiteCommentPerson: Identifiable {
     /// it (every open sheet hears each refusal; only those that hid the comment act).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
         guard !isClosed, let copy = deletingCopies.removeValue(forKey: id) else { return false }
+        refusalsShown.insert(id)
         let isReply = copy.thread != id
         putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace)
         show(toast: String(localized: "Couldn't delete."))

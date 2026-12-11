@@ -656,6 +656,9 @@ extension MessagesEngine {
 
     private func publishHistory(_ touched: Set<ID16>) async {
         guard !touched.isEmpty else { return }
+        // A mention card of a comment deleted within its window that arrives only through the
+        // history log is taken back now, as one from the queue is (design §2.2 step 5).
+        await takeBackLateMentionCards()
         await publishAll()
         for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
     }

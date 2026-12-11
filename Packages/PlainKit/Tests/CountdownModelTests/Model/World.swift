@@ -799,10 +799,12 @@ struct Phone: Hashable, Sendable {
     /// Round 9: the queue read in flight: the lc it took at its start, the log's head then, and
     /// the cards Plain had seen then. One at a time; a crash or a timeout ends it.
     var readInFlight: ReadInFlight?
-    /// Round 9 ghosts, by the events: each finished read's start lc, and each read timeout's
-    /// marker (the next lc then); a tap with a lower lc may be validated.
-    var readsDone: [Int] = []
-    var readsDoneByRead: [Int] = []
+    /// Round 9 ghosts, by the events: the highest start lc of a finished read or a read
+    /// timeout's marker (the next lc then): a tap with a lower lc may be validated. And the
+    /// highest start lc of a read that reached its head (row 8). Maxima, not lists, so equal
+    /// states dedup.
+    var lastReadLc = -1
+    var lastFullReadLc = -1
     /// Round 9 ghost: a tap was validated before a read that began after it finished.
     var drainedBeforeRead = false
     /// Ghost: a card of the countdown appeared while a Can't's stop held (how), for

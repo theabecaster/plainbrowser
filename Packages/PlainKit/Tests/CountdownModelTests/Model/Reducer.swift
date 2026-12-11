@@ -557,8 +557,8 @@ extension World {
             phones[p].readInFlight = nil
             store(p, (1 << UInt64(r.head)) - 1, &cov)
             if (phones[p].arrivals.last?.lc ?? -1) < r.lc { phones[p].readSinceTap = true } else { cov.hit("13.7.readOlderThanTap") }
-            phones[p].readsDone.append(r.lc)
-            phones[p].readsDoneByRead.append(r.lc)
+            phones[p].lastReadLc = max(phones[p].lastReadLc, r.lc)
+            phones[p].lastFullReadLc = max(phones[p].lastFullReadLc, r.lc)
             // A read to the head that began after Plain first saw a card qualifies it (row 8).
             for i in phones[p].cards.indices where phones[p].cards[i].pushed && r.seenAtStart.contains(phones[p].cards[i].id) {
                 phones[p].cards[i].readSince = true
@@ -568,7 +568,7 @@ extension World {
             // against what this phone holds (§13.7). It never qualifies an unmatched card.
             phones[p].readSinceTap = true
             phones[p].readInFlight = nil
-            phones[p].readsDone.append(phones[p].nextLc)
+            phones[p].lastReadLc = max(phones[p].lastReadLc, phones[p].nextLc)
             cov.hit("13.7.readTimeout")
             if let n = now(p), fold(p, cfg).held, n >= fold(p, cfg).end { cov.hit("13.7.readCrossesZero") }
         case .deliverStart(let p):
@@ -1416,7 +1416,7 @@ extension World {
             // is at least the lc current when Plain first saw the card finished.
             if case .cardEnd(let id, _) = k, let c = phones[p].cards.first(where: { $0.id == id }),
                c.pushed, c.stray || !fold(p, cfg).held,
-               !phones[p].readsDoneByRead.contains(where: { $0 >= (c.seenLc ?? Int.max) }),
+               phones[p].lastFullReadLc < (c.seenLc ?? Int.max),
                !["13.4#8a", "signOut.end", "13.7.queueClosesStop"].contains(rule) {
                 phones[p].unmatchedEndedEarly = true
             }
@@ -1487,7 +1487,7 @@ extension World {
             cov.hit("G11.cut")
         case .tap(let v, let moment, _, let unread):
             // Round 9 ghost: validated only after a read (or its timeout) that began after it.
-            if signedInR(p), server.accepted, !phones[p].readsDone.contains(where: { $0 > e.lc }) {
+            if signedInR(p), server.accepted, phones[p].lastReadLc <= e.lc {
                 phones[p].drainedBeforeRead = true
             }
             let f = fold(p, cfg)

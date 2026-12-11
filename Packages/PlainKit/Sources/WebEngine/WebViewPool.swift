@@ -1170,12 +1170,14 @@ public final class WebViewPool {
             enforceTiers()
             return
         }
-        performUserLoad(in: tab, .reload) { webView in
+        performUserLoad(in: tab) { [weak self] webView in
+            if self?.loadHeldPage(of: tab, in: webView) == true { return true }
             if webView.url == nil, let url = tab.url {
                 webView.load(URLRequest(url: url))
             } else {
                 webView.reload()
             }
+            return true
         }
     }
 
@@ -1204,12 +1206,14 @@ public final class WebViewPool {
     func reloadFromOrigin(_ tab: Tab) {
         guard tab.pool === self else { return }
         if tab.showsPostFrame { return reload(tab) }
-        performUserLoad(in: tab, .reload) { webView in
+        performUserLoad(in: tab) { [weak self] webView in
+            if self?.loadHeldPage(of: tab, in: webView) == true { return true }
             if webView.url == nil, let url = tab.url {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
             } else {
                 webView.reloadFromOrigin()
             }
+            return true
         }
     }
 
@@ -1223,42 +1227,40 @@ public final class WebViewPool {
         if isNew { enforceTiers() }
     }
 
-    /// What a load the user asked for goes to: the page on screen again, or a step in history.
-    enum UserLoad {
-        case reload
-        case history(offset: Int)
-    }
-
-    /// `perform` for a load the user asked for (Reload, Back, Forward, a history pick). On a form's
-    /// result that waits for the user (`Slot.holdsForm`) it is their OK, read when it runs (after
-    /// a restore, which then asks nothing): the one load to the page it goes to may send a form
-    /// (`TabWebViewHandler`). Back or Forward to the held page's own address can't be told from
-    /// WebKit's load of the held page while that may still come (`Slot.heldPageMayLoad`): held.
-    func performUserLoad(in tab: Tab, _ load: UserLoad, _ work: @escaping (WKWebView) -> Void) {
+    /// `perform` for a load the user asked for (Reload, Back, Forward, a history pick); `work`
+    /// says whether it started one. On a form's result that waits for the user (`Slot.holdsForm`)
+    /// it is their OK, given when it runs: by then nothing else can start a load that sends a form
+    /// (WebKit's own load of the held page has been held, `settleHeldPage`), so the next one is
+    /// this command's and goes (`TabWebViewHandler`). A command waiting behind a restore answers
+    /// it: nothing is asked.
+    func performUserLoad(in tab: Tab, _ work: @escaping (WKWebView) -> Bool) {
         guard tab.pool === self else { return }
         let isNew = slots[tab.id] == nil
         let slot = ensureSlot(for: tab)
         slot.userLoadsWaiting += 1
         slot.whenRestored { [weak slot, weak tab] webView in
-            if let slot {
-                slot.userLoadsWaiting -= 1
-                if slot.holdsForm {
-                    let list = webView.backForwardList
-                    let target: URL?
-                    switch load {
-                    case .reload: target = list.currentItem?.url ?? webView.url
-                    case .history(let offset): target = list.item(at: offset)?.url
-                    }
-                    if case .history = load, target == list.currentItem?.url, slot.heldPageMayLoad {
-                        return work(webView)
-                    }
-                    slot.formLoadAllowed = target
-                }
+            slot?.userLoadsWaiting -= 1
+            let held = slot?.holdsForm == true
+            if held { slot?.userFormLoad = true }
+            if work(webView) {
+                tab?.set(\.isAwaitingResubmit, false)
+            } else if held {
+                // Nothing started (a history pick whose entry is gone): no OK is left behind.
+                slot?.userFormLoad = false
             }
-            tab?.set(\.isAwaitingResubmit, false)
-            work(webView)
         }
         if isNew { enforceTiers() }
+    }
+
+    /// A held form result never committed (its load was held, or its process ended): WebKit's
+    /// reload has no page to reload, and a load of its address would not send the form. Its
+    /// history entry is loaded instead, which sends it. False when the tab holds no such page.
+    private func loadHeldPage(of tab: Tab, in webView: WKWebView) -> Bool {
+        guard slots[tab.id]?.holdsForm == true, webView.url == nil, let item = webView.backForwardList.currentItem else {
+            return false
+        }
+        webView.go(to: item)
+        return true
     }
 
     func existingWebView(for tab: Tab) -> WKWebView? {
@@ -1579,7 +1581,7 @@ public final class WebViewPool {
             await ready.value
             guard let slot, slot.waitsForCookies else { return }
             slot.waitsForCookies = false
-            if !slot.isRestoring { slot.runPendingAfterRestore() }
+            slot.runPendingAfterRestore()
         }
     }
 
@@ -1638,6 +1640,9 @@ public final class WebViewPool {
             guard let slot, slot.pendingRestore != nil else { return }
             if state.isFormResult, slot.userLoadsWaiting > 0 { resubmit = false }
             Self.apply(state, to: webView, slot: slot, resubmit: resubmit)
+            // Still loading after the stop: the page had no process, and WebKit loads it when one
+            // starts.
+            if slot.holdsForm, webView.isLoading { self?.settleHeldPage(slot) }
             // The restored page is not a new visit: history already has it.
             slot.markCurrentItemVisited()
             slot.pendingRestore = nil
@@ -1658,11 +1663,10 @@ public final class WebViewPool {
         if let interaction = state.interactionState {
             webView.interactionState = interaction
             if !resubmit {
-                // History and URL come back; the form is not sent until the user reloads. WebKit
-                // still loads the page when its process comes up, if it had none: held.
+                // History and URL come back; the form is not sent until the user reloads.
                 webView.stopLoading()
                 slot.holdsForm = true
-                slot.heldPageMayLoad = true
+                slot.userFormLoad = false
                 slot.tab?.set(\.isAwaitingResubmit, true)
                 slot.endRestoreInterval()
                 return
@@ -2067,6 +2071,13 @@ public final class WebViewPool {
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
         slot.clearMediaReports()
+        // A form's result never reloads on its own (that would send the form again), shown or
+        // kept hidden (busy): it waits for the user's reload.
+        if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
+            slot.holdsForm = true
+            slot.userFormLoad = false
+            tab.set(\.isAwaitingResubmit, true)
+        }
         if slot.container == nil {
             // If it is kept anyway (still busy), it reloads when shown. A dead process plays nothing.
             slot.needsReload = true
@@ -2075,11 +2086,8 @@ public final class WebViewPool {
             discard(slot, fetchingSessionStorage: false)
             return
         }
-        if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit {
-            slot.holdsForm = true
-            slot.recoversFromCrash = true
-            tab.set(\.isAwaitingResubmit, true)
-        }
+        // Until its cookies and sessionStorage are back, the user's commands wait.
+        slot.recoversFromCrash = slot.holdsForm
         if isAppActive {
             // The network process may have ended with it (its session cookies and sessionStorage):
             // check, and reload once they are back.
@@ -2092,17 +2100,36 @@ public final class WebViewPool {
         }
     }
 
+    /// A restored form result answered Don't Send before its page had a process: WebKit loads the
+    /// page when the process starts. Start it now, and keep the user's commands waiting until that
+    /// load has been held (`heldPageSettled`, from `TabWebViewHandler`), so the next load that
+    /// sends a form is theirs. At most `EngineChoices.heldPageSettleTimeout`.
+    private func settleHeldPage(_ slot: Slot) {
+        slot.settlesHeldPage = true
+        slot.webView.evaluateJavaScript("0") { _, _ in }
+        Task { [weak self, weak slot] in
+            try? await Task.sleep(for: EngineChoices.heldPageSettleTimeout)
+            if let self, let slot { self.heldPageSettled(slot) }
+        }
+    }
+
+    func heldPageSettled(_ slot: Slot) {
+        guard slot.settlesHeldPage else { return }
+        slot.settlesHeldPage = false
+        slot.runPendingAfterRestore()
+    }
+
     /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
     /// with it; the last one saved (as the app left) goes back first.
     private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // A form's result: no reload, it waits for the user's (`webContentProcessDidTerminate`).
         // Its cookies are back by now, and its sessionStorage comes back; then the user's
         // commands that waited for that run.
-        if slot.recoversFromCrash {
+        if slot.holdsForm {
             let recovered = { [weak slot] in
                 guard let slot, slot.recoversFromCrash else { return }
                 slot.recoversFromCrash = false
-                if !slot.isRestoring, !slot.waitsForCookies { slot.runPendingAfterRestore() }
+                slot.runPendingAfterRestore()
             }
             if restoringSessionStorage, let session = slot.lastSessionStorage {
                 let webView = slot.webView
@@ -2243,25 +2270,25 @@ extension WebViewPool {
         var waitsForCookies = false
         var needsReload = false
         /// The page is a form's result waiting for the user (a restore answered Don't Send, a
-        /// crash): no load that sends a form goes but the one the user asked for
-        /// (`formLoadAllowed`), until a page commits.
+        /// crash): no load that sends a form goes but the user's (`userFormLoad`), until a page
+        /// commits.
         var holdsForm = false
-        /// Where the user's Reload, Back or Forward goes while `holdsForm`: its one load may send
-        /// a form (`WebViewPool.performUserLoad`).
-        var formLoadAllowed: URL?
-        /// WebKit may still load the held page on its own (a restore answered Don't Send before
-        /// the page's process came up), until that load has been held once.
-        var heldPageMayLoad = false
+        /// A command of the user's (`WebViewPool.performUserLoad`) has just started a load: the
+        /// next one that sends a form is it.
+        var userFormLoad = false
+        /// WebKit's own load of a held page is still to come (`WebViewPool.settleHeldPage`).
+        var settlesHeldPage = false
         /// The page's process ended on a form's result, and its cookies and sessionStorage are not
-        /// back yet: the user's commands wait for them (`reloadAfterCrash`).
+        /// back yet (`reloadAfterCrash`).
         var recoversFromCrash = false
         /// The user's loads waiting in `afterRestore` (`WebViewPool.performUserLoad`).
         var userLoadsWaiting = 0
+        /// Commands run now: no restore, cookie wait, crash recovery or held page settling.
+        var isReady: Bool { !isRestoring && !waitsForCookies && !recoversFromCrash && !settlesHeldPage }
 
         func endFormHold() {
             holdsForm = false
-            formLoadAllowed = nil
-            heldPageMayLoad = false
+            userFormLoad = false
         }
         var restoreInterval: OSSignpostIntervalState?
         /// The last sessionStorage read or restored, reused by saves that don't fetch it.
@@ -2759,7 +2786,7 @@ extension WebViewPool {
         /// Runs `work` once a pending restore has applied its history, so a load issued meanwhile
         /// lands on top of the restored history instead of being replaced by it.
         func whenRestored(_ work: @escaping (WKWebView) -> Void) {
-            if isRestoring || waitsForCookies || recoversFromCrash {
+            if !isReady {
                 afterRestore.append(work)
             } else {
                 work(webView)

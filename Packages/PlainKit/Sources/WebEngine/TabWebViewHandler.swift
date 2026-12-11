@@ -79,16 +79,19 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // A form's result waiting for the user (a restore answered Don't Send, a page whose process
         // ended) never sends a form on its own: WebKit loads the history item when the page's
-        // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only the
-        // one load the user asked for goes (`WebViewPool.performUserLoad`).
+        // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only a load
+        // the user asked for goes (`WebViewPool.performUserLoad`).
         if let slot = pool.slot(for: tab), slot.holdsForm,
            action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
-            if let allowed = slot.formLoadAllowed, allowed == url {
-                slot.formLoadAllowed = nil
+            if slot.userFormLoad {
+                slot.userFormLoad = false
             } else {
-                if url == webView.backForwardList.currentItem?.url { slot.heldPageMayLoad = false }
                 tab.heldFormResends &+= 1
                 decisionHandler(.cancel, preferences)
+                // WebKit's own load came and is held: the user's commands may go.
+                Task { @MainActor [weak pool, weak slot] in
+                    if let pool, let slot { pool.heldPageSettled(slot) }
+                }
                 return
             }
         }

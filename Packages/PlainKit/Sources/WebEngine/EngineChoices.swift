@@ -68,6 +68,11 @@ nonisolated public enum EngineChoices {
     /// `restoreData`, `takeSnapshot`). A frozen process may never answer; past this the engine
     /// goes on without sessionStorage or the thumbnail.
     public static let webKitReplyTimeout: Duration = .milliseconds(400)
+    /// After Don't Send on a restored form result with no page process yet, the user's commands
+    /// wait for WebKit's own load of the page to come and be held, at most this long. That load
+    /// comes as the process starts (measured 2026-12-10, simulator: 0.1 to 0.5 s after the
+    /// answer); past this they go anyway, so a process that never starts can't keep them.
+    public static let heldPageSettleTimeout: Duration = .seconds(2)
 
     /// The link menu waits this long for the page to say which image was pressed. The menu opens
     /// after the long-press delay anyway; past this it opens without the image items rather than

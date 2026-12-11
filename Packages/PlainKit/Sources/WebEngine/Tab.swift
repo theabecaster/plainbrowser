@@ -245,12 +245,12 @@ public final class Tab: Identifiable {
         // Post View over the page its link was tapped on: that page, as it was.
         if postViewCoversPage { return pool?.leavePostView(in: self) ?? () }
         pool?.userNavigated(in: self)
-        pool?.performUserLoad(in: self, .history(offset: -1)) { $0.goBack() }
+        pool?.performUserLoad(in: self) { $0.goBack() != nil }
     }
 
     public func goForward() {
         pool?.userNavigated(in: self)
-        pool?.performUserLoad(in: self, .history(offset: 1)) { $0.goForward() }
+        pool?.performUserLoad(in: self) { $0.goForward() != nil }
     }
 
     /// The pages Back (or Forward) can reach, nearest first, at most `limit`: what a long press on
@@ -271,10 +271,10 @@ public final class Tab: Identifiable {
     /// different one must never open.
     public func go(to step: HistoryStep) {
         pool?.userNavigated(in: self)
-        pool?.performUserLoad(in: self, .history(offset: step.offset)) { webView in
+        pool?.performUserLoad(in: self) { webView in
             guard let item = webView.backForwardList.item(at: step.offset), ObjectIdentifier(item) == step.entry,
-                  item.url == step.url else { return }
-            webView.go(to: item)
+                  item.url == step.url else { return false }
+            return webView.go(to: item) != nil
         }
     }
 

@@ -334,52 +334,52 @@ struct TierTests {
         #expect(!restored.isAwaitingResubmit)
     }
 
-    /// A form's result restored with Don't Send, its page's process up and its load held.
-    private func declinedFormResult(_ harness: Harness) async throws -> Tab {
-        let tab = harness.pool.makeTab()
-        harness.pool.attach(tab, to: harness.container)
-        try await harness.load("/form", in: tab)
-        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
-        try await waitUntil("form result") { tab.title == "B" && !tab.isLoading }
-        let state = await tab.restorationState()
-        harness.pool.close(tab)
-        let restored = harness.pool.makeTab(restoring: state)
-        harness.pool.attach(restored, to: harness.container)
-        try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
-        _ = try await harness.evaluate("0", in: restored)
-        try await waitUntil("held") { restored.heldFormResends > 0 || posts(harness) > 1 }
-        #expect(posts(harness) == 1)
-        return restored
-    }
-
     private func posts(_ harness: Harness, to path: String? = nil) -> Int {
         harness.server.requests.filter { $0.method == "POST" && (path == nil || $0.path == path) }.count
     }
 
-    @Test func declinedFormResultSendsTheFormOnceOnReload() async throws {
+    /// The state of a tab showing the result of `forms` form posts, one after another, all to /b.
+    private func formResultState(_ harness: Harness, forms: Int = 1) async throws -> TabRestorationState {
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
+        try await waitUntil("form result") { tab.title == "B" && !tab.isLoading && posts(harness) == 1 }
+        for sent in 1..<forms {
+            _ = try await harness.evaluate(
+                "var f = document.createElement('form'); f.method = 'post'; f.action = '/b'; document.body.appendChild(f); f.submit(); 0",
+                in: tab
+            )
+            try await waitUntil("form result \(sent + 1)") { posts(harness) == sent + 1 && !tab.isLoading }
+        }
+        let state = await tab.restorationState()
+        harness.pool.close(tab)
+        return state
+    }
+
+    @Test func reloadRightAfterDontSendSendsTheFormOnce() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
-        let restored = try await declinedFormResult(harness)
+        let state = try await formResultState(harness)
+        let restored = harness.pool.makeTab(restoring: state)
+        harness.pool.attach(restored, to: harness.container)
+        try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let webView = try #require(harness.pool.existingWebView(for: restored))
+
+        // Reload before WebKit's own load of the page has come: that one is held, this one goes.
         restored.reload()
         try await waitUntil("sent on reload (posts \(posts(harness)))") {
-            posts(harness) > 1 && !webView.isLoading && restored.title == "B" && !restored.isAwaitingResubmit
+            posts(harness) > 1 && !webView.isLoading && webView.url == harness.server.url("/b") && !restored.isAwaitingResubmit
         }
         _ = try await harness.evaluate("0", in: restored)
         #expect(posts(harness) == 2)
-        #expect(webView.url == harness.server.url("/b"))
+        #expect(restored.title == "B")
     }
 
     @Test func reloadWaitingBehindARestoreSendsTheFormWithoutAsking() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
-        let tab = harness.pool.makeTab()
-        harness.pool.attach(tab, to: harness.container)
-        try await harness.load("/form", in: tab)
-        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
-        try await waitUntil("form result") { tab.title == "B" && !tab.isLoading }
-        let state = await tab.restorationState()
-        harness.pool.close(tab)
+        let state = try await formResultState(harness)
 
         // The user's Reload, given while the tab comes back, is their answer: one send, no question.
         let restored = harness.pool.makeTab(restoring: state)
@@ -394,38 +394,43 @@ struct TierTests {
         #expect(harness.host.resubmitAsks == 0)
     }
 
-    @Test func backFromAHeldFormResultSendsOnlyThePageGoneBackTo() async throws {
+    @Test func backRightAfterDontSendSendsOnlyThePageGoneBackTo() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
-        let tab = harness.pool.makeTab()
-        harness.pool.attach(tab, to: harness.container)
-        try await harness.load("/form", in: tab)
-        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
-        try await waitUntil("form result") { tab.title == "B" && !tab.isLoading }
-        // A second form's result after the first: history /form, /b (sent), /a (sent).
-        _ = try await harness.evaluate(
-            "var f = document.createElement('form'); f.method = 'post'; f.action = '/a'; document.body.appendChild(f); f.submit(); 0",
-            in: tab
-        )
-        try await waitUntil("second form result") { tab.title == "A" && !tab.isLoading }
-        let state = await tab.restorationState()
-        harness.pool.close(tab)
-
+        // History /form, /b (sent), /b (sent again): Back goes to a page with the held one's address.
+        let state = try await formResultState(harness, forms: 2)
         let restored = harness.pool.makeTab(restoring: state)
         harness.pool.attach(restored, to: harness.container)
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
-        _ = try await harness.evaluate("0", in: restored)
-        try await waitUntil("held") { restored.heldFormResends > 0 || posts(harness, to: "/a") > 1 }
         let webView = try #require(harness.pool.existingWebView(for: restored))
+        #expect(webView.backForwardList.backList.count == 2)
 
         // Back is the user's: the page before is sent again, the held one never.
         restored.goBack()
-        try await waitUntil("back (posts \(harness.server.requests.map { "\($0.method) \($0.path)" }))") {
-            webView.url == harness.server.url("/b") && !webView.isLoading && !restored.isAwaitingResubmit
+        try await waitUntil("back (posts \(posts(harness)))") {
+            webView.backForwardList.backList.count == 1 && webView.url == harness.server.url("/b") && !webView.isLoading
+                && !restored.isAwaitingResubmit
         }
         _ = try await harness.evaluate("0", in: restored)
-        #expect(posts(harness, to: "/a") == 1)
-        #expect(posts(harness, to: "/b") == 2)
+        #expect(posts(harness) == 3)
+    }
+
+    @Test func historyPickOfAnEntryGoneLeavesTheFormHeld() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let state = try await formResultState(harness)
+        let restored = harness.pool.makeTab(restoring: state)
+        harness.pool.attach(restored, to: harness.container)
+        try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
+        let slot = try #require(harness.pool.slot(for: restored))
+        try await waitUntil("held page settled") { slot.isReady }
+
+        // A pick whose entry is no longer in the list opens nothing and leaves no OK behind.
+        let gone = HistoryStep(title: "", url: harness.server.url("/form"), offset: -1, entry: ObjectIdentifier(NSObject()))
+        restored.go(to: gone)
+        #expect(!slot.userFormLoad)
+        #expect(restored.isAwaitingResubmit)
+        #expect(posts(harness) == 1)
     }
 
     @Test func crashedFormResultWaitsForReloadBeforeSendingTheFormAgain() async throws {

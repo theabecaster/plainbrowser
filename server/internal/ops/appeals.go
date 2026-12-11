@@ -31,7 +31,12 @@ const appealDeadline = 14 * 24 * time.Hour
 const noteChars = 280
 
 var (
-	linkLike   = regexp.MustCompile(`(?i)(://|\bwww\.|[a-z0-9-]\.[a-z]{2,}\b)`)
+	// A link or a way to reach someone, in any script (review 82): a
+	// scheme, www., a domain (letters of any script, after the dots of
+	// other scripts are made plain ones), or an IP address.
+	linkLike = regexp.MustCompile(`(?i)(://|\bwww\.|[\p{L}\p{N}-]\.\p{L}{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:tel|mailto|sms|facetime|callto|skype|whatsapp|tg|javascript|data|file|ftp|https?):)`)
+	// The dots other scripts write in a domain.
+	otherDots  = strings.NewReplacer("\u3002", ".", "\uFF0E", ".", "\uFF61", ".")
 	handleLike = regexp.MustCompile(`@([A-Za-z0-9._]+)`)
 )
 
@@ -47,7 +52,7 @@ func cleanNote(raw string, own string) (*string, error) {
 	if utf8.RuneCountInString(n) > noteChars {
 		return nil, fmt.Errorf("refused: the note is %d characters; at most %d. Nothing changed", utf8.RuneCountInString(n), noteChars)
 	}
-	if linkLike.MatchString(n) {
+	if linkLike.MatchString(otherDots.Replace(n)) {
 		return nil, errors.New("refused: the note holds a link or something that looks like one. Nothing changed")
 	}
 	for _, m := range handleLike.FindAllStringSubmatch(n, -1) {

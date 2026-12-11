@@ -228,7 +228,7 @@ final class HiddenMessagesTests: XCTestCase {
         var cover = cut()
         for _ in 0..<40 where cover == nil {
             let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -14)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -26)), withVelocity: .slow, thenHoldForDuration: 0.3)
             pause(0.5)
             cover = cut()
         }
@@ -243,12 +243,15 @@ final class HiddenMessagesTests: XCTestCase {
         pause(1.5)
         let menu = app.buttons["chat.menu.showAll"].firstMatch.exists
         let after = try XCTUnwrap(hiddenState(app), "the hidden state is published")
+        print("SLIVER menu=\(menu) shown \(before.shown)->\(after.shown) cover=\(frame) top=\(top) press=\(x),\(y)")
         XCTAssertEqual(after.shown, before.shown, "a press on a cover's sliver shows nothing (menu: \(menu), cover \(frame), history top \(top), pressed \(x),\(y))")
         if menu {
-            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            // Closed as a person closes it: a touch outside, on the chat's name under the dim
+            // (Escape never closed a message menu in these runs, on any simulator).
+            app.descendants(matching: .any)["chat.title"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the cover's menu closes")
+            XCTAssertEqual(hiddenState(app)?.shown, before.shown, "closing the menu shows nothing")
         }
-        print("SLIVER menu=\(menu) shown \(before.shown)->\(after.shown) cover=\(frame) top=\(top) press=\(x),\(y)")
     }
 
     // MARK: VoiceOver (hidden-rework; docs/research/hidden-rework.md, "What VoiceOver hears")

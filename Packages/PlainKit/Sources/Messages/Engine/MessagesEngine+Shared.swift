@@ -225,10 +225,11 @@ extension MessagesEngine: HandoffOutbox {
             try? config.secrets.write(.snapshotKey, made)
             key = made
         }
-        let snapshot = TrustSnapshot(
+        var snapshot = TrustSnapshot(
             generation: UInt64(max(0, read.generation)), generatedAt: nowMs, accountID: own.account, deviceID: own.device,
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
+        snapshot.selfName = ownShownName
         // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
         // and nothing of the old session is put back.
         guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
@@ -315,7 +316,10 @@ extension MessagesEngine: HandoffOutbox {
                 message.card?.imageThumb = nil
             }
         }
-        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded)
+        guard await store(
+            message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded,
+            fromShare: true
+        )
         else { return false }
         guard let bundle, let sent, sent.seq > 0, let store else { return true }
         // The extension has the server's answer: the row this import just made (and only that

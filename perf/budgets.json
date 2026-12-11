@@ -163,6 +163,18 @@
       "fail": 10,
       "slack": 1,
       "why": "A large light-only page (6,300 elements, 4,000 rules) darkened by dark pages: scrolling is composited off the main thread, so a perfect app drops nothing, target 0 (docs/research/dark-mode.md: dark pages must add no hitch). No device number yet: fail at 10, Apple's current 'good' ceiling, and the ratchet tightens it from the first passing device row."
+    },
+    "collapseHitchMsPerS": {
+      "label": "Bar collapse hitch ratio (ms/s)",
+      "column": "Collapse hitch ms/s",
+      "test": "PerfTests/testBarCollapseHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "The bottom bar turning into the small pill, hiding and coming back while a long local page scrolls (a TestFlight tester, 2026-12-09: the bar stuttered there). The bar moves by transform and its glass's width, frame by frame, with no animation of its own and no relayout of the page, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
     }
   }
 }

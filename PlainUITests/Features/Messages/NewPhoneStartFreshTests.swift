@@ -28,17 +28,14 @@ final class NewPhoneStartFreshTests: XCTestCase {
         XCTAssertTrue(title.waitFor(timeout: 5), "the Passport opened without the confirmation")
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
-        XCTAssertFalse(app.alerts.firstMatch.exists, "a code alert came up beside the confirmation")
+        // No other question beside it (the email-code alert); at the accessibility text sizes
+        // Start Fresh's own question is an alert, titled as the confirmation.
+        XCTAssertFalse(app.alerts.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", Self.title)).firstMatch.exists,
+                       "a code alert came up beside the confirmation")
 
-        // Cancel leaves the choice where it was: the Passport and its Start Fresh.
-        let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.isHittable {
-            cancel.tap()
-        } else {
-            // A compact sheet's dialog has no Cancel button: a tap outside it cancels.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-        }
-        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "Cancel did not close the confirmation")
+        // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
+        // screen a popover pointing at it), and Cancel leaves the choice where it was.
+        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch, alertAtLargeText: true)
         XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.isHittable, "Start Fresh went away after Cancel")
         app.terminate()
     }

@@ -121,6 +121,61 @@ struct ChromeGeometry: Equatable {
         max(0, 1 - progress / barGoneProgress)
     }
 
+    /// The collapse progress by which the phone bar's capsules are gone (`usesSingleRow`): a third
+    /// of the way, so the small pill's widening has the other two thirds and stays near the
+    /// finger's pace (at most about 2.9 pt per point of scroll on the iPhone 17; lane
+    /// bar-scroll-stutter, 2026-12-10: widening over the last 40% only was 6.4 times the finger).
+    static let phoneBarCapsulesGone: CGFloat = 1.0 / 3.0
+
+    /// The phone bar's capsules' opacity at `progress`.
+    static func phoneBarCapsulesAlpha(progress: CGFloat) -> CGFloat {
+        max(0, 1 - progress / phoneBarCapsulesGone)
+    }
+
+    /// How far the phone bar's small pill has widened at collapse `progress`, with the finger:
+    /// 0 while the capsules show, then to 1 (the whole row) at the small pill, at a steady pace
+    /// with soft ends (the edges ease in over the first sixth and out over the last), so they
+    /// move at most 1.2 times as fast as the widening's average and never jump. No spring of its
+    /// own: motion the finger starts stays tied to the finger (a spring widening after the
+    /// collapse moved the pill 28 to 54 pt a frame while the finger moved 5 to 14; the comparison
+    /// is in docs/decisions.md, "The bar's collapse follows the finger").
+    static func phoneBarWidening(progress: CGFloat) -> CGFloat {
+        let start = phoneBarCapsulesGone
+        let t = min(max((progress - start) / (1 - start), 0), 1)
+        return trapezoid(t, ends: 1.0 / 6.0)
+    }
+
+    /// 0 to 1 over `t` in 0...1 at a constant speed, its start and end eased over `ends` each
+    /// (a trapezoid of speed: the speed's peak is 1 / (1 - ends)).
+    static func trapezoid(_ t: CGFloat, ends: CGFloat) -> CGFloat {
+        let t = min(max(t, 0), 1)
+        let a = min(max(ends, 0.0001), 0.5)
+        let peak = 1 / (1 - a)
+        if t < a { return peak * t * t / (2 * a) }
+        if t > 1 - a { return 1 - peak * (1 - t) * (1 - t) / (2 * a) }
+        return peak * (t - a / 2)
+    }
+
+    /// The phone bar's pill (`usesSingleRow`) on its way from between the capsules to the small
+    /// pill that spans the row: how far its centre moves toward the row's (`centring`, before the
+    /// scale) and how far its glass reaches past its laid-out frame on each side (`outset`, in
+    /// the pill's own points, before the scale), at `widening` (0 between the capsules, 1 the
+    /// whole row) and the pill's `scale` (`pillTransform`). Until it widens, the drawn pill keeps
+    /// its place and width between the capsules (only its height and text shrink), so it never
+    /// lies over one; then its width and centre move with the widening alone. The laid-out frame
+    /// never changes, so nothing lays out the chrome while the bar moves.
+    /// - Parameters:
+    ///   - restWidth: the pill's laid-out width between the capsules; `rowWidth` the row's.
+    ///   - restMidX, rowMidX: their centres, in the same coordinates.
+    static func phoneBarPill(
+        widening: CGFloat, scale: CGFloat, restWidth: CGFloat, rowWidth: CGFloat, restMidX: CGFloat, rowMidX: CGFloat
+    ) -> (centring: CGFloat, outset: CGFloat) {
+        guard restWidth > 0, rowWidth > 0, scale > 0 else { return (0, 0) }
+        let e = min(max(widening, 0), 1)
+        let drawnWidth = restWidth + (rowWidth * compactScale - restWidth) * e
+        return ((rowMidX - restMidX) * e, max(0, (drawnWidth / scale - restWidth) / 2))
+    }
+
     /// The hidden chrome's height over the page: the edge strip only. The smallest bottom inset
     /// the page sees.
     func hiddenInset(pageBottom: CGFloat) -> CGFloat {

@@ -91,6 +91,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/ButtonBar.swift",
         "Packages/PlainKit/Sources/ShellUI/ChromeModel.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+ChromeProbe.swift",
         "Packages/PlainKit/Sources/ShellUI/TopBand.swift",
         "Packages/PlainKit/Sources/ShellUI/TopChrome.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopBar.swift",
@@ -114,7 +115,8 @@
         "WindowControlsTests",
         "TopBarOrderTests",
         "StickyHeaderTests",
-        "LargeContentViewerTests"
+        "LargeContentViewerTests",
+        "BarScrollMotionTests"
       ]
     },
     "tabs": {
@@ -669,9 +671,12 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Messages*.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
-        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift"
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift"
       ],
       "classes": [
+        "MentionsTests",
+        "MentionsPerfTests",
         "GroupPhotoTests",
         "MessagesButtonTapsTests",
         "GroupPhotoCaptureTests",
@@ -681,6 +686,7 @@
         "SignedOutPassportTests",
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
+        "PassportDialogAnchorTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",
@@ -691,7 +697,8 @@
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",
         "CommentPersonTests",
-        "CommentPersonCaptureTests"
+        "CommentPersonCaptureTests",
+        "MessagesListOrderTests"
       ]
     },
     "autofill": {

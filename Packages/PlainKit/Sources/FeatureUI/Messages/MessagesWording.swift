@@ -212,6 +212,14 @@ nonisolated enum MessagesWording {
     static let couldNot = String(localized: "That didn't go through. Try again.")
     static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
     static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
+    /// VoiceOver, when the suggestions above the composer appear: how many people they offer.
+    static func mentionPeople(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 person") : String(localized: "\(count) people")
+    }
+    /// VoiceOver: a mention's action in a message ("Open Ana Martín").
+    static func openPerson(_ name: String) -> String { String(localized: "Open \(name)") }
+    /// VoiceOver: the list row's mark for an unread mention of the user.
+    static let mentionedYou = String(localized: "Mentions you")
     static let addMessage = String(localized: "Add a message")
     /// Send in Plain's note was longer than fits with the link: the link stays whole (review M7).
     static let noteCut = String(localized: "Your note was shortened to fit.")

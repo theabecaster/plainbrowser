@@ -26,6 +26,67 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
   the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
 
+- **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
+  tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
+  bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
+  The video showed it: once the bar reached the small pill, a short spring of its own widened the
+  pill to the row and held the pill's place on screen while it ran, so the pill froze for about
+  ten frames and then jumped (down and away as it hid, or up to full size as the bar came back,
+  after the buttons were already out). Now the pill follows the scroll on every frame, in one
+  motion: it keeps its place while the buttons drop away (by a third of the collapse), then widens
+  to the row with the finger, and back the same way; nothing runs after the finger, and the host
+  ends whole in the small pill. A spring for the widening was built and recorded beside it and
+  rejected (it moved the pill on its own, up to 54 pt a frame). docs/decisions.md, "The bar's
+  collapse follows the finger".
+
+- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
+  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
+  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
+  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
+  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
+  "Messages: group mentions".
+
+- **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
+- **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
+  someone wrote first while their request waited; the other side accepted and replied; the
+  writer's phone showed the reply above their own first message, the other phone the reverse.
+  Investigated on branch `messages-list-polish` against the real server with two phones
+  (`LiveThreadOrderTests`): both phones always show one order, the server's, and the writer's
+  messages all have their place; two different orders are not reproduced. Words written after the request's one message wait for the
+  accept and go when it reaches the writer's phone, so a reply sent before that comes first on
+  both phones. Open for the owner: whether such words should keep their place before the reply
+  (the server would have to take and number them while the request waits).
+  docs/decisions.md, "Messages: the list's order and time".
+
+- **Messages list: newest on top like iMessage; every row showed the same time after a
+  reinstall; the search bar looked square once (owner, 2026-12-09):** fixed on branch
+  `messages-list-polish`, for the next TestFlight once merged. A row's time and place come from
+  its latest message (the server's time for it), never from when the phone restored it; a
+  migration dates every existing row once, so phones heal without another reinstall. Reactions,
+  receipts, typing, drafts and group changes do not move a row; pins stay put; the list holds
+  still while you scroll or swipe. The search field is a capsule by its own shape now; it had
+  read its height before layout. docs/decisions.md, "Messages: the list's order and time".
+
+- **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
+  group members; see how iMessage does this and replicate, but fitted to our own style and
+  feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
+  members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
+  name, a tap opens you your Passport and anyone else their person card
+  (as a commenter's name does); a mention of you alerts in a muted group
+  (as `@username` already did), at most 10 times an hour per sender. Design:
+  docs/research/group-mentions-design.md; decision: "Messages: group mentions".
+- **Sign Out's and Delete Account's dialogs came up at the top of the screen (owner, 2026-12-09,
+  TestFlight, iPhone Duo):** "in the Duo at least, the dialogs for Sign Out and Delete Account
+  show way off, like in the top of the screen; they should come from the button it came from
+  respectively." Fixed on branch `passport-dialog-anchor`, for the next TestFlight once merged.
+  The same day's change had moved every Passport question onto the screen; on a wide screen a
+  confirmation is a popover pointing at the view it hangs on, so it pointed at the whole screen.
+  Each now comes from its control: Sign Out's row, Delete Account's red words, Start Fresh's
+  button (asked from the Messages list too), the banned Passport's two buttons, History's Clear
+  and a download's row. A different-account sign-in asks with a centered alert. Rule:
+  docs/ui-reference.md, "A confirmation comes from the control that asked"; decision: "A
+  confirmation hangs on its control, outside its `.disabled`".
+
 - **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
   to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
   them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The

@@ -11,8 +11,9 @@ package main
 //   - once that account has published its keys (the reviewer signed in on
 //     a phone), it opens their DM and says hello, so the reviewer sees a
 //     real end-to-end encrypted conversation at once;
-//   - it answers @plain.review's messages with a read receipt, typing and a
-//     short reply, sometimes a reaction; no cards, edits, unsends or groups;
+//   - it answers @plain.review's messages with a read receipt, typing and one
+//     short reply that fits the kind of message (reviewreplies.go), and
+//     reacts back once; no cards, edits, unsends or groups;
 //   - it never accepts a request, and ignores everyone else;
 //   - once, it seeds a few comments on plainbrowser.com's Site Comments.
 // `plain-server review setup` made both accounts and their friendship; a
@@ -167,12 +168,6 @@ const helloJob = "hello"
 // welcomeMark names one greeting: the account under one account key.
 func welcomeMark(id proto.ID, accountKey []byte) string {
 	return id.String() + "/" + hex.EncodeToString(accountKey)
-}
-
-// reviewHello is the first message, said in two lines.
-var reviewHello = []string{
-	"Hi! This is Plain Team, a test account that answers automatically 👋",
-	"This chat is end-to-end encrypted: only your phone and ours can read it. Send a message, a photo or a link to try it.",
 }
 
 // welcome opens the DM with the reviewer (or uses the one they opened)

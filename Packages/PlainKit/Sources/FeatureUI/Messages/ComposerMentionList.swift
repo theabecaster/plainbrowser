@@ -10,8 +10,11 @@ final class ComposerMentionList: UIView {
     var onPick: (ChatPerson) -> Void = { _ in }
     /// The tallest the card may be (a share of the conversation's height, set by the composer).
     var maxHeight: CGFloat = .greatestFiniteMagnitude {
-        didSet { if maxHeight != oldValue { setNeedsUpdateConstraints() } }
+        didSet { if maxHeight != oldValue { fit() } }
     }
+    /// The card's height changed: its rows, the text size or `maxHeight`. A host that sizes the
+    /// card's container itself (Site Comments' strip) follows, or the container clips the rows.
+    var onHeight: (() -> Void)?
 
     private let scroll = UIScrollView()
     private let rows = UIStackView()
@@ -106,11 +109,16 @@ final class ComposerMentionList: UIView {
 
     /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
     private func fit() {
-        height.constant = fittedHeight(width: bounds.width)
+        let fitted = fittedHeight(width: bounds.width)
+        guard fitted != height.constant else { return }
+        height.constant = fitted
+        onHeight?()
     }
 
     /// The card's height for its rows at `width`: up to the limit, never past `maxHeight`.
     func fittedHeight(width: CGFloat) -> CGFloat {
+        // A text size change reaches the card before its rows: their fonts first.
+        rows.updateTraitsIfNeeded()
         // Only the rows that show are measured: a 31-person group costs four.
         let rowHeights = rows.arrangedSubviews.prefix(FixedChoices.messagesMentionRows).map {
             $0.systemLayoutSizeFitting(CGSize(width: width, height: 0)).height

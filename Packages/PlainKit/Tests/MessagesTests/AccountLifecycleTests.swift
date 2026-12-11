@@ -400,7 +400,9 @@ import Testing
         let id = try #require(PendingSignOuts.id(of: raw))
         try secrets.write(.signOutToken(id), raw)
         try PendingSignOuts.write([id], in: directory)
-        await before.engine.setActive(false)
+        // The process ends: nothing of it runs on (its outbox's transfer sweep would make its
+        // store folder again under the next start).
+        #expect(await before.shutDown())
 
         let after = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
         await after.engine.setActive(true)

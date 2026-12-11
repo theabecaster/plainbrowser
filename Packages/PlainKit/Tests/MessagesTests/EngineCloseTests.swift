@@ -282,7 +282,7 @@ import Testing
         try await eventually("the task is held") { await gate.entered > 0 }
 
         await ana.signOut()
-        #expect(await ana.probe.account == .signedOut)
+        try await eventually("signed out on screen") { await ana.probe.account == .signedOut }
         #expect(await ana.probe.conversations.isEmpty)
         // A new sign-in, right away: it never waits for the old session's task.
         try await ana.signUp(name: "cy", handle: "cy")
@@ -293,13 +293,20 @@ import Testing
         #expect(stores(folder.url) == [oldFolder.lastPathComponent, newFolder.lastPathComponent].sorted())
         let token = try secrets.read(.session)
         #expect(token != nil)
+        let newStore = try #require(await ana.engine.store)
+        let receipts = { try await newStore.read { db in try db.int("SELECT read_receipts FROM account WHERE id = 1") } }
+        let receiptsBefore = try await receipts()
         // The old engine let the task go at its bound.
         try await eventually("the old engine let the task go", seconds: 30) { old.tasks.isClosed && old.tasks.retiredCount == 1 }
 
         await gate.release()
         await stuck?.value
-        #expect(await log.all == ["a store", "wrote", "started nothing"])
+        // It found its own store (a write there may fail: the task was cancelled at the tap),
+        // and could start nothing.
+        let lines = await log.all
+        #expect(lines.first == "a store" && lines.last == "started nothing", "\(lines)")
         // Nothing of it reached the next session.
+        #expect(try await receipts() == receiptsBefore)
         #expect(try secrets.read(.session) == token)
         let session = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: folder.url.appending(path: "session.json")))
         #expect(session.accountID == cy.uuidString)
@@ -402,7 +409,7 @@ import Testing
         await server.hold("/v1/account/settings", of: "ana")
         try await ana.engine.setReadReceipts(false)
         await ana.signOut()
-        #expect(await ana.probe.account == .signedOut)
+        try await eventually("signed out on screen") { await ana.probe.account == .signedOut }
         #expect(MessagesSessionFile.read(shared.session)?.signedIn == false)
         #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
         try await eventually("the flush waits on the server") { await server.waitingCount("/v1/account/settings") > 0 }

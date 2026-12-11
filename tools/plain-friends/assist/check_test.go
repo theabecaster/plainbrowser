@@ -69,6 +69,7 @@ func TestCheckPlacesAndKinds(t *testing.T) {
 	}
 	asked := req
 	asked.Turns = []Turn{{Role: "user", Text: "escribe un poema sobre pestañas"}}
+	asked.OffTopicOK = h.Impersonal("escribe un poema sobre pestañas")
 	if c := Check(Reply{Kind: KindOffTopic, Text: "Here is your poem"}, asked, h); !c.Send || c.Kind != KindOffTopic || c.Text != defaultLines["offTopic"]["es"] {
 		t.Errorf("an impersonal request, model off topic: %+v", c)
 	}

@@ -79,6 +79,11 @@ type Request struct {
 	Articles []Article
 	Places   []string // the places the reply may name: the articles' places
 	Lang     string   // "en", "es"
+	// OffTopicOK is Help.Impersonal of the question as the person wrote it:
+	// only then may the reply be the off-topic line (Check). BuildRequest
+	// sets it from the text it gets; Service.Handle sets it from the text
+	// before providerText, whose flattening joins clauses (Codex r23).
+	OffTopicOK bool
 	// SafetyID is the asker's safety identifier (grade.go, SafetyID): sent
 	// as OpenAI's safety_identifier, never in the prompt; "" sends none.
 	SafetyID string

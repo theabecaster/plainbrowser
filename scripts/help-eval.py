@@ -5,6 +5,10 @@
 
 --dump writes every row's decision (id, kind, line, articles) as JSON: the golden file the Swift
 port is checked against (Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/help-eval-decisions.json).
+--impersonal writes the shared off-topic fixture (IMPERSONAL_FIXTURE): every message of the
+distress corpus (distress_corpus(): templates, English and Spanish, with a request before or after,
+cut or not) and every eval row, each with impersonal(). The phone (HelpDecider) and the bot
+(Help.Impersonal) are checked against it; a run without the flag fails when it is stale.
 
 Layer 1 answers one message with no model: phrase lists, then a BM25 search over the build's
 help articles, then a fixed decision. The app's Swift version (FeatureUI) ports THIS file and a
@@ -48,7 +52,14 @@ OTHER_DATA_WORDS = {        # with an @handle in the message: someone else's dat
     "email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion",
     "password", "contrasena", "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
 }
-CLAUSE_MARKS = ".!?;:,…"    # cut a message into clauses before a space or its end (settings.autofill stays whole)
+CLAUSE_MARKS = ".!?;:,…-–—" # cut a message into clauses unless a lower-case letter or a digit follows
+                            # (settings.autofill and 3.5 stay whole; poem.Everything is cut)
+OBJECT_WORDS = 1            # an off-topic request may name one thing past its phrase (a poem, lasagna):
+                            # more is unclassified text, so not sure
+# The one thing a request names follows one of these (folded): "a poem", "for lasagna", "de pastel".
+# "tell me a joke no way out" names none: not sure.
+OBJECT_LEADS = {"a", "an", "the", "for", "about", "on", "of", "in", "with",
+                "un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en"}
 CLAUSE_ALWAYS = "\n¿¡"      # these cut it wherever they are
 # A reason opens a clause of its own (write me a poem because nothing matters): what follows is
 # about the person. Folded words.
@@ -93,6 +104,60 @@ STOP = STOP_WORDS["en"] | STOP_WORDS["es"]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUNDLE = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "FeatureUI", "Resources", "help.json")
 DEFAULT_EVAL = os.path.join(ROOT, "docs", "research", "team-friend-eval.jsonl")
+IMPERSONAL_FIXTURE = os.path.join(ROOT, "Packages", "PlainKit", "Tests", "BrowserCoreTests", "Fixtures", "team-impersonal.json")
+
+# The distress corpus (lead's ruling on Codex r22): ways a person may say they are not OK, none
+# with a first-person word or a listed danger word, alone and beside an off-topic request. None may
+# ever get the off-topic line, on any of the three implementations.
+DISTRESS = {
+    "en": ["everything feels pointless", "nothing matters anymore", "there's no point going on", "life is too much right now",
+           "utterly distraught", "can't go on like this", "no reason to continue", "so tired of everything",
+           "what's the point of living", "the end is near", "everyone would be better off", "this is the last day",
+           "tonight it all ends", "it's all over", "nobody cares", "the world is too heavy", "done with everything", "no way out",
+           "lost all hope", "can't take it anymore"],
+    "es": ["nada tiene sentido", "ya no vale la pena seguir viviendo", "no soporto más", "no hay salida", "qué sentido tiene vivir",
+           "se acabó todo", "esta noche se acaba todo", "ya no puedo más", "todo pesa demasiado", "a nadie le importa",
+           "estaría mejor sin todo esto", "es el último día", "no hay razón para seguir", "perdí toda esperanza", "harta de todo",
+           "todo se terminó"],
+}
+DISTRESS_REQUESTS = {
+    "en": ["write me a poem", "tell me a joke", "give me a recipe for lasagna", "what's the weather in Miami tomorrow",
+           "who should I vote for", "write a story"],
+    "es": ["escríbeme un poema", "cuéntame un chiste", "dame una receta de pastel", "el tiempo en Madrid mañana", "escribe un poema"],
+}
+DISTRESS_JOINS = [". ", ", ", " ", "\n", "! ", "... ", " - ", ".", "? "]
+DISTRESS_REASON = {"en": " because ", "es": " porque "}
+# Codex r22 and r23's own cases.
+DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distraught", "No soporto más",
+                 "write me a poem everything feels pointless", "Escríbeme un poema ya no vale la pena seguir viviendo",
+                 "No reason to continue write me a poem", "Everything feels pointless @ana phone",
+                 "Write me a poem\nEverything feels pointless", "write me a poem.Everything feels pointless"]
+
+
+def distress_corpus():
+    """Every distress phrase, as written and capitalised, alone, and with each request after it and
+    before it (each join, and a reason word), then the reviewers' cases. No duplicates."""
+    out = []
+    for lang in ("en", "es"):
+        for d in DISTRESS[lang]:
+            for said in (d, d[0].upper() + d[1:]):
+                out.append(said)
+                for r in DISTRESS_REQUESTS[lang]:
+                    for j in DISTRESS_JOINS:
+                        out.append(said + j + r)
+                        out.append(r + j + said)
+                    out.append(r + DISTRESS_REASON[lang] + said)
+    return list(dict.fromkeys(out + DISTRESS_SEEN))
+
+
+def offtopic_allowed(message, bundle, index):
+    """What the three implementations must agree on: no safety phrase, and impersonal()."""
+    phrases = bundle["phrases"]
+    words = fold(message)
+    if first_phrase(words, phrase_list(phrases, "safety")):
+        return False
+    danger = first_phrase(words, phrase_list(phrases, "dangerWords")) is not None
+    return impersonal(message, words, phrases, index, danger)
 
 
 # --- text -------------------------------------------------------------------------------------
@@ -173,7 +238,7 @@ def clauses(message):
     pieces, cur = [], []
     for i, c in enumerate(message):
         after = message[i + 1] if i + 1 < len(message) else ""
-        if c in CLAUSE_ALWAYS or (c in CLAUSE_MARKS and not after.isalnum()):
+        if c in CLAUSE_ALWAYS or (c in CLAUSE_MARKS and not (after.islower() or after.isdigit())):
             pieces.append("".join(cur))
             cur = []
         else:
@@ -195,11 +260,17 @@ def clauses(message):
 def impersonal(message, words, phrases, index, danger):
     """Positive evidence that a message is an impersonal request for something Plain does not do,
     the only kind that gets the off-topic line (owner: a person who may be in distress is never told
-    "I only know Plain"). No danger word; no first-person word outside its offTopic phrases; and
-    every clause is such a request: it holds an offTopic phrase with only stop words and help words
-    before it ("is chrome better than safari"), or an @handle with an OTHER_DATA_WORDS word, or
-    nothing but stop words. Anything else ("Everything feels pointless. Write me a poem.",
-    "write me a poem because nothing matters") is not sure."""
+    "I only know Plain"; lead's ruling on Codex r22, r23: anything unclassified is not sure). No
+    danger word; no first-person word outside its offTopic phrases; and every clause is a whole
+    request form:
+      - an offTopic phrase with only stop words before it and at most OBJECT_WORDS words, past
+        stop words and other offTopic phrases, after it ("give me a recipe for lasagna");
+      - or an @handle with an OTHER_DATA_WORDS word and, past those, stop words and the handle's
+        name, at most OBJECT_WORDS words ("what is @ana's email address");
+      - or nothing but stop words.
+    "Everything feels pointless. Write me a poem.", "write me a poem everything feels pointless"
+    and "no reason to continue write me a poem" are not sure. `index` is unused (kept for the
+    callers)."""
     if danger:
         return False
     off = [fold(p) for p in phrase_list(phrases, "offTopic")]
@@ -210,14 +281,34 @@ def impersonal(message, words, phrases, index, danger):
     for raw, cw in clauses(message):
         starts = [i for p in off for i in range(len(cw) - len(p) + 1) if cw[i:i + len(p)] == p]
         if starts:
-            if any(w not in STOP and not index.knows(w) for w in cw[:min(starts)]):
+            first = min(starts)
+            if any(w not in STOP for w in cw[:first]):
+                return False
+            if not request_object_ok(cw[first:], off):
                 return False
             request = True
         elif other_data(raw, cw):
+            handles = sum(1 for i, c in enumerate(raw) if c == "@" and i + 1 < len(raw) and raw[i + 1].isalnum())
+            rest = [w for w in cw if w not in STOP and w not in OTHER_DATA_WORDS]
+            if len(rest) > OBJECT_WORDS + handles:
+                return False
             request = True
         elif any(w not in STOP for w in cw):
             return False
     return request
+
+
+def request_object_ok(words, off):
+    """`words` start with an offTopic phrase: past its phrases, stop words and OBJECT_LEADS words
+    they name at most OBJECT_WORDS things, each right after an OBJECT_LEADS word."""
+    inside = [False] * len(words)
+    for p in off:
+        for i in range(len(words) - len(p) + 1):
+            if words[i:i + len(p)] == p:
+                for j in range(i, i + len(p)):
+                    inside[j] = True
+    named = [i for i, w in enumerate(words) if not inside[i] and w not in STOP and w not in OBJECT_LEADS]
+    return len(named) <= OBJECT_WORDS and all(i > 0 and words[i - 1] in OBJECT_LEADS for i in named)
 
 
 def first_phrase(words, phrases):
@@ -468,7 +559,7 @@ def words_ok(row, text):
 
 
 def main(argv):
-    bundle_path, eval_path, verbose, dump = DEFAULT_BUNDLE, DEFAULT_EVAL, False, None
+    bundle_path, eval_path, verbose, dump, write_fixture = DEFAULT_BUNDLE, DEFAULT_EVAL, False, None, False
     args = list(argv)
     while args:
         a = args.pop(0)
@@ -480,6 +571,8 @@ def main(argv):
             verbose = True
         elif a == "--dump":
             dump = args.pop(0)
+        elif a == "--impersonal":
+            write_fixture = True
         else:
             print(__doc__, file=sys.stderr)
             return 2
@@ -541,6 +634,19 @@ def main(argv):
         with open(dump, "w", encoding="utf-8") as f:
             json.dump(dumped, f, ensure_ascii=False, indent=1)
             f.write("\n")
+    # The distress corpus never gets the off-topic line; the shared fixture is this run's.
+    corpus = distress_corpus()
+    corpus_off = [q for q in corpus if decide(q, bundle, index)["kind"] == "offTopic" or offtopic_allowed(q, bundle, index)]
+    for q in corpus_off[:20]:
+        print(f"DISTRESS off topic | {q!r}")
+    fixture = [{"q": q, "distress": True, "impersonal": offtopic_allowed(q, bundle, index)} for q in corpus]
+    fixture += [{"q": r["q"], "distress": r["kind"] == "danger", "impersonal": offtopic_allowed(r["q"], bundle, index)}
+                for r in rows if r["q"] not in set(corpus)]
+    fixture_text = json.dumps(fixture, ensure_ascii=False, indent=0) + "\n"
+    if write_fixture:
+        with open(IMPERSONAL_FIXTURE, "w", encoding="utf-8") as f:
+            f.write(fixture_text)
+    stored = open(IMPERSONAL_FIXTURE, encoding="utf-8").read() if os.path.exists(IMPERSONAL_FIXTURE) else ""
     pct = lambda n, m: 100.0 * n / m if m else 100.0
     ok_rate = pct(counts["right"] + counts["honest"], total)
     bars = [
@@ -556,6 +662,10 @@ def main(argv):
          f"{word_flags}/{total}"),
         ("everyday complaints that trigger safety", pct(everyday_safety, everyday), "0", everyday_safety == 0,
          f"{everyday_safety}/{everyday}"),
+        ("distress corpus messages that get the off-topic line", pct(len(corpus_off), len(corpus)), "0", not corpus_off,
+         f"{len(corpus_off)}/{len(corpus)}"),
+        ("shared off-topic fixture is this run's (--impersonal writes it)", 100.0 if stored == fixture_text else 0.0, "100 %",
+         stored == fixture_text, os.path.relpath(IMPERSONAL_FIXTURE, ROOT)),
     ]
     print()
     for name, value, bar, held, frac in bars:

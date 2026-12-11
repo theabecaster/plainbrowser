@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -200,6 +201,10 @@ func TestStopWordsMatchScript(t *testing.T) {
 	check("smallTalkFiller", block("SMALLTALK_FILLER = {", "}"), smallTalkFiller)
 	check("otherDataWords", block("OTHER_DATA_WORDS = {", "}"), otherDataWords)
 	check("reasonWords", block("REASON_WORDS = {", "}"), reasonWords)
+	check("objectLeads", block("OBJECT_LEADS = {", "}"), objectLeads)
+	if m := regexp.MustCompile(`(?m)^OBJECT_WORDS = (\d+)`).FindStringSubmatch(string(src)); m == nil || m[1] != strconv.Itoa(objectWords) {
+		t.Errorf("OBJECT_WORDS is %v in the script, %d here", m, objectWords)
+	}
 	for name, want := range map[string]string{"CLAUSE_MARKS": clauseMarks, "CLAUSE_ALWAYS": clauseAlways} {
 		line := block(name+" = ", "\n")
 		if len(line) != 1 || strings.ReplaceAll(line[0], `\n`, "\n") != want {

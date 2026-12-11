@@ -113,9 +113,19 @@ extension FixedChoices {
     ]
     /// The off-topic line needs every clause of a message to be an impersonal request (owner: a
     /// person who may be in distress is never told "I only know Plain"), so a message is cut into
-    /// clauses: at these marks before anything but a letter or digit ("settings.autofill" stays
-    /// whole). Mirrors `CLAUSE_MARKS`.
-    public static let helpClauseMarks: Set<Unicode.Scalar> = [".", "!", "?", ";", ":", ",", "…"]
+    /// clauses: at these marks unless a lower-case letter or a digit follows ("settings.autofill"
+    /// and "3.5" stay whole; "poem.Everything" is cut; Codex r23). Mirrors `CLAUSE_MARKS`.
+    public static let helpClauseMarks: Set<Unicode.Scalar> = [".", "!", "?", ";", ":", ",", "…", "-", "–", "—"]
+    /// An off-topic request may name at most this many things past its phrase ("a poem",
+    /// "lasagna"); more is unclassified text, so not sure (lead's ruling on Codex r23). Mirrors
+    /// `OBJECT_WORDS`.
+    public static let helpObjectWords = 1
+    /// The one thing a request names follows one of these (folded): "a poem", "for lasagna",
+    /// "de pastel". "tell me a joke no way out" names none: not sure. Mirrors `OBJECT_LEADS`.
+    public static let helpObjectLeads: Set<String> = [
+        "a", "an", "the", "for", "about", "on", "of", "in", "with",
+        "un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en",
+    ]
     /// These cut a clause wherever they are. Mirrors `CLAUSE_ALWAYS`.
     public static let helpClauseAlways: Set<Unicode.Scalar> = ["\n", "¿", "¡"]
     /// A reason opens a clause of its own: "write me a poem because nothing matters" is about the

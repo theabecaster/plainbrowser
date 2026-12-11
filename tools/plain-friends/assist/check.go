@@ -23,6 +23,7 @@ func BuildRequest(h *Help, question, lang string, thread []Turn) Request {
 	req := Request{Lang: lang}
 	req.useArticles(h, h.Retrieve(question, prev))
 	req.Turns = append(append([]Turn{}, thread...), Turn{Role: "user", Text: question})
+	req.OffTopicOK = h.Impersonal(question)
 	return req
 }
 
@@ -54,7 +55,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 		// (Help.Impersonal) gets "I only know Plain" (owner: a person who may
 		// be in distress never does): any other gets the not-sure line with
 		// Send to Abe, as layer 1 says it.
-		if len(req.Turns) == 0 || !h.Impersonal(req.Turns[len(req.Turns)-1].Text) {
+		if !req.OffTopicOK {
 			line := h.Line("notSure", req.Lang)
 			if line == "" {
 				return Checked{Reason: "no fixed line for notSure"}

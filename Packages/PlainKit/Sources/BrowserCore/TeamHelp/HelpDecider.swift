@@ -89,10 +89,13 @@ public struct HelpDecider: Sendable {
 
     /// Positive evidence that the whole message is an impersonal request for something Plain does
     /// not do, the only kind that gets the off-topic line (owner: a person who may be in distress
-    /// is never told "I only know Plain"): no danger word, no first-person word outside its
-    /// off-topic phrases, and every clause such a request: an off-topic phrase with only stop
-    /// words and help words before it, an @handle with a personal-data word, or nothing but stop
-    /// words. "Everything feels pointless. Write me a poem." is not sure. Mirrors `impersonal`.
+    /// is never told "I only know Plain"; lead's ruling on Codex r22, r23: anything unclassified
+    /// is not sure): no danger word, no first-person word outside its off-topic phrases, and every
+    /// clause a whole request form: an off-topic phrase with only stop words before it and at most
+    /// `helpObjectWords` things named after it, each after an `helpObjectLeads` word; an @handle
+    /// with a personal-data word and at most `helpObjectWords` other words per handle; or nothing
+    /// but stop words. "Everything feels pointless. Write me a poem." and "write me a poem
+    /// everything feels pointless" are not sure. Mirrors `impersonal`.
     private func impersonal(_ message: String, _ words: [String], danger: Bool) -> Bool {
         guard !danger else { return false }
         let offTopic = (phrases["offTopic"] ?? []).filter { !$0.isEmpty }
@@ -104,15 +107,44 @@ public struct HelpDecider: Sendable {
                 p.count <= w.count ? (0...(w.count - p.count)).filter { Array(w[$0..<($0 + p.count)]) == p } : []
             }
             if let first = starts.min() {
-                if w[..<first].contains(where: { !HelpText.stopWords.contains($0) && !index.knows($0) }) { return false }
+                if w[..<first].contains(where: { !HelpText.stopWords.contains($0) }) { return false }
+                if !Self.objectOK(Array(w[first...]), offTopic: offTopic) { return false }
                 request = true
             } else if HelpText.asksOtherData(clause.raw, words: w) {
+                let rest = w.filter { !HelpText.stopWords.contains($0) && !FixedChoices.helpOtherDataWords.contains($0) }
+                if rest.count > FixedChoices.helpObjectWords + HelpText.handleCount(clause.raw) { return false }
                 request = true
             } else if w.contains(where: { !HelpText.stopWords.contains($0) }) {
                 return false
             }
         }
         return request
+    }
+
+    /// `words` start with an off-topic phrase: past its phrases, stop words and lead words they name at most
+    /// `helpObjectWords` things, each right after a `helpObjectLeads` word. Mirrors
+    /// `request_object_ok`.
+    private static func objectOK(_ words: [String], offTopic: [[String]]) -> Bool {
+        var inside = [Bool](repeating: false, count: words.count)
+        for p in offTopic where p.count <= words.count {
+            for i in 0...(words.count - p.count) where Array(words[i..<(i + p.count)]) == p {
+                for j in i..<(i + p.count) { inside[j] = true }
+            }
+        }
+        let named = words.indices.filter {
+            !inside[$0] && !HelpText.stopWords.contains(words[$0]) && !FixedChoices.helpObjectLeads.contains(words[$0])
+        }
+        return named.count <= FixedChoices.helpObjectWords
+            && named.allSatisfy { $0 > 0 && FixedChoices.helpObjectLeads.contains(words[$0 - 1]) }
+    }
+
+    /// Whether a message may get the off-topic line at all: no safety phrase, and `impersonal`.
+    /// The three implementations agree on it (Fixtures/team-impersonal.json). Mirrors
+    /// `offtopic_allowed`.
+    public func offTopicAllowed(_ message: String) -> Bool {
+        let words = HelpText.words(message)
+        if has(words, "safety") { return false }
+        return impersonal(message, words, danger: has(words, "dangerWords"))
     }
 
     /// One message in, one decision out: `decide` in scripts/help-eval.py, step for step.

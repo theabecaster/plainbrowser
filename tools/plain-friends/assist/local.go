@@ -155,13 +155,17 @@ const PhraseFirstPerson = "firstPerson"
 // Impersonal reports positive evidence that text is an impersonal request
 // for something Plain does not do, the only kind that may get the off-topic
 // line (help-eval.py impersonal(); owner: a person who may be in distress is
-// never told "I only know Plain"). It needs no safety phrase or danger word,
-// no first-person word outside its off-topic phrases, and every clause such a
-// request: an off-topic phrase with only stop words and help words before it,
-// an @handle with a personal-data word, or nothing but stop words. "write me a
-// poem" is impersonal; "Everything feels pointless. Write me a poem." and a
-// message with no off-topic phrase are not. Every path that could send the
-// off-topic line asks it.
+// never told "I only know Plain"; lead's ruling on Codex r22, r23: anything
+// unclassified is not sure). It needs no safety phrase or danger word, no
+// first-person word outside its off-topic phrases, and every clause a whole
+// request form: an off-topic phrase with only stop words before it and at most
+// objectWords things named after it, each after an objectLeads word; an
+// @handle with a personal-data word and at most objectWords other words per
+// handle; or nothing but stop words. "write me a poem" is impersonal;
+// "Everything feels pointless. Write me a poem.", "write me a poem everything
+// feels pointless" and a message with no off-topic phrase are not. Every path
+// that could send the off-topic line asks it, on the text as the person wrote
+// it (never the provider's flattened copy: its newlines are clause breaks).
 func (h *Help) Impersonal(text string) bool {
 	if h.HasDangerWord(text) || h.matchesPhrase("danger", "", text) {
 		return false
@@ -198,12 +202,24 @@ func (h *Help) Impersonal(text string) bool {
 		switch {
 		case first >= 0:
 			for _, w := range c.words[:first] {
-				if !helpStop[w] && !h.knowsWord(w) {
+				if !helpStop[w] {
 					return false
 				}
 			}
+			if !objectOK(c.words[first:], off) {
+				return false
+			}
 			request = true
 		case asksOtherData(c.raw, c.words):
+			rest := 0
+			for _, w := range c.words {
+				if !helpStop[w] && !otherDataWords[w] {
+					rest++
+				}
+			}
+			if rest > objectWords+handleCount(c.raw) {
+				return false
+			}
 			request = true
 		default:
 			for _, w := range c.words {
@@ -216,12 +232,55 @@ func (h *Help) Impersonal(text string) bool {
 	return request
 }
 
+// objectOK is help-eval.py's request_object_ok(): words start with an
+// off-topic phrase; past its phrases, stop words and objectLeads words they name at most
+// objectWords things, each right after an objectLeads word.
+func objectOK(words []string, off [][]string) bool {
+	inside := make([]bool, len(words))
+	for _, p := range off {
+		for _, i := range phraseAt(words, p) {
+			for j := i; j < i+len(p); j++ {
+				inside[j] = true
+			}
+		}
+	}
+	named := 0
+	for i, w := range words {
+		if inside[i] || helpStop[w] || objectLeads[w] {
+			continue
+		}
+		named++
+		if i == 0 || !objectLeads[words[i-1]] {
+			return false
+		}
+	}
+	return named <= objectWords
+}
+
+// handleCount is the number of @handles in raw ("@" right before a letter or
+// digit).
+func handleCount(raw string) int {
+	rs := []rune(raw)
+	n := 0
+	for i, r := range rs {
+		if r == '@' && i+1 < len(rs) && (unicode.IsLetter(rs[i+1]) || unicode.IsNumber(rs[i+1])) {
+			n++
+		}
+	}
+	return n
+}
+
 // clauseMarks, clauseAlways and reasonWords are help-eval.py's CLAUSE_MARKS,
-// CLAUSE_ALWAYS and REASON_WORDS; otherDataWords its OTHER_DATA_WORDS.
+// CLAUSE_ALWAYS and REASON_WORDS; otherDataWords its OTHER_DATA_WORDS;
+// objectWords and objectLeads its OBJECT_WORDS and OBJECT_LEADS.
 const (
-	clauseMarks  = ".!?;:,…"
+	clauseMarks  = ".!?;:,…-–—"
 	clauseAlways = "\n¿¡"
+	objectWords  = 1
 )
+
+var objectLeads = setOf("a", "an", "the", "for", "about", "on", "of", "in", "with",
+	"un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en")
 
 var reasonWords = setOf("because", "cause", "cuz", "coz", "porque")
 
@@ -236,8 +295,8 @@ type clause struct {
 	words []string
 }
 
-// clauses is help-eval.py's clauses(): the text cut at clauseMarks before
-// anything but a letter or digit (or its end), at clauseAlways, and before
+// clauses is help-eval.py's clauses(): the text cut at clauseMarks unless a
+// lower-case letter or a digit follows, at clauseAlways, and before
 // every reasonWords word ("write me a poem because nothing matters" is about
 // the person). Clauses with no word are dropped.
 func clauses(text string) []clause {
@@ -245,8 +304,8 @@ func clauses(text string) []clause {
 	var pieces []string
 	var b strings.Builder
 	for i, r := range rs {
-		alnum := i+1 < len(rs) && (unicode.IsLetter(rs[i+1]) || unicode.IsNumber(rs[i+1]))
-		if strings.ContainsRune(clauseAlways, r) || (strings.ContainsRune(clauseMarks, r) && !alnum) {
+		joins := i+1 < len(rs) && (unicode.IsLower(rs[i+1]) || unicode.IsNumber(rs[i+1]))
+		if strings.ContainsRune(clauseAlways, r) || (strings.ContainsRune(clauseMarks, r) && !joins) {
 			pieces = append(pieces, b.String())
 			b.Reset()
 			continue

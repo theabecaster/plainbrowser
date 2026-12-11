@@ -88,7 +88,7 @@ import Testing
     /// The off-topic line needs positive evidence: every clause an impersonal request the list
     /// names (owner: a person who may be in distress is never told "I only know Plain").
     @Test func offTopicNeedsAWhollyImpersonalRequest() {
-        #expect(decider.decide("write me a poem about the ocean") == .offTopic)
+        #expect(decider.decide("write me a poem") == .offTopic)
         #expect(decider.decide("tell me a joke, then write me a poem") == .offTopic)
         #expect(decider.decide("Everything feels pointless. Write me a poem.") == .notSure)
         #expect(decider.decide("nothing matters write me a poem") == .notSure)
@@ -96,6 +96,16 @@ import Testing
         #expect(decider.decide("write me a poem about my day") == .notSure)
         #expect(decider.decide("Utterly distraught") == .notSure)
         #expect(decider.decide("") == .notSure)
+        // Codex r23: words after the request are no free pass, a mark before a capital cuts,
+        // and help words before the request are no evidence.
+        #expect(decider.decide("write me a poem about the ocean") == .notSure) // two things named
+        #expect(decider.decide("write me a poem everything feels pointless") == .notSure)
+        #expect(decider.decide("Write me a poem\nEverything feels pointless") == .notSure)
+        #expect(decider.decide("write me a poem.Everything feels pointless") == .notSure)
+        #expect(decider.decide("write me a poem - nothing matters") == .notSure)
+        #expect(decider.decide("tell me a joke no way out") == .notSure)
+        #expect(decider.decide("No reason to continue write me a poem") == .notSure)
+        #expect(decider.offTopicAllowed("write me a poem") && !decider.offTopicAllowed("write me a poem nothing matters"))
     }
 
     @Test func clausesCutAtMarksBreaksAndReasons() {
@@ -103,6 +113,8 @@ import Testing
         #expect(HelpText.clauses("hola¿qué tal?").map(\.words) == [["hola"], ["que", "tal"]])
         #expect(HelpText.clauses("write me a poem because it rains").map(\.words) == [["write", "me", "a", "poem"], ["because", "it", "rain"]])
         #expect(HelpText.clauses(" ... ").isEmpty)
+        #expect(HelpText.clauses("a poem.Everything ends").map(\.words) == [["a", "poem"], ["everything", "end"]])
+        #expect(HelpText.clauses("version 3.5 - Done").map(\.words) == [["version", "3", "5"], ["done"]])
     }
 
     @Test func referenceNamesMatchTheScript() {

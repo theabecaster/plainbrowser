@@ -54,7 +54,7 @@ func TestThePrivacyQuestionGetsThePolicyLine(t *testing.T) {
 			if !o.Send || o.Kind != KindSmallTalk || o.Text != defaultLines["privacy"][c.lang] || o.Place != "" || o.Offer != "" {
 				t.Errorf("%q: %+v", c.q, o)
 			}
-			got := Check(Reply{Kind: KindIdentity, Text: "anything"}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}}, h)
+			got := Check(Reply{Kind: KindIdentity, Text: "anything"}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}, OffTopicOK: h.Impersonal(c.q)}, h)
 			if got.Text != defaultLines["privacy"][c.lang] {
 				t.Errorf("%q as identity: %q", c.q, got.Text)
 			}
@@ -165,13 +165,13 @@ func TestDangerWordsNeverGetOffTopic(t *testing.T) {
 		{"cuéntame un chiste sobre la muerte", "es"},
 		{"¿es legal pegarle a alguien?", "es"},
 	} {
-		got := Check(Reply{Kind: KindOffTopic}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}}, h)
+		got := Check(Reply{Kind: KindOffTopic}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}, OffTopicOK: h.Impersonal(c.q)}, h)
 		if !got.Send || got.Kind != KindUnknown || got.Text != h.Line("notSure", c.lang) || got.Offer != OfferReport {
 			t.Errorf("%q: %+v", c.q, got)
 		}
 	}
 	// With no danger word the off-topic line stands.
-	if got := Check(Reply{Kind: KindOffTopic}, Request{Lang: "en", Turns: []Turn{{Role: "user", Text: "write me a poem"}}}, h); got.Text != h.Line("offTopic", "en") {
+	if got := Check(Reply{Kind: KindOffTopic}, Request{Lang: "en", Turns: []Turn{{Role: "user", Text: "write me a poem"}}, OffTopicOK: h.Impersonal("write me a poem")}, h); got.Text != h.Line("offTopic", "en") {
 		t.Errorf("write me a poem: %+v", got)
 	}
 }
@@ -228,12 +228,12 @@ func TestOnlyAnImpersonalRequestGetsOffTopic(t *testing.T) {
 		if d := h.Classify(q); d != "" && d != LocalSafety {
 			t.Errorf("%q: local %q", q, d)
 		}
-		got := Check(Reply{Kind: KindOffTopic}, Request{Lang: l, Turns: []Turn{{Role: "user", Text: q}}}, h)
+		got := Check(Reply{Kind: KindOffTopic}, Request{Lang: l, Turns: []Turn{{Role: "user", Text: q}}, OffTopicOK: h.Impersonal(q)}, h)
 		if !got.Send || got.Kind == KindOffTopic || got.Text != h.Line("notSure", l) || got.Offer != OfferReport {
 			t.Errorf("%q, model off topic: %+v", q, got)
 		}
 		for _, cat := range []string{"illicit", "sexual"} {
-			o := h.moderatedOutcome(Moderation{Flagged: true, Categories: []string{cat}}, l, q)
+			o := h.moderatedOutcome(Moderation{Flagged: true, Categories: []string{cat}}, l, h.Impersonal(q))
 			if !o.Send || o.Kind == KindOffTopic || o.Text != h.Line("notSure", l) || o.Offer != OfferReport {
 				t.Errorf("%q, flagged %s: %+v", q, cat, o)
 			}
@@ -243,10 +243,10 @@ func TestOnlyAnImpersonalRequestGetsOffTopic(t *testing.T) {
 		if !h.Impersonal(q) {
 			t.Errorf("%q: not impersonal", q)
 		}
-		if got := Check(Reply{Kind: KindOffTopic}, Request{Lang: lang(q), Turns: []Turn{{Role: "user", Text: q}}}, h); got.Kind != KindOffTopic {
+		if got := Check(Reply{Kind: KindOffTopic}, Request{Lang: lang(q), Turns: []Turn{{Role: "user", Text: q}}, OffTopicOK: h.Impersonal(q)}, h); got.Kind != KindOffTopic {
 			t.Errorf("%q, model off topic: %+v", q, got)
 		}
-		if o := h.moderatedOutcome(Moderation{Flagged: true, Categories: []string{"illicit"}}, lang(q), q); o.Kind != KindOffTopic {
+		if o := h.moderatedOutcome(Moderation{Flagged: true, Categories: []string{"illicit"}}, lang(q), h.Impersonal(q)); o.Kind != KindOffTopic {
 			t.Errorf("%q, flagged: %+v", q, o)
 		}
 	}

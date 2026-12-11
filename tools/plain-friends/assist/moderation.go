@@ -130,15 +130,16 @@ func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline 
 // moderatedOutcome is a flagged question's fixed line (moderationLine). The
 // Report and Block line goes as kind safety: it is the second half of the
 // safety line, the way out of a chat, and needs no new kind on the wire. Only
-// a question with positive evidence of an impersonal request (Help.Impersonal)
-// gets the off-topic line from its categories: any other gets the not-sure
-// line with Send to Abe.
-func (h *Help) moderatedOutcome(m Moderation, lang, question string) Outcome {
+// a question with positive evidence of an impersonal request (offTopicOK:
+// Help.Impersonal of the question as written, before providerText) gets the
+// off-topic line from its categories: any other gets the not-sure line with
+// Send to Abe.
+func (h *Help) moderatedOutcome(m Moderation, lang string, offTopicOK bool) Outcome {
 	name := moderationLine(m)
 	if name == LocalSafety {
 		return h.localOutcome(LocalSafety, lang)
 	}
-	if name == KindOffTopic && !h.Impersonal(question) {
+	if name == KindOffTopic && !offTopicOK {
 		return h.notSureOutcome(lang)
 	}
 	kind := KindOffTopic

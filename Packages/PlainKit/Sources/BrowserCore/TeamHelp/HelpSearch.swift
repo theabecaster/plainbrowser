@@ -91,7 +91,7 @@ public enum HelpText {
     }
 
     /// The message's clauses, each its raw text and folded words: cut at
-    /// `FixedChoices.helpClauseMarks` before anything but a letter or digit (or the end), at
+    /// `FixedChoices.helpClauseMarks` unless a lower-case letter or a digit follows, at
     /// `helpClauseAlways`, and before every `helpReasonWords` word. Clauses with no word are
     /// dropped. Mirrors `clauses`.
     public static func clauses(_ message: String) -> [(raw: String, words: [String])] {
@@ -100,8 +100,8 @@ public enum HelpText {
         var current = String.UnicodeScalarView()
         for (i, c) in scalars.enumerated() {
             let after = i + 1 < scalars.count ? scalars[i + 1] : nil
-            let alnum = after.map { $0.properties.isAlphabetic || $0.properties.numericType != nil } ?? false
-            if FixedChoices.helpClauseAlways.contains(c) || (FixedChoices.helpClauseMarks.contains(c) && !alnum) {
+            let joins = after.map { $0.properties.isLowercase || $0.properties.numericType != nil } ?? false
+            if FixedChoices.helpClauseAlways.contains(c) || (FixedChoices.helpClauseMarks.contains(c) && !joins) {
                 pieces.append(String(current))
                 current = String.UnicodeScalarView()
             } else {
@@ -133,6 +133,15 @@ public enum HelpText {
                 && (scalars[i + 1].properties.isAlphabetic || scalars[i + 1].properties.numericType != nil)
         }
         return handle && words.contains { FixedChoices.helpOtherDataWords.contains($0) }
+    }
+
+    /// The @handles in `message` ("@" right before a letter or digit).
+    public static func handleCount(_ message: String) -> Int {
+        let scalars = Array(message.unicodeScalars)
+        return scalars.indices.filter { i in
+            scalars[i] == "@" && i + 1 < scalars.count
+                && (scalars[i + 1].properties.isAlphabetic || scalars[i + 1].properties.numericType != nil)
+        }.count
     }
 }
 

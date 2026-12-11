@@ -736,8 +736,9 @@ struct AddressPillCollapseTests {
                     let pill = AddressPill(frame: CGRect(x: 100, y: 80, width: width, height: ChromeGeometry.pillHeight))
                     window.addSubview(pill)
                     defer { pill.removeFromSuperview() }
+                    // Private's text without its dark glass: dark letters on the white the renders
+                    // are read against.
                     pill.isPrivateTint = true
-                    pill.setPrivate(true)
                     pill.fitsNarrowRow = true
                     pill.searchQuery = { _ in words }
                     pill.display(url: URL(string: "https://www.google.com/search?q=\(words)"))

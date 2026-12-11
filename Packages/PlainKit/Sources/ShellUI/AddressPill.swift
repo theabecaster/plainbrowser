@@ -2996,13 +2996,13 @@ final class HostLabel: UILabel {
         guard let head = headRect else { return drawLine(fit, in: context, look: .own) }
         // Past the head, its own drawing; over it, the lesser of the two looks, pixel by pixel
         // (`headUnwound`). What each look has more follows this drawing.
+        let looks = headLooks(head, in: context)
+        let headEnd = looks?.rect.maxX ?? head.maxX
         context.saveGState()
-        context.clip(to: CGRect(x: head.maxX, y: 0, width: max(0, bounds.width - head.maxX), height: bounds.height))
+        context.clip(to: CGRect(x: headEnd, y: 0, width: max(0, bounds.width - headEnd), height: bounds.height))
         drawLine(fit, in: context, look: .own)
         context.restoreGState()
-        if let looks = headLooks(head, scale: contentScaleFactor) {
-            HeadUnwindView.image(HeadUnwindView.lesser(looks), looks.size, scale: contentScaleFactor)?.draw(in: looks.rect)
-        }
+        if let looks { looks.draw(HeadUnwindView.lesser(looks), in: context) }
         headUnwindViews?.rest.setNeedsDisplay()
         headUnwindViews?.own.setNeedsDisplay()
     }
@@ -3015,35 +3015,60 @@ final class HostLabel: UILabel {
         case resting
     }
 
-    /// The head drawn both ways at `scale`: premultiplied RGBA rows, top first, over `rect` (the
-    /// head on whole pixels).
+    /// The head drawn both ways on the pixels of the context it is drawn into: premultiplied RGBA
+    /// rows, top first, over `rect` (the head on whole pixels of that context).
     struct HeadLooks {
         let resting: [UInt8]
         let own: [UInt8]
         let size: (width: Int, height: Int)
         let rect: CGRect
+        /// The same pixels of the target, and its mapping from points to them.
+        let box: CGRect
+        let device: CGAffineTransform
+
+        /// `pixels` (as the looks are laid out) back on the target's pixels, one for one.
+        func draw(_ pixels: [UInt8], in context: CGContext) {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: Data(pixels) as CFData),
+                  let image = CGImage(
+                      width: size.width, height: size.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size.width * 4,
+                      space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+                      decode: nil, shouldInterpolate: false, intent: .defaultIntent
+                  ) else { return }
+            context.saveGState()
+            context.concatenate(device.inverted())
+            context.interpolationQuality = .none
+            context.draw(image, in: box)
+            context.restoreGState()
+        }
     }
 
-    fileprivate func headLooks(_ head: CGRect, scale: CGFloat) -> HeadLooks? {
-        let width = Int((head.width * scale).rounded(.up)), height = Int((head.height * scale).rounded(.up))
-        guard width > 0, height > 0, let resting = headPixels(width: width, height: height, scale: scale, look: .resting),
-              let own = headPixels(width: width, height: height, scale: scale, look: .own) else { return nil }
-        return HeadLooks(resting: resting, own: own, size: (width, height),
-                         rect: CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale))
+    /// The head's looks on the pixels of `target` (the label's drawing, or one of its unwinding
+    /// drawings, which cover it exactly): drawn through that context's own mapping from points to
+    /// pixels, so they lie on what it draws itself to the pixel. A layer a fraction of a pixel
+    /// tall (20.33 points at 2x) is not mapped from its top edge, and a mapping assumed from it
+    /// put the head a third of a pixel off the line.
+    fileprivate func headLooks(_ head: CGRect, in target: CGContext) -> HeadLooks? {
+        let device = target.userSpaceToDeviceSpaceTransform
+        let box = head.applying(device).integral
+        let width = Int(box.width), height = Int(box.height)
+        guard width > 0, height > 0, let resting = headPixels(box, device, look: .resting),
+              let own = headPixels(box, device, look: .own) else { return nil }
+        return HeadLooks(resting: resting, own: own, size: (width, height), rect: box.applying(device.inverted()), box: box, device: device)
     }
 
-    /// The label's line over its first `width` by `height` pixels at `scale`, drawn `look`.
-    private func headPixels(width: Int, height: Int, scale: CGFloat, look: Look) -> [UInt8]? {
+    /// The label's line over the pixels `box` of a context mapped by `device`, drawn `look`.
+    private func headPixels(_ box: CGRect, _ device: CGAffineTransform, look: Look) -> [UInt8]? {
         guard let fit = drawing, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let width = Int(box.width), height = Int(box.height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
                 data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ) else { return false }
-            // The label's points, top down, as UIKit draws.
-            context.translateBy(x: 0, y: CGFloat(height))
-            context.scaleBy(x: scale, y: -scale)
+            // The label's points as the target maps them, from the box's corner.
+            context.translateBy(x: -box.minX, y: -box.minY)
+            context.concatenate(device)
             UIGraphicsPushContext(context)
             drawLine(fit, in: context, look: look)
             UIGraphicsPopContext()
@@ -3193,9 +3218,9 @@ private final class HeadUnwindView: UIView {
         #if DEBUG
         drawCountForTest += 1
         #endif
-        let scale = contentScaleFactor
-        guard let owner, let head = owner.headRect, let looks = owner.headLooks(head, scale: scale) else { return }
-        Self.image(Self.more(looks, resting: look == .resting), looks.size, scale: scale)?.draw(in: looks.rect)
+        guard let owner, let head = owner.headRect, let context = UIGraphicsGetCurrentContext(),
+              let looks = owner.headLooks(head, in: context) else { return }
+        looks.draw(Self.more(looks, resting: look == .resting), in: context)
     }
 
     /// Which look is the lesser at the pixel at `at`: the resting one where the two are as strong.
@@ -3228,16 +3253,6 @@ private final class HeadUnwindView: UIView {
             }
         }
         return out
-    }
-
-    static func image(_ pixels: [UInt8], _ size: (width: Int, height: Int), scale: CGFloat) -> UIImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(
-                  width: size.width, height: size.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size.width * 4,
-                  space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
-                  decode: nil, shouldInterpolate: false, intent: .defaultIntent
-              ) else { return nil }
-        return UIImage(cgImage: image, scale: scale, orientation: .up)
     }
 }
 

@@ -311,6 +311,25 @@ import Testing
         return (folder, file)
     }
 
+    /// The newest seq a delete on `d` covers in `chat`, as `deleteConversation` reckons it.
+    private func deleteThrough(_ d: TestDevice, _ chat: String) async -> Int64 {
+        guard let store = await d.engine.store else { return 0 }
+        let through = try? await store.read { db -> Int64 in
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [chat])
+            else { return 0 }
+            let newest = try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [row["id"] as Int64]) ?? 0
+            return max(row["last_seq"] as Int64, row["ingest_seq"] as Int64, newest)
+        }
+        return through ?? 0
+    }
+
+    /// Whether a delete on `d` would cover everything `other` holds of `chat` (and it holds something).
+    private func covers(_ d: TestDevice, _ chat: String, _ other: TestDevice) async -> Bool {
+        let theirs = await deleteThrough(other, chat)
+        guard theirs > 0 else { return false }
+        return await deleteThrough(d, chat) >= theirs
+    }
+
     /// The chat is deleted on Ana's second phone while her first runs Plain: the first phone's
     /// help log is erased too ("Deleting it removes it from all your devices"). Deleting another
     /// chat there leaves it.
@@ -322,11 +341,11 @@ import Testing
         service?.teamHelpDirectory = folder
         _ = await p.ana.send("hello", in: p.teamChat)
         _ = await p.ana.send("hi", in: p.benChat)
-        // Their messages, not only the chats: a delete covers what that phone holds, and one made
-        // before "hi" reached it would rightly leave the newer message, and the chat, here.
-        try await eventually("the second phone has both chats' messages") {
-            let team = await ana2.texts(in: p.teamChat), ben = await ana2.texts(in: p.benChat)
-            return team.contains("hello") && ben.contains("hi")
+        // Not only listed: a delete covers what the deleting phone knows of the chat, and one made
+        // before it knew of "hi" would rightly leave the newer message, and the chat, here.
+        try await eventually("the second phone knows both chats' messages") {
+            let team = await covers(ana2, p.teamChat, p.ana), ben = await covers(ana2, p.benChat, p.ana)
+            return team && ben
         }
         try await ana2.engine.deleteConversation(conversationID: p.benChat)
         try await eventually("Ben's chat is gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.benChat } == false }
@@ -346,7 +365,7 @@ import Testing
         let ana2 = try await secondPhone(p)
         let (folder, file) = try await helpLog(p)
         _ = await p.ana.send("hello", in: p.teamChat)
-        try await eventually("the second phone has the chat's message") { await ana2.texts(in: p.teamChat).contains("hello") }
+        try await eventually("the second phone knows the chat's message") { await covers(ana2, p.teamChat, p.ana) }
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)
         try await eventually("gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
         #expect(FileManager.default.fileExists(atPath: file.path))
@@ -373,7 +392,7 @@ import Testing
         let cleared = ClearCount()
         service.onTeamChatCleared = { cleared.n += 1 }
         _ = await p.ana.send("hello", in: p.teamChat)
-        try await eventually("the second phone has the chat's message") { await ana2.texts(in: p.teamChat).contains("hello") }
+        try await eventually("the second phone knows the chat's message") { await covers(ana2, p.teamChat, p.ana) }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)

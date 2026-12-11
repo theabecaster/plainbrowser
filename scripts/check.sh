@@ -192,7 +192,8 @@ kept_dir=plain-lanes/$lane/build/test-kept/$keep_id
 done_rc=0; ssh "$ssh_host" "test -e $kept_dir.complete" 2>/dev/null || done_rc=$?
 dir_rc=0; ssh "$ssh_host" "test -d $kept_dir" 2>/dev/null || dir_rc=$?
 if (( dir_rc == 0 )); then
-  if rsync -az "$ssh_host:$kept_dir/" "$out/kept/" 2>/dev/null; then
+  # --timeout: a stalled copy ends (and keeps the evidence there) long before keep_failed's 24 h reaper.
+  if rsync -az --timeout=600 "$ssh_host:$kept_dir/" "$out/kept/" 2>/dev/null; then
     print "check.sh: failure evidence in $out/kept/"
     if (( done_rc == 0 )); then
       ssh "$ssh_host" "rm -rf $kept_dir $kept_dir.complete" 2>/dev/null \
@@ -205,7 +206,7 @@ if (( dir_rc == 0 )); then
   fi
 elif (( dir_rc == 1 && done_rc == 0 )); then
   ssh "$ssh_host" "rm -f $kept_dir.complete" 2>/dev/null || true
-elif (( dir_rc != 1 )); then
+elif (( dir_rc != 1 || (done_rc != 0 && done_rc != 1) )); then
   print -u2 "check.sh: could not check $host for failure evidence (ssh failed); look in $kept_dir"
 fi
 ln -sfn ${out:t} build/check/latest

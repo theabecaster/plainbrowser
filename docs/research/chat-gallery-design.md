@@ -297,9 +297,10 @@ first accessibility size.
 ### 6.1 Taps
 
 - **Media:** the existing viewer zooms out of the tile (ui-motion §4.1) and pages through the
-  gallery's order (pinned, then newest first), loading pages as it nears either end; swipe down
-  shrinks back into the tile. Videos play as in the chat. A tile not here: the tap downloads it
-  and the viewer opens when it is.
+  gallery's order (pinned, then newest first) over what is here, loading pages as it nears its
+  end; swipe down shrinks back into the tile. Videos play as in the chat. A tile not here: the
+  tap downloads it and the viewer opens on it when it lands; while the viewer is open it only
+  grows at its end, so one that lands earlier in the order is opened from its tile.
 - **Link:** the chat's own tap: Info closes, and the conversation runs the same handler as a tap
   in its bubble. A post card opens Post View out of its card (the chat shows the card first,
   loading earlier messages if it must); any other address opens in a tab (`openLink`), app links

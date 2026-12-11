@@ -160,6 +160,7 @@ actor MessagesEngine: MessagesBackend {
     var galleryLinksRunning = false
     /// A drain of gone messages' pins is on its way (`dropGonePins`).
     var gonePinDrainScheduled = false
+    var gonePinDrainAgain = false
     var streamTask: Task<Void, Never>?
     /// Which `runStream` owns `streamTask`: a cancelled run that ends after a new one started
     /// never clears the new one's handle or its connection state (review round 2, minor).
@@ -446,10 +447,18 @@ actor MessagesEngine: MessagesBackend {
         for c in continuations.values { c.yield(event) }
         // A chat changed (an unsend or a delete among the reasons): the pins of messages gone
         // leave the account's at once (chat-gallery design §6.3; review round 4).
-        if case .messagesChanged = event, !gonePinDrainScheduled {
+        if case .messagesChanged = event {
+            // One drain at a time; a change during it runs one more (review round 5).
+            guard !gonePinDrainScheduled else {
+                gonePinDrainAgain = true
+                return
+            }
             gonePinDrainScheduled = true
             Task(priority: .utility) {
-                await self.dropGonePins()
+                repeat {
+                    self.gonePinDrainAgain = false
+                    await self.dropGonePins()
+                } while self.gonePinDrainAgain
                 self.gonePinDrainScheduled = false
             }
         }

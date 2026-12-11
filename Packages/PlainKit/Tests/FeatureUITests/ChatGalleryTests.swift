@@ -99,6 +99,10 @@ import UIKit
         let caption = ChatGalleryItem(id: "c", message: UUID(), sender: Self.ana, isOwn: false, date: Date(), content: .link(ChatGalleryLink(url: url)), messageCarriesMedia: true)
         #expect(ChatGalleryRules.carriesMedia(caption))
         #expect(ChatGalleryRules.query(card).message == card.message)
+        // The visit is asked with the item's store row (Show All's reach).
+        var placed = card
+        placed.storeOrder = 42
+        #expect(ChatGalleryRules.query(placed).storeOrder == 42)
     }
 
     // MARK: The menu

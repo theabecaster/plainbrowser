@@ -58,6 +58,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var loading = false
         /// The chat changed while another tab showed: read again when this one shows.
         var stale = false
+        /// A read again of the loaded pages is under way.
+        var refreshing = false
         /// Bumped on every reset: a page that answers after one is dropped.
         var generation = 0
         /// Where the tab's scroll stood, under the pinned tabs.
@@ -288,6 +290,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let generation = data.generation + 1
         tabs[tab]?.generation = generation
         tabs[tab]?.stale = false
+        tabs[tab]?.refreshing = true
         // No page joins the old list while it is read again (review round 2): the new list
         // comes with its own cursor.
         tabs[tab]?.loading = true
@@ -394,6 +397,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private var shownItems: [String: ChatGalleryItem] = [:]
+
+    /// The tab's list is being read again after a change: it still shows (no flash for a new
+    /// message), but a tap or a menu on it waits for the new list, as an item in it may be gone
+    /// (review rounds 4 and 5).
+    private func refreshing(_ tab: ChatGalleryTab) -> Bool {
+        guard let data = tabs[tab] else { return false }
+        return data.loaded && (data.stale || data.refreshing)
+    }
 
     private func endOpenInterval() {
         guard let openInterval, tabs[selectedTab]?.loaded == true else { return }
@@ -746,13 +757,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         linkDecoding.insert(item.id)
         let file = link.imageFile, thumb = link.thumb, id = item.id
         Task { [weak self] in
+            // Covered or gone before the decode began: none (review round 5).
+            guard self?.byID[id] != nil else {
+                self?.linkDecoding.remove(id)
+                return
+            }
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 if let file, let image = ChatPictures.decode(.file(file), maxPixels: 132) { return image }
                 return thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: 132) }
             }.value
             guard let self else { return }
             self.linkDecoding.remove(id)
-            guard let image else { return }
+            // Covered meanwhile: not kept.
+            guard let image, self.byID[id] != nil else { return }
             self.linkPictures.setObject(image, forKey: id as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
             var snapshot = self.dataSource.snapshot()
             if snapshot.indexOfItem(.gallery(id)) != nil {
@@ -842,7 +859,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] else { return }
+        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id], !refreshing(selectedTab) else { return }
         open(item, at: indexPath)
     }
 
@@ -986,7 +1003,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard indexPaths.count == 1, let indexPath = indexPaths.first, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
-              let item = byID[id] else { return nil }
+              let item = byID[id], !refreshing(selectedTab) else { return nil }
         menuItem = id
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
             self?.menu(for: item, at: indexPath)
@@ -1009,7 +1026,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let id = item.id
         func live(_ run: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void) -> UIActionHandler {
             { [weak self] _ in
-                guard let self, let now = self.byID[id] else { return }
+                // Listed now, and not from a list being read again (an item gone meanwhile).
+                guard let self, let now = self.byID[id], !self.refreshing(self.selectedTab) else { return }
                 run(self, now)
             }
         }

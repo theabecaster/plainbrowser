@@ -146,6 +146,19 @@ import Testing
         #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
     }
 
+    /// A photo the gallery told is hidden by Hide Media only: its quotes here read again once Hide
+    /// Media is off, though the gallery has closed (Codex round 53).
+    @Test func theGallerysMediaHidingFollowsHideMedia() {
+        let photo = UUID()
+        var reply = Self.text("re", hidden: false)
+        reply.quote = ChatQuote(messageID: photo, author: "Ana", text: "Photo", isHidden: false)
+        var visit = HiddenVisit()
+        visit.noteElsewhere([(photo, false, true)])
+        visit.noteElsewhere([])
+        #expect(visit.apply([reply], hidesMedia: true).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)
+    }
+
     /// The chat closing the visit itself (nothing hidden left in it) says `.closed`, not that the
     /// user left (Codex round 48).
     @Test func theChatEndingItsOwnVisitSaysClosed() {

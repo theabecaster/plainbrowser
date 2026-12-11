@@ -72,10 +72,14 @@ nonisolated struct HiddenVisit: Equatable {
     /// Of those, the ones still hidden as last told: they keep the chat open like a shown
     /// message here.
     private(set) var shownElsewhere: Set<UUID> = []
-    /// Every item the gallery told is hidden, shown or not, until it tells otherwise (not when
-    /// it closes, nor when the visit ends): a quote of one here reads "Hidden message" unless this
-    /// visit shows it, whatever the history's copy of the quote says yet (Codex rounds 48-50).
-    private(set) var hiddenElsewhere: Set<UUID> = []
+    /// Every item the gallery told is marked, or carries media under Hide Media, shown or not,
+    /// until it tells otherwise (not when it closes, nor when the visit ends): a quote of one not
+    /// loaded here reads "Hidden message" unless this visit shows it, whatever the history's copy
+    /// of the quote says yet (Codex rounds 48-53). The media ones count only while the chat hides
+    /// media.
+    private(set) var markedElsewhere: Set<UUID> = []
+    private(set) var mediaElsewhere: Set<UUID> = []
+    var hiddenElsewhere: Set<UUID> { markedElsewhere.union(mediaElsewhere) }
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
@@ -110,14 +114,15 @@ nonisolated struct HiddenVisit: Equatable {
         let covered = Set(messages.lazy.filter { self.isCovered($0, hidesMedia: hidesMedia) }.map(\.id))
         // A target loaded here is judged as it is here; the gallery's word counts only for one
         // that is not (Codex round 51).
-        let here: Set<UUID> = hiddenElsewhere.isEmpty ? [] : Set(messages.lazy.map(\.id))
+        let here: Set<UUID> = markedElsewhere.isEmpty && mediaElsewhere.isEmpty ? [] : Set(messages.lazy.map(\.id))
         return messages.map { message in
             if covered.contains(message.id) { return HiddenMessages.covered(message) }
             var message = message
             if let mark = marks[message.id] { message.isHidden = mark }
             if let quote = message.quote, !shown.contains(quote.messageID),
                quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID)
-                || (hiddenElsewhere.contains(quote.messageID) && !here.contains(quote.messageID)) {
+                || (!here.contains(quote.messageID) && marks[quote.messageID] != false
+                    && (markedElsewhere.contains(quote.messageID) || (hidesMedia && mediaElsewhere.contains(quote.messageID)))) {
                 message.quote = HiddenMessages.coveredQuote(quote)
             }
             return message
@@ -127,7 +132,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// Whether anything of hiding applies to `messages` at all: one pass, no copy. False for
     /// most chats, which then skip every other step.
     func touches(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
-        hidesMedia || !marks.isEmpty || !hiddenElsewhere.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
+        hidesMedia || !marks.isEmpty || !markedElsewhere.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
     }
 
     /// Something hidden is on show now.
@@ -173,9 +178,11 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)], loadedHere: Set<UUID> = []) -> Set<UUID> {
         let told = Set(items.map(\.id))
         let ownMarks = marks
-        let hiddenNow = Set(items.filter { (ownMarks[$0.id] ?? $0.marked) || $0.byChat }.map(\.id))
-        let newlyHidden = hiddenNow.subtracting(hiddenElsewhere)
-        hiddenElsewhere = hiddenElsewhere.subtracting(told).union(hiddenNow)
+        let markedNow = Set(items.filter { ownMarks[$0.id] ?? $0.marked }.map(\.id))
+        let mediaNow = Set(items.filter(\.byChat).map(\.id))
+        let newlyHidden = markedNow.union(mediaNow).subtracting(hiddenElsewhere)
+        markedElsewhere = markedElsewhere.subtracting(told).union(markedNow)
+        mediaElsewhere = mediaElsewhere.subtracting(told).union(mediaNow)
         // Every grant from there no longer among them goes, hidden or not as last told (Codex
         // rounds 43 and 44): a Hide of it while it is nowhere to be judged must not find it shown.
         var again = grantedElsewhere.subtracting(told).subtracting(loadedHere)

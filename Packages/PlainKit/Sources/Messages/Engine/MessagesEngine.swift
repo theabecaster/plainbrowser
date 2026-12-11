@@ -424,10 +424,16 @@ actor MessagesEngine: MessagesBackend {
     /// A step asked for the upkeep while one was armed: an armed check that read before that
     /// step's write looks again once it is done.
     var commentUpkeepRecheck = false
+    /// A late card's take-back that the store could not record as owed (its reopen and its
+    /// unsends both failed): the upkeep stays armed for it.
+    var commentLateTakeBackOwed = false
     var commentUpkeepRunning = false
     /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
     var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?
     func setCommentMentionBeforeEnqueue(_ work: (@Sendable () async -> Void)?) { commentMentionBeforeEnqueue = work }
+    /// Tests run something between a post's reservations and its request (a switch of account).
+    var commentMentionAfterFreeze: (@Sendable () async -> Void)?
+    func setCommentMentionAfterFreeze(_ work: (@Sendable () async -> Void)?) { commentMentionAfterFreeze = work }
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
@@ -805,6 +811,8 @@ actor MessagesEngine: MessagesBackend {
     private func boundToken() async -> String? {
         await boot()
         guard let session, session.enrolled, !session.invalid else { return nil }
+        // A request bound to an account (comment mentions' post) is signed only as that one.
+        if let bound = CommentRequestAccount.store, store.map(ObjectIdentifier.init) != bound { return nil }
         return token
     }
 }

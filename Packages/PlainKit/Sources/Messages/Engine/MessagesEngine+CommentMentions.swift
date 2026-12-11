@@ -82,6 +82,13 @@ struct CommentWorkSession: Sendable {
     let store: MessagesStore
 }
 
+/// The account a request of comment work must be signed as, by its store (`MessagesEngine
+/// .sending(as:_:)`). The work holds that store for as long as its requests run, so the store
+/// is never freed and its identifier never reused meanwhile.
+enum CommentRequestAccount {
+    @TaskLocal static var store: ObjectIdentifier?
+}
+
 extension MessagesEngine {
     nonisolated static func commentKey(_ id: UUID) -> String { id.uuidString.lowercased() }
 
@@ -93,6 +100,17 @@ extension MessagesEngine {
     /// Still the account `work` began under: no Sign Out, no other account, since.
     func isCurrent(_ work: CommentWorkSession) -> Bool {
         store === work.store
+    }
+
+    /// Runs `body` with its requests bound to `work`'s account: `authorizedData` signs one only
+    /// while that account is still signed in, so a post that reaches the network after a Sign
+    /// Out or a switch of account is never sent as the account signed in now (it fails as not
+    /// signed in). Nil: no account, so nothing to bind.
+    nonisolated static func sending<T: Sendable>(
+        as work: CommentWorkSession?, _ body: () async -> T
+    ) async -> T {
+        guard let work else { return await body() }
+        return await CommentRequestAccount.$store.withValue(ObjectIdentifier(work.store)) { await body() }
     }
 
     // MARK: The calls
@@ -183,10 +201,14 @@ extension MessagesEngine {
         // The reservations commit before the post is sent; not written, the post fails with
         // today's line ("Couldn't post.") and Try Again freezes them again.
         if frozen == .failed { return .failure(.server) }
-        // No rows of this comment: the post only posts.
-        guard frozen == .frozen, let session else { return await post() }
+        if let work = commentMentionAfterFreeze { await work() }
+        // Signed out, or another account, while the reservations were written: the draft is
+        // that account's, and nothing is sent (the sheet keeps the words).
+        if let session, !isCurrent(session) { return .failure(.notSignedIn) }
+        // No rows of this comment: the post only posts, as the account that tapped Post.
+        guard frozen == .frozen, let session else { return await Self.sending(as: session, post) }
         commentPostsInFlight[key, default: 0] += 1
-        let result = await post()
+        let result = await Self.sending(as: session, post)
         // Signed out or another account meanwhile: the rows went with the old store (and the
         // count of posts in flight with them), and the answer decides nothing in the new one.
         guard isCurrent(session) else { return result }
@@ -732,8 +754,10 @@ extension MessagesEngine {
     /// definite no (gone, already unsent, past its window). A read or a write that failed
     /// leaves it owed, and the next upkeep runs it again. Signed out or another account
     /// meanwhile, it stops: the unsend path writes to the store signed in now.
-    private func takeBackMentionCards(_ key: String, id: UUID, session: CommentWorkSession) async {
-        guard isCurrent(session), let own else { return }
+    /// True once the work is done and stored.
+    @discardableResult
+    private func takeBackMentionCards(_ key: String, id: UUID, session: CommentWorkSession) async -> Bool {
+        guard isCurrent(session), let own else { return false }
         let store = session.store
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionUnsend, id: signposter.makeSignpostID())
@@ -747,14 +771,14 @@ extension MessagesEngine {
             }
         } catch {
             Self.logFailure("messages.commentRetractionRead", error)
-            return
+            return false
         }
         if let row, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
            let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString {
-            guard let cards = await ownMentionCards(url: url, own: own.account, in: store) else { return }
+            guard let cards = await ownMentionCards(url: url, own: own.account, in: store) else { return false }
             var settled = true
             for card in cards {
-                guard isCurrent(session) else { return }
+                guard isCurrent(session) else { return false }
                 do {
                     try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true)
                     count += 1
@@ -766,11 +790,12 @@ extension MessagesEngine {
                     settled = false
                 }
             }
-            guard settled else { return }
+            guard settled else { return false }
         }
-        await store.attempt("messages.commentRetractionDone") { db -> Void in
+        let done: Void? = await store.attempt("messages.commentRetractionDone") { db -> Void in
             try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 1 WHERE comment_id = ? AND phase = 1", arguments: [key])
         }
+        return done != nil
     }
 
     /// This account's mention cards naming `url` that are not unsent: (client id, conversation).
@@ -802,25 +827,31 @@ extension MessagesEngine {
         guard let session = commentWorkSession(), let own else { return }
         let store = session.store
         let since = Int64(nowMs) - Int64(FixedChoices.commentMentionWindow * 1000)
-        let rows = (try? await store.read { db in
+        let read = try? await store.read { db in
             try Row.fetchAll(db, sql: "SELECT comment_id, host FROM comment_retraction WHERE phase = 1 AND tapped_at >= ?", arguments: [since])
                 .map { (key: $0["comment_id"] as String, host: $0["host"] as String) }
-        }) ?? []
+        }
+        guard isCurrent(session) else { return }
+        // A failed read: what it would have found is owed all the same.
+        var owed = read == nil
         var reopened = false
-        for row in rows {
+        for row in read ?? [] {
             guard let id = UUID(uuidString: row.key), let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString else { continue }
             if let cards = await ownMentionCards(url: url, own: own.account, in: store), cards.isEmpty { continue }
             let key = row.key
-            // Lost, the unsends still run now; only a failure of both leaves the card until the
-            // next arrival or upkeep finds it.
-            await store.attempt("messages.commentRetractionReopen") { db -> Void in
+            let stored: Void? = await store.attempt("messages.commentRetractionReopen") { db -> Void in
                 try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 0 WHERE comment_id = ? AND phase = 1", arguments: [key])
             }
-            reopened = true
-            await takeBackMentionCards(key, id: id, session: session)
+            reopened = reopened || stored != nil
+            let done = await takeBackMentionCards(key, id: id, session: session)
+            // Neither reopened nor done: the store says nothing is owed, so the engine keeps
+            // it in memory until a run finishes it (a relaunch's connect runs this again).
+            if stored == nil, !done { owed = true }
+            guard isCurrent(session) else { return }
         }
+        commentLateTakeBackOwed = owed
         // An unsend that failed leaves the take-back owed.
-        if reopened { scheduleCommentUpkeep() }
+        if reopened || owed { scheduleCommentUpkeep() }
     }
 
     /// The comments whose Delete is still being repeated, for the sheet.
@@ -859,7 +890,8 @@ extension MessagesEngine {
     /// One later run, while work is still owed and Plain is in front and connected. The one
     /// place that decides whether comment work is owed: a `waiting` reservation (a lost answer,
     /// a card whose enqueue failed), a Delete not yet definite, or a take-back not done (a
-    /// confirmation or an unsend that failed to store). Every delivery and retraction step
+    /// confirmation or an unsend that failed to store, or a late card's take-back that could be
+    /// neither reopened nor finished, held in memory). Every delivery and retraction step
     /// calls it when it ends, whatever it managed, so nothing owed waits for a reconnect: a
     /// recipient's 24 hours for an unsend can run out meanwhile.
     func scheduleCommentUpkeep() {
@@ -872,12 +904,13 @@ extension MessagesEngine {
         }
         commentUpkeepRecheck = false
         commentUpkeepRun += 1
-        let run = commentUpkeepRun, sleep = config.sleep
+        let run = commentUpkeepRun, sleep = config.sleep, lateOwed = commentLateTakeBackOwed
         commentUpkeepTask = Task { [weak self] in
-            let owed = (try? await store.read { db in
+            let stored = (try? await store.read { db in
                 try db.int("SELECT 1 FROM comment_mention WHERE state = 0 LIMIT 1") != nil
                     || db.int("SELECT 1 FROM comment_retraction WHERE phase = 0 OR unsends_done = 0 LIMIT 1") != nil
             }) ?? false
+            let owed = lateOwed || stored
             guard owed else {
                 await self?.endCommentUpkeepWait(run, nothingOwed: true)
                 return
@@ -905,6 +938,7 @@ extension MessagesEngine {
         commentUpkeepTask = nil
         commentUpkeepRun += 1
         commentUpkeepRecheck = false
+        commentLateTakeBackOwed = false
         commentPostsInFlight = [:]
         commentDeletesInFlight = []
         emit(.commentsDeleting([]))

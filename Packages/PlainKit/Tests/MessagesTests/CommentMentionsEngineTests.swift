@@ -17,6 +17,11 @@ import Testing
     static let page = "https://www.nytimes.com/2026/12/10/climate/story.html"
 
     /// Holds whoever waits until opened.
+    actor Counter {
+        private(set) var value = 0
+        func add() { value += 1 }
+    }
+
     actor Gate {
         private var opened = false
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -46,6 +51,9 @@ import Testing
         var deleteGate: Gate?
         /// Holds each Remove My Name until set.
         var removeGate: Gate?
+        /// Hold each look-up and each `mine` until set.
+        var oneGate: Gate?
+        var mineGate: Gate?
         /// Runs as a DELETE is answered (the clock moving meanwhile).
         var onDelete: (@Sendable () -> Void)?
 
@@ -56,10 +64,9 @@ import Testing
         func count(_ call: String) -> Int { lock.withLock { asked[call] ?? 0 } }
 
         func one(host: String, id: UUID) async -> CommentLookup {
-            lock.withLock {
-                asked["one", default: 0] += 1
-                return stored[id].map(CommentLookup.found) ?? .notFound
-            }
+            lock.withLock { asked["one", default: 0] += 1 }
+            if let gate = oneGate { await gate.wait() }
+            return lock.withLock { stored[id].map(CommentLookup.found) ?? .notFound }
         }
 
         func delete(_ id: UUID) async -> CommentDeleteResult {
@@ -74,10 +81,9 @@ import Testing
         }
 
         func mine(_ id: UUID) async -> Bool? {
-            lock.withLock {
-                asked["mine", default: 0] += 1
-                return mineAnswer
-            }
+            lock.withLock { asked["mine", default: 0] += 1 }
+            if let gate = mineGate { await gate.wait() }
+            return lock.withLock { mineAnswer }
         }
 
         func removeMention(_ id: UUID) async -> Result<Void, CommentsError> {
@@ -775,6 +781,164 @@ import Testing
         #expect({ if case .failure(.notSignedIn) = result { true } else { false } }(), "no success for Ben's request")
         #expect(await removedMarks(ben.device).isEmpty, "nothing in Cara's store")
         await stop([ana, ben.device])
+    }
+
+    /// Ana signs out and Cara signs in on her phone (the same engine).
+    private func switchToCara(_ d: TestDevice) async throws {
+        await d.engine.signOut()
+        await d.engine.leavingTask?.value
+        try await d.signUp(name: "cara", handle: "cara")
+    }
+
+    private func rowCount(_ d: TestDevice, _ table: String) async -> Int {
+        let store = await d.engine.store
+        return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM \(table)") } ?? 0) ?? 0)
+    }
+
+    /// Review C5 item 1 (both reviewers): Post wrote its reservations, then sent the post as
+    /// whichever account was signed in by then. Ana's account changes to Cara's while they are
+    /// written: nothing is sent, the post fails as not signed in, and Cara's store holds nothing.
+    @Test func test2_c5_1_aSwitchOfAccountWhileTheReservationsAreWrittenSendsNothing() async throws {
+        let (ana, friends, _) = try await scene()
+        let reached = Gate(), gate = Gate()
+        await ana.engine.setCommentMentionAfterFreeze {
+            await reached.open()
+            await gate.wait()
+        }
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [friends[0].id])
+        let sent = Counter()
+        let engine = ana.engine, request = draft(id, friends)
+        let posting = Task {
+            await engine.postComment(request) {
+                await sent.add()
+                return .success(stored)
+            }
+        }
+        await reached.wait()
+        try await switchToCara(ana)
+        await gate.open()
+        let result = await posting.value
+        #expect({ if case .failure(.notSignedIn) = result { true } else { false } }(), "refused, not posted as Cara")
+        #expect(await sent.value == 0, "the post never left")
+        #expect(await rowCount(ana, "comment_mention") == 0, "nothing in Cara's store")
+        await ana.engine.setCommentMentionAfterFreeze(nil)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C5 item 1: the post's own request is signed only as the account that tapped Post.
+    /// The account changes while the post is on its way to the network: the request is refused
+    /// before it leaves (not signed in), never signed as Cara. The same request with no switch
+    /// is signed, so the binding refuses only the other account.
+    @Test func test2_c5_1b_thePostsRequestIsSignedOnlyAsTheAccountThatTappedPost() async throws {
+        let (ana, friends, _) = try await scene()
+        let engine = ana.engine
+        let request = URLRequest(url: Pair.base.appending(path: "v1/blocks"))
+        // No switch: the post's request goes out signed.
+        let first = newComment()
+        let firstStored = comment(first, by: await ana.accountID, mentioning: [friends[0].id])
+        let signed = Counter()
+        _ = await post(ana, draft(first, friends)) {
+            if let answer = try? await engine.authorizedData(for: request), answer.1.statusCode == 200 { await signed.add() }
+            return .success(firstStored)
+        }
+        #expect(await signed.value == 1, "signed as the account that tapped Post")
+        // A switch while it is on its way: refused.
+        let reached = Gate(), gate = Gate()
+        let refused = Counter()
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [friends[0].id])
+        let posting = Task {
+            await engine.postComment(self.draft(id, friends)) {
+                await reached.open()
+                await gate.wait()
+                do {
+                    _ = try await engine.authorizedData(for: request)
+                } catch MessagesError.notSignedIn {
+                    await refused.add()
+                } catch {}
+                return .failure(.notSignedIn)
+            }
+        }
+        await reached.wait()
+        try await switchToCara(ana)
+        await gate.open()
+        _ = await posting.value
+        #expect(await refused.value == 1, "never signed as Cara")
+        // Cara's own requests are signed as Cara.
+        #expect((try? await engine.authorizedData(for: request))?.1.statusCode == 200)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C4 class C, the extra guards: a `/mine` answered after a switch of account ends the
+    /// run. Before, its answer ("the comment is still there") reached Cara's sheet as a Delete
+    /// of hers that the server refused.
+    @Test func test52f6_c5_aMineAnsweredUnderAnotherAccountTellsTheNewAccountNothing() async throws {
+        let (ana, friends, remote) = try await scene()
+        let store = try #require(await ana.engine.store)
+        let asked = newComment()
+        let tap = Int64(clock.now)
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO comment_retraction (comment_id, host, tapped_at, phase, needs_mine, last_sent_at, unknown) VALUES (?, ?, ?, 0, 1, ?, 1)",
+                arguments: [asked.uuidString.lowercased(), Self.host, tap, tap]
+            )
+        }
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        let gate = Gate()
+        remote.mineGate = gate
+        remote.setMine(true)
+        let engine = ana.engine
+        let run = Task { await engine.settleCommentRetractions() }
+        try await eventually("the mine is on its way") { remote.count("mine") == 1 }
+        try await switchToCara(ana)
+        // What Cara's sheet hears from now on, up to a marker sent after the run.
+        let marker = UUID()
+        let subscribed = Gate()
+        let heard = Task {
+            var refused: [UUID] = []
+            for await event in engine.events() {
+                switch event {
+                // A new subscriber hears the account first: from here it hears everything.
+                case .account: await subscribed.open()
+                case .commentDeleteRefused(let id):
+                    if id == marker { return refused }
+                    refused.append(id)
+                default: continue
+                }
+            }
+            return refused
+        }
+        await subscribed.wait()
+        await gate.open()
+        await run.value
+        await engine.emit(.commentDeleteRefused(marker))
+        #expect(await heard.value.isEmpty, "Cara hears of no Delete of Ana's")
+        #expect(await rowCount(ana, "comment_retraction") == 0, "nothing in Cara's store")
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C4 class C, the extra guards: a look-up answered after a switch of account ends the
+    /// reconcile. Before, it went on reading Ana's other comments as Cara.
+    @Test func test13c_c5_aLookUpAnsweredUnderAnotherAccountEndsTheReconcile() async throws {
+        let (ana, friends, remote) = try await scene()
+        let gate = Gate()
+        remote.oneGate = gate
+        // Two posts whose answers were lost: both rows wait.
+        for _ in 0 ..< 2 {
+            let id = newComment()
+            _ = await post(ana, draft(id, friends)) { .failure(.offline) }
+            #expect(await states(ana, id) == [friends[0].id: .waiting])
+        }
+        let engine = ana.engine
+        let run = Task { await engine.reconcileCommentMentions() }
+        try await eventually("the first look-up is on its way") { remote.count("one") == 1 }
+        try await switchToCara(ana)
+        await gate.open()
+        await run.value
+        #expect(remote.count("one") == 1, "the second comment was not read as Cara")
+        #expect(await rowCount(ana, "comment_mention") == 0, "nothing in Cara's store")
+        await stop([ana, friends[0].device])
     }
 
     private func removedMarks(_ d: TestDevice) async -> [String] {

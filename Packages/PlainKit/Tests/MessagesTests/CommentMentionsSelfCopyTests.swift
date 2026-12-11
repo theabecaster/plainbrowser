@@ -19,10 +19,13 @@ import Testing
 
     // MARK: Support
 
-    private func make(_ secrets: InMemorySecretStore = InMemorySecretStore()) async -> TestDevice {
+    private func make(
+        _ secrets: InMemorySecretStore = InMemorySecretStore(), waits: (@Sendable (TimeInterval) async -> Void)? = nil
+    ) async -> TestDevice {
         let clock = clock
         return await TestDevice.make(
-            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: waits ?? MentionsEngineTests.fastSleep,
+            now: { clock.now }
         )
     }
 
@@ -31,8 +34,8 @@ import Testing
         try await eventually("stream") { await d.probe.connection == .connected }
     }
 
-    private func person(_ name: String) async throws -> TestDevice {
-        let d = await make()
+    private func person(_ name: String, waits: (@Sendable (TimeInterval) async -> Void)? = nil) async throws -> TestDevice {
+        let d = await make(waits: waits)
         try await d.signUp(name: name, handle: name)
         try await online(d)
         return d
@@ -51,8 +54,10 @@ import Testing
     }
 
     /// Ana's two phones and Ben, with an accepted DM between Ana and Ben on all three.
-    private func scene() async throws -> (ana: TestDevice, ana2: TestDevice, ben: TestDevice, benID: String, dm: String) {
-        let ana = try await person("ana")
+    private func scene(
+        anaWaits: (@Sendable (TimeInterval) async -> Void)? = nil
+    ) async throws -> (ana: TestDevice, ana2: TestDevice, ben: TestDevice, benID: String, dm: String) {
+        let ana = try await person("ana", waits: anaWaits)
         let ben = try await person("ben")
         let benID = await ben.accountID
         let dm = try await ana.engine.openConversation(withAccount: benID)
@@ -212,6 +217,44 @@ import Testing
         try await eventually("ben's card is taken back", seconds: 30) { await unsentCount(ben, in: dm) == 1 }
         #expect(await mentionCards(ben, in: dm).isEmpty)
         await stop([ana, ana2, ben])
+    }
+
+    /// Review C5 item 2: a late self copy whose take-back could be neither reopened (its write
+    /// failed) nor finished (its unsend's write failed) left the store saying nothing was owed,
+    /// so the scheduler armed nothing and Ben kept the card until another arrival or a
+    /// reconnect. The engine keeps it owed; the scheduler alone takes the card back once writes
+    /// work again: no reconnect, no upkeep run by hand.
+    @Test func test52g5_c5_2_aLateTakeBackThatCouldNotBeReopenedIsFinishedByTheSchedulerAlone() async throws {
+        let ticker = CommentMentionsEngineTests.Ticker()
+        let (ana, ana2, ben, benID, dm) = try await scene(anaWaits: CommentMentionsEngineTests.upkeepWaits(ticker))
+        await ana.engine.setActive(false)
+        try await eventually("ana is away") { await ana.probe.connection != .connected }
+        let id = newComment()
+        let stored = comment(id, by: await ana2.accountID, mentioning: [benID])
+        _ = await ana2.engine.postComment(draft(id, to: [benID])) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben, in: dm).count == 1 }
+        let tapped = Date(timeIntervalSince1970: Double(clock.now) / 1000)
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped) == .deleted)
+        #expect(await unsendsDone(ana, id) == 1, "nothing on this phone to take back yet")
+
+        // From now on the scheduler runs the upkeep. The reopen and every unsend fail.
+        await ana.engine.setCommentUpkeepEvery(CommentMentionsEngineTests.every)
+        try await ana.failWrites(.update, on: "comment_retraction")
+        try await ana.failWrites(.insert, on: "outbox")
+        try await online(ana)
+        try await eventually("the self copy arrives", seconds: 30) { await mentionCards(ana, in: dm).count == 1 }
+        // The store says nothing is owed; the scheduler is armed all the same.
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        #expect(await unsendsDone(ana, id) == 1)
+        #expect(await unsentCount(ben, in: dm) == 0)
+
+        try await ana.healWrites(.update, on: "comment_retraction")
+        try await ana.healWrites(.insert, on: "outbox")
+        await ticker.tick()
+        try await eventually("ben's card is taken back", seconds: 30) { await unsentCount(ben, in: dm) == 1 }
+        #expect(await mentionCards(ben, in: dm).isEmpty)
+        await stop([ana, ana2, ben])
+        await ticker.openAll()
     }
 
     // MARK: The tap's catch-up (§3 step 2; row 29)

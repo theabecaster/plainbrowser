@@ -77,14 +77,20 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
-        // A form's result waiting for the user's reload (a restore answered Don't Send, a page
-        // whose process ended) never sends the form on its own: WebKit loads the history item when
-        // the page's process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40).
-        // Only the user's reload, which ends the wait (`WebViewPool.reload`), sends it.
-        if tab.isAwaitingResubmit, action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
-            tab.heldFormResends &+= 1
-            decisionHandler(.cancel, preferences)
-            return
+        // A form's result waiting for the user (a restore answered Don't Send, a page whose process
+        // ended) never sends a form on its own: WebKit loads the history item when the page's
+        // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only the
+        // one load the user asked for goes (`WebViewPool.performUserLoad`).
+        if let slot = pool.slot(for: tab), slot.holdsForm,
+           action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
+            if let allowed = slot.formLoadAllowed, allowed == url {
+                slot.formLoadAllowed = nil
+            } else {
+                if url == webView.backForwardList.currentItem?.url { slot.heldPageMayLoad = false }
+                tab.heldFormResends &+= 1
+                decisionHandler(.cancel, preferences)
+                return
+            }
         }
 
         // A local or custom-port http:// address loads as asked: the HTTPS try can't succeed
@@ -200,6 +206,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             pool.navigationLeftProvisional(slot, navigation)
             slot.postView.pending = nil
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
+            slot.endFormHold()
             tab.set(\.isAwaitingResubmit, false)
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: true)

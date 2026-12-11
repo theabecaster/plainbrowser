@@ -238,8 +238,9 @@ extension World {
         // Round 11: the account's settings this phone stored, from the oracle's own replay.
         let acct = replay(ph.stored, cfg)
         // A block this phone stored, made here or on another phone of the account, ends its
-        // reminder, row and cards for the sender's countdown (§13.6, G11).
-        if acct.blocked {
+        // reminder, row and cards for the sender's countdown (§13.6, G11). Only for a countdown
+        // it holds: a card of one it does not hold is unmatched, kept until a read (row 8).
+        if acct.blocked, f.held {
             if ph.request != nil { fail("blockReachesEveryPhone", "a reminder is pending after this phone stored the account's block") }
             if ph.deliveredRow != nil { fail("blockReachesEveryPhone", "a delivered reminder stays after this phone stored the account's block") }
             for c in cardsOfR(p) { fail("blockReachesEveryPhone", "card \(c.id) is live after this phone stored the account's block") }

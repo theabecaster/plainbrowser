@@ -95,9 +95,8 @@ in_line() { local f=($T/hosts/$2/tmp/plain-queue/*.[sbw].${1%%+*}(N)); (( ${#f} 
 co_line() { local f=($T/hosts/local/tmp/plain-local-co.*.lock.line/*.[sbw].${1%%+*}(N)); (( ${#f} )); }
 # A ticket is dead after PLAIN_REMOTE_STALE seconds without a refresh. A live waiter refreshes it
 # every round: a polling pause plus one gate per host, seconds each on a loaded Mac. So the tests
-# keep it at 30 s (no live ticket ever reads as dead; a test removes a hand-made ticket itself), and
-# only the tests of a ticket running out set it short (dead_soon): 6 s, still well over the 0.5 s
-# refresh of the tickets the tests keep alive by hand.
+# keep it at 30 s (no live ticket ever reads as dead; a test removes or backdates a hand-made ticket
+# itself), and only the tests of a waiter's ticket running out set it short (dead_soon): 6 s.
 dead_soon() { export PLAIN_REMOTE_STALE=6; }
 
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
@@ -150,25 +149,23 @@ test_chain() {
 }
 
 # A live ticket of an older waiter holds the slot; a ticket nobody refreshes is dead and removed.
+# The ghost's time says how live it is, with no clock in the test: an hour ahead, it is fresh for
+# that hour; an hour back, it is dead at once.
 test_tickets() {
-  dead_soon
   hold fake1 plain-sim-2.lock  # one free slot, which the older (ghost) waiter's ticket claims
   mkdir -p $T/hosts/fake1/tmp/plain-queue
   local ghost=$T/hosts/fake1/tmp/plain-queue/1.1000.1.$one.ghost
-  : >$ghost
-  ( while [ ! -e $T/ghost-dead ] && [ ! -e $T/stop ]; do touch $ghost; sleep 0.5; done ) &
-  local toucher=$!
-  pids+=($toucher)
+  : >$ghost; touch -t $(date -v+1H +%Y%m%d%H%M.%S) $ghost
   go j
   job j mac1
+  check "the job is in line" wait_for "in_line j fake1" 60
   sleep 3
   check "a live older ticket keeps a newer job waiting" eval '! started j'
-  : >$T/ghost-dead
-  wait $toucher
+  touch -t $(date -v-1H +%Y%m%d%H%M.%S) $ghost
   check "a dead ticket is ignored" wait_for "started j" 60
   check "a dead ticket is removed" eval "[[ ! -e $ghost ]]"
   check "the job exits 0" wait_for "finished j && [[ \$(rc_of j) == 0 ]]" 30
-  rm -f $T/ghost-dead $ghost
+  rm -f $ghost
   # A waiter stopped by its caller's alarm (exit 142) takes its ticket with it.
   hold fake1 plain-sim-1.lock
   job k mac1
@@ -301,8 +298,8 @@ test_late_older() {
   go lo
   job lo mac1
   check "the gate said go" wait_for "[[ -e $T/hooked ]]" 60
-  check "it tried the slot, which said no" wait_for "grep -q '^fake1 stale=' $T/ssh.log" 60
-  sleep 2
+  # The try has ended (75, nothing ran) once the job asks the host whether its command ran.
+  check "it tried the slot, which said no" wait_for "grep -q '^fake1 stale=' $T/ssh.log && grep -q '^fake1 f=.*echo ran' $T/ssh.log" 60
   check "the job does not pass the older one that lined up after its go" eval '! started lo'
   : >$T/b-dead; wait $toucher; rm -f $q/$b
   check "it runs once the older one is gone" wait_for "finished lo && [[ \$(rc_of lo) == 0 ]]" 80
@@ -361,8 +358,7 @@ test_late_older_whole() {
   go lw
   job lw mac2 PLAIN_REMOTE_SLOTS=2
   check "the gate said go" wait_for "[[ -e $T/hooked ]]" 60
-  wait_for "grep -q '^fake2 stale=' $T/ssh.log" 30
-  sleep 2
+  check "it tried the slots, which said no" wait_for "grep -q '^fake2 stale=' $T/ssh.log && grep -q '^fake2 f=.*echo ran' $T/ssh.log" 60
   check "the whole-host job does not pass the older simulator job" eval '! started lw'
   : >$T/b-dead; wait $toucher; rm -f $q/$b
   check "it runs once the older one is gone" wait_for "finished lw && [[ \$(rc_of lw) == 0 ]]" 80

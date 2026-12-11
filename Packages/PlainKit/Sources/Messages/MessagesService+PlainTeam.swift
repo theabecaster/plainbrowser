@@ -38,9 +38,8 @@ extension MessagesService {
     /// Where each of `clientIDs` stands; an id this device does not know is missing.
     public func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { await backend.teamSendStates(clientIDs) }
 
-    /// The cloud provider and its processor while the server lets cloud answers run for this App
-    /// Store storefront (§8.6, §10.7), else nil.
-    public func teamAssist(storefront: String?) async -> TeamAssistOffer? { await backend.teamAssist(storefront: storefront) }
+    /// The cloud provider and its processor while the server lets cloud answers run (§8.6), else nil.
+    public func teamAssist() async -> TeamAssistOffer? { await backend.teamAssist() }
 
     /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
     public func teamHelpLogURL(account: String) -> URL? {

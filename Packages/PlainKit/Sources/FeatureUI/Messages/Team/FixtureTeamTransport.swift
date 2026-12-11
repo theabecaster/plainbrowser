@@ -21,7 +21,7 @@ final class FixtureTeamTransport: TeamChatTransport {
     }
 
     func isTrusted() async -> Bool { trusted }
-    func assistOffer(storefront: String?) async -> TeamAssistOffer? { offer }
+    func assistOffer() async -> TeamAssistOffer? { offer }
 
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
         guard stillWanted() else { throw CancellationError() }

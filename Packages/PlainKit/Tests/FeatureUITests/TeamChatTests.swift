@@ -40,13 +40,7 @@ import Testing
         }
         /// The company the made-up server names while `provider` is set; nil fails closed.
         var processor: String? = "Example Co."
-        /// The storefront each read of the switch carried.
-        var storefronts: [String?] = []
-        /// The storefronts the made-up server gives no cloud answers (the EU gate); none sent is one.
-        var offStorefronts: Set<String> = []
-        func assistOffer(storefront: String?) async -> TeamAssistOffer? {
-            storefronts.append(storefront)
-            guard let storefront, !offStorefronts.contains(storefront) else { return nil }
+        func assistOffer() async -> TeamAssistOffer? {
             return TeamAssistOffer(assist: provider == nil ? "articles" : "on", provider: provider, processor: processor)
         }
         /// Sends wait until `releaseSends()`; looks at the outbox wait until `releaseStates()`,
@@ -121,7 +115,7 @@ import Testing
     func make(_ recorder: Recorder) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, storefront: { "USA" }, helpData: { Self.data() }
+            logURL: nil, helpData: { Self.data() }
         )
         await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat
@@ -298,7 +292,7 @@ import Testing
         let filler = (0..<(limit - 1)).map { TeamEntry(date: Date(timeIntervalSince1970: 2 + Double($0)), role: .me, text: "f\($0)") }
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, entries: [report] + filler, storefront: { "USA" }, helpData: { Self.data() }
+            logURL: nil, entries: [report] + filler, helpData: { Self.data() }
         )
         await until("the first read") { chat.refreshes > 0 }
         var failures = 0
@@ -326,7 +320,7 @@ import Testing
         let filler = (0..<(limit - 1)).map { TeamEntry(date: Date(timeIntervalSince1970: 2 + Double($0)), role: .me, text: "f\($0)") }
         let chat = TeamChat(
             conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, entries: [owed] + filler, storefront: { "USA" }, helpData: { Self.data() }
+            logURL: nil, entries: [owed] + filler, helpData: { Self.data() }
         )
         chat.ask("thanks")
         await until("answered") { answered(chat) && chat.entries.count == limit }
@@ -504,7 +498,7 @@ import Testing
         try JSONEncoder().encode(log).write(to: url)
         let chat = TeamChat(
             conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: url, storefront: { "USA" }, helpData: { Self.data() }
+            logURL: url, helpData: { Self.data() }
         )
         await until("the owed question answered") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
         #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 1)
@@ -526,7 +520,7 @@ import Testing
         let facts = TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en")
         let recorder = Recorder()
         recorder.provider = "openai"
-        let before = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, storefront: { "USA" }, helpData: { Self.data() })
+        let before = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
         await until("the first read") { before.refreshes > 0 }
         before.ask("can I save my credit card")
         await until("held on the older card") { before.entries.first { $0.id == legacy.id }?.consent?.later?.count == 1 }
@@ -537,7 +531,7 @@ import Testing
             (try? JSONDecoder().decode(TeamLogFile.self, from: Data(contentsOf: url)))?.entries.first?.consent?.later?.count == 1
         }
         // At the next open (close() would erase the log: the app ending does not) it still waits for the card: no answer of its own.
-        let after = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, storefront: { "USA" }, helpData: { Self.data() })
+        let after = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
         await until("loaded") { after.refreshes > 0 && after.entries.contains { $0.id == asker } }
         #expect(!after.entries.contains { $0.text == "Yes, in Settings › AutoFill." })
         after.answerConsent(false, entry: legacy.id)
@@ -699,7 +693,7 @@ import Testing
         entry.reportClient = "lost"
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, entries: [entry], storefront: { "USA" }, helpData: { Self.data() }
+            logURL: nil, entries: [entry], helpData: { Self.data() }
         )
         var settled: Bool?
         chat.onReportSettled = { settled = $0 }
@@ -762,7 +756,7 @@ import Testing
         try JSONEncoder().encode(earlier).write(to: url)
         let chat = TeamChat(
             conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: url, storefront: { "USA" }, helpData: { Self.data() }
+            logURL: url, helpData: { Self.data() }
         )
         chat.ask("thanks")
         await until("the log read and the answer") { chat.entries.first?.text == "earlier" && answered(chat) }
@@ -781,7 +775,7 @@ import Testing
                 TeamEntry(date: Date(timeIntervalSince1970: 20), role: .assistant, text: "a", places: ["settings.autofill", "nope"]),
                 TeamEntry(date: Date(timeIntervalSince1970: 25), role: .assistant, text: "b", layer: 2, ai: true),
             ],
-            storefront: { "USA" }, helpData: { nil }
+            helpData: { nil }
         )
         let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
         let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
@@ -813,7 +807,7 @@ import Testing
             conversation: UUID(), transport: recorder,
             facts: TeamDeviceFacts(version: "1.3", build: 2612101200, ios: "27.2", device: "phone-large", lang: "en"), logURL: nil,
             consent: TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5),
-            model: "iPhone 17 Pro", storefront: { "USA" }, helpData: { Self.data() }
+            model: "iPhone 17 Pro", helpData: { Self.data() }
         )
         await until("cloud answers on") { chat.refreshes > 0 && chat.answersWithAI }
         return chat
@@ -934,12 +928,12 @@ import Testing
         #expect(!TeamWording.consentBody.contains("Privacy Policy"))
     }
 
-    // MARK: Who processes the questions, and the EU gate (design §10.7)
+    // MARK: Who processes the questions (App Review 5.1.2(i))
 
-    func make(_ recorder: Recorder, storefront: String?, consent: TeamConsent? = nil) async -> TeamChat {
+    func make(_ recorder: Recorder, consent: TeamConsent?) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, consent: consent, storefront: { storefront }, helpData: { Self.data() }
+            logURL: nil, consent: consent, helpData: { Self.data() }
         )
         await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat
@@ -973,7 +967,7 @@ import Testing
         recorder.provider = "openai"
         recorder.processor = nil
         let consent = TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5)
-        let chat = await make(recorder, storefront: "USA", consent: consent)
+        let chat = await make(recorder, consent: consent)
         #expect(chat.provider == nil && chat.processor == nil && !chat.answersWithAI && !chat.showsAIAnswers)
         chat.ask("can I save my credit card")
         await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
@@ -981,49 +975,4 @@ import Testing
         #expect(recorder.sent.isEmpty)
         #expect(chat.label == TeamWording.automaticAnswers)
     }
-
-    /// The EU gate: the storefront goes with the switch's read; a listed one, or none at all, gets
-    /// articles. No consent card, no AI Answers row (even for someone who said yes before), and
-    /// nothing leaves.
-    @Test func aListedStorefrontGetsArticlesOnly() async {
-        for storefront in ["FRA", nil] as [String?] {
-            let recorder = Recorder()
-            recorder.provider = "openai"
-            recorder.offStorefronts = ["FRA"]
-            let consent = TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5)
-            let chat = await make(recorder, storefront: storefront, consent: consent)
-            #expect(recorder.storefronts == [storefront])
-            #expect(chat.provider == nil && !chat.answersWithAI && !chat.showsAIAnswers, "\(String(describing: storefront))")
-            chat.ask("can I save my credit card")
-            await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
-            #expect(!chat.entries.contains { $0.consent != nil })
-            #expect(recorder.sent.isEmpty)
-        }
-        // Outside the list: the card, and AI Answers once answered.
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        recorder.offStorefronts = ["FRA"]
-        let chat = await make(recorder, storefront: "USA")
-        #expect(recorder.storefronts == ["USA"] && chat.provider == "openai" && !chat.showsAIAnswers)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(false, entry: chat.entries.last!.id)
-        #expect(chat.showsAIAnswers)
-    }
-
-    /// The storefront goes with each consent word and each question (Plain Team's own gate).
-    @Test func theStorefrontGoesWithEveryConsentWordAndQuestion() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder, storefront: "USA")
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the word and the question sent") { recorder.kinds() == ["team_consent", "team_q"] }
-        #expect(recorder.sent.allSatisfy { $0["storefront"] as? String == "USA" })
-        chat.setAIAnswers(false)
-        await until("the withdrawal sent") { recorder.kinds().count == 3 }
-        #expect(recorder.sent.last?["state"] as? String == "off" && recorder.sent.last?["storefront"] as? String == "USA")
-    }
-
 }

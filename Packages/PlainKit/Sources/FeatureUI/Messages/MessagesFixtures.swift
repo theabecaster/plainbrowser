@@ -962,9 +962,7 @@ extension MessagesFixtureModel {
             ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
-            logURL: nil, entries: entries, consent: consent, model: deviceModel,
-            // A storefront outside the EU gate's list; the made-up server reads none.
-            storefront: { "USA" }, helpData: { TeamHelpResource.data() }
+            logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }
         )
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments

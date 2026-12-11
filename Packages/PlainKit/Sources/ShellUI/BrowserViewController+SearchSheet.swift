@@ -386,8 +386,18 @@ extension BrowserViewController {
             guard let interval = ui.dragInterval, isEditingAddress else { return }
             ui.dragInterval = nil
             let velocity = pan.velocity(in: view).y
-            let collapses = pan.state == .ended && ui.travel > 0
-                && SearchSheetGeometry.collapses(progress: ui.driver.value, velocity: velocity)
+            var collapses = false
+            if pan.state == .ended {
+                // Where the finger lifted, even when no `.changed` brought the sheet there.
+                let release = SearchSheetGeometry.release(
+                    start: ui.dragStart, translation: pan.translation(in: view).y, travel: ui.travel, velocity: velocity
+                )
+                if release.progress != ui.driver.value {
+                    ui.driver.jump(to: release.progress)
+                    applyFocusProgress(release.progress)
+                }
+                collapses = release.collapses
+            }
             let outcome = collapses ? "collapsed" : "kept"
             signposter.endInterval(Signposts.searchSheetDrag, interval, "\(outcome, privacy: .public)")
             let progressVelocity = ui.travel > 0 ? -velocity / ui.travel : 0

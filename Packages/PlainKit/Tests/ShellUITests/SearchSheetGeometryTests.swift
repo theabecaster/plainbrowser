@@ -30,6 +30,21 @@ struct SearchSheetGeometryTests {
         #expect(SearchSheetGeometry.barAlpha(progress: -0.2) == 1)
     }
 
+    @Test func releaseDecidesWhereTheFingerLifted() {
+        // A slow release 300 pt down a 613 pt travel: past the collapse point, whatever the
+        // last reported change was (none, when the moves came with the lift).
+        let far = SearchSheetGeometry.release(start: 1, translation: 300, travel: 613, velocity: 0)
+        #expect(far.collapses)
+        #expect(abs(far.progress - (1 - 300.0 / 613)) < 0.0001)
+        // A short slow pull springs back; a short flick still throws it.
+        #expect(!SearchSheetGeometry.release(start: 1, translation: 60, travel: 613, velocity: 100).collapses)
+        #expect(SearchSheetGeometry.release(start: 1, translation: 60, travel: 613, velocity: 900).collapses)
+        // A flick up keeps it, however far it was pulled.
+        #expect(!SearchSheetGeometry.release(start: 1, translation: 400, travel: 613, velocity: -900).collapses)
+        // No travel: nothing to collapse.
+        #expect(!SearchSheetGeometry.release(start: 1, translation: 300, travel: 0, velocity: 900).collapses)
+    }
+
     @Test func dragFollowsTheFingerAndStopsAtTheEnds() {
         #expect(SearchSheetGeometry.progress(start: 1, translation: 215, travel: 430) == 0.5)
         // A pull up on the open sheet has nowhere to go.

@@ -45,6 +45,14 @@ enum SearchSheetGeometry {
         return min(max(start - translation / travel, 0), 1)
     }
 
+    /// A drag's release: the progress where the finger lifted, `translation` points down from where
+    /// it took the sheet at `start`, and whether that collapses it. The lift's own place counts,
+    /// so a release whose moves came with it (no change reported since) still decides by them.
+    static func release(start: CGFloat, translation: CGFloat, travel: CGFloat, velocity: CGFloat) -> (progress: CGFloat, collapses: Bool) {
+        let progress = progress(start: start, translation: translation, travel: travel)
+        return (progress, travel > 0 && collapses(progress: progress, velocity: velocity))
+    }
+
     /// Whether a drag released at `progress` with `velocity` (points per second, down positive)
     /// collapses the sheet.
     static func collapses(progress: CGFloat, velocity: CGFloat) -> Bool {

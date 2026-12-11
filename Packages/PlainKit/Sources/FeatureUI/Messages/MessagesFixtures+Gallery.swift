@@ -81,6 +81,7 @@ extension MessagesFixtureModel {
             let base = { (id: String, index: Int, content: ChatGalleryItem.Content) in
                 ChatGalleryItem(
                     id: id, message: message.id, index: index, sender: message.sender, isOwn: message.isOwn, date: message.date, content: content,
+                    messageCarriesMedia: HiddenMessages.carriesMedia(message),
                     isPinned: pins.contains(id), isHidden: message.isHidden, canUnsend: message.canUnsend
                 )
             }

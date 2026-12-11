@@ -182,10 +182,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func shown(_ tab: ChatGalleryTab) -> ChatGalleryRules.Shown {
         let data = tabs[tab] ?? TabData()
         let host = host
-        let hidesMedia = model.summary(conversation)?.hidesMedia ?? false
+        let summary = model.summary(conversation)
+        let hidesMedia = summary?.hidesMedia ?? false
+        // The chat's marks as the list of chats has them now: a Hide from another phone counts
+        // before the loaded pages are read again (review round 4).
+        let marks = summary?.hiddenMessageIDs ?? []
         // Asked here, on the main actor; no chat under Info (it closed): nothing hidden shows.
         let covered = Set((data.pinned + data.items).lazy.filter { item in
-            host?.galleryIsCovered(ChatGalleryRules.query(item)) ?? (item.isHidden || (hidesMedia && ChatGalleryRules.carriesMedia(item)))
+            var query = ChatGalleryRules.query(item)
+            query.isMarked = query.isMarked || marks.contains(item.message)
+            return host?.galleryIsCovered(query) ?? (query.isMarked || (hidesMedia && query.carriesMedia))
         }.map(\.id))
         return ChatGalleryRules.shown(pinned: data.pinned, items: data.items, hidesMedia: hidesMedia, showsAll: host?.galleryShowsAll ?? false) {
             covered.contains($0.id)
@@ -816,7 +822,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery")
                 openWhenHere = item.id
                 model.loadGalleryItem(item, in: conversation)
-            case .loading, .unavailable:
+            case .loading:
+                // On its way (its tile asked): the viewer opens when it lands (review round 4).
+                openWhenHere = item.id
+            case .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         case .link(let link):
@@ -866,7 +875,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 guard let task = self.loadMore(.media) else {
                     // No page to read now: the tab's end, or a read again under way.
-                    return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true ? nil : []
+                    // A photo or video still downloading (or not asked for yet) may join later.
+                    let coming = self.shown(.media).items.contains { $0.media?.state == .loading || $0.media?.state == .remote }
+                    return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true && !coming ? nil : []
                 }
                 guard await task.value else { continue }
                 let fresh = self.viewerOrder().filter { !delivered.ids.contains($0.media.id) }

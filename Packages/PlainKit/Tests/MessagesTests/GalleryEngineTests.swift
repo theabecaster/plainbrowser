@@ -230,6 +230,10 @@ import Testing
         let cardItem = links.first { $0.messageID == card.client.uuidString && { if case .link(let l) = $0.content { l.isCard } else { false } }($0) }
         if case .link(let l)? = cardItem?.content { #expect(l.title == "A post") } else { Issue.record("the card's address is a link") }
         #expect(links.filter { $0.messageID == words.client.uuidString }.count == 2)
+        // Hide Media covers every link of a card's message, the one in its words too; a text
+        // message's links it does not (review round 4).
+        #expect(links.filter { $0.messageID == card.client.uuidString }.allSatisfy(\.messageCarriesMedia))
+        #expect(links.filter { $0.messageID == words.client.uuidString }.allSatisfy { !$0.messageCarriesMedia })
     }
 
     @Test func anEditAnUnsendAndADeleteChangeTheLinks() async throws {

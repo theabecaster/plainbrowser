@@ -95,6 +95,9 @@ import UIKit
         // What Hide Media covers: photos, videos, files and cards; an address in words is not.
         #expect(ChatGalleryRules.carriesMedia(shownPhoto) && ChatGalleryRules.carriesMedia(card))
         #expect(!ChatGalleryRules.carriesMedia(words))
+        // A link in a photo's caption: Hide Media covers it with its photo (review round 4).
+        let caption = ChatGalleryItem(id: "c", message: UUID(), sender: Self.ana, isOwn: false, date: Date(), content: .link(ChatGalleryLink(url: url)), messageCarriesMedia: true)
+        #expect(ChatGalleryRules.carriesMedia(caption))
         #expect(ChatGalleryRules.query(card).message == card.message)
     }
 

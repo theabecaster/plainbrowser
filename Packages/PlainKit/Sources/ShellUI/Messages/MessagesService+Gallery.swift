@@ -72,6 +72,7 @@ extension MessagesServiceModel {
         }
         return ChatGalleryItem(
             id: item.key, message: message, index: index, sender: person(item.sender), isOwn: item.sender.isMe, date: item.sentAt, content: content,
+            messageCarriesMedia: item.messageCarriesMedia,
             isPinned: item.isPinned, isHidden: item.isMarkedHidden, canUnsend: item.canUnsend
         )
     }

@@ -27,6 +27,9 @@ public struct GalleryItem: Hashable, Sendable {
     public var sender: MessageItem.Sender
     public var sentAt: Date
     public var content: Content
+    /// The item's message carries a photo, a video, a file or a card: Hide Media covers every
+    /// item of it, a link in its caption too.
+    public var messageCarriesMedia: Bool
     public var isPinned: Bool
     /// Marked hidden (Hide); a page leaves these out unless asked for them.
     public var isMarkedHidden: Bool
@@ -299,7 +302,7 @@ extension MessagesEngine {
                     let key = galleryKey(message: client, attachment: Int64(attachment.index))
                     return GalleryItem(
                         key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
-                        content: isFile ? .file(attachment) : .media(attachment), isPinned: pins.contains(key),
+                        content: isFile ? .file(attachment) : .media(attachment), messageCarriesMedia: true, isPinned: pins.contains(key),
                         isMarkedHidden: marks.contains(client.uuidString), canUnsend: canUnsend
                     )
                 }
@@ -328,6 +331,8 @@ extension MessagesEngine {
                         url: url, title: isCard ? (r["card_title"] as String?) ?? (r["card_caption"] as String?) : nil, isCard: isCard,
                         thumb: extras?.thumb, imageFile: isCard ? (r["card_file"] as String?).flatMap { directory?.appending(path: $0) } : nil
                     )),
+                    messageCarriesMedia: [StoredMessageKind.media.rawValue, StoredMessageKind.card.rawValue, StoredMessageKind.file.rawValue]
+                        .contains(r["kind"] as Int64),
                     isPinned: pins.contains(key), isMarkedHidden: marks.contains(client.uuidString),
                     canUnsend: sender.isMe && canUnsend(age: nowMs - min(nowMs, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 )])

@@ -52,6 +52,9 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     public var isOwn: Bool
     public var date: Date
     public var content: Content
+    /// The item's message carries a photo, a video, a file or a card (`HiddenMessages.carriesMedia`):
+    /// Hide Media covers every item of it, a link in a caption too.
+    public var messageCarriesMedia: Bool
     public var isPinned: Bool
     /// Marked hidden (Hide). A page holds one only when the visit shows hidden messages.
     public var isHidden: Bool
@@ -59,9 +62,13 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
 
     public init(
-        id: String, message: UUID, index: Int = 0, sender: ChatPerson, isOwn: Bool, date: Date, content: Content, isPinned: Bool = false,
-        isHidden: Bool = false, canUnsend: Bool = false
+        id: String, message: UUID, index: Int = 0, sender: ChatPerson, isOwn: Bool, date: Date, content: Content, messageCarriesMedia: Bool? = nil,
+        isPinned: Bool = false, isHidden: Bool = false, canUnsend: Bool = false
     ) {
+        switch content {
+        case .media, .file: self.messageCarriesMedia = true
+        case .link(let link): self.messageCarriesMedia = messageCarriesMedia ?? link.isCard
+        }
         self.id = id
         self.message = message
         self.index = index
@@ -200,13 +207,11 @@ nonisolated enum ChatGalleryRules {
         return out
     }
 
-    /// Carries a photo, a video, a file or a post card: what Hide Media hides
-    /// (`HiddenMessages.carriesMedia`). An address in words does not.
+    /// Its message carries a photo, a video, a file or a post card: what Hide Media hides
+    /// (`HiddenMessages.carriesMedia`). An address in a text message's words does not; one in a
+    /// photo's caption or beside a card does (review round 4).
     static func carriesMedia(_ item: ChatGalleryItem) -> Bool {
-        switch item.content {
-        case .media, .file: true
-        case .link(let link): link.isCard
-        }
+        item.messageCarriesMedia
     }
 
     /// What the visit is asked about an item.

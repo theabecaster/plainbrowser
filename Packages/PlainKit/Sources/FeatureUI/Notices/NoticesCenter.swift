@@ -56,6 +56,10 @@ public final class NoticesCenter {
     @ObservationIgnored private var kept: [Toast] = []
     /// The toast a later open checks first.
     public var heldToast: Toast? { kept.first }
+    /// Every toast owed to a later open (tests).
+    var keptToasts: [Toast] { kept }
+    /// How long rows coming on screen gather before one acknowledgment goes for them (tests: none).
+    @ObservationIgnored var askDelay: Duration = .milliseconds(50)
     /// The first page was read in this open, and the last read of it did not fail: the list is
     /// evidence of what stands now. A failed read leaves an older list, which is not.
     @ObservationIgnored private var listFresh = false
@@ -584,7 +588,7 @@ public final class NoticesCenter {
         let mine = askingID
         asking = Task { [weak self] in
             // One frame's worth of rows arrive together; one call for them.
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: self?.askDelay ?? .zero)
             guard let self, !Task.isCancelled else { return }
             let ids = self.asked
             self.asked = []

@@ -1,0 +1,594 @@
+import BrowserCore
+import Foundation
+import Messages
+import Testing
+@testable import FeatureUI
+
+/// The fixed schedules every run checks (random ones are added each run).
+private let modelSeeds: [UInt64] = Array(1...32)
+
+/// Notices against a server whose answers arrive in any order (the convergence analysis, class F):
+/// seeded random schedules of the person's actions, the operator's changes and the order the
+/// server's answers arrive in. After every step:
+///
+/// - L1: the list never shows an entry older than a newer fact the app has applied.
+/// - L2: an entry is removed only on a per-entry absence or a complete first page newer than its
+///   last presence.
+/// - L3: no acknowledgment is sent for an entry not shown at send time.
+/// - L4: a toast owed is told, still owed, or ended by the server's word, never lost.
+/// - L5: a draft goes only with its entry's absence or a sent appeal.
+///
+/// A failure names its seed: `NoticesModel(seed:)` replays it.
+@MainActor
+@Suite(.serialized) struct NoticesLedgerModelTests {
+    @Test(arguments: modelSeeds) func aSeededScheduleKeepsTheInvariants(seed: UInt64) async {
+        await NoticesModel(seed: seed).run()
+    }
+
+    @Test func randomSchedulesKeepTheInvariants() async {
+        for _ in 0..<4 { await NoticesModel(seed: UInt64.random(in: 1...UInt64.max)).run() }
+    }
+
+    // MARK: Schedules from the reviews
+
+    private nonisolated static let base = Date(timeIntervalSince1970: 1_796_342_400)
+
+    /// Seen entries, newest first by change: `e0` leads the list.
+    private static func entries(_ count: Int) -> [ModerationNotice] {
+        (0..<count).map { index in
+            ModerationNotice(id: "e\(index)", rev: 1, kind: .comment, phase: .removed, rule: 6, at: base,
+                             changedAt: base.addingTimeInterval(-Double(index) * 60), host: "example.com", text: "Buy now")
+        }
+    }
+
+    /// Waits until the server holds what `condition` asks for (a test's gate), at most 10 s.
+    private static func waitFor(
+        _ server: NoticesFixtureServer, _ condition: @Sendable ([NoticesFixtureServer.HeldRequest]) -> Bool
+    ) async throws -> [NoticesFixtureServer.HeldRequest] {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            let held = await server.heldRequests
+            if condition(held) { return held }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("the server never held what the test waits for")
+        return await server.heldRequests
+    }
+
+    /// Review 102: the person reads an entry three pages down. A refresh reads the first page, and
+    /// before the pages after it are read the entry moves up, above their cursor (its decision
+    /// changed). No later page holds it and the list ends: it stays, as the server still has it.
+    @Test func anEntryInViewThatMovesAboveTheCursorWhilePagesLoadStays() async throws {
+        let server = NoticesFixtureServer(now: { Self.base })
+        await server.setPageSize(3)
+        for entry in Self.entries(9) { await server.add(entry, seen: true) }
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.base }), now: { Self.base })
+        await center.refresh(force: true)
+        await center.loadMore()
+        await center.loadMore()
+        #expect(center.notices.count == 9)
+        center.rowAppeared("e7")
+        await server.hold("list", at: [.arrived])
+        let refresh = Task { await center.refresh(force: true) }
+        do {
+            let first = try await Self.waitFor(server) { $0.contains { !$0.later } }
+            if let request = first.first(where: { !$0.later }) { await server.release(request.id) }
+            // The first page is answered; the page after it is asked: the entry moves up now.
+            _ = try await Self.waitFor(server) { $0.contains { $0.later } }
+            await server.operatorChanges("e7", toast: false) { $0.rule = 2 }
+        } catch {
+            await server.hold("list", at: [])
+            await server.releaseSeen()
+            throw error
+        }
+        await server.hold("list", at: [])
+        await server.releaseSeen()
+        await refresh.value
+        #expect(center.notice("e7") != nil, "the entry being read was removed while the server still has it")
+        #expect(center.notice("e7")?.rev == 2)
+    }
+
+    /// Rows being read past the first page, through a refresh: their pages are read again (one
+    /// read a page), never one read of each row alone (the account's reads are 120 an hour).
+    @Test func rowsInViewPastPageOneCostPageReadsNotOneReadEach() async throws {
+        let server = NoticesFixtureServer(now: { Self.base })
+        await server.setPageSize(3)
+        for entry in Self.entries(12) { await server.add(entry, seen: true) }
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.base }), now: { Self.base })
+        await center.refresh(force: true)
+        for _ in 0..<3 { await center.loadMore() }
+        #expect(center.notices.count == 12)
+        let reading = ["e7", "e8", "e9", "e10"]
+        for id in reading { center.rowAppeared(id) }
+        // Two newer entries push every row down the list.
+        for index in 0..<2 {
+            await server.add(ModerationNotice(id: "n\(index)", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.base,
+                                              changedAt: Self.base.addingTimeInterval(Double(index + 1) * 60), host: "example.com",
+                                              text: "Buy now"), seen: true)
+        }
+        let before = await server.calls.count
+        await center.refresh(force: true)
+        let all = await server.calls
+        let calls = Array(all.dropFirst(before))
+        #expect(calls.filter { $0 == "one" }.isEmpty, "a read of each row alone: \(calls)")
+        // Fourteen entries, three a page: the rows sit on pages four and five.
+        #expect(calls.filter { $0 == "list" }.count <= 5, "\(calls)")
+        for id in reading { #expect(center.notice(id) != nil, "row \(id) left") }
+    }
+}
+
+// MARK: The model
+
+/// One seeded schedule: the person, the operator and the order of the server's answers.
+@MainActor
+private final class NoticesModel {
+    private let seed: UInt64
+    private var random: ModelRandom
+    private let clock: ModelClock
+    private let server: NoticesFixtureServer
+    private var center: NoticesCenter!
+
+    /// App calls under way, and those that ended.
+    private var running = 0
+    private var finished = 0
+    /// What the person's screen shows: rows drawn in view, placeholders on screen.
+    private var rows: Set<String> = []
+    private var placeholders: Set<String> = []
+    private var shownBefore: Set<String> = []
+    /// Nothing covers the page (a toast may show).
+    private var free = true
+    private var freeBefore = true
+    private var claims = 0
+    /// Revisions told: by a toast, or by a row drawn.
+    private var told: Set<ModerationNotice.Key> = []
+    /// Entries the person wrote an appeal for.
+    private var drafts: Set<String> = []
+    /// Answers the app has had a whole step to apply.
+    private var applied = 0
+    private var lastShown: Set<String> = []
+    private var lastPinned: Set<String> = []
+    private var notes: [String] = []
+    private var failed = false
+    private var nextID = 0
+    private var stepNumber = 0
+
+    init(seed: UInt64) {
+        self.seed = seed
+        random = ModelRandom(seed)
+        let clock = ModelClock()
+        self.clock = clock
+        server = NoticesFixtureServer(now: { clock.now })
+    }
+
+    func run() async {
+        await server.setPageSize(3)
+        for _ in 0..<(6 + random.below(5)) { await addEntry(initial: true) }
+        let watch = ModelWatch(server: server) { [weak self] ids in self?.sending(ids) }
+        let clock = self.clock
+        center = NoticesCenter(client: NoticesClient(transport: watch, now: { clock.now }), now: { clock.now })
+        center.askDelay = .zero
+        for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: [.arrived, .answered]) }
+        launch("open") { center in await center.becameActive() }
+        await settle()
+        for _ in 0..<160 where !failed { await step() }
+        if !failed { await drain() }
+        if !failed { await finish() }
+        // A schedule that stopped early leaves nothing waiting at the server.
+        for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: []) }
+        await server.releaseSeen()
+    }
+
+    // MARK: Steps
+
+    private func step() async {
+        stepNumber += 1
+        applied = await server.exchanges.count
+        shownBefore = rows.union(placeholders)
+        freeBefore = free
+        let held = await server.heldRequests
+        if !held.isEmpty, random.below(100) < 45 {
+            let request = held[random.below(held.count)]
+            note("release \(request.route)\(request.later ? " (later page)" : "") #\(request.id) \(request.stage)")
+            await server.release(request.id)
+        } else {
+            await act(random.below(17))
+        }
+        await settle()
+        await check()
+        syncView()
+        await settle()
+        remember()
+    }
+
+    private func act(_ choice: Int) async {
+        let shown = center.notices
+        switch choice {
+        case 0:
+            note("refresh (forced)")
+            launch("refresh") { center in await center.refresh(force: true) }
+        case 1:
+            note("refresh")
+            launch("refresh") { center in await center.refresh() }
+        case 2:
+            note("load more")
+            launch("load more") { center in await center.loadMore() }
+        case 3, 4:
+            let candidates = shown.filter { center.isDrawable($0) && !rows.contains($0.id) }
+            guard let entry = pick(candidates) else { return }
+            note("row \(entry.id)@\(entry.rev) comes into view")
+            rows.insert(entry.id)
+            center.rowAppeared(entry.id)
+            center.told([entry.key])
+            told.insert(entry.key)
+        case 5:
+            guard let id = pick(rows.sorted()) else { return }
+            note("row \(id) leaves the view")
+            rows.remove(id)
+            center.rowDisappeared(id)
+        case 6:
+            let candidates = shown.filter { !center.isDrawable($0) && !placeholders.contains($0.id) }
+            guard let entry = pick(candidates) else { return }
+            note("placeholder \(entry.id)@\(entry.rev) comes on screen")
+            placeholders.insert(entry.id)
+            center.entryAppeared(entry)
+        case 7:
+            guard let id = pick(placeholders.sorted()) else { return }
+            note("placeholder \(id) leaves the screen")
+            placeholders.remove(id)
+            center.entryDisappeared(id)
+        case 8:
+            note("claim a toast")
+            claims += 1
+            launch("claim") { [weak self] center in
+                let toast = await center.claimToast(eligible: { self?.free ?? false })
+                self?.claimed(toast)
+            }
+        case 9:
+            free.toggle()
+            note(free ? "the page is free" : "a sheet covers the page")
+            if random.below(3) == 0 {
+                note("a new open")
+                center.beginOpen()
+            }
+        case 10:
+            let candidates = shown.filter { rows.contains($0.id) && $0.canAppeal && center.appeals[$0.id] == nil }
+            guard let entry = pick(candidates) else { return }
+            note("appeal \(entry.id)@\(entry.rev) opens")
+            center.startAppeal(entry.id)
+            if (center.drafts[entry.id] ?? "").isEmpty { center.drafts[entry.id] = "My words about \(entry.id), long enough." }
+            drafts.insert(entry.id)
+        case 11:
+            let candidates = shown.filter { center.canSend($0.id) }
+            guard let entry = pick(candidates) else { return }
+            note("send the appeal of \(entry.id)")
+            launch("send") { center in await center.sendAppeal(entry.id) }
+        case 12:
+            guard let id = pick(center.appeals.keys.sorted()) else { return }
+            note("cancel the appeal of \(id)")
+            center.cancelAppeal(id)
+        case 13:
+            guard let id = await pickStanding() else { return }
+            note("the operator retracts \(id)")
+            await server.retract(id)
+        case 14, 15:
+            guard let id = await pickStanding() else { return }
+            clock.advance()
+            let toast = random.below(2) == 0
+            let rule = 1 + random.below(9)
+            switch random.below(3) {
+            case 0:
+                note("the operator changes \(id)'s rule (toast \(toast))")
+                await server.operatorChanges(id, toast: toast) { $0.rule = rule }
+            case 1:
+                note("the operator reverses \(id) (toast \(toast))")
+                await server.operatorChanges(id, toast: toast) {
+                    $0.state = .reversed
+                    $0.restored = true
+                }
+            default:
+                note("the operator removes \(id) (toast \(toast))")
+                await server.operatorChanges(id, toast: toast) {
+                    $0.phase = .removed
+                    $0.rule = rule
+                    $0.auto = false
+                }
+            }
+        default:
+            await addEntry(initial: false)
+        }
+    }
+
+    private func claimed(_ toast: NoticesCenter.Toast?) {
+        claims -= 1
+        guard let toast else { return }
+        note("toast \(toast.id)@\(toast.rev) shows")
+        told.insert(.init(id: toast.id, rev: toast.rev))
+    }
+
+    private func addEntry(initial: Bool) async {
+        nextID += 1
+        clock.advance()
+        let id = "e\(nextID)"
+        let now = clock.now
+        var entry = ModerationNotice(id: id, rev: 1, kind: .comment, phase: .removed, rule: 6, at: now, host: "example.com", text: "Buy now")
+        switch random.below(4) {
+        case 0:
+            entry.phase = .hidden
+            entry.rule = nil
+            entry.auto = true
+        case 1:
+            entry.state = .reversed
+            entry.restored = true
+        default: break
+        }
+        let seen = initial && random.below(2) == 0
+        let toast = random.below(2) == 0
+        if !initial { note("the server adds \(id) (toast \(toast))") }
+        await server.add(entry, seen: seen, toast: toast)
+    }
+
+    private func pickStanding() async -> String? {
+        var ids: [String] = []
+        for index in 1...max(1, nextID) {
+            if await server.stands("e\(index)") { ids.append("e\(index)") }
+        }
+        return pick(ids)
+    }
+
+    private func pick<T>(_ items: [T]) -> T? {
+        items.isEmpty ? nil : items[random.below(items.count)]
+    }
+
+    /// The Notices screen follows the list, as NoticesView does: a row whose entry left goes, a
+    /// row whose newer revision is not acknowledged turns into a placeholder, a placeholder whose
+    /// entry may be drawn turns into its row, and each row drawn tells its revision.
+    private func syncView() {
+        var byID: [String: ModerationNotice] = [:]
+        for entry in center.notices where byID[entry.id] == nil { byID[entry.id] = entry }
+        for id in rows.sorted() {
+            guard let entry = byID[id] else {
+                rows.remove(id)
+                center.rowDisappeared(id)
+                continue
+            }
+            if !center.isDrawable(entry) {
+                rows.remove(id)
+                center.rowDisappeared(id)
+                placeholders.insert(id)
+                center.entryAppeared(entry)
+            } else if !told.contains(entry.key) {
+                center.told([entry.key])
+                told.insert(entry.key)
+            }
+        }
+        for id in placeholders.sorted() {
+            guard let entry = byID[id] else {
+                placeholders.remove(id)
+                center.entryDisappeared(id)
+                continue
+            }
+            if center.isDrawable(entry) {
+                placeholders.remove(id)
+                center.entryDisappeared(id)
+                rows.insert(id)
+                center.rowAppeared(id)
+                center.told([entry.key])
+                told.insert(entry.key)
+            }
+        }
+    }
+
+    private func remember() {
+        lastShown = Set(center.notices.map(\.id))
+        lastPinned = rows.union(placeholders).union(center.appeals.keys)
+    }
+
+    // MARK: Invariants
+
+    /// L3, as each acknowledgment leaves: every entry it names is on screen (or was a step ago,
+    /// as the request left in that step), or is the toast a claim may show.
+    private func sending(_ ids: [String]) {
+        let shown = rows.union(placeholders).union(shownBefore)
+        let toast = claims > 0 && (free || freeBefore)
+        for id in ids where !shown.contains(id) && !toast {
+            fail("L3: an acknowledgment names \(id), which nobody can see")
+        }
+    }
+
+    private func check() async {
+        let exchanges = await server.exchanges
+        let facts = Array(exchanges.prefix(applied))
+        // L1.
+        for entry in center.notices {
+            let known = ModelFacts(entry.id, facts)
+            if entry.rev < known.newestRev {
+                fail("L1: \(entry.id) shows revision \(entry.rev) after revision \(known.newestRev) arrived")
+            }
+            if known.absentAt > known.presentAt {
+                fail("L1: \(entry.id) shows after the server's newer word that it is gone")
+            }
+        }
+        // L2: an entry someone still sees (in view, on screen, or under its open field) leaves only
+        // on the server's word.
+        let shown = Set(center.notices.map(\.id))
+        let pinned = rows.union(placeholders).union(center.appeals.keys)
+        for id in lastShown.subtracting(shown).sorted() where lastPinned.contains(id) && pinned.contains(id) {
+            let known = ModelFacts(id, exchanges)
+            if known.absentAt <= known.presentAt {
+                fail("L2: \(id) was removed with no per-entry absence and no newer complete first page")
+            }
+        }
+        // L5.
+        let appealed = await server.appealed
+        for id in drafts.sorted() where (center.drafts[id] ?? "").isEmpty {
+            drafts.remove(id)
+            if await server.stands(id), !appealed.contains(id) {
+                fail("L5: the draft for \(id) went while its entry stands and no appeal was sent")
+            }
+        }
+    }
+
+    /// Every answer arrives; the app's calls end.
+    private func drain() async {
+        note("every answer arrives")
+        for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: []) }
+        for _ in 0..<40 {
+            await server.releaseSeen()
+            await settle()
+            if running == 0 { break }
+        }
+        if running > 0 { fail("app calls still waiting after every answer arrived") }
+        await check()
+    }
+
+    /// L4: later opens, with nothing covering the page, tell every toast still owed; a toast the
+    /// server counted for this phone is told, or ended by the server (the entry moved on or went).
+    private func finish() async {
+        for id in rows.sorted() { center.rowDisappeared(id) }
+        for id in placeholders.sorted() { center.entryDisappeared(id) }
+        rows = []
+        placeholders = []
+        center.screenClosed()
+        free = true
+        for _ in 0..<12 {
+            center.beginOpen()
+            await center.refresh(force: true)
+            claims += 1
+            let toast = await center.claimToast()
+            claimed(toast)
+            if toast == nil, center.heldToast == nil { break }
+        }
+        for key in await server.toastsOwed where !told.contains(key) {
+            let entry = await server.entry(key.id)
+            if await server.stands(key.id), entry?.rev == key.rev {
+                fail("L4: the toast owed for \(key.id)@\(key.rev) was lost (kept: \(center.keptToasts.map { "\($0.id)@\($0.rev)" }))")
+            }
+        }
+    }
+
+    // MARK: Pieces
+
+    private func launch(_ name: String, _ work: @escaping @MainActor @Sendable (NoticesCenter) async -> Void) {
+        let center = self.center!
+        running += 1
+        Task { @MainActor [weak self] in
+            await work(center)
+            self?.running -= 1
+            self?.finished += 1
+        }
+    }
+
+    /// Waits until every app call has ended or waits at the server, and nothing is on its way.
+    private func settle() async {
+        var last: [Int] = []
+        var stable = 0
+        for _ in 0..<4000 {
+            for _ in 0..<8 { await Task.yield() }
+            let held = await server.heldRequests.map(\.id)
+            let underWay = await server.underWay
+            let answered = await server.exchanges.count
+            let arrived = await server.arrived.count
+            let now = [finished, running, underWay, answered, arrived] + held
+            if now == last, underWay == held.count {
+                stable += 1
+                if stable >= 4 { return }
+            } else {
+                stable = 0
+            }
+            last = now
+            try? await Task.sleep(for: .microseconds(300))
+        }
+        fail("the app never settled")
+    }
+
+    private func note(_ line: String) {
+        notes.append("\(stepNumber): \(line)")
+        if notes.count > 24 { notes.removeFirst() }
+    }
+
+    private func fail(_ message: String) {
+        guard !failed else { return }
+        failed = true
+        Issue.record("seed \(seed), step \(stepNumber): \(message)\n\(notes.joined(separator: "\n"))")
+    }
+}
+
+/// What the server's answers said of one entry, by the order the requests arrived in.
+private struct ModelFacts {
+    /// The newest revision a first page or an entry's own answer held.
+    var newestRev = 0
+    var presentAt = -1
+    var absentAt = -1
+
+    init(_ id: String, _ exchanges: [NoticesFixtureServer.Exchange]) {
+        for exchange in exchanges {
+            if let key = exchange.present.first(where: { $0.id == id }) {
+                presentAt = max(presentAt, exchange.id)
+                if !exchange.later { newestRev = max(newestRev, key.rev) }
+            } else if exchange.route == "seen", exchange.status == 200, exchange.asked.contains(id) {
+                absentAt = max(absentAt, exchange.id)
+            } else if exchange.route == "one" || exchange.route == "appeal", exchange.status == 404, exchange.asked == [id] {
+                absentAt = max(absentAt, exchange.id)
+            } else if exchange.route == "list", !exchange.later, exchange.complete {
+                absentAt = max(absentAt, exchange.id)
+            }
+        }
+    }
+}
+
+/// The fixture server, telling the model each acknowledgment as it leaves.
+private actor ModelWatch: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private let sending: @MainActor @Sendable ([String]) -> Void
+
+    init(server: NoticesFixtureServer, sending: @escaping @MainActor @Sendable ([String]) -> Void) {
+        self.server = server
+        self.sending = sending
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.path.hasSuffix("/notices/seen") == true {
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let ids = ((body?["seen"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
+            await sending(ids)
+        }
+        return try await server.accountData(for: request)
+    }
+}
+
+/// A clock the operator's changes move on, so each change is the newest.
+private final class ModelClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = Date(timeIntervalSince1970: 1_796_342_400)
+
+    var now: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func advance() {
+        lock.lock()
+        value = value.addingTimeInterval(60)
+        lock.unlock()
+    }
+}
+
+/// A small seeded generator (SplitMix64): the same seed, the same schedule.
+private struct ModelRandom {
+    private var state: UInt64
+
+    init(_ seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    mutating func below(_ bound: Int) -> Int { Int(next() % UInt64(max(1, bound))) }
+}

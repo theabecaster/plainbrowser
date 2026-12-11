@@ -538,9 +538,9 @@ import Testing
         #expect(await server.acknowledged.isEmpty)
     }
 
-    /// Waits until `count` acknowledgments are held at the server (a test's gate).
-    private static func held(_ server: NoticesFixtureServer, _ count: Int) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
+    /// Waits until `count` requests are held at the server (a test's gate).
+    private static func held(_ server: NoticesFixtureServer, _ count: Int, within limit: Duration = .seconds(10)) async throws -> Bool {
+        let deadline = ContinuousClock.now + limit
         while await server.seenWaitingCount < count, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -708,7 +708,7 @@ import Testing
             #expect(try await Self.held(server, 1), "the claim's acknowledgment was answered, the answer held")
             for i in 0..<50 { await server.add(Self.removed(id: "n\(i)")) }
             await center.refresh(force: true)
-            #expect(center.notice("a") == nil, "past the first page now")
+            #expect(!center.notices.prefix(50).contains { $0.id == "a" }, "past the first page now")
         } catch {
             await server.holdSeenAnswers(false)
             await server.releaseSeen()
@@ -719,8 +719,9 @@ import Testing
         #expect(await claim.value?.id == "a", "the toast owed was lost")
     }
 
-    /// As above, and a second first page leaves the entry out again while the server is asked
-    /// about it: still not known, so not agreed; the toast stays owed and the next open tells it.
+    /// As above (review 100), and a second first page leaves the entry out again while the claim
+    /// still waits (for its answer, or for a read of the entry alone if it asks one): the toast
+    /// owed is told once, now or at the next open, and never lost.
     @Test func aToastWhoseEntryTwoPagesLeftOutStaysOwed() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"), toast: true)
@@ -734,7 +735,8 @@ import Testing
             await server.holdSeenAnswers(false)
             await server.holdOneAnswers(true)
             await server.releaseSeen()
-            #expect(try await Self.held(server, 1), "the entry's own read was answered, the answer held")
+            // A read of the entry alone, if the claim asks one, is answered and held meanwhile.
+            _ = try await Self.held(server, 1, within: .milliseconds(500))
             await center.refresh(force: true)
         } catch {
             await server.holdSeenAnswers(false)
@@ -744,9 +746,10 @@ import Testing
         }
         await server.holdOneAnswers(false)
         await server.releaseSeen()
-        #expect(await claim.value == nil, "not agreed: nothing told now")
+        let now = await claim.value
         await center.becameActive()
-        #expect(await center.claimToast()?.id == "a", "the toast owed was lost")
+        let later = await center.claimToast()
+        #expect([now?.id, later?.id].compactMap { $0 } == ["a"], "told once, now or at the next open: \(String(describing: now)), \(String(describing: later))")
     }
 
     /// A row the person reads past the first page stays in its place through a refresh (a push

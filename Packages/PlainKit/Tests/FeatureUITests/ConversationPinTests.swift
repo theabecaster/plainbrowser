@@ -685,19 +685,21 @@ import UIKit
     /// the rows still move on while they come, not only once they stop (a package run on a loaded
     /// Mac: each change threw away the measure under way, and a page never showed in 30 s).
     @Test func messagesFasterThanAMeasureStillShow() async throws {
-        let all = history(700)
+        let all = history(900)
         var shown = Array(all.prefix(600))
         let screen = try await open(shown)
         let first = screen.controller.rows.last?.id
         var movedWhileComing = false
-        for step in 0..<60 {
+        for step in 0..<300 {
             shown = Array(shown.dropFirst()) + [all[600 + step]]
             screen.model.replaceHistory(shown, in: conversation)
-            try await Task.sleep(for: .milliseconds(3))
+            // The next comes as soon as the screen took this one (no wait for its rows).
+            let newest = all[600 + step].id
+            while screen.controller.measuredMessages.last?.id != newest { await Task.yield() }
             if screen.controller.rows.last?.id != first { movedWhileComing = true }
         }
         #expect(movedWhileComing, "no row showed while the messages came")
-        try await settle(screen, until: lastRowIs(all[659].id))
+        try await settle(screen, until: lastRowIs(all[899].id))
     }
 
     /// A long history (measured off the main thread) with a hidden message shown, a message comes

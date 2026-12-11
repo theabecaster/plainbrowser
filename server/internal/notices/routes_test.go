@@ -36,7 +36,7 @@ func TestRoutesOffByFlag(t *testing.T) {
 		t.Fatal("off")
 	}
 	// Nothing is sent while the flag is below all.
-	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	e.clock.Advance(time.Hour)
 	e.runJob("mod_notices")
 	if len(e.push.Sent()) != 0 || e.count(`SELECT count(*) FROM mod_outbox WHERE state = 'pending'`) != 2 {
@@ -62,7 +62,7 @@ func TestListOrderAndPages(t *testing.T) {
 	}
 	// The oldest gets an appeal: it comes first after the ban.
 	e.want(e.appeal(ana, first, "removed", 1, "The oldest one, please look."), 200, "")
-	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	r := e.notices(ana)
 	list := r.list("notices")
 	if len(list) != 50 || list[0]["kind"] != "ban" || list[1]["id"] != first || r.Body["next"] == nil {
@@ -287,7 +287,7 @@ func TestReadAndSeenLimits(t *testing.T) {
 func TestBannedSessionRoutes(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	allowed := map[string]bool{
 		"GET /v1/account": true, "GET /v1/account/status": true,
 		"POST /v1/auth/apple/nonce": true, "POST /v1/auth/apple": true,

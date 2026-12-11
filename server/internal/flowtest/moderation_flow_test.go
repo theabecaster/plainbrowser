@@ -322,10 +322,10 @@ func TestReportsAndBan(t *testing.T) {
 	for _, args := range [][]string{
 		{"ban", "@ana"},
 		{"ban", "@ana", "--rule", "2"},
-		{"ban", "@ana", "--rule", "12", "--reason", "x"},
-		{"ban", "@ana", "--rule", "2", "--report", id.String(), "--reason", "x"},
+		{"ban", "@ana", "--rule", "12", "--reason", "account"},
+		{"ban", "@ana", "--rule", "2", "--report", id.String(), "--reason", "account"},
 		{"ban", "@ben", "--rule", "2", "--report", id.String()},
-		{"ban", "@nobody", "--rule", "2", "--reason", "x"},
+		{"ban", "@nobody", "--rule", "2", "--reason", "account"},
 	} {
 		if _, err := e.ops(args...); err == nil {
 			t.Fatalf("%v succeeded", args)
@@ -648,7 +648,7 @@ func TestPendingCase(t *testing.T) {
 	}
 	// A deleted account needs --report; the item still verifies from the
 	// kept list history, and the ban proceeds with the case's tags.
-	if _, err := e.ops("ban", ana.account.String(), "--rule", "3", "--reason", "x"); err == nil {
+	if _, err := e.ops("ban", ana.account.String(), "--rule", "3", "--reason", "account"); err == nil {
 		t.Fatal("a deleted account was banned without a report")
 	}
 	out := e.mustOps("reports", "show", id.String())

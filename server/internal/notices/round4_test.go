@@ -85,7 +85,7 @@ func TestBackfillWaitsForUnban(t *testing.T) {
 	ana := e.user("ana")
 	// An earlier ban this build made and lifted (decisions to lock) and the
 	// account's guard row, so the lock check below has rows to take.
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "earlier")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	e.mustOps("unban", "@ana", "--rev", "1")
 	e.exec(`INSERT INTO account_guard (account_id) VALUES ($1) ON CONFLICT DO NOTHING`, ana.id)
 	oldBan(ana) // a previous build's ban: no decision
@@ -375,7 +375,7 @@ func TestAppealsReverseBucketOnlyForBans(t *testing.T) {
 	if e.state(c) != "visible" {
 		t.Fatal("not restored")
 	}
-	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
 	bv := e.banEvent(ben)
 	e.seen(ben, bv.ID, bv.Rev)
 	e.want(e.appeal(ben, bv.ID, "ban", bv.Rev, "Please lift my ban."), 200, "")

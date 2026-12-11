@@ -370,10 +370,10 @@ func TestRuleRange(t *testing.T) {
 	if _, err := e.ops("ban", "@ana", "--rule", "10", "--report", msg.String()); err == nil || !strings.Contains(err.Error(), "Site Comments rules") {
 		t.Fatalf("rule 10 under a Messages report: %v", err)
 	}
-	if _, err := e.ops("ban", "@ana", "--rule", "12", "--reason", "x"); err == nil {
+	if _, err := e.ops("ban", "@ana", "--rule", "12", "--reason", "account"); err == nil {
 		t.Fatal("rule 12 passed")
 	}
-	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "explicit comments")
+	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "account")
 	if e.count(`SELECT ban_rule FROM accounts WHERE id = $1`, ana.id) != 11 {
 		t.Fatal("ban rule 11")
 	}

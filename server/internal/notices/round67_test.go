@@ -138,7 +138,7 @@ func TestAHungProviderHoldsTheJobOnlyItsBudget(t *testing.T) {
 	notices.SetLimits(e.app.Notes, 20*time.Millisecond, 350*time.Millisecond)
 	for i := range 12 {
 		u := e.user("u" + itoa(i))
-		e.mustOps("ban", u.id.String(), "--rule", "6", "--reason", "spam")
+		e.mustOps("ban", u.id.String(), "--rule", "6", "--reason", "account")
 	}
 	e.clock.Advance(10 * time.Minute)
 	notices.SetBetweenSteps(e.app.Notes, func() { e.clock.Advance(100 * time.Millisecond) })

@@ -69,7 +69,7 @@ func TestOperatorJSON(t *testing.T) {
 		e.mustOps("comments", "hold", d.String(), "--account", "@ana")
 		e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "6", "--rev", "1")
 	}
-	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "repeat spam")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	h := decode(t, e.mustOps("account", "history", "@ana", "--json"))
 	counts, c12, rep := h["counts"].(map[string]any), h["counts_12m"].(map[string]any), h["repeat"].(map[string]any)
 	if counts["removals"] != float64(3) || counts["bans"] != float64(1) || counts["appeals"].(map[string]any)["waiting"] != float64(1) ||
@@ -120,7 +120,7 @@ func TestCapabilitiesAndB64(t *testing.T) {
 	for _, c := range caps["capabilities"].([]any) {
 		names = append(names, c.(string))
 	}
-	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history report_rev report_kind target_rev notices" || caps["env"] != "prod" ||
+	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history report_rev report_kind target_rev incarnation notices" || caps["env"] != "prod" ||
 		caps["version"] != "test" || len(caps["tells"].([]any)) != 3 {
 		t.Fatalf("capabilities: %v", caps)
 	}
@@ -176,7 +176,7 @@ func TestBackfill(t *testing.T) {
 	e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 4, $2)`, ben.id, now)
 	// An orphan event (an old build's Delete Account) and a ban event of an
 	// account an old build unbanned.
-	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "account")
 	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, cat.id)
 	e.exec(`INSERT INTO mod_events (id, account_id, kind, at, state, changed_at) VALUES ($1, $2, 'ban', $3, 'active', $3)`, ids.NewV4(), ids.NewV4(), now)
 	out := e.mustOps("notices", "backfill")
@@ -229,7 +229,7 @@ func TestRetention(t *testing.T) {
 	e.want(e.appeal(ana, aev.ID, "removed", 1, "Look at it once more."), 200, "")
 	silent := e.post(ana, "silent")
 	e.mustOps("comments", "remove", silent.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "bulk")
-	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	has := func(c ids.ID) bool { return e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c) == 1 }
 	e.clock.Advance(91 * day)
 	e.runJob("expire_mod_events")
@@ -263,7 +263,7 @@ func TestBackfillRepairsAppeals(t *testing.T) {
 	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
 	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), c.String())
 	// Ben's ban, appealed; an old build lifts it.
-	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
 	bev := e.banEvent(ben)
 	e.seen(ben, bev.ID, 1)
 	e.want(e.appeal(ben, bev.ID, "ban", 1, "Please lift my ban now."), 200, "")
@@ -286,15 +286,15 @@ func TestBackfillRepairsAppeals(t *testing.T) {
 	// A new ban of Cat while an old build's lifted ban left her decision
 	// active: refused until the backfill decides again (the account changed
 	// since that decision), then it bans, and the object matches the database.
-	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "account")
 	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, cat.id)
 	_ = e.bucket.Delete(t.Context(), "banned/"+cat.id.String()+".json")
-	e.refused("changed since this decision", "ban", "@cat", "--rule", "6", "--reason", "again", "--rev", e.banRev(cat))
+	e.refused("changed since this decision", "ban", "@cat", "--rule", "6", "--reason", "account", "--rev", e.banRev(cat))
 	if e.bucket.Has("banned/" + cat.id.String() + ".json") {
 		t.Fatal("a refused ban wrote its object")
 	}
 	e.mustOps("notices", "backfill")
-	e.mustOps("ban", "@cat", "--rule", "6", "--reason", "again", "--rev", e.banRev(cat))
+	e.mustOps("ban", "@cat", "--rule", "6", "--reason", "account", "--rev", e.banRev(cat))
 	if e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active'`, cat.id) != 1 ||
 		e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'reversed'`, cat.id) != 1 {
 		t.Fatal("the stale ban decision")
@@ -336,12 +336,12 @@ func TestReportCloseRepeat(t *testing.T) {
 func TestRevisionsOutliveRetention(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	e.mustOps("unban", "@ana", "--rev", "1")
 	e.exec(`DELETE FROM mod_events WHERE account_id = $1`, ana.id) // as retention does
 	// No decision is left to name (review 86): a new ban takes no --rev,
 	// and starts past the floor.
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	if ev := e.banEvent(ana); ev.Rev != 3 {
 		t.Fatalf("a new ban after retention starts at rev %d", ev.Rev)
 	}
@@ -621,7 +621,7 @@ func TestAClearedLogRowNeverCountsForTheNextAuthor(t *testing.T) {
 func TestARefusedAnswerWithANotePrintsNothing(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ban := e.banEvent(ana)
 	e.seen(ana, ban.ID, ban.Rev)
 	e.want(e.appeal(ana, ban.ID, "ban", ban.Rev, "I did nothing wrong here."), 200, "")

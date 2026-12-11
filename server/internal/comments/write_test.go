@@ -452,7 +452,7 @@ func TestHiddenOnEveryRoute(t *testing.T) {
 	}
 	// A ban hides, an unban shows; the ban removes the account's likes for
 	// good.
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	if shown() {
 		t.Fatal("a banned author's root is readable")
 	}
@@ -485,7 +485,7 @@ func TestHiddenOnEveryRoute(t *testing.T) {
 	if !replyShown() || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 1 {
 		t.Fatal("a restored reply")
 	}
-	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
 	if replyShown() || !shown2(e, root) {
 		t.Fatal("a banned author's reply")
 	}
@@ -579,7 +579,7 @@ func TestReportsAndOwnerCommands(t *testing.T) {
 	if _, err := e.ops("ban", "@cat", "--rule", "2", "--comment-report", first.String()); err == nil || !strings.Contains(err.Error(), "not written by that account") {
 		t.Fatalf("a ban on someone else's comment report: %v", err)
 	}
-	if _, err := e.ops("ban", "@ana", "--rule", "2", "--comment-report", first.String(), "--reason", "x"); err == nil {
+	if _, err := e.ops("ban", "@ana", "--rule", "2", "--comment-report", first.String(), "--reason", "account"); err == nil {
 		t.Fatal("two kinds of evidence were accepted")
 	}
 	e.mustOps("ban", "@ana", "--rule", "2", "--comment-report", first.String())
@@ -953,7 +953,7 @@ func TestDeleteAccountAndPendingCase(t *testing.T) {
 	dan := e.old("dan")
 	dans := e.post(dan, host, "dan's root")
 	e.reply(ben, host, dans, "under dan", nil)
-	e.mustOps("ban", "@dan", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@dan", "--rule", "3", "--reason", "account")
 	if err := e.app.Auth.DeleteWithoutSession(ctx, dan.id, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1089,7 +1089,7 @@ func TestReplyCountFollowsBans(t *testing.T) {
 		}
 		return n
 	}
-	ban := func(u *user) { t.Helper(); e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "test") }
+	ban := func(u *user) { t.Helper(); e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "account") }
 	if count() != 1 {
 		t.Fatal("at the start")
 	}

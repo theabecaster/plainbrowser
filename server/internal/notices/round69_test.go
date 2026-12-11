@@ -90,7 +90,7 @@ func TestNoRowNamesADeletedComment(t *testing.T) {
 func TestUnusedSwitchesAreRefused(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
-	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "spam")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	e.refused("--silent", "unban", "@ana", "--rev", itoa(e.banEvent(ana).Rev), "--silent")
 	c := e.post(ben, "removed, appealed")
 	e.mustOps("comments", "remove", c.String(), "--account", "@ben", "--rule", "6")

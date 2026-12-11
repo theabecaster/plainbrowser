@@ -23,7 +23,7 @@ func TestOutboxSends(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.runJob("mod_notices")
 	if len(e.push.Sent()) != 0 || len(e.mail.Sent()) != 0 {
@@ -78,7 +78,7 @@ func TestOutboxMovedOnAndNoAddress(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.clock.Advance(time.Minute)
 	e.seen(ana, ev.ID, 1) // told in the app: the unban is no mistake
@@ -90,7 +90,7 @@ func TestOutboxMovedOnAndNoAddress(t *testing.T) {
 	}
 	// Ben: no email address, no device.
 	e.exec(`DELETE FROM devices WHERE account_id = $1`, ben.id)
-	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
 	bev := e.banEvent(ben)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
@@ -112,7 +112,7 @@ func TestOutboxRetries(t *testing.T) {
 	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
 		return apns.Result{Status: 410, Reason: "Unregistered"}, nil
 	})
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
@@ -237,7 +237,7 @@ func TestAReopeningAfterAPreviousBuildsBanIsCancelled(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "harassment in Messages")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
 	ev := e.banEvent(ana)

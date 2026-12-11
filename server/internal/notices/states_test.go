@@ -286,7 +286,7 @@ func TestE6E7BanUnban(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.withEmail(ana)
-	out := e.mustOps("ban", "@ana", "--rule", "3", "--reason", "harassment in Messages")
+	out := e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	if !strings.Contains(out, "banned (rule 3)") || ev.State != "active" || ev.Rev != 1 || ev.ToastRev != 1 || e.outbox(ev.ID) != "push1pending,email1pending" {
 		t.Fatalf("ban: %s %+v %s", out, ev, e.outbox(ev.ID))
@@ -296,16 +296,16 @@ func TestE6E7BanUnban(t *testing.T) {
 	}
 	// The repeat guard.
 	before := e.snapshot()
-	if out := e.mustOps("ban", "@ana", "--rule", "3", "--reason", "again"); !strings.Contains(out, "already banned (rule 3)") {
+	if out := e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account"); !strings.Contains(out, "already banned (rule 3)") {
 		t.Fatalf("repeat: %s", out)
 	}
 	if e.snapshot() != before || e.count(`SELECT count(*) FROM ops_log WHERE command = 'ban'`) != 1 {
 		t.Fatal("a repeated ban changed something")
 	}
-	e.refused("unban first", "ban", "@ana", "--rule", "6", "--reason", "x")
+	e.refused("unban first", "ban", "@ana", "--rule", "6", "--reason", "account")
 	// A lost banned/ object is written again by a repeat, nothing else.
 	_ = e.bucket.Delete(t.Context(), "banned/"+ana.id.String()+".json")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "again")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	if _, err := e.bucket.Get(t.Context(), "banned/"+ana.id.String()+".json"); err != nil {
 		t.Fatal("the object was not written again")
 	}
@@ -326,7 +326,7 @@ func TestE6E7BanUnban(t *testing.T) {
 		t.Fatal("a repeated unban changed something")
 	}
 	// Flags that do not belong are refused.
-	e.refused("not for a ban", "ban", "@ana", "--rule", "3", "--reason", "x", "--silent")
+	e.refused("not for a ban", "ban", "@ana", "--rule", "3", "--reason", "account", "--silent")
 }
 
 // E8: --mistake retracts a decision nobody was told of (never listed,
@@ -344,7 +344,7 @@ func TestE8Mistake(t *testing.T) {
 	}
 	// A ban, retracted within the 10 minutes: its push and email never go.
 	e.withEmail(ben)
-	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "x")
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "account")
 	e.mustOps("unban", "@ben", "--rev", "1", "--mistake")
 	bev := e.banEvent(ben)
 	if bev.State != "retracted" || e.outbox(bev.ID) != "push1cancelled,email1cancelled" {
@@ -366,7 +366,7 @@ func TestE8Mistake(t *testing.T) {
 	}
 	// Once a push left: a ban's mistake is a reversal, also after the
 	// outbox rows aged out (told_at stays).
-	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "y", "--rev", e.banRev(ben))
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "account", "--rev", e.banRev(ben))
 	e.clock.Advance(11 * time.Minute)
 	e.runJob("mod_notices")
 	e.exec(`DELETE FROM mod_outbox WHERE account_id = $1`, ben.id)
@@ -376,8 +376,8 @@ func TestE8Mistake(t *testing.T) {
 	}
 	// A retried unban of the first ban never lifts a newer one, and a
 	// retried ban sent before that unban never closes the account again.
-	e.refused("pass --rev 4", "ban", "@ben", "--rule", "6", "--reason", "z")
-	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "z", "--rev", e.banRev(ben))
+	e.refused("pass --rev 4", "ban", "@ben", "--rule", "6", "--reason", "account")
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "account", "--rev", e.banRev(ben))
 	e.refused("revision 5, not 4", "unban", "@ben", "--rev", "4")
 	e.refused("--mistake is only for", "comments", "hold", d.String(), "--account", "@ana", "--mistake")
 }
@@ -451,7 +451,7 @@ func TestE11DeleteAccount(t *testing.T) {
 	e.want(e.notices(ana), 200, "")
 	ben := e.user("ben")
 	e.want(e.notices(ben), 200, "")
-	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	counters := func(u *user) int {
 		return e.count(`SELECT count(*) FROM rate_limits WHERE key = $1 AND bucket IN ('notices_read', 'notices_seen', 'appeal_account')`, u.id[:])
 	}
@@ -488,7 +488,7 @@ func TestAppealAnswers(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	// Before it was shown: closed.
 	e.want(e.appeal(ana, ev.ID, "ban", 1, "I did nothing wrong here."), 409, "appeal_closed")

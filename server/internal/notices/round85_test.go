@@ -36,7 +36,7 @@ func TestAnInferredRemovalOfAnOperatorsHoldTakesTheLateRow(t *testing.T) {
 func TestNothingNamesALiftedBanAfterRetention(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	e.mustOps("unban", "@ana", "--rev", itoa(e.banEvent(ana).Rev))
 	old := e.banEvent(ana).Rev
 	e.clock.Advance(400 * day)
@@ -52,7 +52,7 @@ func TestNothingNamesALiftedBanAfterRetention(t *testing.T) {
 			t.Fatal("a revision row names the account")
 		}
 	}
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	if cur := e.banEvent(ana); cur.Rev <= old {
 		t.Fatalf("a new ban starts at %d, not past %d", cur.Rev, old)
 	}

@@ -39,7 +39,7 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	ana, ben := e.user("ana"), e.user("ben")
 	first := map[string]event{}
 	for _, u := range []*user{ana, ben} {
-		e.mustOps("ban", "@"+u.handle, "--rule", "2", "--reason", "spam")
+		e.mustOps("ban", "@"+u.handle, "--rule", "2", "--reason", "account")
 		ev := e.banEvent(u)
 		e.seen(u, ev.ID, ev.Rev)
 		e.mustOps("unban", "@"+u.handle, "--rev", itoa(ev.Rev))
@@ -49,7 +49,7 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 		}
 		first[u.handle] = ev
 		// Left unseen, the account is banned again.
-		e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "again", "--rev", e.banRev(u))
+		e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "account", "--rev", e.banRev(u))
 		if again := e.banEvent(u); again.ID == ev.ID || again.State != "active" {
 			t.Fatalf("no new ban decision: %+v", again)
 		}
@@ -152,7 +152,7 @@ func TestOldBuildHoldOffKeepsAKeptReport(t *testing.T) {
 func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "account")
 	old := e.banEvent(ana)
 	e.seen(ana, old.ID, old.Rev)
 	e.clock.Advance(time.Hour)

@@ -311,7 +311,7 @@ func (m *overlap) step() {
 		m.answer()
 	case 21:
 		u := m.pickUser()
-		args := []string{"ban", "@" + u.handle, "--rule", itoa(2 + m.r.Intn(2)), "--reason", "harassment"}
+		args := []string{"ban", "@" + u.handle, "--rule", itoa(2 + m.r.Intn(2)), "--reason", "account"}
 		if r := m.e.banRev(u); r != "0" {
 			args = append(args, "--rev", r)
 		}
@@ -610,7 +610,7 @@ func TestAReplacedBanEndsWithoutTellingThePerson(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "account")
 	old := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")

@@ -90,7 +90,7 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 func TestAnAppealFromASessionSignedOutMidRequestIsRefused(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.seen(ana, ev.ID, ev.Rev)
 	// A day later: authenticating slides the session (last_seen_at),
@@ -149,14 +149,14 @@ func TestAReopeningNeverArrivesAfterANewBan(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
 	e.seen(ana, ev.ID, ev.Rev)
 	e.mustOps("unban", "@ana", "--rev", itoa(ev.Rev))
 	e.clock.Advance(time.Minute) // the reopening is held for 10 minutes
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y", "--rev", e.banRev(ana))
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account", "--rev", e.banRev(ana))
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
 	for _, m := range e.mail.Sent() {
@@ -269,7 +269,7 @@ func TestABanSendWaitsForABanUnderWay(t *testing.T) {
 	ctx := context.Background()
 	ana := e.user("ana")
 	e.withEmail(ana)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
@@ -482,7 +482,7 @@ func TestABanRefusesEvidenceGoneOrReplaced(t *testing.T) {
 func TestABanThePreviousBuildBannedAgainIsRepaired(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "account")
 	old := e.str(`SELECT id::text FROM mod_events WHERE account_id = $1 AND kind = 'ban'`, ana.id)
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, ana.id)
@@ -582,7 +582,7 @@ func TestAPushRetriesOnlyTheDeviceThatMissedIt(t *testing.T) {
 		}
 		return apns.Result{Status: 200}, nil
 	})
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
@@ -613,7 +613,7 @@ func TestARestoreKeepsTheBanTheBucketHolds(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	a := e.banEvent(ana)
 	key := "banned/" + ana.id.String() + ".json"
 	raw, err := e.bucket.Get(ctx, key)
@@ -659,7 +659,7 @@ func TestARestoreKeepsTheBanTheBucketHolds(t *testing.T) {
 func TestAnUnbanOfAReplacedBanIsRefused(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "account")
 	old := e.banEvent(ana)
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 2 WHERE id = $1`, ana.id, e.clock.Now())
@@ -740,12 +740,12 @@ func TestACommandReadBeforeARetractionIsRefused(t *testing.T) {
 	}
 	e.refused("revision 2, not 1", "comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--rev", "1")
 	e.refused("revision 2, not 1", "comments", "hold", c.String(), "--account", "@ana", "--rev", "1")
-	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "slip")
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "account")
 	e.mustOps("unban", "@ben", "--rev", "1", "--mistake")
 	if ev := e.banEvent(ben); ev.State != "retracted" || ev.Rev != 2 {
 		t.Fatalf("ban retraction: %+v", ev)
 	}
-	e.refused("revision 2, not 1", "ban", "@ben", "--rule", "6", "--reason", "late", "--rev", "1")
+	e.refused("revision 2, not 1", "ban", "@ben", "--rule", "6", "--reason", "account", "--rev", "1")
 }
 
 // A reporter's entry goes 90 days after its report arrived, seen or not:
@@ -875,7 +875,7 @@ func TestRefusedAppealsCountAsReads(t *testing.T) {
 func TestToldIsCommittedBeforeAnythingLeaves(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	var told []string
 	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
@@ -905,7 +905,7 @@ func TestARecipientAfterTheMarkWaitsForTheNextRun(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.exec(`UPDATE devices SET in_list = false WHERE account_id = $1`, ana.id)
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	ev := e.banEvent(ana)
 	notices.SetBetweenSteps(e.app.Notes, func() {
 		e.exec(`UPDATE devices SET in_list = true WHERE account_id = $1`, ana.id)
@@ -942,7 +942,7 @@ func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
 			WHERE event_id::text = $1 AND channel = $2`, id, channel)
 	}
 	told := func(id string) string { return e.str(`SELECT told_at::text FROM mod_events WHERE id::text = $1`, id) }
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	a := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
@@ -951,7 +951,7 @@ func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
 	}
 	// No mail sender at all.
 	e.app.Notes.Mail = nil
-	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "x")
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
 	b := e.banEvent(ben)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")

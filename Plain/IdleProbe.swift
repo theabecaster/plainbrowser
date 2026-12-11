@@ -57,9 +57,42 @@ enum IdleProbe {
         }
     }
 
+    /// A line from elsewhere in the app (`TestAnimationIdle`), only while the probe runs.
+    static func note(_ line: String) {
+        guard timer != nil else { return }
+        write("t=\(fmt(CACurrentMediaTime())) \(line)")
+    }
+
+    /// Since when XCTest's own counter has said an animation is in progress: the very flag its
+    /// "Wait for <app> to idle" waits on (`+[XCTAnimationsIdleNotifier isAnimationInProgress]`).
+    private static var busySince: TimeInterval?
+    private static var busyReported: TimeInterval = 0
+
+    static func xctestBusy() -> Bool? {
+        guard let notifier = NSClassFromString("XCTAnimationsIdleNotifier"), let meta = object_getClass(notifier) else { return nil }
+        let selector = NSSelectorFromString("isAnimationInProgress")
+        guard class_respondsToSelector(meta, selector), let imp = class_getMethodImplementation(meta, selector) else { return nil }
+        typealias Ask = @convention(c) (AnyClass, Selector) -> Bool
+        return unsafeBitCast(imp, to: Ask.self)(notifier, selector)
+    }
+
+    private static func xctestLine(now: TimeInterval) -> [String] {
+        guard xctestBusy() == true else {
+            if let since = busySince, now - since >= reportAge { busySince = nil; return ["xctest idle again after \(fmt(now - since))"] }
+            busySince = nil
+            return []
+        }
+        let since = busySince ?? now
+        busySince = since
+        guard isDue(first: since, reported: busyReported, now: now) else { return [] }
+        busyReported = now
+        return ["xctest busy age=\(fmt(now - since))"]
+    }
+
     private static func sample() {
         let now = CACurrentMediaTime()
-        var lines = ViewAnimationLedger.report(now: now)
+        var lines = xctestLine(now: now)
+        lines += ViewAnimationLedger.report(now: now)
         lines += AnimatorLedger.report(now: now)
         lines += layerAnimations(now: now)
         lines += DisplayLinkLedger.report(now: now)

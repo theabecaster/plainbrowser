@@ -89,6 +89,7 @@ enum TestAnimationIdle {
            let start = class_getInstanceMethod(type, startSelector), isXCTest(method_getImplementation(start)) {
             // XCTest's wrapper is the outermost, so it is around this start, and every one after it.
             xctestCounts = true
+            IdleProbe.note("ledger: XCTest's wrapper is in the chain; counting from here")
         }
         guard xctestCounts else { return }
         let ledger = objc_getAssociatedObject(state, &ledgerKey) as? Ledger ?? {
@@ -116,9 +117,13 @@ enum TestAnimationIdle {
         typealias Tell = @convention(c) (AnyClass, Selector) -> Void
         let ask = unsafeBitCast(askIMP, to: Ask.self)
         let tell = unsafeBitCast(stopIMP, to: Tell.self)
+        let before = ask(notifier, inProgress)
+        var told = 0
         for _ in 0..<count where ask(notifier, inProgress) {
             tell(notifier, stop)
+            told += 1
         }
+        IdleProbe.note("ledger: a freed state had \(count) open; reported \(told) stops, xctest busy \(before) then \(ask(notifier, inProgress))")
     }
 }
 #endif

@@ -1813,6 +1813,23 @@ push-to-start, the owner-accepted bound: a pushed card after a Can't ends at Pla
 pass) holds, 7, 7, 6 and 6. The depths are lower than round 3's because the cap is a quarter of the
 slow tier's and round 5 has more events (waiting taps, lost replies, the stale render).
 
+**Results, round 6 (2026-12-11, tier 1 only, as round 5; the slow tier is still owed).** Commit
+01f98ae84 (log `runs/t1-01f98ae84.log` in the lane's proof folder). Every property held in every
+scenario, the round-6 ones included (`answerIsTheTap`, `tapsTakenInOrder`, `everyTapTaken`, the
+ring checked against the stored end). Every interleaving searched completely, from nothing held,
+held, p0 In and both In:
+- Answers: 8, 8, 6 and 6.
+- Reminders: 7, 7, 6 and 6.
+- Cards: 6 from every seed, with C14 (f) both ways.
+- People: 7, 8, 7 and 7, both ways.
+- Members, failures and suspension: 6, 7, 6 and 6, both ways.
+- The sender's phone: 8, 8, 6 and 6.
+- Void: 10 from every seed.
+Random walks: 4,000 walks of 60 events from each seed, three ways. `tablesMatchPlan` and
+`coverage` pass. R5: design 0 fails `noCardAfterCant`, as it must; design 1 holds to 8, 9, 7 and
+7; design 2 (the owner's bound) holds to 7, 7, 6 and 6. The depths equal round 5's although a send
+now takes two events (sent, then taken by the server).
+
 ### 13.9 When no Plain process runs at the moment that matters (2026-12-10)
 
 A wrong ring and a card that still offers buttons after zero have one cause: the change is known,

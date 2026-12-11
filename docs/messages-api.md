@@ -870,8 +870,8 @@ Notice = {
   "can_appeal": true,        // active, not yet appealed, shown, window open
   "appeal_until": <ms> | null,                  // null until the decision has been shown
   "seen": true,              // seen_rev >= rev
-  "toast": false,            // this revision deserves a toast and no app has acknowledged it
-  "claimed": false           // seen, and this session's acknowledgment counted it: its toast alone
+  "toast": false,            // this revision deserves a toast, no app has acknowledged it, and the decision is still its target's
+  "claimed": false           // seen, this session's acknowledgment counted it, and the decision is still its target's: its toast alone
 }
 ```
 
@@ -886,7 +886,7 @@ operator's own words (at most 280 characters, no links, no other handles).
 | `GET /v1/account/notices[?before=<cursor>]` | 200 `{"notices": [Notice], "unseen": n, "next": "<cursor>" \| null}`. Order: the standing ban; entries with a waiting appeal; unseen ones; the rest; inside each, newest `changed_at` first. 50 a page; pass `next` as `before` for the next. A cursor the server did not make: 400 `bad_request`. Reading changes nothing |
 | `GET /v1/account/notices/{id}` | 200 `{"notice": Notice}` |
 | `POST /v1/account/notices/seen` `{"seen": [{"id": "<uuid>", "rev": 3}]}` | 1 to 50 entries. The app sends this **before** it draws an entry (a toast, or a row on Notices) at that revision. A `rev` equal to the entry's marks it seen and, the first time the current decision is shown, sets `appeal_until` (90 days). An older `rev` changes nothing; a higher one refuses the whole call, 400 `bad_request`. 200 `{"notices": [Notice]}`: each named entry as it now stands (a retracted or unknown id is left out). Show what comes back, and acknowledge a newer `rev` in turn. Of two phones that acknowledge the same revision at once, only the one whose entry comes back `"claimed": true` shows its toast |
-| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "hidden" \| "removed" \| "ban", "rev": 3}` | 200 `{"notice": Notice}`. 400 `bad_request` (text out of bounds, a member missing); 404 `not_found`; 409 `changed` with `"notice"` (the phase or revision moved on: show the new decision, keep the draft); 409 `appeal_exists` with `"notice"` (a lost answer: show it); 409 `appeal_closed` with `"notice"` (not active, not yet acknowledged as shown, or past `appeal_until`); 429 `rate_limited` |
+| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "hidden" \| "removed" \| "ban", "rev": 3}` | 200 `{"notice": Notice}`. 400 `bad_request` (text out of bounds, a member missing); 404 `not_found`; 409 `changed` with `"notice"` (the phase or revision moved on: show the new decision, keep the draft); 409 `appeal_exists` with `"notice"` (a lost answer: show it); 409 `appeal_closed` with `"notice"` (not active, not yet acknowledged as shown, or past `appeal_until`); 429 `rate_limited`; 503 `moved` (the decision's target changed since it, by the previous build during a deploy, and the server has not decided again yet: nothing is stored; the app keeps the words and offers Try Again) |
 
 The appeal's text: line breaks become spaces; control, format and bidi characters are dropped;
 the ends are trimmed; then 10 to 1,000 characters (Unicode scalars) and at most 4,000 bytes. The
@@ -903,15 +903,19 @@ signed-in, well-formed appeal call does).
 
 **The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
 unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
-`{"aps": {"alert": {"body": "An update about your account"}}}`, collapse id `plain.account`, no
+`{"aps": {"alert": {"loc-key": "An update about your account"}}}`, collapse id `plain.account`, no
 rule, site or handle. It waits 10 minutes after the action, at most 2 an account a day (more are
-dropped; the toast covers them). A tap opens Plain; the app opens the Passport. Old builds show
-the same text and open Plain.
+dropped; the toast covers them). The key is the approved English text itself, as the message
+push sends `NEW_MESSAGE`: the app's strings give it in the phone's language, and an app with no
+entry for it (old builds) shows exactly that text. A tap opens Plain; the app opens the Passport.
+Old builds show the same text and open Plain.
 
 **What the app does** (design §4): read the list when Plain becomes active with a session; a
 Passport row "Notices" only while the list has an entry; the gravest unseen `toast: true` entry
 (ban, then removal, then answers) becomes the shell's toast after a `seen` call agrees; opening
-Notices acknowledges the entries on screen. A banned account keeps the Passport's ban notice,
+Notices acknowledges the entries on screen. A decision whose target changed since (an unban the
+person has not seen, then a new ban; the previous build's change during a deploy) asks for no
+toast and claims none: the newest decision tells. A banned account keeps the Passport's ban notice,
 whose "Ask for a Review" opens the appeal field when the ban's Notice has `can_appeal`. Report
 entries ("Report reviewed") are quiet: never a toast.
 

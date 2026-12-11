@@ -27,6 +27,8 @@ final class BarScrollMotionTests: XCTestCase {
         let barTop: Double, barAlpha: Double, animations: Int, inset: Double, keys: String
         let host: CGRect, hostAlpha: Double, wideHost: CGRect, wideHostAlpha: Double
         let hostText: String, wideHostText: String
+        /// The search sheet's morph scales the pill in this frame (the field opening or closing).
+        let morphing: Bool
     }
 
     private var summaries: [String] = []
@@ -93,16 +95,32 @@ final class BarScrollMotionTests: XCTestCase {
         let start = CACurrentMediaTime()
         app.typeKey("l", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
-        let reveal = samples(probe).filter { $0.time >= start }
+        let all = samples(probe)
+        let reveal = all.filter { $0.time >= start }
+        attach(reveal, named: "one-step reveal")
         if let first = reveal.firstIndex(where: { $0.progress == 0 }) {
             let after = reveal[first...].prefix(2)
             // The small pill's drawing is gone with the bar's return, whatever the field does next.
             XCTAssertTrue(after.allSatisfy { $0.wideHostAlpha == 0 }, "one-step reveal: the small pill's host left with the bar")
-            // The glass back at its resting width in the frame the bar is back.
-            XCTAssertLessThan(abs(reveal[first].model.width - restingWidth), 1, "one-step reveal: the glass at its resting width")
-            // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
-            // next frames are the field opening).
-            summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass set %.1f wide in the first frame at rest", reveal[max(0, first - 1)].progress, reveal[first].model.width))
+            // The glass back at its resting width in the frame the bar is back, before the search
+            // sheet's morph scales the pill toward the field. Under load the probe can miss that
+            // frame's tick: its first frame at rest is then already the morph's, which says nothing
+            // about the reveal. That is allowed only after a missed tick, never in a frame that
+            // followed the one before it on time (a morph that starts with the reveal would show
+            // the glass off its resting width in the reveal's own frame).
+            let revealFrame = reveal[first]
+            let before: Sample? = first > 0 ? reveal[first - 1] : all.last { $0.time < revealFrame.time }
+            let gap = before.map { revealFrame.time - $0.time } ?? 0
+            let tick = Self.tick(all)
+            if revealFrame.morphing && gap > 1.5 * tick {
+                summaries.append(String(format: "one-step reveal: from %.2f to 0; the reveal's frame was not sampled (a tick %.0f ms late), its first frame at rest is the morph's", before?.progress ?? -1, gap * 1000))
+            } else {
+                XCTAssertFalse(revealFrame.morphing, "one-step reveal: the morph started in the frame the bar came back")
+                XCTAssertLessThan(abs(revealFrame.model.width - restingWidth), 1, "one-step reveal: the glass at its resting width")
+                // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
+                // next frames are the field opening).
+                summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass set %.1f wide in the first frame at rest", before?.progress ?? -1, revealFrame.model.width))
+            }
         } else {
             XCTFail("one-step reveal: the bar never came back to rest")
         }
@@ -182,29 +200,22 @@ final class BarScrollMotionTests: XCTestCase {
             let end = frames.last?.progress ?? -1
             XCTAssertLessThanOrEqual(abs(end - returns), 0.001, "\(name): the bar rests at \(end), not \(returns)")
         }
-        let report = XCTAttachment(string: frames.map { s in
-            String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@'",
-                   s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                   s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
-                   s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText)
-        }.joined(separator: "\n"))
-        report.name = "bar frames: \(name)"
-        report.lifetime = .keepAlways
-        add(report)
+        attach(frames, named: name)
 
-        var steps: [String] = []
+        // Drawn as set, every frame (`drawnAsSet`), and the check itself: the same frames with the
+        // bar drawn a frame later than the check allows fail it wherever the bar moved, so a bar
+        // that lags is never passed by the allowance after a missed tick.
+        let (drawnSteps, relaxed) = drawnAsSet(frames)
+        var steps = drawnSteps
+        let lagged = Self.laggingAFrame(frames)
+        if Self.moves(frames) {
+            let (laggedSteps, _) = drawnAsSet(lagged)
+            if laggedSteps.isEmpty { steps.append("the check passed the bar drawn a frame late") }
+        }
         var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
         var pops = 0
         for (index, s) in frames.enumerated() {
             if s.animations > 0 { steps.append("frame \(index): animation on the bar (\(s.keys))") }
-            let previousModel = index > 0 ? frames[index - 1].model : s.model
-            // Drawn as set: this frame's model, or the last frame's (the model may move after the
-            // frame's sample, before its commit).
-            if distance(s.drawn, s.model) > 1.5, distance(s.drawn, previousModel) > 1.5 {
-                steps.append(String(format: "frame %d: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", index,
-                                    s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                                    s.model.minX, s.model.minY, s.model.width, s.model.height))
-            }
             guard index > 0 else { continue }
             let last = frames[index - 1]
             let step = distance(s.drawn, last.drawn)
@@ -302,9 +313,94 @@ final class BarScrollMotionTests: XCTestCase {
             }
             summaries.append("\(name): the second touch came \(interrupted ? "while the bar or the page moved" : "at rest")")
         }
-        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d",
-                                name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, largest, largestTracking, largestFinger, pops))
+        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d; drawn between two models after a missed tick %d",
+                                name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, largest, largestTracking, largestFinger, pops, relaxed))
         XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
+    }
+
+    /// Drawn as set: each frame's drawn glass is this frame's model or the last frame's (the model
+    /// may move after the frame's sample, before its commit). After a missed tick (a gap of more
+    /// than one and a half ticks between two samples) the next commit can carry a model the probe
+    /// never sampled: touches held up by the stall arrive together, and two models are set between
+    /// two samples. The drawn rect is a frame behind its model, so that commit is drawn in the
+    /// frame after the late sample: in that frame only, a drawn rect on the straight line between
+    /// the last frame's model and this one's, every edge within half a point, is a model the bar
+    /// set. More than a tenth of the frames needing it fails: a bar that lags is never hidden as
+    /// missed ticks. Returns the frames that fail, and how many needed the allowance.
+    private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Int) {
+        let tick = Self.tick(frames)
+        var steps: [String] = [], relaxed = 0
+        for (index, s) in frames.enumerated() {
+            let previousModel = index > 0 ? frames[index - 1].model : s.model
+            guard distance(s.drawn, s.model) > 1.5, distance(s.drawn, previousModel) > 1.5 else { continue }
+            let afterGap = index > 1 && frames[index - 1].time - frames[index - 2].time > 1.5 * tick
+            if afterGap, Self.onPath(s.drawn, from: previousModel, to: s.model) {
+                relaxed += 1
+                continue
+            }
+            steps.append(String(format: "frame %d: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", index,
+                                s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                                s.model.minX, s.model.minY, s.model.width, s.model.height))
+        }
+        if relaxed * 10 > frames.count {
+            steps.append("\(relaxed) of \(frames.count) frames drawn between two models after a missed tick: more than a tenth")
+        }
+        return (steps, relaxed)
+    }
+
+    /// The probe's tick: the median time between two samples.
+    private static func tick(_ frames: [Sample]) -> Double {
+        let gaps = zip(frames.dropFirst(), frames).map { $0.time - $1.time }.filter { $0 > 0 }.sorted()
+        return gaps.isEmpty ? 1.0 / 60 : gaps[gaps.count / 2]
+    }
+
+    /// Whether `r` lies on the straight line from `a` to `b`, every edge within half a point.
+    private static func onPath(_ r: CGRect, from a: CGRect, to b: CGRect) -> Bool {
+        let ea = [a.minX, a.minY, a.maxX, a.maxY], eb = [b.minX, b.minY, b.maxX, b.maxY], er = [r.minX, r.minY, r.maxX, r.maxY]
+        guard let k = (0..<4).max(by: { abs(eb[$0] - ea[$0]) < abs(eb[$1] - ea[$1]) }), abs(eb[k] - ea[k]) > 0.5 else { return false }
+        let t = (er[k] - ea[k]) / (eb[k] - ea[k])
+        guard t >= 0, t <= 1 else { return false }
+        return (0..<4).allSatisfy { abs(ea[$0] + t * (eb[$0] - ea[$0]) - er[$0]) <= 0.5 }
+    }
+
+    /// The frames with the bar drawn a frame later than the check allows (the check's own test):
+    /// each frame drawing the model of two frames before. A bar drawn a frame behind its model is
+    /// what every commit does (the probe samples before it), so the mutation is one frame past it.
+    private static func laggingAFrame(_ frames: [Sample]) -> [Sample] {
+        frames.enumerated().map { index, s in
+            let drawn = index > 1 ? frames[index - 2].model : s.drawn
+            return Sample(time: s.time, offset: s.offset, tracking: s.tracking, progress: s.progress, drawn: drawn, model: s.model,
+                          barTop: s.barTop, barAlpha: s.barAlpha, animations: s.animations, inset: s.inset, keys: s.keys,
+                          host: s.host, hostAlpha: s.hostAlpha, wideHost: s.wideHost, wideHostAlpha: s.wideHostAlpha,
+                          hostText: s.hostText, wideHostText: s.wideHostText, morphing: s.morphing)
+        }
+    }
+
+    /// Whether the bar's model moved more than 3 pt a frame for three frames running: a frame's lag
+    /// then shows (a bar barely moving, drawn a frame late, is still where it was set).
+    private static func moves(_ frames: [Sample]) -> Bool {
+        var run = 0
+        for (index, s) in frames.enumerated().dropFirst() {
+            let step = max(abs(s.model.minX - frames[index - 1].model.minX), abs(s.model.maxX - frames[index - 1].model.maxX),
+                           abs(s.model.minY - frames[index - 1].model.minY), abs(s.model.maxY - frames[index - 1].model.maxY))
+            run = step > 3 ? run + 1 : 0
+            if run >= 3 { return true }
+        }
+        return false
+    }
+
+    /// Every frame noted, attached for reading a failure.
+    private func attach(_ frames: [Sample], named name: String) {
+        let report = XCTAttachment(string: frames.map { s in
+            String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@' morph %d",
+                   s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                   s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
+                   s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText,
+                   s.morphing ? 1 : 0)
+        }.joined(separator: "\n"))
+        report.name = "bar frames: \(name)"
+        report.lifetime = .keepAlways
+        add(report)
     }
 
     /// The largest move of any edge between two rects.
@@ -335,7 +431,8 @@ final class BarScrollMotionTests: XCTestCase {
                 drawn: rect(4), model: rect(8),
                 barTop: n[12], barAlpha: n[13], animations: Int(n[14]), inset: n[15], keys: parts[16],
                 host: rect(17), hostAlpha: n[21], wideHost: rect(22), wideHostAlpha: n[26],
-                hostText: parts[27], wideHostText: parts.count > 28 ? parts[28] : ""
+                hostText: parts[27], wideHostText: parts.count > 28 ? parts[28] : "",
+                morphing: parts.count > 29 && parts[29] == "1"
             )
         }
     }

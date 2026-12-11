@@ -1628,11 +1628,12 @@ disagree, the model says what Plain does, and the prose is fixed.
   card (unreachable: one start per device, row 14); the server's channel pool, repairs, quotas,
   locks and rollback (§13.5: the `GO` tests); words and edits (G9, G10: `CR`, `CV`); retention
   times (G12).
-- **The search.** `ExplorerTests`: every interleaving, depth-first with states deduplicated (by a
-  64-bit hash: a collision could merge two states, odds below one in a million at these sizes) and
+- **The search.** `ExplorerTests`: every interleaving to the stated depth, depth-first with
+  states deduplicated by the whole state (equality, not a hash, so no two states merge) and
   deepened one level at a time until a state cap; every state is checked against the always and
-  quiescent properties, about one in 31 also run to completion for the eventual ones, and a state
-  that fails is not expanded further, from four seed states
+  quiescent properties; every 31st new state is also run to completion for the eventual ones (a
+  sample: the eventual properties are not checked on every state); a state that fails is not
+  expanded further, so a clean result needs no failure anywhere. From four seed states
   (nothing held; both phones holding the countdown; phone 0 In with its reminder and card; both In)
   in six scenarios (answers; reminders with the NSE, Hide and reboot; cards with pushes, wall
   clock and reboot; people: sign-out, block, mute; members, failed calls, permissions and

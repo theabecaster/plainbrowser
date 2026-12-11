@@ -102,7 +102,8 @@ enum Explorer {
     static func search(_ name: String, _ cfg: Config, from seed: World, prefix: [Ev], depth: Int, maxStates: Int,
                        eventualEvery: Int = 31) -> Report {
         var r = Report(name: name)
-        var best: [Int: Int] = [seed.hashValue: 0]
+        // Keyed by the world itself, not its hash: a hash collision would skip a distinct state.
+        var best: [World: Int] = [seed: 0]
         check(seed, cfg, prefix, eventual: true, into: &r)
         r.states = 1
         var path: [Ev] = []
@@ -112,12 +113,13 @@ enum Explorer {
                 var x = w
                 x.apply(e, cfg, &r.coverage)
                 let d = path.count + 1
-                let h = x.hashValue
-                if let old = best[h], old <= d { continue }
-                if best[h] == nil { r.states += 1 }
-                best[h] = d
+                if let old = best[x], old <= d { continue }
+                if best[x] == nil { r.states += 1 }
+                best[x] = d
                 path.append(e)
-                let failed = check(x, cfg, prefix + path, eventual: h % eventualEvery == 0, into: &r)
+                // Completion checks on a sample of states (every `eventualEvery`-th new one, by
+                // arrival order, so a run is repeatable); the safety checks run on every state.
+                let failed = check(x, cfg, prefix + path, eventual: r.states % eventualEvery == 0, into: &r)
                 if !failed && d < depth { visit(x) }
                 path.removeLast()
                 if r.states >= maxStates { r.truncated = true; return }

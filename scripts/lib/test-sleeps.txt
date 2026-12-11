@@ -112,6 +112,7 @@
 3 PlainUITests/Features/Pages/BlockedPageCaptureTests.swift
 1 PlainUITests/Features/Pages/IframeLinkMenuTests.swift
 6 PlainUITests/Features/Private/PrivateModeTests.swift
+1 PlainUITests/Features/Shell/PhoneBarGrabberTests.swift
 1 PlainUITests/Features/Shell/StateRulesTests.swift
 6 PlainUITests/Features/System/SystemAccessTests.swift
 8 PlainUITests/Features/Tabs/CardsArchiveTests.swift
@@ -119,5 +120,5 @@
 2 PlainUITests/Features/Tabs/TabCloseTests.swift
 6 PlainUITests/Perf/PerfTests.swift
 1 PlainUITests/Proofs/ZZLiveWalkDriver.swift
-3 PlainUITests/Support/IsolatedApplication.swift
+4 PlainUITests/Support/IsolatedApplication.swift
 2 PlainUITests/Support/UITestSupport.swift

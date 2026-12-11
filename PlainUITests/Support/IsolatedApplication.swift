@@ -233,7 +233,9 @@ extension XCUIApplication {
     func terminateKeepingLastTab() {
         Self.leaveForAnotherApp()
         _ = wait(for: .runningBackground, timeout: 5)
-        // The picture's snapshot (`LaunchMemory.snapshotTimeout`, 2 s) and its write.
+        // The picture's snapshot (`LaunchMemory.snapshotTimeout`, 2 s) and its write. The sleep
+        // stays on purpose: the write has no sign the runner can read, and the product's own
+        // limit bounds it (docs/testing.md, "A product's own time limit is a deadline too").
         Thread.sleep(forTimeInterval: 3)
         terminate()
     }

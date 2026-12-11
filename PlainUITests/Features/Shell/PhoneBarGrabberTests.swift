@@ -417,6 +417,8 @@ final class PhoneBarGrabberTests: XCTestCase {
                 let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
                 let before = count(log)
                 openBInBackground(app)
+                // The sleep stays on purpose: the delay is what this test aims (a hold at a set
+                // time into the motion), not a wait for something to happen.
                 Thread.sleep(forTimeInterval: max(0, delay))
                 point.press(forDuration: 1.2)
                 let opened = app.buttons["linkMenu.openInBackground"].waitFor(timeout: 4)

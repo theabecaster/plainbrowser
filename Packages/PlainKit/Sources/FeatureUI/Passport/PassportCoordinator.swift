@@ -331,6 +331,11 @@ public final class PassportCoordinator {
         showsScanner = false
         showsMyCode = false
         entry = nil
+        // A join question, or one a scan was about to open, never covers the notice (review
+        // final33).
+        pendingJoinText = nil
+        scansAfterJoinAllow = false
+        joinAllow = nil
     }
 
     // MARK: Links

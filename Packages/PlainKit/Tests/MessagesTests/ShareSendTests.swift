@@ -56,9 +56,9 @@ import Testing
     /// The sheet's `Plain-Client` in these tests, so its requests can be counted alone.
     static let sheet = "share/1/1"
 
-    static func world(activate: Bool = true, requests: Bool = false) async throws -> World {
+    static func world(activate: Bool = true, requests: Bool = false, clockFollowsSleeps: Bool = true) async throws -> World {
         let files = ShareSnapshotTests.folder()
-        let pair = try await Pair.make(activate: activate, shared: files, requests: requests)
+        let pair = try await Pair.make(activate: activate, shared: files, requests: requests, clockFollowsSleeps: clockFollowsSleeps)
         if !activate {
             // Plain closed means closed: no stream, no outbox, no snapshot written under the test.
             try await pair.ana.engine.closeForTest()
@@ -345,7 +345,8 @@ import Testing
     /// Nothing was sealed (the sheet was offline): Plain builds the card at import, with the
     /// sharing app's picture, and sends it once.
     @Test func anUnsealedPostGetsItsCardInPlain() async throws {
-        let w = try await Self.world()
+        // The card waits for its picture on a clock that does not jump (`Pair.make`).
+        let w = try await Self.world(clockFollowsSleeps: false)
         let record = HandoffRecord(
             clientID: Identifiers.makeClientID(nowMs: w.pair.clock.now), generation: try #require(MessagesSessionFile.read(w.files.session)).generation,
             conversationID: w.ben.id,

@@ -135,7 +135,8 @@ import Testing
     /// Ben sees it before he accepts, in the conversation and on the request itself, and can
     /// report it. The server took exactly one card picture.
     @Test func aLinkCardGoesAsTheRequestsMessageWithItsPicture() async throws {
-        let pair = try await Pair.make(requests: true)
+        // The card waits for its picture on a clock that does not jump (`Pair.make`).
+        let pair = try await Pair.make(requests: true, clockFollowsSleeps: false)
         let id = try await sendCard(pair)
         try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
         let theirs = try #require(await shown(id, on: pair.ben, pair)), mine = try #require(await shown(id, on: pair.ana, pair))

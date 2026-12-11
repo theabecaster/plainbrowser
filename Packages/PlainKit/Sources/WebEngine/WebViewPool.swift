@@ -1184,7 +1184,8 @@ public final class WebViewPool {
         guard slots[tab.id] != nil || tab.isFormResult || tab.isAwaitingResubmit else {
             // Its saved file, still to be read, may show a form's result: then this Reload is the
             // answer to the restore (`restore`).
-            ensureSlot(for: tab).reloadAsked = true
+            let slot = ensureSlot(for: tab)
+            if tab.readsSavedState { slot.reloadAsked = true }
             enforceTiers()
             return
         }
@@ -1265,13 +1266,12 @@ public final class WebViewPool {
             let held = slot?.holdsForm == true
             // Past the deadline with the page's own load still to come, no OK can be given.
             let granted = held && slot?.settlesHeldPage != true
-            if granted { slot?.userFormLoads += 1 } else if held { slot?.ungrantedUserLoads += 1 }
+            if granted { slot?.userFormLoads += 1 }
             if work(webView) {
                 if !held || granted { tab?.set(\.isAwaitingResubmit, false) }
-            } else if let slot {
-                // Nothing started (a history pick whose entry is gone): its count is taken back.
-                if granted, slot.userFormLoads > 0 { slot.userFormLoads -= 1 }
-                if held, !granted, slot.ungrantedUserLoads > 0 { slot.ungrantedUserLoads -= 1 }
+            } else if granted, let slot, slot.userFormLoads > 0 {
+                // Nothing started (a history pick whose entry is gone): its OK is taken back.
+                slot.userFormLoads -= 1
             }
         }
         if isNew { enforceTiers() }
@@ -2166,13 +2166,12 @@ public final class WebViewPool {
         guard slot.settlesHeldPage else { return }
         slot.settlesHeldPage = false
         slot.settleExpired = false
-        slot.ungrantedUserLoads = 0
         slot.runPendingAfterRestore()
     }
 
     /// A held page's load not decided by the deadline (a process that never answers): the user's
-    /// commands run, but none may send a form until that load has been decided, since nothing
-    /// could tell it from theirs.
+    /// commands run, but none may send a form until a page commits or the process ends, since no
+    /// held load can be told from theirs from then on.
     private func expireSettling(_ slot: Slot) {
         let timeout = heldPageSettleTimeout
         Task { [weak slot] in
@@ -2336,9 +2335,6 @@ extension WebViewPool {
         /// That load was not decided by `EngineChoices.heldPageSettleTimeout`
         /// (`WebViewPool.expireSettling`).
         var settleExpired = false
-        /// The user's loads started past that deadline, with no OK: the held loads that are
-        /// theirs, not the page's own (`TabWebViewHandler`).
-        var ungrantedUserLoads = 0
         /// The page's process ended on a form's result while the reload it needs waits for the app
         /// or the tab to be back (`needsReload`): that reload is skipped
         /// (`WebViewPool.reloadAfterCrash`). Set again by each such crash.
@@ -2354,7 +2350,6 @@ extension WebViewPool {
         func endFormHold() {
             holdsForm = false
             userFormLoads = 0
-            ungrantedUserLoads = 0
         }
         var restoreInterval: OSSignpostIntervalState?
         /// The last sessionStorage read or restored, reused by saves that don't fetch it.

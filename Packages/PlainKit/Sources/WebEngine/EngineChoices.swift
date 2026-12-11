@@ -71,7 +71,8 @@ nonisolated public enum EngineChoices {
     /// After Don't Send on a restored form result, its page's process is started before its
     /// history comes back, and the user's commands wait for the page's load to be held, each at
     /// most this long (a process starts in 0.1 to 0.5 s, simulator, 2026-12-10). Past it the
-    /// restore goes on, and the commands run without sending a form until that load comes.
+    /// restore goes on, and the commands run without sending a form until a page commits or the
+    /// process ends.
     public static let heldPageSettleTimeout: Duration = .seconds(5)
 
     /// The link menu waits this long for the page to say which image was pressed. The menu opens

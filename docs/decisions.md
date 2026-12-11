@@ -378,8 +378,8 @@ Each entry: what was chosen, and why. Newest last.
   a form can only be one the user asked for (Reload, Back, Forward, a history pick), and it goes,
   with its redirects. A Reload given while the tab comes back is the answer: nothing is asked and
   the form goes once. Past `EngineChoices.heldPageSettleTimeout` without that decision (a process
-  that never answers) the commands run, but none sends a form until the page's load comes: a
-  time can't tell which load comes after it. Why not a fresh web view instead: WebKit's only
+  that never answers) the commands run, but none sends a form until a page commits or the
+  process ends: from then on no held load can be told from the user's. Why not a fresh web view instead: WebKit's only
   public way to bring history back, `interactionState`, always loads its current entry (at once,
   or when the process starts), and that archive is WebKit's private format, so a web view can't
   hold the history without that load. Holding the history off the web view until the user acts

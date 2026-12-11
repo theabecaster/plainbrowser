@@ -114,7 +114,9 @@ final class CaptureTests: XCTestCase {
         app.buttons[L("History")].tap()
         pause(1.5)
         attachEveryScreen("s4-history")
-        app.buttons[L("Done")].tap()
+        // A sheet with Done on a phone; the side pane, with its close button, on a wide screen.
+        let historyDone = app.buttons[L("Done")]
+        if historyDone.waitFor(timeout: 2) { historyDone.tap() } else { app.buttons["sidePane.close"].firstMatch.tap() }
         pause(1)
 
         app.buttons["addressPill"].tap()
@@ -1004,7 +1006,8 @@ final class CaptureTests: XCTestCase {
             XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitFor(timeout: 5))
             stopMeasuring()
             attachEveryScreen("m-archive\(seed)")
-            app.navigationBars.buttons[L("Done")].tap()
+            // The sheet's own header (sheetTitle), not a navigation bar: its Done, as testCaptureTabs.
+            app.otherElements["archiveSheet"].buttons[L("Done")].firstMatch.tap()
             XCTAssertTrue(app.otherElements["archiveSheet"].waitForNonExistence(timeout: 3))
         }
     }

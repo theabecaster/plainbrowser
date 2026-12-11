@@ -44,6 +44,11 @@ public final class TabStore {
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
     @ObservationIgnored public var isTabInUse: ((TabID) -> Bool)?
+    /// Whether a load asked for in the tab still waits to start (the saved cookies, a restore),
+    /// from the engine (`Tab.askedURL`). Such a tab is no untouched empty half: another tab
+    /// chosen does not take its pane. Its fallback and empty-half marks stay, so a Stop before the
+    /// load went out leaves it as it was.
+    @ObservationIgnored public var isLoadWaiting: (TabID) -> Bool = { _ in false }
 
     /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
     /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
@@ -1342,6 +1347,7 @@ public final class TabStore {
         // split stays an entry, its other half untouched (F17).
         if pane == nil, !alone, !window.panes.contains(id), window.split(of: id) == nil, window.panes.count == 2,
            let half = window.panes[window.focusedPane], emptyHalfTabIDs.contains(half), tabs[half]?.url == nil,
+           !isLoadWaiting(half),
            let other = window.panes[1 - window.focusedPane], canPair(other, id, in: window.id) {
             let focused = window.focusedPane
             removeEmptyHalf(half, windowIndex: index)

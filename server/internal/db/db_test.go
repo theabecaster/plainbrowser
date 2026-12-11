@@ -14,8 +14,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/testpg"
 )
+
+// ids prints a 16-byte id as a UUID string.
+func ids(b [16]byte) string {
+	const hex = "0123456789abcdef"
+	out := make([]byte, 0, 36)
+	for i, c := range b {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			out = append(out, '-')
+		}
+		out = append(out, hex[c>>4], hex[c&15])
+	}
+	return string(out)
+}
 
 func TestEmbeddedMigrationsLoad(t *testing.T) {
 	ms, err := db.Migrations()
@@ -34,6 +48,7 @@ func TestLoadMigrationsRefusesGapsAndBadNames(t *testing.T) {
 	for name, fsys := range map[string]fstest.MapFS{
 		"gap":       {"0001_a.sql": file, "0003_b.sql": file},
 		"duplicate": {"0001_a.sql": file, "0001_b.sql": file},
+		"same name": {"0001_a.sql": file, "0002_a.sql": file},
 		"from zero": {"0000_a.sql": file},
 		"bad name":  {"1_a.sql": file},
 		"not sql":   {"0001_a.sql": file, "README.md": file},
@@ -293,6 +308,20 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 	}
 }
 
+// modNoticesAt is the index of the moderation notices migration (named
+// mod_notices, whatever its number): the tests of that migration run
+// everything before it, then it. Renumbering it needs no change here.
+func modNoticesAt(t *testing.T, ms []db.Migration) int {
+	t.Helper()
+	for i, m := range ms {
+		if m.Name == "mod_notices" {
+			return i
+		}
+	}
+	t.Fatal("no mod_notices migration")
+	return 0
+}
+
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
 // server-prod = 01ae568d. Move it, and productionSums, after each promotion.
 const prodVersion = 30
@@ -383,8 +412,54 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 
 	pool := open()
+	// 0032 (moderation decisions): what stands in production gets its
+	// decision in the migration's backfill. A banned account, a held
+	// comment and a comment removed yesterday, as the old build left them.
+	banned, author := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
+	held, removed := [16]byte{0xC0, 1}, [16]byte{0xC0, 2}
+	for _, st := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id, banned_at, ban_rule) VALUES ($1, now(), 'active', 'bad', $2, now(), 3)`, []any{banned, []byte("b")}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, now())`, []any{banned}},
+		{`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id) VALUES ($1, now(), 'active', 'writer', $2)`, []any{author, []byte("w")}},
+		{`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, 'example.com', $3, 'held text', '\x00', 'held', '\x00000000', now(), now(), now() + interval '1 year'),
+			       ($2, 'example.com', $3, 'removed text', '\x00', 'removed', '\x00000000', now(), now(), now() + interval '1 year')`, []any{held, removed, author}},
+		{`INSERT INTO ops_log (at, command, note) VALUES (now(), 'comments hold', $1)`, []any{ids(held)}},
+		{`INSERT INTO ops_log (at, command, rule, note) VALUES (now() - interval '1 day', 'comments remove', 6, $1)`, []any{ids(removed)}},
+	} {
+		if _, err := pool.Exec(ctx, st.sql, st.args...); err != nil {
+			t.Fatalf("%s: %v", st.sql, err)
+		}
+	}
 	if err := db.Migrate(ctx, pool, ms); err != nil {
 		t.Fatalf("upgrade from %04d: %v", prodVersion, err)
+	}
+	var bans, holds, removals int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active' AND rule = 3 AND toast_rev = 0),
+		(SELECT count(*) FROM mod_events WHERE comment_id = $2 AND phase = 'hidden' AND state = 'active'),
+		(SELECT count(*) FROM mod_events WHERE comment_id = $3 AND phase = 'removed' AND rule = 6)`, banned, held, removed).Scan(&bans, &holds, &removals); err != nil ||
+		bans != 1 || holds != 1 || removals != 1 {
+		t.Fatalf("0032's backfill: bans %d holds %d removals %d: %v", bans, holds, removals, err)
+	}
+	// During the overlap the old build's Delete Account deletes an account
+	// that has decisions (no foreign key holds it); the decisions it leaves
+	// are removed by the next retention run or backfill.
+	if _, err := pool.Exec(ctx, `DELETE FROM comments WHERE account_id = $1`, author); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, author); err != nil {
+		t.Fatalf("the old build's delete with decisions: %v", err)
+	}
+	if err := modevents.Expire(ctx, pool, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var orphans int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE account_id = $1`, author).Scan(&orphans); err != nil || orphans != 0 {
+		t.Fatalf("%d decisions outlived their account: %v", orphans, err)
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(ms) {
@@ -474,6 +549,44 @@ func TestProductionMigrationsUnchanged(t *testing.T) {
 	}
 }
 
+// 0032 takes no table lock an old build's write holds: with a write open on
+// accounts, the migration goes through at once.
+func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	account := [16]byte{0xAC, 9}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		account, []byte("w")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE accounts SET auth_version = auth_version + 1 WHERE id = $1`, account); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("0032 behind an account write: %v", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("0032 waited %v behind a row write", took)
+	}
+}
+
 // 0018 caps its wait for the accounts lock at 3 seconds; while the old build holds a write on
 // accounts (here 4 seconds), the migration times out, rolls back and is tried again, and the
 // deploy goes on instead of failing half-way.
@@ -515,5 +628,873 @@ func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n)
 	if n != len(ms) {
 		t.Fatalf("applied %d of %d", n, len(ms))
+	}
+}
+
+// 0032 beside the previous build's expire_reports: a report that build is
+// deleting (its DELETE not yet committed) when the migration reads the
+// reports gets no hold, so no decision rests on a report that is gone; a
+// report it did not delete keeps its hold.
+func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	author, reporter := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
+	comment := [16]byte{0xC0, 1}
+	going, staying := [16]byte{0x5E, 1}, [16]byte{0x5E, 2}
+	for _, a := range [][16]byte{author, reporter} {
+		if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+			a, a[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A held comment (a decision the migration backfills) with two old
+	// reports, past the previous build's 90 days.
+	if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now() - interval '100 days', now() - interval '100 days', now() + interval '200 days')`,
+		comment, author); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range [][16]byte{going, staying} {
+		if _, err := pool.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+			VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now() - interval '100 days' + $5 * interval '1 second')`,
+			r, comment, [16]byte{0xAC, 4, byte(i)}, author, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The previous build's retention, mid-run: one report deleted, not yet
+	// committed.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM comment_reports WHERE id = $1`, going); err != nil {
+		t.Fatal(err)
+	}
+	// One try: a try that timed out would be retried after the delete
+	// committed and pass whatever 0032 does, so a timeout fails the test
+	// instead.
+	defer db.SetLockRetries(1)()
+	done := make(chan error, 1)
+	go func() { done <- db.Migrate(ctx, pool, ms) }()
+	// The migration reaches the deleted row and waits for it.
+	waited := false
+	for i := 0; i < 500 && !waited; i++ {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		waited = n > 0
+		if !waited {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if !waited {
+		t.Fatal("the migration never waited for the report being deleted")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var dangling, held int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM report_holds h WHERE NOT EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = h.report_id)),
+		(SELECT count(*) FROM report_holds h WHERE h.kind = 'comment' AND h.report_id = $1)`, staying).Scan(&dangling, &held); err != nil {
+		t.Fatal(err)
+	}
+	if dangling != 0 || held != 1 {
+		t.Fatalf("holds on deleted reports %d (want 0), on the staying report %d (want 1)", dangling, held)
+	}
+}
+
+// 0032 and a ban the previous build made on a report id that both report
+// tables hold (a client picks report ids): the sanction does not say
+// which, so both reports are held.
+func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	banned, reporter := [16]byte{0xAC, 5}, [16]byte{0xAC, 6}
+	comment, x := [16]byte{0xC0, 2}, [16]byte{0x5E, 3}
+	for _, a := range [][16]byte{banned, reporter} {
+		if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+			a, a[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`, comment, banned)
+	exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now())`, x, comment, reporter, banned)
+	exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, now())`, reporter, x, comment, banned)
+	exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3 WHERE id = $1`, banned)
+	exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, now())`, banned, x)
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatal(err)
+	}
+	var kinds string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(kind, ',' ORDER BY kind) FROM report_holds WHERE report_id = $1`, x).Scan(&kinds); err != nil {
+		t.Fatal(err)
+	}
+	if kinds != "comment,message" {
+		t.Fatalf("holds %q, want both kinds", kinds)
+	}
+}
+
+// Review 91-3: a ban the previous build makes after 0031, while 0032 has
+// not committed (its report_keeps not visible yet to other transactions),
+// keeps its report at once all the same: report_keeps comes with 0031, so
+// 0031's sanctions_kept works from 0031's commit on. 0032 then takes that
+// keep as its own.
+func TestABanBetweenTheMigrationsKeepsItsReport(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	banned, reporter, report := [16]byte{0xAF, 1}, [16]byte{0xAF, 2}, [16]byte{0x5E, 9}
+	for _, a := range [][16]byte{banned, reporter} {
+		exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, a, a[:])
+	}
+	exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, now() - interval '100 days')`, reporter, report, reporter, banned)
+	exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3 WHERE id = $1`, banned)
+	exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, now())`, banned, report)
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM reports r JOIN report_keeps k ON k.kind = 'message' AND k.report_id = r.report_id
+		WHERE r.report_id = $1 AND r.hold_released_at = k.kept_until AND r.hold_released_at > now()`, report).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("the ban's report is not kept before 0032: %d %v", kept, err)
+	}
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatal(err)
+	}
+	var held int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM report_holds WHERE kind = 'message' AND report_id = $1`, report).Scan(&held); err != nil || held != 1 {
+		t.Fatalf("0032 holds the ban's report %d times: %v", held, err)
+	}
+}
+
+// Review 99-2: 0032 locks the reports of the held and removed comments
+// before it makes their decisions, whose trigger touches those reports'
+// keeps: the previous build's release of a report (report row, then its
+// keep, by report_kept) never waits in a cycle with it. While the migration
+// waits for a report row the release holds, it holds no keep row.
+func TestModNoticesMigrationLocksReportsBeforeKeeps(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	author, reporter, comment, report := [16]byte{0xB0, 1}, [16]byte{0xB0, 2}, [16]byte{0xC0, 21}, [16]byte{0x5E, 21}
+	for _, a := range [][16]byte{author, reporter} {
+		exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, a, a[:])
+	}
+	exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author)
+	exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now())`, report, comment, reporter, author)
+	// The previous build holds the comment (comments_kept keeps the report).
+	exec(`UPDATE comments SET state = 'held' WHERE id = $1`, comment)
+	// The previous build's release of that report, under way: its row held.
+	release, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release.Rollback(ctx)
+	if _, err := release.Exec(ctx, `SELECT 1 FROM comment_reports WHERE id = $1 FOR UPDATE`, report); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var blocked int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never waited behind the release")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// The migration waits for the report; it must hold no keep row then.
+	probe, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keepErr := probe.Exec(ctx, `SELECT 1 FROM report_keeps WHERE kind = 'comment' AND report_id = $1 FOR UPDATE NOWAIT`, report)
+	_ = probe.Rollback(ctx)
+	// The release goes on: its keep write, then its commit.
+	if _, err := release.Exec(ctx, `UPDATE comment_reports SET hold = false, hold_released_at = now() WHERE id = $1`, report); err != nil {
+		t.Fatalf("the release failed beside the migration: %v", err)
+	}
+	if err := release.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	if keepErr != nil {
+		t.Fatalf("the migration held the report's keep while it waited for the report: %v", keepErr)
+	}
+}
+
+// 0032 and bans the previous build made on report ids alone (a client picks
+// report ids): a report about someone else, or one received after the ban,
+// is not held as its evidence; the ban's own report is.
+func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	ben, cat, dan, author := [16]byte{0xAD, 1}, [16]byte{0xAD, 2}, [16]byte{0xAD, 3}, [16]byte{0xAD, 4}
+	for _, a := range [][16]byte{ben, cat, dan, author} {
+		exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, a, a[:])
+	}
+	other, later, own, comment := [16]byte{0x5E, 4}, [16]byte{0x5E, 5}, [16]byte{0x5E, 6}, [16]byte{0xC0, 3}
+	exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author)
+	exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now() - interval '1 hour')`, other, comment, dan, author)
+	for _, r := range []struct {
+		id, about [16]byte
+		at        string
+	}{{later, cat, "now() + interval '1 hour'"}, {own, dan, "now() - interval '1 hour'"}} {
+		exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+			VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, `+r.at+`)`, author, r.id, comment, r.about)
+	}
+	for _, b := range []struct{ account, report [16]byte }{{ben, other}, {cat, later}, {dan, own}} {
+		exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3 WHERE id = $1`, b.account)
+		exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, now())`, b.account, b.report)
+	}
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatal(err)
+	}
+	var stray, held int
+	var bases string
+	if err := pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM report_holds WHERE report_id = ANY($1)),
+			(SELECT count(*) FROM report_holds WHERE report_id = $2 AND kind = 'message'),
+			(SELECT string_agg(coalesce(basis, '-'), ',' ORDER BY account_id) FROM mod_events WHERE kind = 'ban')`,
+		[][16]byte{other, later}, own).Scan(&stray, &held, &bases); err != nil {
+		t.Fatal(err)
+	}
+	if stray != 0 || held != 1 || bases != "-,-,messages" {
+		t.Fatalf("holds on other reports %d (want 0), on the ban's own %d (want 1), bases %q", stray, held, bases)
+	}
+}
+
+// 0031's trigger on comments waits at most 3 seconds for the table: while
+// the old build holds a write on a comment, the migration's queued lock holds
+// every other comment write behind it; it gives up after 3 seconds instead,
+// rolls back and is tried again, so another comment write goes through, and
+// the deploy goes on once the old write ends. Once in, a change of the
+// comment's state is counted for it.
+func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	at := -1
+	for i, m := range ms {
+		if m.Name == "report_revisions" {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatal("no report_revisions migration")
+	}
+	if err := db.Migrate(ctx, pool, ms[:at]); err != nil {
+		t.Fatal(err)
+	}
+	author := [16]byte{0xAE, 1}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	held, other := [16]byte{0xC0, 9}, [16]byte{0xC0, 10}
+	for _, c := range [][16]byte{held, other} {
+		if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now(), now(), now() + interval '300 days')`, c, author); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, held); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	// The migration's lock on comments is queued (not granted).
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var queued int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND relation = 'comments'::regclass AND NOT granted`).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never queued for the comments table")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Another comment write, while the old write still holds: it goes through once the
+	// migration gives up its wait (3 s), never behind it until the old write ends.
+	wctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	_, werr := pool.Exec(wctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, other)
+	cancel()
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if werr != nil {
+		t.Fatalf("another comment write waited behind the migration's queued lock: %v", werr)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatalf("migrate behind a comment write: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'visible' WHERE id = $1`, held); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT n FROM target_changes WHERE target = 'c:' || $1::uuid`, held).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("changes %d: %v", n, err)
+	}
+}
+
+// report_revisions' id triggers let every insert through until mod_notices
+// has made its tables, then refuse a new comment whose id a decision names
+// with the unique violation the old handler answers as a reused id; any
+// other id goes in.
+func TestTheIDTriggersGuardOnceDecisionsExist(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	revisions, notices := -1, -1
+	for i, m := range ms {
+		switch m.Name {
+		case "report_revisions":
+			revisions = i
+		case "mod_notices":
+			notices = i
+		}
+	}
+	if revisions < 0 || notices < revisions {
+		t.Fatal("no report_revisions before mod_notices")
+	}
+	if err := db.Migrate(ctx, pool, ms[:revisions+1]); err != nil {
+		t.Fatal(err)
+	}
+	author := [16]byte{0xAE, 2}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	const insert = `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`
+	// Before mod_notices: nothing names an id, every insert goes in.
+	if _, err := pool.Exec(ctx, insert, [16]byte{0xC1, 1}, author); err != nil {
+		t.Fatalf("a comment before mod_notices: %v", err)
+	}
+	if err := db.Migrate(ctx, pool, ms[:notices+1]); err != nil {
+		t.Fatal(err)
+	}
+	// A decision on a comment whose thread expired (its row gone).
+	decided := [16]byte{0xC1, 3}
+	if _, err := pool.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at)
+		VALUES (gen_random_uuid(), $1, 'comment', 'removed', 6, now(), 'own', $2, 'example.org', 'x', 'active', 1, 1, now())`, author, decided); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, insert, decided, author); !db.IsUnique(err, "comments_pkey") {
+		t.Fatalf("a comment with a decided id: %v", err)
+	}
+	if _, err := pool.Exec(ctx, insert, [16]byte{0xC1, 4}, author); err != nil {
+		t.Fatalf("a comment with a free id: %v", err)
+	}
+}
+
+// 0032's backfill waits behind an open transaction of the previous build
+// that restored a held comment and held it again, then makes that comment's
+// decision with the changes it counted: the decision is the hold in force.
+func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	author, comment := [16]byte{0xAE, 2}, [16]byte{0xC0, 11}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, state := range []string{"visible", "held"} {
+		if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, comment, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var blocked int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never waited behind the restore")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	var seen, changes int
+	if err := pool.QueryRow(ctx, `SELECT e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'c:' || e.comment_id
+		WHERE e.comment_id = $1 AND e.state = 'active'`, comment).Scan(&seen, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 2 || changes != 2 {
+		t.Fatalf("the decision noted %d changes of %d: it is not the hold in force", seen, changes)
+	}
+}
+
+// 0032's decision inserts lock the comments they read, not only its first
+// scan: a comment visible at that scan (here while the scan waits on another
+// held comment's row), held right after, then restored in a transaction
+// still open when the decisions are made, is waited for and read again.
+// One restored and held again gets a decision that notes those changes; one left
+// visible gets none.
+func TestModNoticesMigrationLocksWhatEachDecisionReads(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	author := [16]byte{0xAE, 3}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	first, rehold, lifted := [16]byte{0xC0, 12}, [16]byte{0xC0, 13}, [16]byte{0xC0, 14}
+	for c, state := range map[[16]byte]string{first: "held", rehold: "visible", lifted: "visible"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, 'example.org', $2, 'x', '\x00', $3, '\x00000000', now(), now(), now() + interval '300 days')`, c, author, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// waitBlockedBy waits until the migration waits on the given backend.
+	waitBlockedBy := func(pid uint32, what string) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); ; {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, int(pid)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the migration never waited on %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	// The first scan waits on the first held comment, open in another transaction.
+	scanWait, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scanWait.Rollback(ctx)
+	if _, err := scanWait.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	waitBlockedBy(scanWait.Conn().PgConn().PID(), "the first held comment")
+	// The two visible comments are held now, after the scan's snapshot.
+	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'held' WHERE id = ANY($1)`, [][16]byte{rehold, lifted}); err != nil {
+		t.Fatal(err)
+	}
+	// The previous build restores both, holds one again, and is still open.
+	restore, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore.Rollback(ctx)
+	for _, step := range []struct {
+		id    [16]byte
+		state string
+	}{{rehold, "visible"}, {rehold, "held"}, {lifted, "visible"}} {
+		if _, err := restore.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, step.id, step.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := scanWait.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The decisions wait on the restore (well inside 0032's 3-second cap: no retry).
+	waitBlockedBy(restore.Conn().PgConn().PID(), "the open restore")
+	if err := restore.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	var seen, changes int
+	if err := pool.QueryRow(ctx, `SELECT e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'c:' || e.comment_id
+		WHERE e.comment_id = $1 AND e.state = 'active'`, rehold).Scan(&seen, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 3 || changes != 3 {
+		t.Fatalf("the decision noted %d changes of %d: it is not the hold in force", seen, changes)
+	}
+	var stale int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE comment_id = $1`, lifted).Scan(&stale); err != nil || stale != 0 {
+		t.Fatalf("a restored comment got %d decisions: %v", stale, err)
+	}
+}
+
+// 0032's ban decisions lock the banned accounts they read (review 61): a
+// ban the previous build is replacing (ban A lifted, ban B under another
+// rule and time, not yet committed) is waited for, and the decision is ban
+// B's, with B's change count; an account that build is unbanning gets
+// none. Without the lock the decision could pair A's rule and time with
+// B's count, and Lock would take A for the ban in force.
+func TestModNoticesMigrationWaitsForABanUnderWay(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	replaced, lifted := [16]byte{0xAE, 4}, [16]byte{0xAE, 5}
+	banA := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond)
+	for _, a := range [][16]byte{replaced, lifted} {
+		if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id, banned_at, ban_rule)
+			VALUES ($1, now(), 'pending_handle', $2, $3, 2)`, a, a[:], banA); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 2, $2)`, a, banA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The previous build, in one open transaction: lifts ban A and bans
+	// again (B) under rule 3, and lifts the other account's ban.
+	banB := banA.Add(time.Hour)
+	prev, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prev.Rollback(ctx)
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, []any{replaced}},
+		{`INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, []any{replaced, banB}},
+		{`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, []any{replaced, banB}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, []any{replaced, banB}},
+		{`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, []any{lifted}},
+		{`INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, []any{lifted, banB}},
+	} {
+		if _, err := prev.Exec(ctx, step.sql, step.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	pid := prev.Conn().PgConn().PID()
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, int(pid)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never waited on the ban under way")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := prev.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	var rule, seen, changes int
+	var at time.Time
+	if err := pool.QueryRow(ctx, `SELECT e.rule, e.at, e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'b:' || e.account_id
+		WHERE e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active'`, replaced).Scan(&rule, &at, &seen, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if rule != 3 || !at.Equal(banB) || seen != changes {
+		t.Fatalf("the decision is rule %d at %v noting %d changes of %d: not ban B (rule 3 at %v)", rule, at, seen, changes, banB)
+	}
+	var stale int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE account_id = $1`, lifted).Scan(&stale); err != nil || stale != 0 {
+		t.Fatalf("a lifted ban got %d decisions: %v", stale, err)
+	}
+}
+
+// 0032's ban insert locks the accounts it reads, not only its first scan
+// (review 63-6): an account not banned at that scan (here while the scan
+// waits on another banned account's row), banned right after, then given
+// another ban by the previous build in a transaction still open when the
+// decisions are made, is waited for and read again. Its decision is the ban
+// in force (rule, time) with that ban's change count.
+func TestModNoticesMigrationLocksEachBanItReads(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	first, late := [16]byte{0xAE, 6}, [16]byte{0xAE, 7}
+	banA := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond)
+	banB := banA.Add(time.Hour)
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id, banned_at, ban_rule)
+		VALUES ($1, now(), 'pending_handle', $2, $3, 2)`, first, first[:], banA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		late, late[:]); err != nil {
+		t.Fatal(err)
+	}
+	// waitBlockedBy waits until the migration waits on the given backend,
+	// and says false if the migration ended first.
+	migrated := make(chan error, 1)
+	done := false
+	var migrateErr error
+	waitBlockedBy := func(pid uint32, what string) bool {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); ; {
+			select {
+			case migrateErr = <-migrated:
+				done = true
+				return false
+			default:
+			}
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, int(pid)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				return true
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the migration never waited on %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	// The first scan waits on the banned account, open in another transaction.
+	scanWait, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scanWait.Rollback(ctx)
+	if _, err := scanWait.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, first); err != nil {
+		t.Fatal(err)
+	}
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	if !waitBlockedBy(scanWait.Conn().PgConn().PID(), "the banned account") {
+		t.Fatalf("the migration ended before its first scan waited: %v", migrateErr)
+	}
+	// The other account is banned now (ban A), after the scan's snapshot.
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE accounts SET banned_at = $2, ban_rule = 2 WHERE id = $1`, []any{late, banA}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 2, $2)`, []any{late, banA}},
+	} {
+		if _, err := pool.Exec(ctx, step.sql, step.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The previous build lifts ban A and bans again (B, rule 3), still open.
+	prev, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prev.Rollback(ctx)
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, []any{late}},
+		{`INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, []any{late, banB}},
+		{`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, []any{late, banB}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, []any{late, banB}},
+	} {
+		if _, err := prev.Exec(ctx, step.sql, step.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := scanWait.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The ban insert waits on the replacement (well inside 0032's 3-second
+	// cap: no retry). Without its lock it does not wait and reads ban A.
+	waitBlockedBy(prev.Conn().PgConn().PID(), "the ban under way")
+	if err := prev.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !done {
+		migrateErr = <-migrated
+	}
+	if migrateErr != nil {
+		t.Fatal(migrateErr)
+	}
+	var rule, seen, changes int
+	var at time.Time
+	if err := pool.QueryRow(ctx, `SELECT e.rule, e.at, e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'b:' || e.account_id
+		WHERE e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active'`, late).Scan(&rule, &at, &seen, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if rule != 3 || !at.Equal(banB) || seen != changes {
+		t.Fatalf("the decision is rule %d at %v noting %d changes of %d: not ban B (rule 3 at %v)", rule, at, seen, changes, banB)
 	}
 }

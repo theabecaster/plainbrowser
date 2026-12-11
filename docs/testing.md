@@ -161,21 +161,18 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 
 ## CI
 
-`.github/workflows/ci.yml`, on GitHub's free hosted runners (never a larger runner label):
+No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every
+build, test and matrix job runs on the test Macs through the job queue ("Waiting in the queue").
 
-- **Push to `dev`:** `swift test`, the package tests on an iPhone 17 simulator, and the Check
-  plan on the iPhone 17. This is the record `scripts/testflight.sh` reads.
-- **Nightly, 09:17 UTC, on `dev`:** tier 3. `swift test` with the slow tests, the package tests on
-  iOS, Smoke in 3 shards each on the iPhone Duo and iPhone 17, and Wide in 2 shards on an iPad.
-  GitHub runs schedules only from the default branch (`main`), so the nightly starts once this
-  `ci.yml` reaches `main`. Until then, start it by hand: Actions, CI, Run workflow.
-- **The server (Go, `server/`), on every push to `dev` and nightly:** `go vet ./...`, then
-  `server/scripts/test.sh -race ./...` on an Ubuntu runner, against a throwaway Postgres from the
-  runner's own install (the flow tests need it). A `ci/**` request runs it with `"server": true`.
-- **`ci/**` branches:** `scripts/ci.sh`, as before.
-- A hosted failure is a filter, not a verdict (`docs/research/build-test-speed.md`, 2.2). The
-  3-core runners time out tests that pass on a test Mac. Each UI job prints `rerun:` lines; rerun
-  those on a test Mac before you call them failures.
+- `.github/workflows/ci.yml` starts by hand only (`workflow_dispatch`). Do not start it. Nothing
+  starts on a push to `dev`, on a schedule, or on a `ci/**` branch.
+- `scripts/ci.sh` pushed a `ci/**` branch to start a hosted run. That push starts nothing now: do
+  not use it.
+- The record for a commit is a passing `check.sh --merge` or `--all` of the same tree
+  ("Where results go"). The server (Go, `server/`) is tested the same way, on a test Mac:
+  `go vet ./...`, then `server/scripts/test.sh -race ./...`.
+- `.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
+  from `main` (`docs/messages-prod-deploy.md`, section 1).
 
 ## Where results go
 
@@ -185,7 +182,7 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - A tier-2 or tier-3 result for a committed, clean tree goes into `plain-check.log` in the
   repository's shared git folder, so every worktree on this Mac sees it.
 - `scripts/check.sh --status [rev]` says whether a commit has a green tier-2 result: a passing
-  `check.sh --merge` or `--all` of the same tree, or the CI run for the push to `dev`.
+  `check.sh --merge` or `--all` of the same tree.
   `scripts/testflight.sh` runs it and warns when there is none. It never blocks a release.
 
 ## Other runners
@@ -196,4 +193,3 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).
-- `scripts/ci.sh`: any of the above on hosted runners, for a lane.

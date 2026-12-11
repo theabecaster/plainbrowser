@@ -41,6 +41,19 @@ func fastWait(for expectations: [XCTNSPredicateExpectation], timeout: TimeInterv
     return met ? .completed : .timedOut
 }
 
+/// Waits until the Passport sheet's presentation has ended (Debug builds mark its view
+/// `presented` then). A tap started before that can be dropped: on a busy host the first tap
+/// on Add Friends' field missed in 4 to 8 of 40 runs (origin/dev too). In a probe every miss
+/// was a tap started 0.06 to 0.19 s before the presentation ended, and none of the 22 taps
+/// started after it missed (2026-12-10). What a user's tap during the slide-in does is not
+/// tested here.
+@MainActor
+@discardableResult
+func waitForPassportPresented(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+    let sheet = app.descendants(matching: .any)["passportSheet"].firstMatch
+    return waitUntil(timeout: timeout) { sheet.exists && (sheet.value as? String) == "presented" }
+}
+
 @MainActor
 extension XCUIElement {
     /// `waitForExistence(timeout:)`, fast: true at once when the element is already there, else
@@ -55,6 +68,16 @@ extension XCUIElement {
     @discardableResult
     func waitForAbsence(timeout: TimeInterval) -> Bool {
         waitUntil(timeout: timeout) { !exists }
+    }
+
+    /// Taps a text field once and waits until it has the keyboard focus. Returns whether it has.
+    /// Tap only once the screen holding the field is up (`waitForPassportPresented`): UIKit drops
+    /// a touch that lands while a sheet's presentation is still running.
+    @discardableResult
+    func tapToFocus(timeout: TimeInterval = 3) -> Bool {
+        let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
+        tap()
+        return waitUntil(timeout: timeout) { hasFocus.evaluate(with: self) }
     }
 
     /// Waits until the element exists and its frame stays the same over two looks `interval`

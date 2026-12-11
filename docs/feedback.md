@@ -4,11 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
+  signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
+  view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
+  like a huge bug, needs to be addressed." Fixed on branch `signin-sheet-stutter`, for the next
+  TestFlight once merged: the sheet took the keyboard's room from `keyboardLayoutGuide`, which
+  moves every frame of a drag, and SwiftUI's own keyboard room followed the drag too, so the
+  whole sign-in page laid out again each frame. The room is now set when the keyboard moves
+  only and SwiftUI's is off; the dragged sheet moves as one picture. The same fix covers the
+  signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
+  docs/decisions.md, "The keyboard sheet holds still while it is dragged".
+
 - **Moderation should tell the right people, with a screen and an appeal (owner, 2026-12-09):**
   "the appropriate ones should notify the appropriate parties… don't overdo it, sometimes people
   don't have to know. Or also through a notification in our app and maybe some sort of screen
   that shows what happened; others can appeal etc." App side built on branch `mod-notices-app`
-  (server side on `mod-notices`; both unmerged): Passport > Notices only while there is an entry,
+  (server side on dev since 2026-12-11; app unmerged): Passport > Notices only while there is an entry,
   one quiet toast per change at the next open (never for a hold), an appeal in place, the banned
   Passport's appeal, and the account push opening Notices. docs/ui-reference.md, "Notices";
   decision: "Moderation notices in the app".

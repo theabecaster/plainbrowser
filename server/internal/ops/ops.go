@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,9 +23,11 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // Env is what a command runs against.
@@ -33,6 +37,13 @@ type Env struct {
 	Clock  clock.Clock
 	Auth   *auth.Service
 	Out    io.Writer
+	// Warn is where warnings go (stderr; nil: os.Stderr), never into Out,
+	// which a script or the moderation tool reads.
+	Warn io.Writer
+	// AfterRead, when set, is called once a show command read its target
+	// ("comment": comments show; "account": account history), before its
+	// other reads: a test seam for a change that lands between them.
+	AfterRead func(step string)
 	// ReadOnly: the database is another one (--database): nothing is
 	// written anywhere.
 	ReadOnly bool
@@ -45,6 +56,40 @@ type Env struct {
 	// AlertEmailSet: PLAIN_REPORT_ALERT_EMAIL is set where the command
 	// runs (reports summary).
 	AlertEmailSet bool
+	// Operator is who decides (PLAIN_OPERATOR, default "owner"): recorded
+	// on every decision and answer (design §5 "One person").
+	Operator string
+	// Notices is PLAIN_MOD_NOTICES where the command runs: "off", "routes"
+	// or "all" (appeals list's "routes", capabilities).
+	Notices string
+	// ServerEnv is PLAIN_ENV ("dev" or "prod"), for capabilities.
+	ServerEnv string
+	// Version names the build (capabilities).
+	Version string
+	// kindTag is " --kind <kind>" on the copy of Env a reports command
+	// given --kind runs on (never set on the caller's Env): its log rows
+	// carry it, so two commands on an id two kinds share stay apart in
+	// ops_log, and commands that share an Env never see each other's.
+	kindTag string
+	// NoBucket: no bucket is configured where the command runs
+	// (PLAIN_BUCKET_* unset); Bucket is then a memory stand-in, and a
+	// command that changes a ban's banned/ object is refused.
+	NoBucket bool
+}
+
+// NeedsBucket reports whether a command always changes a banned/ object
+// (ban, unban), so plain-server refuses it before anything runs without a
+// bucket. appeals reverse needs one only for a ban's decision, which it
+// learns after reading the decision (Env.NoBucket).
+func NeedsBucket(args []string) bool {
+	return len(args) > 0 && (args[0] == "ban" || args[0] == "unban")
+}
+
+func (e *Env) operator() string {
+	if e.Operator == "" {
+		return "owner"
+	}
+	return e.Operator
 }
 
 // Usage is the command list.
@@ -52,24 +97,35 @@ const Usage = `plain-server [serve]
 plain-server check-config   (also prints which word list would run: source, count, hash)
 plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word list; no configuration, no database)
 plain-server status [--database <url>]
-plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports)
-plain-server reports close <id> --outcome no_action|banned [--note <text>]
-plain-server reports hold <id> on|off --reason <text>
-plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9)
-plain-server unban <account_id>
-plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
+plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
+plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports; show, close and hold take --kind message|comment|ai when an id names two kinds)
+plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
+plain-server reports hold <id> on|off --reason <text> [--rev <n>]   (--rev: the report's revision as read)
+plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason account|comments) [--rev <n>] [--generation <token>]   (--report: rules 1-9; a banned account: no change; --rev: an account banned before, its ban_rev)
+plain-server unban <account_id|@handle> [--rev <n>] [--generation <token>] [--mistake]   (not banned: no change)
+plain-server invite mint [--count n] | invite hold|release <@handle>
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server accounts cap [<n>]   (no number: show max_accounts and the active accounts; n is 1 to 1,000,000 and not below the active count)
+plain-server account history <account_id|@handle> [--json] [--database <url>]   (holds, removals, bans and appeals of one account)
 plain-server moderators add|remove <@handle>
-plain-server comments show <id> | comments held [--json] [--database <url>]
-plain-server comments hold <id> | comments remove <id> --rule <1-11> | comments restore <id>
+plain-server comments show <id> | comments held | comments sites [--json] [--database <url>]
+plain-server comments hold <id> --account <a> [--rev <n>] [--incarnation <token>] | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]
+plain-server comments restore <id> --account <a> [--rev <n>] [--incarnation <token>] [--mistake] | comments unsilence <id> --account <a> --rev <n>
+    (<a>: the comment's author as read, @handle, account id or none; --rev: the decision's revision when it has one, or for a
+    hold or removal with none active, the comment's last decision's (comments show --json: target_rev) when it had one)
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
+plain-server appeals list|show <event_id> [--json] [--database <url>]
+plain-server appeals uphold <event_id> --account <a> --rev <n> [--answer kept|rule|context] [--note <text>] [--rule <1-11>]
+plain-server appeals reverse <event_id> --account <a> --rev <n> [--note <text>]
+    (--note: shown to the person; at most 280 characters, no links, no other handles)
+plain-server notices backfill   (gives standing holds, removals and bans their decision; safe to repeat)
 plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
+Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8>.
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -77,35 +133,72 @@ func ReadOnlyCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	return args[0] == "status" || args[0] == "log" ||
-		(args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show" || args[1] == "summary")) ||
-		(args[0] == "comments" && len(args) > 1 && (args[1] == "show" || args[1] == "held"))
+	sub := ""
+	if len(args) > 1 {
+		sub = args[1]
+	}
+	switch args[0] {
+	case "status", "log", "capabilities":
+		return true
+	case "reports":
+		return sub == "list" || sub == "show" || sub == "summary"
+	case "comments":
+		return sub == "show" || sub == "held" || sub == "sites"
+	case "appeals":
+		return sub == "list" || sub == "show"
+	case "account":
+		return sub == "history"
+	}
+	return false
 }
 
-// parse splits args into positionals and --flag value pairs.
+// switches are the flags that take no value.
+var switches = map[string]bool{"json": true, "silent": true, "mistake": true}
+
+// parse splits args into positionals and --flag value pairs. A flag given
+// twice is refused: a repeated word must never pick one of two values.
+// Free text may come as --note-b64 or --reason-b64 (decodeB64Flags).
 func parse(args []string) (pos []string, flags map[string]string, err error) {
 	flags = map[string]string{}
+	set := func(name, value string) error {
+		if _, dup := flags[name]; dup {
+			return fmt.Errorf("--%s was given twice", name)
+		}
+		flags[name] = value
+		return nil
+	}
 	for i := 0; i < len(args); i++ {
-		if name, ok := strings.CutPrefix(args[i], "--"); ok {
-			if name == "json" {
-				// The one flag without a value.
-				flags[name] = "1"
-				continue
-			}
-			if i+1 >= len(args) {
-				return nil, nil, fmt.Errorf("--%s needs a value", name)
-			}
-			flags[name] = args[i+1]
-			i++
+		name, ok := strings.CutPrefix(args[i], "--")
+		if !ok {
+			pos = append(pos, args[i])
 			continue
 		}
-		pos = append(pos, args[i])
+		if switches[name] {
+			if err := set(name, "1"); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, nil, fmt.Errorf("--%s needs a value", name)
+		}
+		if err := set(name, args[i+1]); err != nil {
+			return nil, nil, err
+		}
+		i++
+	}
+	if err := decodeB64Flags(flags); err != nil {
+		return nil, nil, err
 	}
 	return pos, flags, nil
 }
 
-// Run runs one command. The error, if any, is what the owner reads.
+// Run runs one command. The error, if any, is what the owner reads. It
+// works on a copy of the Env: a command's flags (--json, the --kind tag)
+// never reach another command running on the same Env at once.
 func (e *Env) Run(ctx context.Context, args []string) error {
+	own := *e
+	e = &own
 	pos, flags, err := parse(args)
 	if err != nil {
 		return err
@@ -114,11 +207,11 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for status, reports list|show|summary, comments show|held and log only")
+		return errors.New("--database is for the commands that only read (status, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log)")
 	}
 	e.JSON = flags["json"] == "1"
 	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
-		return errors.New("--json is for reports list|show|summary, comments show|held and log only")
+		return errors.New("--json is for capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history and log only")
 	}
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -129,6 +222,20 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	switch pos[0] {
 	case "status":
 		return e.status(ctx)
+	case "capabilities":
+		if len(pos) == 1 {
+			return e.capabilities()
+		}
+	case "appeals":
+		return e.appealsRun(ctx, pos, flags)
+	case "account":
+		if arg(1) == "history" && len(pos) == 3 {
+			return e.accountHistory(ctx, arg(2))
+		}
+	case "notices":
+		if arg(1) == "backfill" && len(pos) == 2 {
+			return e.noticesBackfill(ctx)
+		}
 	case "reports":
 		switch arg(1) {
 		case "list":
@@ -136,17 +243,30 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 				return e.reportsListJSON(ctx)
 			}
 			return e.reportsList(ctx)
-		case "show":
-			if e.JSON {
-				return e.reportsShowJSON(ctx, arg(2))
-			}
-			return e.reportsShow(ctx, arg(2))
 		case "summary":
 			return e.reportsSummary(ctx)
-		case "close":
-			return e.reportsClose(ctx, arg(2), flags["outcome"], flags["note"])
-		case "hold":
-			return e.reportsHold(ctx, arg(2), arg(3), flags["reason"])
+		case "show", "close", "hold":
+			kind, err := e.reportKind(ctx, arg(2), flags["kind"])
+			if err != nil {
+				return err
+			}
+			if flags["kind"] != "" {
+				// This command's own Env: the caller's is never changed.
+				tagged := *e
+				tagged.kindTag = " --kind " + kind
+				e = &tagged
+			}
+			switch arg(1) {
+			case "show":
+				if e.JSON {
+					return e.reportsShowJSON(ctx, arg(2), kind)
+				}
+				return e.reportsShow(ctx, arg(2), kind)
+			case "close":
+				return e.reportsClose(ctx, arg(2), kind, flags)
+			default:
+				return e.reportsHold(ctx, arg(2), arg(3), flags, kind)
+			}
 		}
 	case "comments":
 		return e.commentsRun(ctx, pos, flags)
@@ -155,13 +275,13 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	case "ban":
 		return e.ban(ctx, arg(1), flags)
 	case "unban":
-		return e.unban(ctx, arg(1))
+		return e.unban(ctx, arg(1), flags)
 	case "invite":
 		switch arg(1) {
 		case "mint":
 			return e.inviteMint(ctx, flags["count"])
 		case "hold", "release":
-			return e.inviteHold(ctx, arg(2), arg(1) == "hold")
+			return e.inviteHold(ctx, arg(2), arg(1) == "hold", flags)
 		}
 	case "away":
 		return e.away(ctx, arg(1))
@@ -179,7 +299,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return e.reviewRun(ctx, arg(1))
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
-			return e.moderators(ctx, arg(2), arg(1) == "add")
+			return e.moderators(ctx, arg(2), arg(1) == "add", flags)
 		}
 	}
 	return errors.New("unknown command\n" + Usage)
@@ -203,6 +323,22 @@ func (e *Env) account(ctx context.Context, s string) (ids.ID, error) {
 		return id, errors.New("an account id or an @handle is needed")
 	}
 	return id, nil
+}
+
+// afterRead calls AfterRead, when set.
+func (e *Env) afterRead(step string) {
+	if e.AfterRead != nil {
+		e.AfterRead(step)
+	}
+}
+
+// warnf writes a warning to Warn (stderr), apart from the command's output.
+func (e *Env) warnf(format string, args ...any) {
+	w := e.Warn
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, format, args...)
 }
 
 func (e *Env) handleOf(ctx context.Context, id ids.ID) string {
@@ -236,14 +372,74 @@ type reportRow struct {
 	Reported []ids.ID
 	Items    int
 	Request  []byte
+	Rev      int
 }
 
-const reportColumns = `reporter, report_id, state, outcome, category, hold, received_at, reported, items, request`
+const reportColumns = `reporter, report_id, state, outcome, category, hold, received_at, reported, items, request, rev`
 
 func scanReport(row pgx.Row) (*reportRow, error) {
 	var r reportRow
-	err := row.Scan(&r.Reporter, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request)
+	err := row.Scan(&r.Reporter, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request, &r.Rev)
 	return &r, err
+}
+
+// reportKind says which kind of report an id names: "ai", "comment" or
+// "message". A client picks a report's id, so one id can name reports of
+// two kinds; then --kind must say which, and nothing is guessed. An id
+// that names none is left to the Messages lookup ("no such report").
+func (e *Env) reportKind(ctx context.Context, id, want string) (string, error) {
+	if want != "" && want != "ai" && want != "comment" && want != "message" {
+		return "", errors.New("--kind is message, comment or ai")
+	}
+	rid, err := ids.Parse(id)
+	if err != nil {
+		return "message", nil
+	}
+	var found []string
+	if err := e.Pool.QueryRow(ctx, `SELECT array_remove(ARRAY[
+		CASE WHEN EXISTS (SELECT 1 FROM ai_reports WHERE report_id = $1) THEN 'ai' END,
+		CASE WHEN EXISTS (SELECT 1 FROM comment_reports WHERE id = $1) THEN 'comment' END,
+		CASE WHEN EXISTS (SELECT 1 FROM reports WHERE report_id = $1) THEN 'message' END], NULL)`, rid).Scan(&found); err != nil {
+		return "", err
+	}
+	switch {
+	case want != "":
+		if !slices.Contains(found, want) {
+			return "", fmt.Errorf("no such %s report", want)
+		}
+		return want, nil
+	case len(found) > 1:
+		return "", fmt.Errorf("refused: that id names reports of two kinds (%s): pass --kind %s. Nothing changed",
+			strings.Join(found, ", "), strings.Join(found, " or --kind "))
+	case len(found) == 1:
+		return found[0], nil
+	}
+	return "message", nil
+}
+
+// aiReportIf and commentReportIf look a report up only when kind
+// (reportKind) is theirs, and then a report gone meanwhile is "no such
+// report": a command never falls through to a report of another kind.
+func (e *Env) aiReportIf(ctx context.Context, id, kind string) (*aiReport, error) {
+	if kind != "ai" {
+		return nil, nil
+	}
+	r, err := e.aiReportByID(ctx, id)
+	if err == nil && r == nil {
+		err = errors.New("no such report")
+	}
+	return r, err
+}
+
+func (e *Env) commentReportIf(ctx context.Context, id, kind string) (*commentReport, error) {
+	if kind != "comment" {
+		return nil, nil
+	}
+	r, err := e.commentReport(ctx, id)
+	if err == nil && r == nil {
+		err = errors.New("no such report")
+	}
+	return r, err
 }
 
 func (e *Env) report(ctx context.Context, id string) (*reportRow, error) {
@@ -295,13 +491,13 @@ func (e *Env) reportsList(ctx context.Context) error {
 // device sent, plus facts the server already holds. Items are verified
 // each time, from the stored request and the list history. It writes no
 // file.
-func (e *Env) reportsShow(ctx context.Context, id string) error {
-	if ar, err := e.aiReportByID(ctx, id); err != nil {
+func (e *Env) reportsShow(ctx context.Context, id, kind string) error {
+	if ar, err := e.aiReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if ar != nil {
 		return e.aiReportShow(ctx, ar)
 	}
-	if cr, err := e.commentReport(ctx, id); err != nil {
+	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
 		return e.commentReportShow(ctx, cr)
@@ -315,7 +511,7 @@ func (e *Env) reportsShow(ctx context.Context, id string) error {
 		return errors.New("the stored request does not parse")
 	}
 	now := e.Clock.Now()
-	e.printf("Report %s  %s  category %d  received %s ago\n", r.ID, r.State, r.Category, age(now, r.Received))
+	e.printf("Report %s  %s  rev %d  category %d  received %s ago\n", r.ID, r.State, r.Rev, r.Category, age(now, r.Received))
 	if r.Outcome != nil {
 		e.printf("Outcome: %s\n", *r.Outcome)
 	}
@@ -387,6 +583,11 @@ func (e *Env) reportsShow(ctx context.Context, id string) error {
 			return err
 		}
 		e.printf("    reports naming it in the last 90 days: %s\n", strings.Join(parts, ", "))
+		if rep, err := e.repeat(ctx, a); err != nil {
+			return err
+		} else if t := rep.text(); t != "" {
+			e.printf("    %s\n", t)
+		}
 	}
 	if e.ReadOnly {
 		return nil
@@ -395,36 +596,72 @@ func (e *Env) reportsShow(ctx context.Context, id string) error {
 }
 
 func (e *Env) logRow(ctx context.Context, command string, account, report *ids.ID, rule *int, note string) error {
+	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error { return e.logRowIn(ctx, tx, command, account, report, rule, note) })
+}
+
+// logRowIn is logRow in a transaction (or the pool).
+func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, account, report *ids.ID, rule *int, note string) error {
+	if e.kindTag != "" && strings.HasPrefix(command, "reports ") {
+		command += e.kindTag
+	}
 	var n *string
 	if note != "" {
 		n = &note
 	}
-	_, err := e.Pool.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES ($1, $2, $3, $4, $5, $6)`,
+	if account != nil && (strings.HasPrefix(command, "comments ") || strings.HasPrefix(command, "appeals ")) {
+		// A comment or appeal row names the account only while it exists.
+		// The log lock (shared) is this transaction's last lock, as the
+		// deletion's clearing takes it last (modevents.ClearAccountLog):
+		// whichever commits first, the other sees it.
+		if err := modevents.LockLogShared(ctx, q, *account); err != nil {
+			return err
+		}
+		_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
+			SELECT $1::timestamptz, $2::text, (SELECT a.id FROM accounts a WHERE a.id = $3::uuid), $4::uuid, $5::integer, $6::text FROM own`,
+			e.Clock.Now(), command, account, report, rule, n)
+		return err
+	}
+	_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
+		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text FROM own`,
 		e.Clock.Now(), command, account, report, rule, n)
 	return err
 }
 
+// ownLog marks the statement's transaction as this build's (plain.own_log):
+// 0031's ops_log_moved counts the previous build's comment hold, remove and
+// restore rows as changes of the comment, never this build's, whose rows
+// are written with their decision (review 76).
+const ownLog = `WITH own AS (SELECT set_config('plain.own_log', 'on', true)) `
+
 // reportsClose records the owner's decision. --outcome banned is refused
-// unless at least one of the report's reported accounts is banned.
-func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error {
+// unless at least one of the report's reported accounts is banned. --rev
+// is the report's revision as read (reports show, reports list --json):
+// a close of a report that changed since is refused, so a delayed close
+// never overwrites a newer one; the same outcome again changes nothing.
+func (e *Env) reportsClose(ctx context.Context, id, kind string, flags map[string]string) error {
+	outcome, note := flags["outcome"], flags["note"]
 	if outcome != "no_action" && outcome != "banned" {
 		return errors.New("--outcome is no_action or banned")
 	}
-	if ar, err := e.aiReportByID(ctx, id); err != nil {
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	if ar, err := e.aiReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if ar != nil {
-		return e.aiReportClose(ctx, ar, outcome, note)
+		return e.aiReportClose(ctx, ar, outcome, note, rev)
 	}
-	if cr, err := e.commentReport(ctx, id); err != nil {
+	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
-		return e.commentReportClose(ctx, cr, outcome, note)
+		return e.commentReportClose(ctx, cr, outcome, note, rev)
 	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
 	}
-	if outcome == "banned" {
+	if outcome == "banned" && !(r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome) {
 		var banned int
 		if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts WHERE id = ANY($1) AND banned_at IS NOT NULL)
 			+ (SELECT count(*) FROM tombstones WHERE account_id = ANY($1))`, r.Reported).Scan(&banned); err != nil {
@@ -434,43 +671,199 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 			return errors.New("refused: none of the report's accounts is banned")
 		}
 	}
+	return e.closeReport(ctx, closing{table: "reports", idColumn: "report_id", id: r.ID, reporter: &r.Reporter, received: r.Received, note: true},
+		outcome, note, rev)
+}
+
+// closing is one report as reports close changes it.
+type closing struct {
+	table, idColumn string
+	id              ids.ID
+	// reporter gets the quiet entry; nil for an AI report (no account).
+	reporter *ids.ID
+	received time.Time
+	host     *string
+	// note: the table keeps the operator's note (Messages reports).
+	note bool
+}
+
+// kind is the reporter's entry's report kind: a Messages report or a
+// comment report (an AI report has no reporter).
+func (c closing) kind() string {
+	if c.table == "comment_reports" {
+		return modevents.ReportComment
+	}
+	return modevents.ReportMessage
+}
+
+// closeReport is reports close's one transaction, in modevents' lock
+// order: the reporter's account row, the report, then the reporter's
+// entry; the log row too, so no close commits unlogged. Under the report's
+// lock: the same outcome again changes nothing (a repeat after a lost
+// answer, whatever --rev it carries); another outcome needs --rev equal to
+// the report's revision.
+func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, rev *int) error {
+	if rev == nil {
+		return errors.New("--rev <n> is needed: the report's revision as you read it (reports show)")
+	}
 	var n *string
 	if note != "" {
 		n = &note
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE reports SET state = 'closed', outcome = $2, note = $3, closed_at = $4 WHERE report_id = $1`,
-		r.ID, outcome, n, e.Clock.Now()); err != nil {
+	now := e.Clock.Now()
+	same, after := false, 0
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if c.reporter != nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, *c.reporter); err != nil {
+				return err
+			}
+		}
+		var state string
+		var was *string
+		var reporter *ids.ID
+		var received *time.Time
+		cols := `state, outcome, rev, NULL::uuid, NULL::timestamptz`
+		switch c.table {
+		case "reports":
+			cols = `state, outcome, rev, reporter, received_at`
+		case "comment_reports":
+			cols = `state, outcome, rev, reporter, created_at`
+		}
+		if err := tx.QueryRow(ctx, `SELECT `+cols+` FROM `+c.table+` WHERE `+c.idColumn+` = $1 FOR UPDATE`, c.id).
+			Scan(&state, &was, &after, &reporter, &received); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errors.New("refused: the report is gone (purged since you read it). Nothing changed")
+			}
+			return err
+		}
+		// The report read before the lock is the one locked: an id whose
+		// report was purged and sent again since is another report.
+		if c.reporter != nil && (reporter == nil || *reporter != *c.reporter || received == nil || !received.Equal(c.received)) {
+			return errors.New("refused: the report changed since you read it (read it again). Nothing changed")
+		}
+		if same = state == "closed" && was != nil && *was == outcome; same {
+			// A repeat changes nothing. With the report's revision as it is
+			// now (read after the close), it also gives the reporter the
+			// entry a previous build's close (during the deploy) never
+			// wrote: a no-op when it is there. A stale --rev writes nothing
+			// at all (review 101-2); the daily backfill writes that entry.
+			if c.reporter != nil && after == *rev {
+				return modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now)
+			}
+			return nil
+		}
+		if after != *rev {
+			return fmt.Errorf("refused: the report is at revision %d, not %d (read it again). Nothing changed", after, *rev)
+		}
+		set := `state = 'closed', outcome = $2, closed_at = $3`
+		args := []any{c.id, outcome, now}
+		if c.note {
+			set += `, note = $4`
+			args = append(args, n)
+		}
+		if err := tx.QueryRow(ctx, `UPDATE `+c.table+` SET `+set+` WHERE `+c.idColumn+` = $1 RETURNING rev`, args...).Scan(&after); err != nil {
+			return err
+		}
+		if c.reporter != nil {
+			if err := modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, report_id, note) VALUES ($1, $2, $3, $4)`, now, "reports close "+outcome+e.kindTag, c.id, n)
+		return err
+	}); err != nil {
 		return err
 	}
-	e.printf("closed: %s\n", outcome)
-	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, note)
+	if same {
+		e.printf("closed: %s  rev %d (already; nothing changed)\n", outcome, after)
+		return nil
+	}
+	e.printf("closed: %s  rev %d\n", outcome, after)
+	return nil
 }
 
-// reportsHold sets or lifts the flag the retention job skips.
-func (e *Env) reportsHold(ctx context.Context, id, onOff, reason string) error {
+// reportsHold sets or lifts the flag the retention job skips. --rev is
+// the report's revision as read (the sweep, 2026-12-11): a report purged
+// and sent again under its id (a client picks it) has another, so a hold
+// typed for the one read never acts on it. Without it the command acts and
+// warns on stderr.
+func (e *Env) reportsHold(ctx context.Context, id, onOff string, flags map[string]string, kind string) error {
+	reason := flags["reason"]
 	if (onOff != "on" && onOff != "off") || reason == "" {
-		return errors.New("reports hold <id> on|off --reason <text>")
+		return errors.New("reports hold <id> on|off --reason <text> [--rev <n>]")
 	}
-	if cr, err := e.commentReport(ctx, id); err != nil {
+	if kind == "ai" {
+		return errors.New("refused: an AI summary report has no hold. Nothing changed")
+	}
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	if rev == nil {
+		e.warnf("warning: no --rev: the report is not checked to be the one you read (reports show prints its rev)\n")
+	}
+	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
-		return e.commentReportHold(ctx, cr, onOff, reason)
+		return e.holdReport(ctx, "comment_reports", "id", cr.ID, onOff, reason, rev)
 	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
 	}
+	return e.holdReport(ctx, "reports", "report_id", r.ID, onOff, reason, rev)
+}
+
+// holdReport is reports hold's one transaction: the report's row locked,
+// its revision checked against rev when given, the flag set or lifted, and
+// the log row. Lifting it lets retention delete the report 7 days after
+// the release. A report a moderation decision still rests on stays kept
+// until that hold's own date: the database keeps its release time at the
+// keep's (0031's report_kept trigger, for either build's write) and
+// remembers this release as the one to put back when the decision no
+// longer needs the report.
+func (e *Env) holdReport(ctx context.Context, table, idColumn string, id ids.ID, onOff, reason string, rev *int) error {
 	now := e.Clock.Now()
-	if onOff == "on" {
-		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = true, hold_reason = $2 WHERE report_id = $1`, r.ID, reason)
-	} else {
-		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = false, hold_released_at = $2 WHERE report_id = $1 AND hold`, r.ID, now)
-	}
-	if err != nil {
+	same := false
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var at int
+		var held bool
+		var was *string
+		if err := tx.QueryRow(ctx, `SELECT rev, hold, hold_reason FROM `+table+` WHERE `+idColumn+` = $1 FOR UPDATE`, id).Scan(&at, &held, &was); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errors.New("refused: the report is gone (purged since you read it). Nothing changed")
+			}
+			return err
+		}
+		// The hold as asked already (a repeat after a lost answer, whatever
+		// --rev it carries): nothing changes. Every change of the hold moves
+		// the revision (0031), so a release replayed after a new hold is
+		// refused below (review 92-2).
+		if same = (onOff == "on" && held && was != nil && *was == reason) || (onOff == "off" && !held); same {
+			return nil
+		}
+		if rev != nil && *rev != at {
+			return fmt.Errorf("refused: the report is at revision %d, not %d (read it again). Nothing changed", at, *rev)
+		}
+		var err error
+		if onOff == "on" {
+			_, err = tx.Exec(ctx, `UPDATE `+table+` SET hold = true, hold_reason = $2 WHERE `+idColumn+` = $1`, id, reason)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE `+table+` SET hold = false, hold_released_at = $2 WHERE `+idColumn+` = $1 AND hold`, id, now)
+		}
+		if err != nil {
+			return err
+		}
+		return e.logRowIn(ctx, tx, "reports hold "+onOff, nil, &id, nil, reason)
+	}); err != nil {
 		return err
 	}
+	if same {
+		e.printf("hold %s (already; nothing changed)\n", onOff)
+		return nil
+	}
 	e.printf("hold %s\n", onOff)
-	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
+	return nil
 }
 
 // The rules of docs/terms.md: 1 to 9 everywhere, 10 and 11 in Site
@@ -486,6 +879,9 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if err != nil || rule < 1 || rule > maxRule {
 		return errors.New("--rule <1-11> is needed")
 	}
+	if flags["silent"] == "1" || flags["mistake"] == "1" {
+		return errors.New("--silent and --mistake are not for a ban: a ban is never silent, and unban --mistake undoes one")
+	}
 	report, commentReport, reason := flags["report"], flags["comment-report"], flags["reason"]
 	given := 0
 	for _, f := range []string{report, commentReport, reason} {
@@ -494,13 +890,20 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		}
 	}
 	if given != 1 {
-		return errors.New("exactly one of --report <id>, --comment-report <id> and --reason <text> is needed")
+		return errors.New("exactly one of --report <id>, --comment-report <id> and --reason account|comments is needed")
+	}
+	// Without a report, what Plain saw first-hand, as a code the notice
+	// already says ("on this account", "in comments you posted"), never
+	// words: ops_log keeps no text (docs/privacy.md, lead 2026-12-11). Any
+	// note of the operator's own stays on the operator's machine.
+	if reason != "" && reason != "account" && reason != "comments" {
+		return errors.New("--reason is account or comments (where Plain saw it first-hand); no free text is stored. Nothing changed")
 	}
 	id, err := e.account(ctx, who)
 	if err != nil {
 		return err
 	}
-	var reportID *ids.ID
+	var reportID *auth.Evidence
 	if report != "" {
 		if rule > maxMessagesRule {
 			return errors.New("refused: rules 10 and 11 are Site Comments rules; a Messages report bans under rules 1 to 9. Nothing changed")
@@ -518,7 +921,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		if !devices.SupportsBan(ctx, e.Pool, &req, r.Reporter, id) {
 			return errors.New("refused: the report holds no chosen item that verifies and was sent by that account. Nothing changed")
 		}
-		reportID = &r.ID
+		reportID = &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Received}
 	} else if commentReport != "" {
 		// The comment report is the evidence: the reported comment's author
 		// must be the account (site-comments §10).
@@ -534,24 +937,82 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 			return errors.New("refused: a deleted account needs --report")
 		}
 	}
-	result, err := e.Auth.Ban(ctx, id, rule, reportID)
+	basis := "account"
+	switch {
+	case report != "":
+		basis = "messages"
+	case commentReport != "":
+		basis = "comments"
+	case reason != "":
+		basis = reason
+	}
+	rev, err := optRev(flags)
 	if err != nil {
 		return err
 	}
-	e.printf("%s: %s (rule %d)\n", id, result, rule)
-	return e.logRow(ctx, "ban", &id, reportID, &rule, reason)
+	gen, err := e.optGeneration(flags)
+	if err != nil {
+		return err
+	}
+	var logged *ids.ID
+	if reportID != nil {
+		logged = &reportID.ID
+	}
+	// The audit row commits with the ban: a ban is never applied unlogged.
+	audit := func(ctx context.Context, tx pgx.Tx) error {
+		return e.logRowIn(ctx, tx, "ban", &id, logged, &rule, reason)
+	}
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), audit)
+	if err != nil {
+		return err
+	}
+	line := fmt.Sprintf("%s: %s (rule %d)  %s", id, res.Result, res.Rule, e.handleOf(ctx, id))
+	if res.Event != nil {
+		line += fmt.Sprintf("  decision %s rev %d  at %s", res.Event.ID, res.Event.Rev, res.Event.At.UTC().Format(time.RFC3339))
+	}
+	e.printf("%s\n", line)
+	return nil
 }
 
-func (e *Env) unban(ctx context.Context, who string) error {
-	id, err := ids.Parse(who)
-	if err != nil {
-		return errors.New("an account id is needed")
+// unban is moderation 7.6, with the ban's decision (design §5): --rev
+// when the account has one, --mistake to retract it while nobody was told.
+func (e *Env) unban(ctx context.Context, who string, flags map[string]string) error {
+	// Before anything is read or changed (review 70): unban --mistake
+	// retracts a ban nobody was told of; there is no silent unban.
+	if flags["silent"] == "1" {
+		return errors.New("--silent is only for comments remove (unban --mistake retracts a ban nobody was told of)")
 	}
-	if err := e.Auth.Unban(ctx, id); err != nil {
+	id, err := e.account(ctx, who)
+	if err != nil {
 		return err
 	}
-	e.printf("%s: unbanned. Its inviter's hold is not cleared (invite release).\n", id)
-	return e.logRow(ctx, "unban", &id, nil, nil, "")
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	gen, err := e.optGeneration(flags)
+	if err != nil {
+		return err
+	}
+	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
+		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
+	}
+	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit})
+	if err != nil {
+		return err
+	}
+	line := fmt.Sprintf("%s: %s  %s", id, res.Result, e.handleOf(ctx, id))
+	if res.Event != nil {
+		line += fmt.Sprintf("  decision %s", res.Event.ID)
+	}
+	if res.Note != "" {
+		line += "  (" + res.Note + ")"
+	}
+	if res.Result == "unbanned" {
+		line += ". Its inviter's hold is not cleared (invite release)."
+	}
+	e.printf("%s\n", line)
+	return nil
 }
 
 // inviteMint mints codes with no inviter, for the first account and for
@@ -574,7 +1035,13 @@ func (e *Env) inviteMint(ctx context.Context, count string) error {
 	return e.logRow(ctx, "invite mint", nil, nil, nil, strconv.Itoa(n))
 }
 
-func (e *Env) inviteHold(ctx context.Context, who string, hold bool) error {
+// inviteHold is invite hold|release: the flag set and its log row, in one
+// transaction. An operator set-up verb with no person's content at stake:
+// it takes no --generation (the lead, 2026-12-11; docs/decisions.md).
+func (e *Env) inviteHold(ctx context.Context, who string, hold bool, flags map[string]string) error {
+	if err := noGeneration(flags); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(who, "@") {
 		return errors.New("an @handle is needed")
 	}
@@ -582,15 +1049,44 @@ func (e *Env) inviteHold(ctx context.Context, who string, hold bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE accounts SET invite_hold = $2 WHERE id = $1`, id, hold); err != nil {
-		return err
-	}
 	name := "invite release"
 	if hold {
 		name = "invite hold"
 	}
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET invite_hold = $2 WHERE id = $1`, id, hold); err != nil {
+			return err
+		}
+		return e.logRowIn(ctx, tx, name, &id, nil, nil, "")
+	}); err != nil {
+		return err
+	}
 	e.printf("%s: invite_hold = %v\n", who, hold)
-	return e.logRow(ctx, name, &id, nil, nil, "")
+	return nil
+}
+
+// noGeneration refuses --generation on a verb that does not take it.
+func noGeneration(flags map[string]string) error {
+	if _, ok := flags["generation"]; ok {
+		return errors.New("--generation is only for ban and unban")
+	}
+	return nil
+}
+
+// optGeneration reads --generation: the account as the operator read it
+// (account history's generation, an opaque token, review 88-2). ban and
+// unban take it; without it they act and warn on stderr (it becomes
+// required once the moderation tool passes it).
+func (e *Env) optGeneration(flags map[string]string) (*string, error) {
+	v, ok := flags["generation"]
+	if !ok {
+		e.warnf("warning: no --generation: the account is not checked to be as you read it (account history prints it)\n")
+		return nil, nil
+	}
+	if v == "" {
+		return nil, errors.New("--generation <token> (account history) is needed with the flag")
+	}
+	return &v, nil
 }
 
 // away sets or clears settings.away_until (moderation 7.4): while it is in
@@ -664,7 +1160,13 @@ func (e *Env) gateOff(ctx context.Context) error {
 	return e.logRow(ctx, "gate off", nil, nil, nil, "")
 }
 
-func (e *Env) moderators(ctx context.Context, who string, add bool) error {
+// moderators is moderators add|remove: the change and its log row in one
+// transaction. An operator set-up verb with no person's content at stake:
+// it takes no --generation (the lead, 2026-12-11; docs/decisions.md).
+func (e *Env) moderators(ctx context.Context, who string, add bool, flags map[string]string) error {
+	if err := noGeneration(flags); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(who, "@") {
 		return errors.New("an @handle is needed")
 	}
@@ -675,15 +1177,23 @@ func (e *Env) moderators(ctx context.Context, who string, add bool) error {
 	name := "moderators remove"
 	if add {
 		name = "moderators add"
-		_, err = e.Pool.Exec(ctx, `INSERT INTO moderators (account_id, since) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, e.Clock.Now())
-	} else {
-		_, err = e.Pool.Exec(ctx, `DELETE FROM moderators WHERE account_id = $1`, id)
 	}
-	if err != nil {
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var err error
+		if add {
+			_, err = tx.Exec(ctx, `INSERT INTO moderators (account_id, since) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, e.Clock.Now())
+		} else {
+			_, err = tx.Exec(ctx, `DELETE FROM moderators WHERE account_id = $1`, id)
+		}
+		if err != nil {
+			return err
+		}
+		return e.logRowIn(ctx, tx, name, &id, nil, nil, "")
+	}); err != nil {
 		return err
 	}
 	e.printf("%s %s\n", name, who)
-	return e.logRow(ctx, name, &id, nil, nil, "")
+	return nil
 }
 
 // status is operations 9.5's status.
@@ -792,6 +1302,19 @@ func (e *Env) status(ctx context.Context) error {
 		}
 	}
 	e.printf("\nbans: %d objects, %d problems\n", len(objects), problems)
+	// The decisions against the bans (design §6): a previous build or a
+	// crash can leave one without the other; notices backfill repairs both.
+	// A decision of an earlier ban (the previous build unbanned and banned
+	// again) counts as stale too (review 74), by the backfill's own rule.
+	noEvent, stale, err := modevents.BanDecisionGaps(ctx, e.Pool)
+	if err != nil {
+		return err
+	}
+	if noEvent+stale > 0 {
+		e.printf("decisions: %d banned accounts without a ban decision, %d ban decisions not the account's ban as it stands (run notices backfill)\n", noEvent, stale)
+	} else {
+		e.printf("decisions: every ban has its decision\n")
+	}
 	return nil
 }
 

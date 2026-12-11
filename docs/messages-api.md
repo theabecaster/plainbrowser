@@ -94,6 +94,7 @@ The server checks, on every request, after the session (auth spec):
 | People Nearby (§8A) | A bound session, for its own account; resolve only while the caller has a live token |
 | Site Comments reads (`read`, `replies`, `get`, `one`; §16a) | Anyone: no session, and `Authorization` is never read |
 | Site Comments writes (§16a) | A bound session; delete for the comment's author only |
+| Moderation notices (§12b) | Any session of the account, banned, unbound or without a handle too; its own entries only |
 
 Anything else is 403 `forbidden` (404 `not_found` where existence itself is private: conversations
 and attachments to non-members).
@@ -831,6 +832,96 @@ as on every route. Every member below is required and no other is accepted (400 
   report" push as for other reports. Deleted 90 days after receipt (job `expire_ai_reports`).
 - Fixture: `docs/messages-fixtures/ai-reports.json` (query cuts, URL cases, bodies and answers),
   read by the Go handler tests and the app's tests.
+
+### 12b. Moderation notices (2026-12-09, branch `mod-notices`)
+
+The affected person's side of moderation (docs/research/mod-notices-design.md §4, §6, §7). What
+Plain did to the person's own comment or account, the rule, and an appeal; and, for a person
+who reported, whether Plain acted. The server records every decision whatever the flag says;
+the four routes below answer only while `PLAIN_MOD_NOTICES` is `routes` or `all` (default
+`off`): otherwise every one is 404 `not_found`, and the app shows no Notices row and keeps the
+ban notice's support link.
+
+All four take any session of the account, **banned, unbound or without a handle too**
+(`NeedBanOK`), read and write only the caller's own entries, and answer `Cache-Control:
+no-store`. Another person's id, a silent entry and a retracted one are 404 `not_found`.
+
+**Notice**, the one shape every route returns (times are Unix milliseconds):
+
+```
+Notice = {
+  "id": "<uuid>",            // the decision
+  "rev": 3,                  // rises at each change the person should hear of
+  "kind": "comment" | "ban" | "report",
+  "phase": "hidden" | "removed" | null,         // comment only
+  "rule": 1..11 | null,                         // null for a hidden comment and for a report entry
+  "auto": false,             // true only while a comment is hidden by the automatic hold (reports by 3+ people)
+  "basis": "comments" | "messages" | "account" | null,  // ban only: what it was for
+  "at": <ms>,                // when the restriction began (a report entry: when the report was sent)
+  "changed_at": <ms>,
+  "host": "example.com" | null,                 // comment, and a comment report's site
+  "text": "…" | null,        // the person's own comment text as it was; null for a ban and a report entry
+  "state": "active" | "reversed" | "closed",    // closed: the author deleted the comment; a report entry is always closed
+  "restored": true | false | null,              // a reversed comment: readable again or not
+  "outcome": "acted" | "no_action" | null,      // report entry only: "Plain acted on it." / "No rule was broken."
+  "appeal": null | {"state": "waiting" | "upheld" | "reversed" | "withdrawn", "at": <ms>,
+                    "answered_at": <ms> | null, "answer": "kept" | "rule" | "context" | null,
+                    "note": "…" | null},        // of the current decision only
+  "can_appeal": true,        // active, not yet appealed, shown, window open
+  "appeal_until": <ms> | null,                  // null until the decision has been shown
+  "seen": true,              // seen_rev >= rev
+  "toast": false,            // this revision deserves a toast, no app has acknowledged it, and the decision is still its target's
+  "claimed": false           // seen, this session's acknowledgment counted it, and the decision is still its target's: its toast alone
+}
+```
+
+No member carries a reporter, a report's words or a count of reports. A value the app does not
+know (`kind`, `phase`, `answer`, `outcome`) shows the entry's date and "Questions:
+plainbrowser.com/support". Answer codes: `kept` "Plain kept its decision.", `rule` "This broke
+the rule named above.", `context` "Plain looked at the comments around it."; `note` is the
+operator's own words (at most 280 characters, no links, no other handles).
+
+| Route | Answers |
+|---|---|
+| `GET /v1/account/notices[?before=<cursor>]` | 200 `{"notices": [Notice], "unseen": n, "next": "<cursor>" \| null}`. Order: the standing ban; entries with a waiting appeal; unseen ones; the rest; inside each, newest `changed_at` first. 50 a page; pass `next` as `before` for the next. A cursor the server did not make: 400 `bad_request`. Reading changes nothing |
+| `GET /v1/account/notices/{id}` | 200 `{"notice": Notice}` |
+| `POST /v1/account/notices/seen` `{"seen": [{"id": "<uuid>", "rev": 3}]}` | 1 to 50 entries. The app sends this **before** it draws an entry (a toast, or a row on Notices) at that revision. A `rev` equal to the entry's marks it seen and, the first time the current decision is shown, sets `appeal_until` (90 days). An older `rev` changes nothing; a higher one refuses the whole call, 400 `bad_request`. 200 `{"notices": [Notice]}`: each named entry as it now stands (a retracted or unknown id is left out). Show what comes back, and acknowledge a newer `rev` in turn. Of two phones that acknowledge the same revision at once, only the one whose entry comes back `"claimed": true` shows its toast |
+| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "hidden" \| "removed" \| "ban", "rev": 3}` | 200 `{"notice": Notice}`. 400 `bad_request` (text out of bounds, a member missing); 404 `not_found`; 409 `changed` with `"notice"` (the phase or revision moved on: show the new decision, keep the draft); 409 `appeal_exists` with `"notice"` (a lost answer: show it); 409 `appeal_closed` with `"notice"` (not active, not yet acknowledged as shown, or past `appeal_until`); 409 `moved` with `"notice"` (the decision's target changed since it, by the previous build during a deploy, and the server has not decided again yet: nothing is stored; the app, which does not know the code, keeps the words and offers Try Again); 429 `rate_limited` |
+
+The appeal's text: line breaks become spaces; control, format and bidi characters are dropped;
+the ends are trimmed; then 10 to 1,000 characters (Unicode scalars) and at most 4,000 bytes. The
+app mirrors 10 and 1,000 in `FixedChoices` (`moderationAppealMinCharacters`,
+`moderationAppealMaxCharacters`). One appeal per decision, ever: a hold and the removal after it
+are two decisions, so a removal can be appealed after its hold was.
+
+Limits (all on the server): reads 120 an hour per account (`notices_read`; every appeal call, refused
+or malformed or not, counts as one, before its body is read); acknowledgments 120 an
+hour per account (`notices_seen`); appeals 3 a day per account, 3 a day per device (a bound
+session's), 10 a day per source address (`appeal_account`, `appeal_device`, `appeal_addr`). A
+refused or failed appeal counts toward none of these three (only toward the reads, as every
+signed-in, well-formed appeal call does).
+
+**The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
+unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
+`{"aps": {"alert": {"loc-key": "An update about your account"}}}`, collapse id `plain.account`, no
+rule, site or handle. It waits 10 minutes after the action, at most 2 an account a day (more are
+dropped; the toast covers them). The key is the approved English text itself, as the message
+push sends `NEW_MESSAGE`: the app's strings give it in the phone's language, and an app with no
+entry for it (old builds) shows exactly that text. A tap opens Plain; the app opens the Passport.
+Old builds show the same text and open Plain.
+
+**What the app does** (design §4): read the list when Plain becomes active with a session; a
+Passport row "Notices" only while the list has an entry; the gravest unseen `toast: true` entry
+(ban, then removal, then answers) becomes the shell's toast after a `seen` call agrees; opening
+Notices acknowledges the entries on screen. A decision whose target changed since (an unban the
+person has not seen, then a new ban; the previous build's change during a deploy) asks for no
+toast and claims none: the newest decision tells. Such an acknowledgment counts the entry seen,
+but spends no toast and starts no appeal window. If the server later takes the decision as it
+stands (the backfill), that is always a new revision, so an app replaces what it read of the old
+one: unseen, with its toast when one was owed and never claimed, and its window starting at the
+next acknowledgment. A banned account keeps the Passport's ban notice,
+whose "Ask for a Review" opens the appeal field when the ban's Notice has `can_appeal`. Report
+entries ("Report reviewed") are quiet: never a toast.
 
 ## 13. Push payloads
 

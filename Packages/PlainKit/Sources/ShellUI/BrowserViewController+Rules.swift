@@ -52,7 +52,8 @@ extension BrowserViewController {
         } else if tab.loadError != nil, !tab.isLoading {
             state.condition = .failed
         } else {
-            state.condition = tab.isLoading ? .loading : .loaded
+            // A load still waiting to start (`Tab.askedURL`) is loading: Stop drops it.
+            state.condition = tab.isLoading || tab.askedURL != nil ? .loading : .loaded
         }
         state.canGoBack = canGoBack
         state.canGoForward = tab.canGoForward

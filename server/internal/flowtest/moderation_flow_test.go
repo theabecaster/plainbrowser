@@ -322,10 +322,10 @@ func TestReportsAndBan(t *testing.T) {
 	for _, args := range [][]string{
 		{"ban", "@ana"},
 		{"ban", "@ana", "--rule", "2"},
-		{"ban", "@ana", "--rule", "12", "--reason", "x"},
-		{"ban", "@ana", "--rule", "2", "--report", id.String(), "--reason", "x"},
+		{"ban", "@ana", "--rule", "12", "--reason", "account"},
+		{"ban", "@ana", "--rule", "2", "--report", id.String(), "--reason", "account"},
 		{"ban", "@ben", "--rule", "2", "--report", id.String()},
-		{"ban", "@nobody", "--rule", "2", "--reason", "x"},
+		{"ban", "@nobody", "--rule", "2", "--reason", "account"},
 	} {
 		if _, err := e.ops(args...); err == nil {
 			t.Fatalf("%v succeeded", args)
@@ -388,7 +388,7 @@ func TestReportsAndBan(t *testing.T) {
 	if out = e.mustOps("reports", "list"); !strings.Contains(out, "closed") || !strings.Contains(out, "hold") {
 		t.Fatalf("a held report is not listed:\n%s", out)
 	}
-	if n := e.count(`SELECT count(*) FROM ops_log`); n != 6 { // moderators add, show, ban twice, close, hold
+	if n := e.count(`SELECT count(*) FROM ops_log`); n != 5 { // moderators add, show, ban (the repeat changed nothing), close, hold
 		t.Fatalf("%d ops_log rows", n)
 	}
 	if n := e.count(`SELECT count(*) FROM ops_log WHERE note LIKE '%See you%'`); n != 0 {
@@ -419,6 +419,14 @@ func TestReportsAndBan(t *testing.T) {
 		t.Fatal("a released report went before 7 days")
 	}
 	e.clock.Advance(7*24*time.Hour + time.Second)
+	e.run("expire_reports")
+	// The standing ban rests on it (mod-notices: report_holds), at most 180
+	// days after the ban.
+	if n := e.count(`SELECT count(*) FROM reports`); n != 1 {
+		t.Fatal("a report a ban rests on went")
+	}
+	e.clock.Advance(83 * 24 * time.Hour)
+	e.run("expire_mod_events")
 	e.run("expire_reports")
 	if n := e.count(`SELECT count(*) FROM reports`); n != 0 {
 		t.Fatal("a released report stayed")
@@ -640,7 +648,7 @@ func TestPendingCase(t *testing.T) {
 	}
 	// A deleted account needs --report; the item still verifies from the
 	// kept list history, and the ban proceeds with the case's tags.
-	if _, err := e.ops("ban", ana.account.String(), "--rule", "3", "--reason", "x"); err == nil {
+	if _, err := e.ops("ban", ana.account.String(), "--rule", "3", "--reason", "account"); err == nil {
 		t.Fatal("a deleted account was banned without a report")
 	}
 	out := e.mustOps("reports", "show", id.String())

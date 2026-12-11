@@ -212,6 +212,14 @@ import Testing
         }) ?? nil) ?? [:]
     }
 
+    /// The pins in the order the gallery shows them, oldest first.
+    private func galleryPinOrder(_ d: TestDevice) async -> [String] {
+        let store = await d.engine.store
+        return ((try? await store?.read { db in
+            try Row.fetchAll(db, sql: "SELECT item FROM gallery_pin ORDER BY pinned_order").map { $0["item"] as String }
+        }) ?? nil) ?? []
+    }
+
     private func settingsPending(_ d: TestDevice) async -> Bool {
         let store = await d.engine.store
         return ((try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil) != nil
@@ -264,7 +272,9 @@ import Testing
         let chat = try await dm(ana1, with: "ben")
         let x = await ana1.send("one more", in: chat)
         let y = await ana1.send("and another", in: chat)
-        try await eventually("ben has them") { await ben.texts(in: chat).count == 2 }
+        let z = await ana1.send("a third", in: chat)
+        let w = await ana1.send("a fourth", in: chat)
+        try await eventually("ben has them") { await ben.texts(in: chat).count == 4 }
         let ana2 = try await phone(of: ana1, name: "ana")
         // The record full: pins of messages not here (kept, waiting for them).
         let full = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
@@ -296,6 +306,26 @@ import Testing
             return two[ky] == 0 && two[full[1]] == nil
         }
         #expect(await galleryPins(ana1)[ky] == 0)
+
+        // Two pins while full, kept together: both this phone's own, in the order they were
+        // made, after the one kept before (review code-10).
+        let kz = try galleryKey(z), kw = try galleryKey(w)
+        // The record full again (ky took full[1]'s place; full[0]'s is free).
+        let filler = MessagesEngine.galleryKey(message: .random(), attachment: 0)
+        #expect(await ana1.engine.noteSettings([MessagesEngine.SettingsOp.galleryPin(chat, filler, true)]))
+        try await eventually("full again") {
+            let pending = await settingsPending(ana1)
+            return await galleryPins(ana2)[filler] == 0 && !pending
+        }
+        await server.hold("/v1/account/settings")
+        #expect(await ana1.engine.setGalleryPinned(true, key: kz, conversationID: chat))
+        #expect(await ana1.engine.setGalleryPinned(true, key: kw, conversationID: chat))
+        await server.release("/v1/account/settings")
+        try await eventually("settled") { await settingsPending(ana1) == false }
+        let pins = await galleryPins(ana1)
+        #expect(pins[kz] == 1 && pins[kw] == 1, "kept on this phone only")
+        let order = await galleryPinOrder(ana1).filter { [kx, kz, kw].contains($0) }
+        #expect(order == [kx, kz, kw])
         await stop(ana1, ana2, ben)
     }
 

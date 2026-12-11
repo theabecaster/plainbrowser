@@ -140,6 +140,31 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertEqual(first.label, label, "the pinned link shows first")
     }
 
+    /// Files pin too: hold a file, Pin, and it shows first with the pin's mark; Unpin puts it
+    /// back (the owner asked for pins in every tab; independent review 7).
+    func testPinAFileShowsItFirst() throws {
+        let app = launch()
+        openInfo(app)
+        pick(app, "Files")
+        let files = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
+        XCTAssertTrue(files.firstMatch.waitFor(timeout: 10), "files show")
+        let row = try XCTUnwrap(files.allElementsBoundByIndex.first { $0.isHittable && ($0.value as? String ?? "").isEmpty }, "an unpinned file on screen")
+        let label = row.label
+        row.press(forDuration: 0.8)
+        let pin = app.buttons["chat.gallery.pin"].firstMatch
+        XCTAssertTrue(pin.waitFor(timeout: 5), "the menu offers Pin")
+        pin.tap()
+        let first = files.firstMatch
+        let pinned = NSPredicate { _, _ in first.label == label && (first.value as? String ?? "").contains("Pinned") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pinned, object: nil)], timeout: 5), .completed, "the pinned file shows first")
+        first.press(forDuration: 0.8)
+        let unpin = app.buttons["chat.gallery.unpin"].firstMatch
+        XCTAssertTrue(unpin.waitFor(timeout: 5), "the menu offers Unpin")
+        unpin.tap()
+        let back = NSPredicate { _, _ in !files.allElementsBoundByIndex.contains { $0.label == label && ($0.value as? String ?? "").contains("Pinned") } }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 5), .completed, "unpinned, it loses the mark")
+    }
+
     /// Show in Chat closes Info and the chat goes to the message: an older one, off screen where
     /// the chat opened, comes on screen.
     func testShowInChatClosesInfo() throws {

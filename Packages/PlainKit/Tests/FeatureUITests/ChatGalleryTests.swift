@@ -195,13 +195,15 @@ import UIKit
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        controller.view.layoutIfNeeded()
-        // "Nothing happens" checks: a pause lets a read or decode that should not start show
-        // itself; a slow Mac only makes them pass (docs/testing.md).
-        try await Task.sleep(for: .milliseconds(300))
-        controller.view.layoutIfNeeded()
+        // The first page read and told to the visit: what follows checks what came of it, not a
+        // pause (review code-10).
+        try await until(controller, "the first page is read and noted", each: { controller.view.layoutIfNeeded() }) {
+            controller.coverListed && !host.noted.isEmpty
+        }
         controller.collectionView.contentOffset.y = 600
         controller.view.layoutIfNeeded()
+        // "Nothing happens" check: a pause lets a decode that should not start show itself; a
+        // slow Mac only makes it pass (docs/testing.md).
         try await Task.sleep(for: .milliseconds(300))
         #expect(controller.listedMedia == 0)
         #expect(controller.decodesStarted == 0)
@@ -286,26 +288,190 @@ import UIKit
         #expect(!controller.listedForTest.contains { $0.message == item.message })
     }
 
-    /// A tap during a read again waits for it: an item whose message was unsent meanwhile opens
-    /// nothing, and Save refuses it (review code-9: the cached list alone let it through).
-    @MainActor @Test func aTapOrSaveDuringAReadAgainWaitsForIt() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
+    enum GateAction: String, CaseIterable, Sendable { case tap, save, share, pin }
+    enum ReadPhase: String, CaseIterable, Sendable { case settled, changeNotTakenIn, readUnderWay }
+
+    /// Every action on an item goes through Info's one gate (lead, review code-10): a tap, Save's
+    /// permission, Share and Pin, at each phase of a read. Settled, it runs at once. While a
+    /// change the model published is not taken in yet, or a read again is under way, it is held,
+    /// then runs once the read lands, on the item as it is then: an item whose message was
+    /// unsent meanwhile is refused and nothing of the action happens.
+    @MainActor @Test(arguments: GateAction.allCases, ReadPhase.allCases)
+    func anActionWaitsForTheReadAndRunsOnlyOnWhatIsStillThere(_ action: GateAction, _ phase: ReadPhase) async throws {
+        for itemGoes in [false, true] {
+            let model = MessagesFixtureModel(.hidden)
+            let chat = MessagesFixtureModel.MediaConversation.ivy
+            let host = StubHost()
+            host.hidesMedia = false
+            let (controller, window) = try await openInfo(model, chat, host: host)
+            let media = controller.listedForTest.filter { $0.media != nil }
+            let item = try #require(media.first { $0.media?.state == .ready && $0.media?.file != nil } ?? media.first)
+            let other = try #require(controller.listedForTest.first { $0.message != item.message })
+            let what = "\(action) \(phase) \(itemGoes ? "gone" : "kept")"
+            // The change: the item's message unsent, or another item pinned (the item stays).
+            let change = {
+                if itemGoes { model.unsend(item.message, in: chat) } else { model.setGalleryPinned(true, item: other, in: chat) }
+            }
+            switch phase {
+            case .settled:
+                change()
+                try await until(controller, "the change is read") { !controller.readingForTest }
+                #expect(controller.listedForTest.contains { $0.id == item.id } != itemGoes, "\(what): the list has the change")
+            case .changeNotTakenIn:
+                change()
+                #expect(controller.changeUnreadForTest, "\(what): Info has not taken the change in yet")
+            case .readUnderWay:
+                model.holdsGalleryReads = true
+                change()
+                try await until(controller, "the read again starts") { controller.refreshingForTest }
+                #expect(!controller.changeUnreadForTest && controller.readingForTest, "\(what): a read again is under way")
+            }
+            let traced = controller.gateTraceForTest.count
+            var saved: Bool?
+            switch action {
+            case .tap: controller.tapForTest(item.id)
+            case .save: controller.saveForTest(item.id) { saved = $0 }
+            case .share: controller.shareForTest(item.id)
+            case .pin: controller.pinForTest(item.id, true)
+            }
+            if phase != .settled {
+                #expect(controller.heldForTest == 1, "\(what): held at the gate")
+                #expect(controller.gateTraceForTest.count == traced && saved == nil, "\(what): nothing ran yet")
+                model.holdsGalleryReads = false
+                try await until(controller, "the read lands and the gate lets go") {
+                    controller.heldForTest == 0 && controller.gateTraceForTest.count > traced
+                }
+            }
+            let trace = try #require(controller.gateTraceForTest.last)
+            #expect(trace.id == item.id && trace.ran == !itemGoes, "\(what): \(trace.ran ? "ran" : "refused")")
+            // What the action does, only when it ran.
+            switch action {
+            case .tap:
+                #expect((controller.presentedViewController != nil || controller.openWhenHereForTest == item.id) == !itemGoes, "\(what)")
+            case .save:
+                #expect(saved == !itemGoes, "\(what)")
+            case .share:
+                #expect((controller.presentedViewController is UIActivityViewController) == !itemGoes, "\(what)")
+            case .pin:
+                #expect((model.galleryPins[chat]?.contains(item.id) ?? false) == !itemGoes, "\(what)")
+            }
+            controller.presentedViewController?.dismiss(animated: false)
+            window.isHidden = true
+        }
+    }
+
+    /// Share's sheet is anchored to the item's cell where it is when the sheet opens, brought on
+    /// screen when it is listed but scrolled away (an iPad's sheet needs its place; independent
+    /// review 7).
+    @MainActor @Test func shareAnchorsToTheItemsCellAsItIsNow() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
-        let item = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil } ?? controller.listedForTest.first)
-        #expect(await controller.saveAllowedForTest(item.id), "listed and not covered: allowed")
-        model.unsend(item.message, in: chat)
-        // The change reaches Info: the tab is read again.
-        try await until(controller, "the change reaches Info") {
-            controller.readingForTest || !controller.listedForTest.contains { $0.id == item.id }
+        // One listed but not on screen.
+        controller.view.layoutIfNeeded()
+        let away = try #require(controller.listedForTest.first { controller.cellForTest($0.id) == nil && $0.media?.file != nil })
+        controller.shareForTest(away.id)
+        let sheet = try #require(controller.presentedViewController as? UIActivityViewController)
+        let cell = try #require(controller.cellForTest(away.id), "brought on screen")
+        let popover = try #require(sheet.popoverPresentationController)
+        #expect(popover.sourceView === cell)
+        sheet.dismiss(animated: false)
+    }
+
+    /// The chat going while Info shows it (deleted here or on another phone) ends everything at
+    /// once (lead, independent review 7): what is open over Info closes, every link picture
+    /// decode stops, an action held at the gate is refused, the list empties, and nothing more
+    /// is read or told to the visit.
+    @MainActor @Test func aChatThatGoesEndsEverythingInInfo() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.holdsLinkDecodesForTest = true
+        controller.pickForTest(.links)
+        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.listedForTest.contains { $0.link != nil } && !controller.readingForTest
         }
-        controller.tapForTest(item.id)
-        #expect(await controller.saveAllowedForTest(item.id) == false, "gone once the read landed")
-        #expect(controller.presentedViewController == nil, "the tap opened nothing")
-        #expect(!controller.listedForTest.contains { $0.id == item.id })
+        #expect(controller.linkDecodes > 0, "link pictures are being decoded")
+        let link = try #require(controller.listedForTest.first { $0.link != nil && controller.cellForTest($0.id) != nil })
+        controller.shareForTest(link.id)
+        #expect(controller.presentedViewController is UIActivityViewController, "Share is open")
+        // A read again held, and an action waiting at the gate for it.
+        model.holdsGalleryReads = true
+        let other = try #require(controller.listedForTest.first { $0.id != link.id })
+        model.setGalleryPinned(true, item: other, in: chat)
+        controller.pinForTest(link.id, true)
+        #expect(controller.heldForTest == 1)
+        let noted = host.noted.count
+
+        model.delete(chat)
+        try await until(controller, "Info ends everything") {
+            controller.closedForTest && controller.presentedViewController == nil && controller.heldForTest == 0
+        }
+        #expect(controller.linkDecodes == 0, "no decode left")
+        #expect(controller.listedForTest.isEmpty, "the list is empty")
+        #expect(controller.pageReadsForTest == 0, "no page on its way")
+        #expect(controller.gateTraceForTest.last.map { $0.id == link.id && !$0.ran } == true, "the held Pin is refused")
+        #expect(model.galleryPins[chat]?.contains(link.id) != true)
+        #expect(host.noted.isEmpty && noted > 0, "the visit is told the gallery holds nothing")
+        // The held decodes and reads let go find nothing to keep.
+        let started = controller.linkDecodesStartedForTest
+        controller.holdsLinkDecodesForTest = false
+        model.holdsGalleryReads = false
+        try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
+        #expect(!controller.hasLinkPictureForTest(link))
+        #expect(controller.listedForTest.isEmpty, "a read that lands after is dropped")
+    }
+
+    /// Every item of every tab is reachable: scrolling to the end reads page after page until
+    /// the tab's last, and the list then holds each item once, pins included (independent
+    /// review 7).
+    @MainActor @Test(arguments: [ChatGalleryTab.media, .links, .files])
+    func everyItemIsReachableAcrossPages(_ tab: ChatGalleryTab) async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        if tab != .media { controller.pickForTest(tab) }
+        try await until(controller, "the tab's first page", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == tab && !controller.listedForTest.isEmpty && !controller.readingForTest
+                && controller.listedForTest.allSatisfy { item in
+                    switch (tab, item.content) {
+                    case (.media, .media), (.links, .link), (.files, .file): true
+                    default: false
+                    }
+                }
+        }
+        // Every item the model has for the tab, page by page.
+        var expected = Set((await model.galleryPinned(tab, in: chat, includeHidden: true)).map(\.id))
+        var cursor: ChatGalleryCursor?
+        repeat {
+            let page = await model.galleryPage(tab, in: chat, after: cursor, includeHidden: true)
+            expected.formUnion(page.items.map(\.id))
+            cursor = page.next
+        } while cursor != nil
+        #expect(expected.count > MessagesFixtureModel.galleryPageSize, "more than one page")
+        var pages = 0
+        while !controller.tabAtEndForTest {
+            let before = controller.listedForTest.count
+            let list = controller.collectionView!
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            try await until(controller, "the next page joins", each: { controller.view.layoutIfNeeded() }) {
+                controller.listedForTest.count > before || controller.tabAtEndForTest
+            }
+            pages += 1
+            try #require(pages <= expected.count / MessagesFixtureModel.galleryPageSize + 2, "no more pages than the tab has")
+        }
+        let listed = controller.listedForTest.map(\.id)
+        #expect(listed.count == Set(listed).count, "each item once")
+        #expect(Set(listed) == expected, "every item listed")
     }
 
     /// A link picture still being decoded for an item that is covered stops with it: none is
@@ -317,18 +483,26 @@ import UIKit
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
+        // Decodes wait before they begin, so they are under way when the links are covered.
+        controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
         try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
             !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest
         }
         let links = controller.listedForTest.filter { $0.link != nil }
         #expect(!links.isEmpty)
+        #expect(controller.linkDecodesStartedForTest > 0 && controller.linkDecodes > 0, "link pictures are being decoded")
         host.covered = Set(links.map(\.message))
         host.changed?()
         #expect(controller.linkDecodesForUnlisted == 0)
         #expect(controller.listedForTest.allSatisfy { $0.link == nil })
         // Every decode of what left stops with the same apply: none runs on for what is covered.
         #expect(controller.linkDecodes == 0, "nothing decodes for what is covered")
+        // Let go, each ends without keeping a picture for what is covered.
+        let started = controller.linkDecodesStartedForTest
+        controller.holdsLinkDecodesForTest = false
+        try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
+        #expect(links.allSatisfy { !controller.hasLinkPictureForTest($0) }, "no picture kept for what is covered")
     }
 
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.

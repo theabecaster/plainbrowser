@@ -162,16 +162,28 @@ extension MessagesEngine {
     /// messages it read.
     @discardableResult
     nonisolated static func findGalleryLinks(conversationRow: Int64?, limit: Int = galleryLinkBatch, in db: Database) throws -> Int {
+        try scanGalleryLinks(conversationRow: conversationRow, limit: limit, in: db).read
+    }
+
+    /// `findGalleryLinks`, with the unpins it noted: a pinned link an edit took out of its
+    /// message is unpinned, so it stops taking a place in the account's 200 with no item left to
+    /// unpin it from (independent review 7).
+    nonisolated static func scanGalleryLinks(
+        conversationRow: Int64?, limit: Int = galleryLinkBatch, in db: Database
+    ) throws -> (read: Int, unpinned: [SettingsOp]) {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT t.message_id, m.conversation_id, m.sort_key, m.kind, m.state, m.body, m.card_url, m.mentions FROM gallery_link_todo t
+                SELECT t.message_id, m.conversation_id, m.sort_key, m.kind, m.state, m.body, m.card_url, m.mentions, m.client_id, c.server_id
+                FROM gallery_link_todo t
                 JOIN message m ON m.id = t.message_id
+                LEFT JOIN conversation c ON c.id = m.conversation_id
                 \(conversationRow == nil ? "" : "WHERE t.conversation_id = ?")
                 LIMIT ?
                 """,
             arguments: conversationRow.map { [$0, limit] } ?? [limit]
         )
+        var unpinned = [SettingsOp]()
         for r in rows {
             let id: Int64 = r["message_id"]
             try db.execute(sql: "DELETE FROM gallery_link WHERE message_id = ?", arguments: [id])
@@ -197,9 +209,26 @@ extension MessagesEngine {
                     arguments: [id, Int64(position), r["conversation_id"] as Int64, r["sort_key"] as Int64, url]
                 )
             }
+            // Its pinned links that are no longer in it (an edit) go from the pins.
+            if let server = r["server_id"] as String?, let blob = r["client_id"] as Data?, let client = ID16(blob: blob) {
+                let prefix = client.uuidString + "/l"
+                let now = Set(addresses.map { galleryKey(message: client, link: $0) })
+                let pinned = try Row.fetchAll(
+                    db, sql: "SELECT item FROM gallery_pin WHERE conversation = ? AND substr(item, 1, ?) = ?", arguments: [server, prefix.count, prefix]
+                ).map { $0["item"] as String }
+                unpinned += pinned.filter { !now.contains($0) }.map { .galleryPin(server, $0, false) }
+            }
         }
+        if !unpinned.isEmpty { try keepSettings(unpinned, in: db) }
         // A todo row whose message went meanwhile cascades; one the join could not see is dropped.
-        return rows.count
+        return (rows.count, unpinned)
+    }
+
+    /// The unpins a scan noted: the chats show it, and the account's record takes it.
+    private func syncUnpinned(_ ops: [SettingsOp]) {
+        guard !ops.isEmpty else { return }
+        for chat in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: chat)) }
+        Task { await self.syncSettings() }
     }
 
     /// Reads every waiting message of the chat, then returns (the Links tab's first page waits
@@ -209,11 +238,12 @@ extension MessagesEngine {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLinks)
         defer { Signposts.signposter.endInterval(Signposts.messagesGalleryLinks, interval) }
         while true {
-            let read = await store.attempt("messages.galleryLinks") { db -> Int in
-                guard let row = try db.conversationRowID(conversation) else { return 0 }
-                return try Self.findGalleryLinks(conversationRow: row, in: db)
+            let scan = await store.attempt("messages.galleryLinks") { db -> (read: Int, unpinned: [SettingsOp]) in
+                guard let row = try db.conversationRowID(conversation) else { return (0, []) }
+                return try Self.scanGalleryLinks(conversationRow: row, in: db)
             }
-            guard let read, read > 0 else { return }
+            syncUnpinned(scan?.unpinned ?? [])
+            guard let read = scan?.read, read > 0 else { return }
         }
     }
 
@@ -224,10 +254,11 @@ extension MessagesEngine {
         galleryLinksRunning = true
         defer { galleryLinksRunning = false }
         while active, let store {
-            let read = await store.attempt("messages.galleryLinksBackground") { db -> Int in
-                try Self.findGalleryLinks(conversationRow: nil, in: db)
+            let scan = await store.attempt("messages.galleryLinksBackground") { db -> (read: Int, unpinned: [SettingsOp]) in
+                try Self.scanGalleryLinks(conversationRow: nil, in: db)
             }
-            guard let read, read > 0 else { return }
+            syncUnpinned(scan?.unpinned ?? [])
+            guard let read = scan?.read, read > 0 else { return }
             try? await Task.sleep(for: .milliseconds(50))
         }
     }

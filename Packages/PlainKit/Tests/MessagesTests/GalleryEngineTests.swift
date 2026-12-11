@@ -516,6 +516,37 @@ import Testing
         #expect(again.isEmpty)
     }
 
+    /// A pinned link an edit takes out of its message is unpinned when the message is read
+    /// again, so it stops taking a place in the account's 200 with no item left to unpin it
+    /// from; a pinned link the edit keeps stays (independent review 7).
+    @Test func anEditThatDropsAPinnedLinkUnpinsIt() async throws {
+        var world = try World()
+        try await world.setUp()
+        let message = try await world.message(kind: .text, body: "https://one.example.com and https://two.example.com")
+        try await world.findLinks()
+        var byHost = [String: String]()
+        for item in try await world.all(.links) {
+            if case .link(let link) = item.content, let host = link.url.host() { byHost[host] = item.key }
+        }
+        let one = try #require(byHost["one.example.com"]), two = try #require(byHost["two.example.com"])
+        try await world.pin(one)
+        try await world.pin(two)
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["just https://two.example.com", message.row])
+        }
+        let chat = world.chat.uuidString
+        let scan = try await world.store.write { db in try MessagesEngine.scanGalleryLinks(conversationRow: nil, in: db) }
+        #expect(scan.unpinned.compactMap { op -> String? in
+            if case .galleryPin(chat, let item, false) = op { return item }
+            return nil
+        } == [one])
+        #expect(try await world.pinned(.links).items.map(\.key) == [two])
+        // Noted for the account's record, as any unpin.
+        let pending = try await world.store.read { db in try db.engineValue("settings.pending") }
+        let ops = try JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: try #require(pending))
+        #expect(ops.contains { if case .galleryPin(chat, one, false) = $0 { true } else { false } })
+    }
+
     /// On disk: a pin and a page survive closing and opening the store again (a relaunch).
     @Test func pinsAndPagesSurviveAReopenOnDisk() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-gallery-\(UUID().uuidString)")

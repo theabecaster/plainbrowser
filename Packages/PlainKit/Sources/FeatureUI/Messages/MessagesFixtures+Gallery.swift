@@ -16,6 +16,7 @@ extension MessagesFixtureModel {
     nonisolated static let galleryPageSize = 120
 
     public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
+        if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
         galleryReads += 1
         let all = galleryItems(tab, in: conversation).filter { includeHidden || !$0.isHidden }
         let start = Int(cursor?.row ?? 0)
@@ -25,6 +26,7 @@ extension MessagesFixtureModel {
     }
 
     public func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] {
+        if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
         galleryReads += 1
         let pins = galleryPins[conversation] ?? []
         let byID = Dictionary(galleryItems(tab, in: conversation).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -186,9 +188,18 @@ extension MessagesFixtureModel {
             let site = sites[i % sites.count]
             let url = URL(string: "https://\(site)/\(i)") ?? URL(fileURLWithPath: "/")
             let message = Self.id(500_000 + i)
+            // A post card has its small picture, as a card's row does in the app.
+            let isCard = i % 3 != 0
+            let thumb: Data? = isCard ? {
+                let key = "link-\(i % 6)"
+                if let data = thumbs[key] { return data }
+                let data = FixturePictures.jpeg(index: i % 6, aspect: 1.0, width: 24)
+                thumbs[key] = data
+                return data
+            }() : nil
             only.append(ChatGalleryItem(
                 id: "\(message.uuidString.lowercased())/l0", message: message, sender: people[i % 5], isOwn: false, date: when(i, of: 400),
-                content: .link(ChatGalleryLink(url: url, title: i % 3 == 0 ? nil : "Trail notes, part \(i)", isCard: i % 3 != 0))
+                content: .link(ChatGalleryLink(url: url, title: isCard ? "Trail notes, part \(i)" : nil, isCard: isCard, thumb: thumb))
             ))
         }
         for i in 0..<200 {

@@ -547,12 +547,15 @@ extension MessagesEngine {
         let hidden = (record["hidden"] as? [String: Any]) ?? [:]
         let missing = last.values.filter { $0.on && !((hidden[$0.conversation] as? [String])?.contains($0.message) ?? false) }
         // Gallery pins the same way (chat-gallery design §7.2).
-        var lastPins: [String: (conversation: String, item: String, on: Bool)] = [:]
-        for op in ops {
-            if case .galleryPin(let c, let i, let on) = op { lastPins[c + "/" + i] = (c, i, on) }
+        // With where each was made: several kept together keep the order they were pinned in
+        // (review code-10: a dictionary's order took it).
+        var lastPins: [String: (conversation: String, item: String, on: Bool, at: Int)] = [:]
+        for (at, op) in ops.enumerated() {
+            if case .galleryPin(let c, let i, let on) = op { lastPins[c + "/" + i] = (c, i, on, at) }
         }
         let pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
         let missingPins = lastPins.values.filter { $0.on && !((pins[$0.conversation] as? [String])?.contains($0.item) ?? false) }
+            .sorted { $0.at < $1.at }
         guard !missing.isEmpty || !missingPins.isEmpty else { return true }
         guard let store else { return false }
         return await store.attempt("messages.keepOverflow") { db -> Void in
@@ -569,9 +572,14 @@ extension MessagesEngine {
                 if case .galleryPin(let c, let i, _) = op { newer.insert(c + "/" + i) }
             }
             for pin in missingPins where !newer.contains(pin.conversation + "/" + pin.item) {
+                // One this phone shows already keeps its place (the pin made it); only a new row
+                // goes to the end.
                 let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
                 try db.execute(
-                    sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)",
+                    sql: """
+                        INSERT INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)
+                        ON CONFLICT (conversation, item) DO UPDATE SET local_only = 1
+                        """,
                     arguments: [pin.conversation, pin.item, order]
                 )
             }

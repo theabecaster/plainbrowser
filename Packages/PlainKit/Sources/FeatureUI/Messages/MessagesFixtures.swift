@@ -96,6 +96,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
     var galleryRevisions: [UUID: Int] = [:]
     /// Pages and pins read, for a test: a covered gallery reads none.
     @ObservationIgnored public internal(set) var galleryReads = 0
+    /// Tests: while true, each gallery read waits before it answers (a read under way a test can
+    /// see); false lets every waiting one go.
+    @ObservationIgnored public var holdsGalleryReads = false {
+        didSet {
+            guard !holdsGalleryReads else { return }
+            let waiting = heldGalleryReads
+            heldGalleryReads = []
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+    @ObservationIgnored var heldGalleryReads: [CheckedContinuation<Void, Never>] = []
     /// Trail Crew's items, which live in its gallery only.
     @ObservationIgnored var galleryOnly: [UUID: [ChatGalleryItem]] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []

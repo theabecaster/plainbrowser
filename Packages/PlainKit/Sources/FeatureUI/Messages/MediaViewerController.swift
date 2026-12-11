@@ -46,6 +46,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// when the list is whole (the conversation's). It answers nil at the end of the list, and
     /// may answer none for now (the next swipe near the end asks again).
     var loadMore: (() async -> [MediaViewerItem]?)?
+    /// The gallery's gate for what leaves Plain (Save, Share): it holds them while the gallery
+    /// reads a change and refuses a photo gone or covered meanwhile (review code-10). Nil in the
+    /// conversation, whose list is the chat's own.
+    var gate: (@MainActor (MediaViewerItem) async -> Bool)?
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -489,8 +493,17 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func share() {
-        guard let file = shown?.media.file else { return }
+        guard let item = shown, let file = item.media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "share")
+        guard let gate else { return presentShare(file) }
+        Task { [weak self] in
+            // Through the gallery's gate first; still this photo on screen once it answers.
+            guard await gate(item), let self, self.view.window != nil, !self.isBeingDismissed, self.shown == item else { return }
+            self.presentShare(file)
+        }
+    }
+
+    private func presentShare(_ file: URL) {
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = shareButton
         present(sheet, animated: true)
@@ -503,8 +516,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         Task { [weak self] in
             // The viewer closed meanwhile (its message covered): nothing is saved.
             let saved = await MediaSaving.save(file, video: video) { [weak self] in
-                guard let self else { return false }
-                return self.view.window != nil && !self.isBeingDismissed
+                guard let self, self.view.window != nil, !self.isBeingDismissed else { return false }
+                // The gallery's gate: held during its read, refused once the photo is gone.
+                guard let gate = self.gate else { return true }
+                return await gate(item)
             }
             guard let self else { return }
             if saved {

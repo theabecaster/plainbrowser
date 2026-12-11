@@ -545,6 +545,9 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 	default:
 		return cfg, errors.New("PLAIN_TEAM_AI is on or off")
 	}
+	if cfg.OffStorefronts, err = parseOffStorefronts(getenv("PLAIN_TEAM_AI_OFF_STOREFRONTS")); err != nil {
+		return cfg, err
+	}
 	switch getenv("PLAIN_TEAM_CHAT_READ") {
 	case "", "off":
 	case "on":

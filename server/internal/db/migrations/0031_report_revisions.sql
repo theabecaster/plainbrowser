@@ -237,11 +237,17 @@ CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
 -- 91-3): a ban the previous build makes while mod_notices runs (its tables
 -- not yet visible to other transactions) keeps its report all the same
 -- (sanctions_kept, below). It stays empty until a ban or a decision.
+-- waits_since: comments_kept made or renewed the keep for a hold or
+-- removal with no decision yet (review 97-3); any decision of that comment
+-- clears it (0032's mod_events_changes_seen). Only then does the retention
+-- job wait for the comment's decision (modevents' commentWaits): a keep
+-- another decision made never does.
 CREATE TABLE report_keeps (
     kind             text NOT NULL CHECK (kind IN ('message', 'comment')),
     report_id        uuid NOT NULL,
     prev_released_at timestamptz,
     kept_until       timestamptz NOT NULL,
+    waits_since      timestamptz,
     PRIMARY KEY (kind, report_id)
 );
 
@@ -368,9 +374,10 @@ BEGIN
     kept := now() + interval '173 days';  -- HoldLife less the release's 7 days
     was := current_setting('plain.keep_write', true);
     PERFORM 1 FROM comment_reports r WHERE r.comment_id = NEW.id ORDER BY r.id FOR UPDATE;
-    INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until)
-    SELECT 'comment', r.id, r.hold_released_at, kept FROM comment_reports r WHERE r.comment_id = NEW.id
-    ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until);
+    INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until, waits_since)
+    SELECT 'comment', r.id, r.hold_released_at, kept, now() FROM comment_reports r WHERE r.comment_id = NEW.id
+    ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until),
+        waits_since = EXCLUDED.waits_since;
     PERFORM set_config('plain.keep_write', 'on', true);
     UPDATE comment_reports r SET hold_released_at = kept
     WHERE r.comment_id = NEW.id AND (r.hold_released_at IS NULL OR r.hold_released_at < kept);

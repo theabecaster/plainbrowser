@@ -101,6 +101,13 @@ BEGIN
         NEW.changes_seen := coalesce((SELECT t.n FROM target_changes t
             WHERE t.target = CASE WHEN NEW.kind = 'comment' THEN 'c:' || NEW.comment_id ELSE 'b:' || NEW.account_id END), 0);
     END IF;
+    -- A decision of a comment made or revised ends the wait 0031's
+    -- comments_kept began for its reports (review 97-3): from now on that
+    -- decision's own holds keep them.
+    IF NEW.kind = 'comment' AND (TG_OP = 'INSERT' OR NEW.rev IS DISTINCT FROM OLD.rev) THEN
+        UPDATE report_keeps k SET waits_since = NULL FROM comment_reports r
+        WHERE k.kind = 'comment' AND k.report_id = r.id AND r.comment_id = NEW.comment_id AND k.waits_since IS NOT NULL;
+    END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER mod_events_changes_seen BEFORE INSERT OR UPDATE OF rev ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_changes_seen();

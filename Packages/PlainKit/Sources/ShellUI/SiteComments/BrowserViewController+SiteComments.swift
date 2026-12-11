@@ -61,7 +61,7 @@ import WebEngine
     var mentionOpen: CommentMentionSignpost?
     /// What the person started in the window that the pool does not count (`commentMentionActions`).
     var personActions = 0
-    /// Counts the window's taps and presses (`watchPersonActivity`).
+    /// Counts the window's taps, keys and typing (`watchPersonActivity`).
     var activityWatcher: PersonActivityWatcher?
     /// Mention routes waiting for the window's ready turn (`whenReadyForCommentMention`).
     var mentionReadyWaiters: [@MainActor () -> Void] = []

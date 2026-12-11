@@ -161,6 +161,8 @@ public final class BrowserWindow: UIWindow {
     /// A finger is on this window now.
     public private(set) var isTouching = false
     private var liftWaiters: [() -> Void] = []
+    /// Counts the person's keys in this window (`PersonActivityWatcher.watch`).
+    weak var activityWatcher: PersonActivityWatcher?
 
     /// Calls `body` once no finger is on this window: now, or when the last one lifts.
     public func whenTouchesLift(_ body: @escaping () -> Void) {
@@ -174,7 +176,11 @@ public final class BrowserWindow: UIWindow {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
             if watchesLaunchInput { noteLaunchTouches(event) }
         }
-        if watchesLaunchInput, event is UIPressesEvent { hasBeenPressed = true }
+        if let presses = event as? UIPressesEvent {
+            if watchesLaunchInput { hasBeenPressed = true }
+            // A key the person pressed, whatever has the keys, for a mention's tap waiting meanwhile.
+            activityWatcher?.notePresses(presses)
+        }
         #if DEBUG
         // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }

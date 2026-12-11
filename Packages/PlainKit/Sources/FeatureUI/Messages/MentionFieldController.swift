@@ -219,7 +219,8 @@ import os
             guard NSMaxRange(range) <= textView.textStorage.length, let whole = textRange(range) else { continue }
             let words = plainWords(person)
             textView.typingAttributes = baseAttributes
-            textView.replace(whole, withText: words)
+            // Plain's change, not the person's (a friend change can bring it).
+            OwnTextEdit.run { textView.replace(whole, withText: words) }
             let length = (words as NSString).length
             // After the name: moved by the change. Inside it: at the end of its words.
             func moved(_ point: Int) -> Int {

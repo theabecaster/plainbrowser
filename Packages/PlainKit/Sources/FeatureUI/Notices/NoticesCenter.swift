@@ -94,8 +94,12 @@ public final class NoticesCenter {
     /// Open appeal fields by entry id.
     public private(set) var appeals: [String: AppealState] = [:]
     /// What the person has written, by entry id: kept through a failure, a change of decision and
-    /// a closed field, until it is sent.
-    public var drafts: [String: String] = [:]
+    /// a closed field, until it is sent. Kept across a quit or a kill too, with the decision it
+    /// was written against (`draftsKey`, review 105-1): gone once sent, emptied or the account
+    /// signs out (`reset`). Never logged.
+    public var drafts: [String: String] = [:] {
+        didSet { saveDrafts() }
+    }
     /// The appeal field that has the keyboard on a Notices screen: which screen, which entry. A row
     /// that turns into a placeholder (a push changed its decision while the person typed) takes
     /// the keyboard back when it returns, on that screen only: a placeholder scrolled away, the
@@ -120,10 +124,19 @@ public final class NoticesCenter {
     @ObservationIgnored private let isOnline: @MainActor () -> Bool
     /// Plain is in front: something it shows can be seen. Out of it, nothing is acknowledged.
     @ObservationIgnored private let inFront: @MainActor () -> Bool
+    /// The server calls under way, from just before each is asked until its answer is taken
+    /// (`call`): the model test waits until each one is held at the server, so its schedule is
+    /// the same on every run (review 104-6).
+    @ObservationIgnored private(set) var callsUnderWay = 0
+    /// Hears each acknowledgment batch as it is decided, before it is asked (the model test checks
+    /// L3 at that moment, review 104-5). Never set in the app.
+    @ObservationIgnored var willAcknowledge: (([String]) -> Void)?
     @ObservationIgnored private let now: () -> Date
     /// Where a toast not yet shown is kept across a quit (nil: in memory only).
     @ObservationIgnored private let defaults: UserDefaults?
     static let pendingKey = "notices.pendingToasts"
+    /// Where the drafts are kept across a quit (with `defaults`).
+    static let draftsKey = "notices.drafts"
     @ObservationIgnored private var lastRead: Date?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var readingID = 0
@@ -163,7 +176,9 @@ public final class NoticesCenter {
     @ObservationIgnored private var limitedUntil: [String: Date] = [:]
     /// The decision each open field was written against (its phase and revision): a send names
     /// it, so a draft never moves to a newer decision without the server saying so (`409 changed`).
-    @ObservationIgnored private var targets: [String: (phase: String, rev: Int)] = [:]
+    @ObservationIgnored private var targets: [String: (phase: String, rev: Int)] = [:] {
+        didSet { saveDrafts() }
+    }
     /// Entries the screen asked to acknowledge as they came on screen, sent together.
     @ObservationIgnored private var asked: Set<String> = []
     @ObservationIgnored private var asking: Task<Void, Never>?
@@ -188,6 +203,26 @@ public final class NoticesCenter {
         // Toasts claimed before a quit and never shown: a later open's, once the server says the
         // entry still stands and was seen (`stillStands`).
         kept = (defaults?.array(forKey: Self.pendingKey) as? [[String: Any]] ?? []).compactMap(Toast.init(saved:))
+        // Words written before a quit or a kill, each with the decision it was written against.
+        for saved in defaults?.array(forKey: Self.draftsKey) as? [[String: Any]] ?? [] {
+            guard let id = saved["id"] as? String, let text = saved["text"] as? String, !text.isEmpty else { continue }
+            drafts[id] = text
+            if let phase = saved["phase"] as? String, let rev = saved["rev"] as? Int { targets[id] = (phase, rev) }
+        }
+    }
+
+    /// Keeps the drafts for after a quit: the non-empty ones, each with its decision.
+    private func saveDrafts() {
+        guard let defaults else { return }
+        let list: [[String: Any]] = drafts.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }.map { id, text in
+            var saved: [String: Any] = ["id": id, "text": text]
+            if let target = targets[id] {
+                saved["phase"] = target.phase
+                saved["rev"] = target.rev
+            }
+            return saved
+        }
+        if list.isEmpty { defaults.removeObject(forKey: Self.draftsKey) } else { defaults.set(list, forKey: Self.draftsKey) }
     }
 
     // MARK: What shows
@@ -258,16 +293,14 @@ public final class NoticesCenter {
         case passport
     }
 
-    /// The account update's tap: no toast over Notices, the list read, then where the Passport
-    /// opens. Nil when another tap took over while the list was read (the caller's task was
-    /// cancelled, say for a conversation's notification): nothing opens over what it showed.
-    public func openFromNotification() async -> NotificationOpen? {
+    /// The account update's tap: no toast over Notices, and where the Passport opens, at once
+    /// (review 105-2): the list is read again behind it (a push means something changed), and
+    /// its entries arrive into the screen already up, with its wait meanwhile. The Passport alone
+    /// only when this server is known to have no Notices; one found to have none by this read
+    /// takes the screen back to the Passport (`NoticesView`).
+    public func openFromNotification() -> NotificationOpen {
         noToastThisOpen()
-        let session = self.session
-        await refresh(force: true)
-        // A sign-out meanwhile: nothing of that account opens (a server without Notices still
-        // opens the Passport).
-        guard !Task.isCancelled, session == self.session else { return nil }
+        Task { await refresh(force: true) }
         return availability == .unavailable ? .passport : .notices
     }
 
@@ -309,7 +342,7 @@ public final class NoticesCenter {
         let started = ledger.start()
         listEpoch += 1
         do {
-            let page = try await client.list()
+            let page = try await call { try await client.list() }
             guard generation == self.generation else { return }
             lastRead = now()
             listFresh = true
@@ -375,7 +408,7 @@ public final class NoticesCenter {
         let task = Task { [weak self] in
             guard let self else { return }
             do throws(NoticesError) {
-                let entry = try await self.client.one(id)
+                let entry = try await self.call { try await self.client.one(id) }
                 guard generation == self.generation else { return }
                 self.apply(.entry(entry), at: started)
             } catch {
@@ -457,7 +490,7 @@ public final class NoticesCenter {
         isLoadingMore = true
         defer { if generation == self.generation { isLoadingMore = false } }
         do {
-            let page = try await client.list(before: cursor)
+            let page = try await call { try await client.list(before: cursor) }
             guard generation == self.generation else { return }
             let current = list == ledger.list
             let arriving = page.notices.contains { !ledger.isListed($0.id) }
@@ -667,11 +700,12 @@ public final class NoticesCenter {
                 var batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
                 if let stillShown { batch.removeAll { !stillShown($0.id) } }
                 if batch.isEmpty { continue }
+                willAcknowledge?(batch.map(\.id))
                 if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]
                 let started = ledger.start()
                 do {
-                    answer = try await client.seen(batch)
+                    answer = try await call { try await client.seen(batch) }
                 } catch {
                     guard generation == self.generation, !Task.isCancelled else { return (false, said) }
                     handle(error, line: true)
@@ -970,8 +1004,8 @@ public final class NoticesCenter {
         if !ended.isEmpty { setKept(kept.filter { held in !ended.contains(where: { $0.owes(as: held) }) }) }
     }
 
-    /// The gravest unseen entry that deserves a toast, looking past the first page while the
-    /// server counts unseen entries not yet read (`noticesToastPages` pages at most).
+    /// The gravest unseen entry that deserves a toast, reading on while the server counts unseen
+    /// entries not yet read (`noticesToastPages` pages at most).
     /// Every unseen entry is read first, as far as those pages go: a graver one (a removal) can
     /// sit past a page of lighter ones (reversals). A page that fails leaves the gravest of those
     /// read.
@@ -1050,7 +1084,7 @@ public final class NoticesCenter {
         // The field's end may end the entry's place on the list (`derive`).
         defer { if generation == self.generation { derive() } }
         do {
-            let answer = try await client.appeal(id, text: text, phase: phase, rev: rev)
+            let answer = try await call { try await client.appeal(id, text: text, phase: phase, rev: rev) }
             guard generation == self.generation else { return }
             // The server answers with this entry and its appeal (its contract): anything else
             // keeps the words, and the arrow tries again.
@@ -1129,7 +1163,7 @@ public final class NoticesCenter {
                 let listed = ledger.start()
                 let page: NoticesPage
                 do {
-                    page = try await client.list()
+                    page = try await call { try await client.list() }
                 } catch {
                     guard generation == self.generation else { return }
                     probeFailed(error)
@@ -1146,7 +1180,7 @@ public final class NoticesCenter {
                 }
                 let probed = ledger.start()
                 do {
-                    let entry = try await client.one(id)
+                    let entry = try await call { try await client.one(id) }
                     guard generation == self.generation else { return }
                     apply(.entry(entry), at: probed)
                     stays()
@@ -1205,6 +1239,13 @@ public final class NoticesCenter {
     public func settledSent(_ id: String) { justSent.remove(id) }
 
     // MARK: Pieces
+
+    /// One server call, counted while under way (`callsUnderWay`).
+    private func call<T: Sendable>(_ body: () async throws(NoticesError) -> T) async throws(NoticesError) -> T {
+        callsUnderWay += 1
+        defer { callsUnderWay -= 1 }
+        return try await body()
+    }
 
     /// Every answer goes through here: the ledger takes it, an entry it made gone loses what hung
     /// on it (`words`: its draft too, when the answer is the server's word on the entry itself),

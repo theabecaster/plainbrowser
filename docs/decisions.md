@@ -15138,7 +15138,7 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   entry moved on, was never counted seen, or is gone. An entry past the pages read is read on to,
   page by page, before anything else decides; a 404 while doing so means Notices are off, and the
   toast stays. The toast belongs to the account's session, not to the request counter a 404
-  bumps. Accepted limit: past `noticesToastPages` (3) pages, a one-entry 404 decides "gone". The
+  bumps. Accepted limit: past `noticesToastPages` (20) pages, a one-entry 404 decides "gone". The
   server answers 404 `not_found` both for a gone entry and for Notices turned off (messages-api
   §12b), so only an operator switching Notices off in the instant of that one read, on an account
   with over 150 entries, could drop a toast. Telling the two apart needs a distinct server error
@@ -15192,8 +15192,9 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
 - **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
   that could not show (a sheet came up, or Plain left the front, while it answered) is held and
   shows at the next free open with no second claim; Notices or the ban notice showing first drops
-  it. The open's toast looks up to `noticesToastPages` (3) pages deep while the server counts
-  unseen entries not yet read, so fifty quiet entries can't bury a removal. An appeal's 404 is
+  it. The open's toast reads on while the server counts unseen entries not yet read, up to
+  `noticesToastPages` (20) pages, so quiet entries can't bury a removal: nothing caps how many are
+  unseen, so three pages could (review 105-3). An appeal's 404 is
   checked against the list: routes turned off keep the words for when Notices return; only an
   entry that really went drops them. Left as they are: two devices of one account opening in the
   same second can both show one toast (the `seen` route grants no exclusive claim; the server

@@ -25,6 +25,16 @@ private let modelSeeds: [UInt64] = Array(1...32)
         await NoticesModel(seed: seed).run()
     }
 
+    /// A seed is a schedule: run twice, it takes the same steps and the server sees the same
+    /// requests in the same order (review 104-6), so a failure's seed replays it.
+    @Test func aSeedReplaysTheSameSchedule() async {
+        let first = NoticesModel(seed: 7)
+        await first.run()
+        let second = NoticesModel(seed: 7)
+        await second.run()
+        #expect(!first.trace.isEmpty && first.trace == second.trace)
+    }
+
     @Test func randomSchedulesKeepTheInvariants() async {
         for _ in 0..<4 { await NoticesModel(seed: UInt64.random(in: 1...UInt64.max)).run() }
     }
@@ -135,10 +145,8 @@ private final class NoticesModel {
     /// What the person's screen shows: rows drawn in view, placeholders on screen.
     private var rows: Set<String> = []
     private var placeholders: Set<String> = []
-    private var shownBefore: Set<String> = []
     /// Nothing covers the page (a toast may show).
     private var free = true
-    private var freeBefore = true
     private var claims = 0
     /// Revisions told: by a toast, or by a row drawn.
     private var told: Set<ModerationNotice.Key> = []
@@ -149,6 +157,8 @@ private final class NoticesModel {
     private var lastShown: Set<String> = []
     private var lastPinned: Set<String> = []
     private var notes: [String] = []
+    /// Every step taken, for the replay test.
+    private(set) var trace: [String] = []
     private var failed = false
     private var nextID = 0
     private var stepNumber = 0
@@ -164,10 +174,10 @@ private final class NoticesModel {
     func run() async {
         await server.setPageSize(3)
         for _ in 0..<(6 + random.below(5)) { await addEntry(initial: true) }
-        let watch = ModelWatch(server: server) { [weak self] ids in self?.sending(ids) }
         let clock = self.clock
-        center = NoticesCenter(client: NoticesClient(transport: watch, now: { clock.now }), now: { clock.now })
+        center = NoticesCenter(client: NoticesClient(transport: server, now: { clock.now }), now: { clock.now })
         center.askDelay = .zero
+        center.willAcknowledge = { [weak self] ids in self?.deciding(ids) }
         for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: [.arrived, .answered]) }
         launch("open") { center in await center.becameActive() }
         await settle()
@@ -184,8 +194,6 @@ private final class NoticesModel {
     private func step() async {
         stepNumber += 1
         applied = await server.exchanges.count
-        shownBefore = rows.union(placeholders)
-        freeBefore = free
         let held = await server.heldRequests
         if !held.isEmpty, random.below(100) < 45 {
             let request = held[random.below(held.count)]
@@ -386,13 +394,16 @@ private final class NoticesModel {
 
     // MARK: Invariants
 
-    /// L3, as each acknowledgment leaves: every entry it names is on screen (or was a step ago,
-    /// as the request left in that step), or is the toast a claim may show.
-    private func sending(_ ids: [String]) {
-        let shown = rows.union(placeholders).union(shownBefore)
-        let toast = claims > 0 && (free || freeBefore)
-        for id in ids where !shown.contains(id) && !toast {
-            fail("L3: an acknowledgment names \(id), which nobody can see")
+    /// L3, at the moment the app decides each acknowledgment (`willAcknowledge`, review 104-5):
+    /// every entry it names is on screen now, or is an entry that deserves a toast while a claim
+    /// runs and nothing covers the page.
+    private func deciding(_ ids: [String]) {
+        let shown = rows.union(placeholders)
+        for id in ids where !shown.contains(id) {
+            let toast = center.notice(id).map { NoticeRules.toastKind($0) != nil } ?? true
+            if !(claims > 0 && free && toast) {
+                fail("L3: an acknowledgment names \(id), which nobody can see")
+            }
         }
     }
 
@@ -494,7 +505,9 @@ private final class NoticesModel {
             let answered = await server.exchanges.count
             let arrived = await server.arrived.count
             let now = [finished, running, underWay, answered, arrived] + held
-            if now == last, underWay == held.count {
+            // Every call the app has under way is held at the server: none is between the app
+            // and the server (review 104-6).
+            if now == last, underWay == held.count, center == nil || center.callsUnderWay == underWay {
                 stable += 1
                 if stable >= 4 { return }
             } else {
@@ -509,6 +522,7 @@ private final class NoticesModel {
     }
 
     private func note(_ line: String) {
+        trace.append("\(stepNumber): \(line)")
         notes.append("\(stepNumber): \(line)")
         if notes.count > 24 { notes.removeFirst() }
     }
@@ -522,7 +536,7 @@ private final class NoticesModel {
 
 /// What the server's answers said of one entry, by the order the requests arrived in.
 private struct ModelFacts {
-    /// The newest revision a first page or an entry's own answer held.
+    /// The newest revision any answer held.
     var newestRev = 0
     var presentAt = -1
     var absentAt = -1
@@ -531,7 +545,9 @@ private struct ModelFacts {
         for exchange in exchanges {
             if let key = exchange.present.first(where: { $0.id == id }) {
                 presentAt = max(presentAt, exchange.id)
-                if !exchange.later { newestRev = max(newestRev, key.rev) }
+                // A later page's revision is a fact as well (review 104-5): a stale first page
+                // never takes the list back below it.
+                newestRev = max(newestRev, key.rev)
             } else if exchange.route == "seen", exchange.status == 200, exchange.asked.contains(id) {
                 absentAt = max(absentAt, exchange.id)
             } else if exchange.route == "one" || exchange.route == "appeal", exchange.status == 404, exchange.asked == [id] {
@@ -540,28 +556,6 @@ private struct ModelFacts {
                 absentAt = max(absentAt, exchange.id)
             }
         }
-    }
-}
-
-/// The fixture server, telling the model each acknowledgment as it leaves.
-private actor ModelWatch: NoticesTransport {
-    nonisolated let server: NoticesFixtureServer
-    nonisolated var apiBaseURL: URL { server.apiBaseURL }
-    nonisolated var clientHeader: String { server.clientHeader }
-    private let sending: @MainActor @Sendable ([String]) -> Void
-
-    init(server: NoticesFixtureServer, sending: @escaping @MainActor @Sendable ([String]) -> Void) {
-        self.server = server
-        self.sending = sending
-    }
-
-    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if request.url?.path.hasSuffix("/notices/seen") == true {
-            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let ids = ((body?["seen"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
-            await sending(ids)
-        }
-        return try await server.accountData(for: request)
     }
 }
 

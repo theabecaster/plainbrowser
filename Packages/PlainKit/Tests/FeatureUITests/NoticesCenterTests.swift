@@ -292,6 +292,25 @@ import Testing
         #expect(center.notices.isEmpty)
     }
 
+    /// More quiet unseen entries than three pages hold come before a removal (the server lists
+    /// every unseen entry first, newest first): the open reads on until every unseen one is read,
+    /// and the removal is told (review 105-3).
+    @Test func aRemovalPastThreePagesOfUnseenEntriesIsTold() async {
+        let (server, center) = Self.make()
+        for index in 0..<160 {
+            await server.add(ModerationNotice(
+                id: "q\(index)", rev: 1, kind: .comment, phase: .hidden, rule: 6, at: Self.now,
+                changedAt: Self.now.addingTimeInterval(-Double(index) * 60), host: "example.com", text: "Buy now"
+            ))
+        }
+        await server.add(ModerationNotice(
+            id: "far", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now,
+            changedAt: Self.now.addingTimeInterval(-86_400), host: "example.com", text: "Buy now"
+        ), toast: true)
+        await center.becameActive()
+        #expect(await center.claimToast()?.id == "far")
+    }
+
     @Test func aBanOutranksARemovalAndTheRemovalWaitsForTheNextOpen() async {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1505,6 +1524,57 @@ import Testing
         #expect(center.shown.map(\.id) == ["r1"])
     }
 
+    /// The words of an appeal outlive a kill, with the decision they were written against: the
+    /// next launch has them in the field, and sends them against that decision. Sent, emptied or
+    /// signed out, nothing is kept (review 105-1).
+    @Test func anAppealDraftOutlivesAKill() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let before = Self.relaunch(server, defaults)
+        await before.becameActive()
+        before.startAppeal("r1")
+        before.drafts["r1"] = "It was my own shop, not spam."
+        // Killed here: the decision moves on before the next launch.
+        await server.operatorChanges("r1") { $0.rule = 3 }
+        let after = Self.relaunch(server, defaults)
+        #expect(after.drafts["r1"] == "It was my own shop, not spam.")
+        await after.becameActive()
+        await after.acknowledgeAll()
+        after.startAppeal("r1")
+        await after.sendAppeal("r1")
+        // Written against revision 1: the server says the decision changed, nothing is spent,
+        // and the words stay in the field, now against the new decision.
+        #expect(after.notice("r1")?.appeal == nil)
+        #expect(after.appeals["r1"] == .editing)
+        #expect(after.drafts["r1"] == "It was my own shop, not spam.")
+        #expect(Self.relaunch(server, defaults).drafts["r1"] == "It was my own shop, not spam.")
+        // Emptied: nothing kept.
+        after.drafts["r1"] = ""
+        #expect(Self.relaunch(server, defaults).drafts.isEmpty)
+        // Signed out: nothing kept.
+        after.drafts["r1"] = "Again."
+        after.reset()
+        #expect(Self.relaunch(server, defaults).drafts.isEmpty)
+        #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil)
+    }
+
+    /// Sent, the words are not kept.
+    @Test func aSentAppealKeepsNoDraft() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        center.startAppeal("r1")
+        center.drafts["r1"] = "It was my own shop, not spam."
+        await center.sendAppeal("r1")
+        #expect(center.appeals["r1"] == nil && center.drafts["r1"] == nil)
+        #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil)
+    }
+
     /// The toast the server agreed to, held because Plain left the front, outlives a quit: the
     /// next launch shows it, with no second claim, and only once.
     @Test func aHeldToastShowsAfterAQuit() async throws {
@@ -2049,31 +2119,24 @@ import Testing
 
     // MARK: Review round 21 (Codex)
 
-    /// The account update's tap, and a conversation's tap while the list is read: the first tap
-    /// opens nothing over the conversation. Alone, it opens Notices, or the Passport on a server
-    /// without them.
-    @Test func aNotificationTapOvertakenWhileNoticesLoadOpensNothing() async {
-        let server = NoticesFixtureServer(now: { Self.now })
+    /// The account update's tap opens Notices at once, before the list is read again; the read
+    /// runs behind it and its entries arrive into the screen (review 105-2). A server known to
+    /// have no Notices opens the Passport alone.
+    @Test func aNotificationTapOpensNoticesBeforeTheReadAnswers() async {
+        let (server, center) = Self.make()
         await server.add(Self.removed(), seen: true)
-        let box = CenterBox()
-        let hooked = Hooked(server: server) { path in
-            // The conversation's tap cancels the first one while its list is read.
-            guard path.hasSuffix("/notices"), box.hooked else { return }
-            box.opening?.cancel()
-        }
-        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
-        box.hooked = true
-        let overtaken = Task { await center.openFromNotification() }
-        box.opening = overtaken
-        #expect(await overtaken.value == nil)
-        box.hooked = false
-        #expect(await center.openFromNotification() == .notices)
+        #expect(center.openFromNotification() == .notices)
+        #expect(center.notices.isEmpty, "the tap waited for the read")
+        await center.refresh()
+        #expect(center.notice("r1") != nil, "the entry arrived into the screen")
+        #expect(await center.claimToast() == nil, "a toast over Notices")
         await server.setRoutesOff(true)
-        #expect(await center.openFromNotification() == .passport)
+        await center.refresh(force: true)
+        #expect(center.openFromNotification() == .passport)
     }
 
-    /// A sign-out while the tapped account's list is read: nothing of that account opens.
-    @Test func aNotificationTapOpensNothingAfterASignOut() async {
+    /// A sign-out while the tapped account's list is read: that account's entries never arrive.
+    @Test func aNotificationTapShowsNothingAfterASignOut() async {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
         let box = CenterBox()
@@ -2085,8 +2148,9 @@ import Testing
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
         box.center = center
         box.hooked = true
-        #expect(await center.openFromNotification() == nil)
-        #expect(await center.openFromNotification() == .notices)
+        #expect(center.openFromNotification() == .notices)
+        await center.refresh()
+        #expect(center.notices.isEmpty, "the signed-out account's entry arrived")
     }
 
     // MARK: Review round 44 (Codex, adversarial)

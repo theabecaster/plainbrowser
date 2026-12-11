@@ -241,12 +241,11 @@ extension AppServices {
                 if Task.isCancelled { return }
             }
             guard self?.frontBrowser != nil, let notices = self?.notices else { return }
-            // Notices are what this open shows: no toast over them. Another tap while the list
-            // is read (a conversation's) takes over, and nothing opens over it.
-            switch await notices.openFromNotification() {
-            case .notices?: PassportHost.shared.present(route: .notices)
-            case .passport?: PassportHost.shared.present()
-            case nil: return
+            // Notices are what this open shows, at once: no toast over them, and the list read
+            // again behind them.
+            switch notices.openFromNotification() {
+            case .notices: PassportHost.shared.present(route: .notices)
+            case .passport: PassportHost.shared.present()
             }
         }
     }

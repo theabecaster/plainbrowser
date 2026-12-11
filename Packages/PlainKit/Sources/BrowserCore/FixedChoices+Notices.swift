@@ -24,12 +24,14 @@ extension FixedChoices {
     /// An acknowledgment can answer a newer revision of the same entry, which is acknowledged in
     /// turn; this many rounds at most, so a server that keeps moving never holds the screen.
     public static let noticesSeenRounds = 3
-    /// The open's toast looks this many pages deep for an unseen entry that deserves one: the
-    /// server lists waiting appeals and every unseen entry first, 50 a page, so fifty quiet ones
-    /// (holds, report outcomes) could push a removal to the second page and keep it from ever
-    /// being told. Three pages is a read or two more only for such an account. A toast kept for a
-    /// later open is looked for as deep before the entry's own answer decides.
-    public static let noticesToastPages = 3
+    /// The open's toast reads on until every unseen entry is read, this many pages at most: the
+    /// server lists waiting appeals and every unseen entry first, 50 a page, and nothing caps how
+    /// many are unseen (a frequent reporter's outcomes, a sweep's holds), so a removal can sit
+    /// past any fixed few pages and never be told (review 105-3). Twenty pages is a thousand
+    /// unseen entries, more than any account gathers in the year retention keeps them; each
+    /// page is one of the account's 120 reads an hour, read only while unseen ones remain. A toast
+    /// kept for a later open is looked for as deep before the entry's own answer decides.
+    public static let noticesToastPages = 20
     /// A limit's wait (429) is taken from the server only up to a day, its longest limit; a
     /// missing, broken or larger value waits a minute or a day, never a wait the app cannot
     /// count.

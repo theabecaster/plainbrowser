@@ -3150,6 +3150,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     #if DEBUG
+    /// Tests: this screen's glide reaches its target and UIKit reports its end there, as at the
+    /// end of the real animation. Package tests run no scroll animation, and a jump of the offset
+    /// alone stops it with UIKit reporting the end from inside the call, before the offset moved
+    /// (the suites at 931a2b80c: a reveal's glide "ended" at the newest message it left).
+    func landGlideForTests() {
+        guard glide != nil, let target = lastScrollTarget else { return }
+        replacingOwnMove = true
+        collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        replacingOwnMove = false
+        scrollViewDidEndScrollingAnimation(collectionView)
+    }
+
     /// Tests: a tap on a pile of photos, and on a quote (a jump to its message).
     func openStackForTests(_ id: UUID) { openStack(id) }
     func openViewerForTests(message: ChatMessage, index: Int) { openViewer(message: message, index: index) }

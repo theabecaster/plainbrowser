@@ -292,6 +292,16 @@ public enum Palette {
             : UIColor(rgb: 0x0A2133, alpha: high ? 0.65 : 0.42)
     }
 
+    /// The phone bar's grabber: one capsule on the page's edge, the same on every bar (regular,
+    /// private, light, dark), with no ground behind it (lead, 2026-12-11: a halo read as a blob on
+    /// the private bar and a smudge on white). It stays legible on any page as the home indicator
+    /// does: a mid-tone fill that stands off white and black alike (about 3:1 on both), edged with
+    /// a light hairline that separates it from a mid-grey or busy page under it.
+    public static let barGrabber = UIColor(rgb: 0x6E747A, alpha: 1)
+    /// The grabber's hairline: the opposite tone to its fill's darker half, so a page of the fill's
+    /// own tone still shows the capsule's edge.
+    public static let barGrabberEdge = UIColor(rgb: 0xFFFFFF, alpha: 0.7)
+
     /// Over the page while the search sheet is open: the page stays sharp and readable, a step
     /// dimmer, so the sheet is in front and the page is clearly a place to tap back to.
     public static let sheetScrim = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.36))

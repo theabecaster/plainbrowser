@@ -719,6 +719,23 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/ground-dark", "/ground-grey", "/ground-busy":
+            // Grounds under the phone bar's grabber (GrabberCaptureTests): a page of its own dark
+            // design, a mid-grey one (the grabber's own tone), and a busy, photo-like one.
+            let paragraphs = (1...40).map { "<p>Paragraph \($0). What sits under the bar decides what the grabber must stand off.</p>" }
+            let css: String
+            switch path {
+            case "/ground-dark": css = "html,body{background:#0d0d0f;color:#e8e8ea}"
+            case "/ground-grey": css = "html,body{background:#7a7f85;color:#111}"
+            default:
+                css = "html,body{color:#fff;text-shadow:0 1px 2px #000;background:"
+                    + "radial-gradient(circle at 20% 30%,#ffcf4a 0 8%,transparent 9%),"
+                    + "radial-gradient(circle at 70% 60%,#1b6fd8 0 12%,transparent 13%),"
+                    + "repeating-linear-gradient(45deg,#2f7d4a 0 14px,#d9d2c3 14px 22px,#8a3b2e 22px 40px),"
+                    + "linear-gradient(#5aa0e0,#1c2a3a);background-attachment:fixed}"
+            }
+            return ("200 OK", styled("Plain Ground", css, "<h1>Ground</h1>" + paragraphs.joined(),
+                                     head: path == "/ground-dark" ? "<meta name=\"color-scheme\" content=\"dark\">" : ""))
         case "/long-viewport":
             // The layout viewport as the page sees it: a bar that moves without relaying out the
             // page never changes its height (BarScrollMotionTests).

@@ -15369,8 +15369,11 @@ the iPad.
 
 - **Chosen: the phone bar's tabs slot becomes a grabber on the pill's top edge; Messages stays.**
   The row is Back (Forward joining), the pill, Messages and More. The grabber is the system sheet
-  grabber's capsule (36 by 5 pt, `Palette.sheetGrabber`), the one form iOS users already read as
-  "this pulls up", on the bar's own paper ground (`ChromeScrim`) so it reads over any page. A tap
+  grabber's capsule (36 by 5 pt), the one form iOS users already read as "this pulls up". It is one
+  capsule with nothing behind it, the same on every bar: a mid-tone fill (`Palette.barGrabber`)
+  edged with a light hairline (`Palette.barGrabberEdge`), legible on white, black, grey and busy
+  pages as the home indicator is. A paper halo under it was tried first and dropped (lead,
+  2026-12-11): a hard dark blob on the private bar, a smudge on a white page. A tap
   opens the switcher, a hold the tabs menu, a swipe up the switcher. Start joins (one bar language
   on a phone). The Duo's vertical bar, the top bar, the skinny bar and the regular iPad keep the
   Tabs button (`ControlRules.tabsSlotIsGrabber`, `tabsButton`, `barGrabber`). The freed 44 pt goes

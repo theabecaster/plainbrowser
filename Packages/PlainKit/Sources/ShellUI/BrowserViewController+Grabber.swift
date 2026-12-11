@@ -29,7 +29,6 @@ extension BrowserViewController {
     func applyGrabber(onPage: Bool) {
         let shows = usesSingleRow && onPage && rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs
         if grabber.isHidden == shows { grabber.isHidden = !shows }
-        grabber.setPrivate(showsPrivateMode)
         // In VoiceOver's order only while it takes touches (the bar shows).
         let reachable = shows && rules.barGrabber == .shown
         if grabber.menuButton.isAccessibilityElement != reachable { grabber.menuButton.isAccessibilityElement = reachable }

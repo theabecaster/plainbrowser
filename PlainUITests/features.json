@@ -116,6 +116,7 @@
       "classes": [
         "ShellTests",
         "PhoneBarGrabberTests",
+        "GrabberCaptureTests",
         "StateRulesTests",
         "HapticsTests",
         "WindowControlsTests",

@@ -1508,6 +1508,9 @@ public enum FixedChoices {
     /// The grabber's capsule: the system sheet grabber's size (36 by 5, as the search sheet's).
     public static let phoneBarGrabberWidth: Double = 36
     public static let phoneBarGrabberHeight: Double = 5
+    /// The space between the grabber's capsule and the pill's top edge: the capsule centred in the
+    /// band (20 - 5) / 2. Close enough to read as the bar's, clear of the pill's rim.
+    public static let phoneBarGrabberGap: Double = 7.5
     /// The touch zone's width at least: the whole band over the pill, never under 88 pt (the search
     /// sheet's grabber target) on the narrowest pill.
     public static let phoneBarGrabberMinZoneWidth: Double = 88

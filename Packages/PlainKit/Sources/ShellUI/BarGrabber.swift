@@ -12,27 +12,20 @@ import UIKit
 /// the page's scroll. So the view never takes a touch from the page, and the band is inside the
 /// page's expanded inset (`ChromeGeometry.topBand`): it covers no live page at rest.
 ///
-/// Drawn on the bar's own ground (the soft paper glow the capsules sit on, `ChromeScrim`), never
-/// bare over the page, so it reads over any page, dark ones too. One drawing, no glass of its own.
+/// One capsule and nothing behind it (lead, 2026-12-11): it belongs to the page's edge, not to
+/// the bar's glass, so it is the same on the regular and the private bar. It reads on any page by
+/// its own ink (`Palette.barGrabber`, edged with `Palette.barGrabberEdge`), as the home indicator
+/// does. One drawing, no glass of its own.
 final class BarGrabber: UIView {
     /// Moves with the bar's collapse and the switcher's progress (transform and alpha only).
     let body = UIView()
     /// What VoiceOver reads and what the tabs menu and its confirmations come from: "Tabs", the
     /// tab count as its value, identifier "tabs" as the button had. It takes no touch itself.
     let menuButton = GrabberButton()
-    private let scrim = ChromeScrim(
-        feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
-    )
     private let capsule = UIView()
-    private var isPrivate = false
 
     static var capsuleSize: CGSize {
         CGSize(width: FixedChoices.phoneBarGrabberWidth, height: FixedChoices.phoneBarGrabberHeight)
-    }
-
-    /// The ground under the capsule: the capsule and a margin, a capsule itself.
-    static var groundSize: CGSize {
-        CGSize(width: capsuleSize.width + 2 * Spacing.s, height: capsuleSize.height + 2 * Spacing.xs)
     }
 
     override init(frame: CGRect) {
@@ -42,16 +35,15 @@ final class BarGrabber: UIView {
         body.frame = bounds
         body.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(body)
-        scrim.frame = body.bounds
-        scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        body.addSubview(scrim)
         capsule.layer.cornerRadius = Self.capsuleSize.height / 2
         capsule.layer.cornerCurve = .continuous
+        capsule.backgroundColor = Palette.barGrabber
+        capsule.layer.borderWidth = 0.5
+        capsule.layer.borderColor = Palette.barGrabberEdge.cgColor
         body.addSubview(capsule)
         menuButton.frame = body.bounds
         menuButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         body.addSubview(menuButton)
-        applyLook()
     }
 
     @available(*, unavailable)
@@ -60,28 +52,12 @@ final class BarGrabber: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = Self.capsuleSize
-        // Centred in the band: the pill's top edge is under it, the page above.
+        // Above the pill's top edge (the band's bottom) by `phoneBarGrabberGap`, the page above.
         capsule.frame = CGRect(
-            x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height
+            x: (bounds.width - size.width) / 2,
+            y: bounds.height - CGFloat(FixedChoices.phoneBarGrabberGap) - size.height,
+            width: size.width, height: size.height
         )
-        let ground = Self.groundSize
-        scrim.shapes = [CGRect(
-            x: (bounds.width - ground.width) / 2, y: (bounds.height - ground.height) / 2, width: ground.width, height: ground.height
-        )]
-    }
-
-    /// Paper, or Night while a private tab is on screen (as the capsules' glass and glow).
-    func setPrivate(_ isPrivate: Bool) {
-        guard isPrivate != self.isPrivate else { return }
-        self.isPrivate = isPrivate
-        applyLook()
-    }
-
-    private func applyLook() {
-        scrim.isPrivate = isPrivate
-        // The sheet grabber's quiet ink by day; the private glyph's dimmed light on Night.
-        capsule.backgroundColor = isPrivate ? Palette.privateGlyphDimmed : Palette.sheetGrabber
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
     }
 }
 

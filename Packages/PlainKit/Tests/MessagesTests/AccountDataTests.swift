@@ -10,9 +10,10 @@ import Testing
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
 
-    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore()) async -> TestDevice {
+    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async -> TestDevice {
         await TestDevice.make(
-            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }
         )
     }
 
@@ -1068,33 +1069,48 @@ import Testing
         await stop(ana, cy)
     }
 
-    /// A block sync that could not finish, and whose retry then found no network, goes again at
-    /// the next connect: a restore's lost block does not wait for the next sign-in to go back up.
-    @Test func anOwedBlocksSyncGoesAgainOnReconnect() async throws {
-        let ana = try await signUp("ana")
+    /// A block sync that could not finish is kept across a relaunch: the restore's lost block goes
+    /// back up at the next launch's first connect, not only at the next sign-in.
+    @Test func anOwedBlocksSyncGoesAgainAfterARelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let ana = await device(secrets, directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
         let cy = try await signUp("cy")
         let cyID = await cy.accountID
         let cyAccount = try #require(ID16(uuidString: cyID))
         try await ana.engine.setBlocked(true, accountID: cyID)
         try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
 
+        // The restore loses the block; every read of the phone's blocks fails from then on (the
+        // file's table is away, so the pool's readers fail too).
         await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
         try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
-        try await ana.failReads(of: "block")
+        let store = try #require(await ana.engine.store)
+        let folder = try #require(store.directory)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block RENAME TO block_away") }
         try await ana.engine.signInForDevelopment(name: "ana")
         try await eventually("back") { await ana.probe.account.isReady }
         try await online(ana)
-        // The retry after the failed read meets no network, which stops it.
-        await server.fail("/v1/blocks", times: 1, of: "ana")
-        try await eventually("a retry met no network") { await server.accountFailures["ana"]?["/v1/blocks"] == 0 }
-        try await ana.healReads(of: "block")
-        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed yet")
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
 
-        // The connection drops and comes back: the owed sync goes again.
-        await server.dropStreams()
+        // Plain is killed before a read works: its store closes, so it can neither read nor push.
+        await ana.engine.setActive(false)
+        await ana.probe.stop()
+        try #require(await ana.engine.store).close()
+        // The file is whole again before the next launch.
+        let healer = try MessagesStore.open(directory: folder)
+        try await healer.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
+        healer.close()
+
+        let back = await device(secrets, directory: directory)
+        try await eventually("back after the relaunch") { await back.probe.account.isReady }
+        try await online(back)
         try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
-        #expect(await ana.probe.blocked == [cyID], "the block holds on the phone")
-        await stop(ana, cy)
+        #expect(await back.probe.blocked == [cyID], "the block holds on the phone")
+        await stop(back, cy)
     }
 
     /// A settings write and a history upload that failed go again with the next connection, not

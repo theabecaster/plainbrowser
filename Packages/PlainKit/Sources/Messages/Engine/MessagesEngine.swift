@@ -86,6 +86,8 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// stays across returns to Plain and launches: the short wait before it never runs twice for
     /// one sign-in (docs/research/new-device-keys.md §3.1).
     var keyAsked: Bool?
+    /// A block list sync that could not finish goes again (`MessagesEngine.blocksSyncOwed`).
+    var blocksSyncOwed: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -342,8 +344,16 @@ actor MessagesEngine: MessagesBackend {
     var blocksSyncAgain = false
     /// A block list sync that could not finish (the network, a failed read or write): it goes
     /// again at the next connect, and after a rest when this phone's storage failed
-    /// (`blocksRetry`, one at a time), until one finishes.
-    var blocksSyncOwed = false
+    /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
+    /// store, so a relaunch keeps it even when the store's reads were failing.
+    var blocksSyncOwed: Bool {
+        get { session?.blocksSyncOwed == true }
+        set {
+            guard session != nil, blocksSyncOwed != newValue else { return }
+            session?.blocksSyncOwed = newValue ? true : nil
+            saveSession()
+        }
+    }
     var blocksRetry: Task<Void, Never>?
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).

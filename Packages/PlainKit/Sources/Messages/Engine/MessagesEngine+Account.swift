@@ -850,7 +850,8 @@ extension MessagesEngine {
             }
         } catch {
             Self.logFailure("messages.syncBlocksRead", error)
-            retryBlocksSyncLater()
+            // A late failure of a session that ended owes the new one nothing.
+            if self.token == token { retryBlocksSyncLater() }
             return false
         }
         let local = held.local, seen = held.seen
@@ -867,7 +868,7 @@ extension MessagesEngine {
                     handleSessionError(error, token: token)
                     // Kept here: the next read of the list tries again.
                     if error.isUnknownOutcome {
-                        blocksSyncOwed = true
+                        if self.token == token { blocksSyncOwed = true }
                         return false
                     }
                 }
@@ -887,10 +888,10 @@ extension MessagesEngine {
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }) != nil else {
-            retryBlocksSyncLater()
+            if self.token == token { retryBlocksSyncLater() }
             return false
         }
-        blocksSyncOwed = false
+        if self.token == token { blocksSyncOwed = false }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         return false

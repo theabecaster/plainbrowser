@@ -282,6 +282,9 @@ extension World {
             // A removal reaches iOS within one tick ("milliseconds", §13.9 R1 (1)), unless a call
             // made before it is still stalled (then it follows that call at once).
             if ph.nCalls.contains(where: { $0.at < server.now }) { return true }
+            // Round 7: the same for ActivityKit (a start, an update, an end): the oldest call lands
+            // within one tick of being made, so nothing waits behind a stalled call longer.
+            if let a = ph.aCallsAt.first, a < server.now { return true }
             // Design (b): a tap that waited for a start is taken as soon as the start has landed.
             if runs(p), !ph.waiting.isEmpty { return true }
             if let at = ph.nseRemovalAt, at < server.now { return true }
@@ -526,14 +529,14 @@ extension World {
             // Round 6: this phone's own leave, rejoin or Delete Conversation is stored here at once
             // (its own log entry, like S's own leave), so its pass never re-arms what it removed.
             if m != .historyGap, signedInR(p) {
-                phones[p].stored |= 1 << UInt64(server.log.count - 1)
+                store(p, 1 << UInt64(server.log.count - 1), &cov)
                 cov.hit("member.ownChangeStored")
             }
             server.publish(cfg)
         case .deliver(let p, let i):
-            phones[p].stored |= 1 << UInt64(i)
+            store(p, 1 << UInt64(i), &cov)
         case .queueRead(let p):
-            phones[p].stored = (1 << UInt64(server.log.count)) - 1
+            store(p, (1 << UInt64(server.log.count)) - 1, &cov)
             phones[p].readSinceTap = true
             // A read to the head that began after Plain first saw a card qualifies it (row 8).
             for i in phones[p].cards.indices where phones[p].cards[i].pushed && phones[p].seen.contains(phones[p].cards[i].id) {
@@ -551,7 +554,7 @@ extension World {
             server.strayInFlight[p] = false
             // Another countdown's card (its id is `World.strayId`): the view finds no record for its
             // key and draws the generic card, with no buttons.
-            phones[p].cards.append(Card(id: World.strayId, pushed: true, a: .r, content: Content(e: 9, z: false, w: 0, end: false),
+            phones[p].cards.append(Card(appearing: server.now, id: World.strayId, pushed: true, a: .r, content: Content(e: 9, z: false, w: 0, end: false),
                                         stamp: 0, drawn: .generic, staleWall: 9, stray: true))
             wake(p)
             cov.hit("13.4#8stray")
@@ -627,7 +630,7 @@ extension World {
         case .readThenCrash(let p):
             // R1 ordering (3): the read stored a change that ends Wants; the process died before
             // its lock-free removal.
-            phones[p].stored = (1 << UInt64(server.log.count)) - 1
+            store(p, (1 << UInt64(server.log.count)) - 1, &cov)
             // A change that ends Wants, or a +5 that makes the pending request ring early.
             if fold(p, cfg).held, !wants(p, cfg) || (phones[p].request.map { earlyFor(p, $0, cfg) } ?? false) {
                 phones[p].orphaned = true
@@ -636,7 +639,7 @@ extension World {
             cov.hit("R1.readThenCrash")
         case .callFails(let p, let card):
             if card {
-                let c = phones[p].aCalls.removeFirst()
+                let c = popA(p)
                 callback(p, c.by, failed: true)
             } else {
                 let c = phones[p].nCalls.removeFirst()
@@ -649,6 +652,7 @@ extension World {
             if phones[p].nseRemovalAt != nil { phones[p].request = nil; phones[p].nseRemovalAt = nil }
             while !phones[p].nCalls.isEmpty { applyNCall(p, cfg, &cov) }
             phones[p].aCalls = []
+            phones[p].aCallsAt = []
             phones[p].nse = nil
             phones[p].tapCards = []
             if !phones[p].cards.isEmpty { cov.hit("13.4#12") }
@@ -758,7 +762,10 @@ extension World {
         for p in phones.indices where runs(p) {
             if phones[p].request?.checked == false, !callbackPending(p, add: true) { phones[p].request?.checked = true }
             if phones[p].op == nil, phones[p].fastOp == nil, !instantWork(p, cfg) {
-                for i in phones[p].cards.indices where !phones[p].cards[i].checked { phones[p].cards[i].checked = true }
+                for i in phones[p].cards.indices where !phones[p].cards[i].checked {
+                    phones[p].cards[i].checked = true
+                    phones[p].cards[i].checkedAt = server.now
+                }
             }
         }
         // Ghost: R4 ends once no card draws the words of a hidden message.
@@ -772,6 +779,11 @@ extension World {
         }
         for p in phones.indices where phones[p].nseOrphaned {
             if phones[p].request == nil || runs(p) { phones[p].nseOrphaned = false }
+        }
+        // Ghost (round 7): since when Plain's process has run without a break.
+        for p in phones.indices {
+            if runs(p), !phones[p].wasRunning { phones[p].runningSince = server.now }
+            phones[p].wasRunning = runs(p)
         }
         // The used high-water mark (G2): every value used raises it, so server now never goes back.
         for p in phones.indices where phones[p].sampled {
@@ -833,6 +845,33 @@ extension World {
         phones[p].nCalls.append(.remove(at: server.now))
     }
 
+    /// A card call is the system's once made: queued with the time it was made.
+    mutating func pushA(_ p: Int, _ c: ACall) {
+        phones[p].aCalls.append(c)
+        phones[p].aCallsAt.append(server.now)
+    }
+
+    mutating func popA(_ p: Int) -> ACall {
+        phones[p].aCallsAt.removeFirst()
+        return phones[p].aCalls.removeFirst()
+    }
+
+    /// Stores events on phone p (a delivery, a queue read, its own change). Round 7: each leave of
+    /// the account it learns is a chat cut journaled at once, in the order learned (G11), so a tap
+    /// made after it is newer than the cut and lifts it; never a cut ordered later by the queue.
+    mutating func store(_ p: Int, _ mask: UInt64, _ cov: inout Coverage) {
+        let new = mask & ~phones[p].stored
+        phones[p].stored |= mask
+        guard phones[p].account == .r else { return }
+        for i in server.log.indices where new & (1 << UInt64(i)) != 0 && server.log[i].kind == .leave {
+            phones[p].leavesCut += 1
+            phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
+            phones[p].cutLcs.append(phones[p].nextLc)
+            phones[p].nextLc += 1
+            cov.hit("G11.leaveCutAtStore")
+        }
+    }
+
     /// The NSE's removal: its own process, so its own queue (applied independently of Plain's).
     mutating func submitNSERemoval(_ p: Int) {
         let ph = phones[p]
@@ -841,6 +880,12 @@ extension World {
     }
 
     mutating func crash(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
+        // R1 (3), round 7: the process knew a removal was owed (its next reminder work is one: a
+        // clock that moved the ring past the grace, a +5, a mark) and died before making it.
+        if runs(p), pending(p), case .begin(.remRemove, _)? = reminderWork(p, cfg) {
+            phones[p].orphaned = true
+            cov.hit("R1.3.diedOwingRemoval")
+        }
         // The Hide's card redraws die with it: residual R4 (§13.9).
         if phones[p].hidden, cardsOfR(p).contains(where: { $0.drawn.words == .full }) { phones[p].hideResidual = true }
         phones[p].app = .dead
@@ -891,14 +936,14 @@ extension World {
 
     /// ActivityKit applies the oldest card call (starts, updates and ends, in the order made).
     mutating func applyACall(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
-        let c = phones[p].aCalls.removeFirst()
+        let c = popA(p)
         var failed = false
         switch c {
         case .start(let id, let w, let e, let stale, let wall, let by):
             if !phones[p].laAuth {
                 failed = true
             } else {
-                let card = Card(id: id, pushed: false, a: .r,
+                let card = Card(appearing: server.now, id: id, pushed: false, a: .r,
                                 content: Content(e: e, z: false, w: w - 1, end: false),
                                 stamp: server.now + phones[p].wallOffset, drawn: renderCard(p, staleWall: stale),
                                 drawnWall: server.now + phones[p].wallOffset,
@@ -947,7 +992,7 @@ extension World {
         let id = phones[p].nextCardId
         phones[p].nextCardId += 1
         // The server's stale date is the end itself (absolute time).
-        phones[p].cards.append(Card(id: id, pushed: true, a: .r, content: content, stamp: content.w,
+        phones[p].cards.append(Card(appearing: server.now, id: id, pushed: true, a: .r, content: content, stamp: content.w,
                                     drawn: renderCard(p, staleWall: content.e), drawnWall: server.now + phones[p].wallOffset,
                                     staleWall: content.e, wallAtWrite: 0, missedContent: missed, checked: false))
         // R5, owner-accepted 2026-12-11 ("keep, accept the flash"): a push-to-start may land after
@@ -1031,6 +1076,7 @@ extension World {
             // the tap. The second removal, under the lock, catches an add that was in flight.
             firedNow = cantFirstRemoval(p, &cov)
             phones[p].stopLc = lc
+            phones[p].stopAt = server.now
             phones[p].stopMark = true
             phones[p].stopRemoveOpen = true
             phones[p].stopEndOpen = cardsOfR(p).map(\.id)
@@ -1038,7 +1084,7 @@ extension World {
                 // R5 design (b): the first step ends every card of the countdown too, without the
                 // lock: the end is the system's once made, so a process killed after it has ended them.
                 for c in cardsOfR(p) where !phones[p].aCalls.contains(.end(id: c.id, by: nil)) {
-                    phones[p].aCalls.append(.end(id: c.id, by: nil))
+                    pushA(p, .end(id: c.id, by: nil))
                 }
                 cov.hit("R5.cantEndsCardsFirst")
             }
@@ -1237,7 +1283,7 @@ extension World {
             bad = "rang before the end this phone had stored (a +5 it had read)"
         } else if ph.rings >= 1 {
             bad = "rang twice"
-        } else if let n = now(p), n > fold(p, cfg).end + cfg.grace {
+        } else if let n = now(p), n >= fold(p, cfg).end + cfg.grace {
             // Never past the late grace, on this phone's own clock (§13.3 step 4, G3).
             bad = "rang past the late grace"
         } else if ph.rem == .consumed {
@@ -1488,14 +1534,14 @@ extension World {
                 phones[p].deliveredRow = nil
                 o.phase = 2
             case .cardEnd(let id, _):
-                phones[p].aCalls.append(.end(id: id, by: holder))
+                pushA(p, .end(id: id, by: holder))
                 o.phase = 1
             case .cardStart(let id, let w):
                 let stale = staleWallFor(p, f.end) ?? f.end
-                phones[p].aCalls.append(.start(id: id, w: w, e: f.end, staleWall: stale, wall: phones[p].wallOffset, by: holder))
+                pushA(p, .start(id: id, w: w, e: f.end, staleWall: stale, wall: phones[p].wallOffset, by: holder))
                 o.phase = 1
             case .redraw(let id, let content, let stamp, let stale, let wall):
-                phones[p].aCalls.append(.redraw(id: id, content: content, stamp: stamp, staleWall: stale, wall: wall, by: holder))
+                pushA(p, .redraw(id: id, content: content, stamp: stamp, staleWall: stale, wall: wall, by: holder))
                 o.phase = 1
             }
         } else if o.phase == 1 {
@@ -1577,6 +1623,7 @@ extension World {
             case .cardStart(let id, let w):
                 if o.failed { cov.hit("13.4.startFailed") }
                 if let i = phones[p].cards.firstIndex(where: { $0.id == id }) {
+                    if !phones[p].cards[i].checked { phones[p].cards[i].checkedAt = server.now }
                     phones[p].cards[i].checked = true
                     // The verification write at `w` and its read-back (§13.4 Stamps).
                     if w >= phones[p].cards[i].stamp {

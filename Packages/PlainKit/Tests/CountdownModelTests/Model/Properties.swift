@@ -50,6 +50,21 @@ extension World {
             if let how = ph.cardAfterCant {
                 out.append(Failure(property: "noCardAfterCant", phone: p, detail: how))
             }
+            // Round 7: and gone, not only being ended, within one tick of the later of the Can't and
+            // the first finished pass of a running Plain after the card appeared.
+            if ph.stopLc != nil {
+                for c in cardsOfR(p) where c.checked && server.now > max(c.checkedAt, ph.stopAt) + 1 {
+                    out.append(Failure(property: "noCardAfterCant", phone: p,
+                                       detail: "card \(c.id) still live at \(server.now), more than a tick after the Can't and Plain's pass"))
+                }
+                // A card Plain has not seen yet goes within a tick while Plain runs without a break:
+                // only a killed or suspended wake, or a phone locked since a restart, keeps it longer (R5).
+                for c in cardsOfR(p) where !c.checked && runs(p)
+                    && server.now > max(c.appearedAt, ph.runningSince, ph.stopAt) + 1 {
+                    out.append(Failure(property: "noCardAfterCant", phone: p,
+                                       detail: "card \(c.id) still live at \(server.now) while Plain ran since \(ph.runningSince)"))
+                }
+            }
             if ph.stopLc != nil {
                 let ending = Set(ph.aCalls.compactMap { if case .end(let id, _) = $0 { id } else { nil } })
                 // R5 (owner-accepted): a pushed card that appeared after the Can't may stay only

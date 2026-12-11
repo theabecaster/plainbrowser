@@ -530,6 +530,10 @@ struct Card: Hashable, Sendable {
     /// Ghost: a running Plain has seen this card since ActivityKit applied its start. False is the
     /// witness of residual R5: a start that completed after Plain died or was suspended (§13.9).
     var checked = true
+    /// Ghost: the server time `checked` became true, and the time the card appeared (round 7: the
+    /// flash's time bound).
+    var checkedAt = 0
+    var appearedAt = 0
 }
 
 /// A notification call Plain made, waiting in iOS's queue (applied in the order made).
@@ -650,6 +654,14 @@ struct Phone: Hashable, Sendable {
     /// The system's queues of Plain's calls (round 4): they outlive the process that made them.
     var nCalls: [NCall] = []
     var aCalls: [ACall] = []
+    /// The server time each card call in `aCalls` was made (same order): every ActivityKit call
+    /// lands within one tick of being made (round 7), like every notification call.
+    var aCallsAt: [Int] = []
+    /// The server time the current stop was taken (round 7: `noCardAfterCant`'s time bound).
+    var stopAt = 0
+    /// Ghosts (round 7): Plain's process ran after the last event, and since when without a break.
+    var wasRunning = false
+    var runningSince = 0
     /// The NSE's removal, submitted at this server time and not yet applied by iOS.
     var nseRemovalAt: Int?
     var rem = Rem.none
@@ -838,6 +850,15 @@ extension Op.Kind {
         case .remRemove, .rowRemove: true
         default: false
         }
+    }
+}
+
+extension Card {
+    init(appearing at: Int, id: Int, pushed: Bool, a: Acct, content: Content, stamp: Int, drawn: Drawn, drawnWall: Int = 0,
+         staleWall: Int, wallAtWrite: Int = 0, missedContent: Bool = false, stray: Bool = false, checked: Bool = true) {
+        self.init(id: id, pushed: pushed, a: a, content: content, stamp: stamp, drawn: drawn, drawnWall: drawnWall,
+                  staleWall: staleWall, wallAtWrite: wallAtWrite, missedContent: missedContent, stray: stray, checked: checked)
+        appearedAt = at
     }
 }
 

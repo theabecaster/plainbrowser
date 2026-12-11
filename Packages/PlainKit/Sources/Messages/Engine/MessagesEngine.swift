@@ -414,6 +414,24 @@ actor MessagesEngine: MessagesBackend {
     var commentPostsInFlight: [String: Int] = [:]
     /// Deletes within the window under way now, by comment id: a settle never repeats one.
     var commentDeletesInFlight: Set<String> = []
+    /// The one Delete of each comment under way (a sheet's or the upkeep's), by comment id:
+    /// another tap of Delete on the same comment (a second sheet) joins it, and the upkeep
+    /// leaves it alone, so two requests never settle one row against each other.
+    var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
+    var commentDeleteRun = 0
+    /// Tests: how many Delete taps joined one already under way.
+    var commentDeleteJoins = 0
+    /// Which publication of the pending Deletes is the latest: an older read that comes back
+    /// later, or one begun before a Sign Out, is never emitted.
+    var commentsDeletingGeneration = 0
+    /// Tests: publications begun and not yet ended (emitted or dropped).
+    var commentsDeletingUnderWay = 0
+    /// Tests run something between a publication's read and its emit.
+    var commentsDeletingAfterRead: (@Sendable () async -> Void)?
+    func setCommentsDeletingAfterRead(_ work: (@Sendable () async -> Void)?) { commentsDeletingAfterRead = work }
+    /// Tests: the upkeep's check of what is owed, in place of the store's (a read that fails).
+    var commentOwedCheck: (@Sendable (MessagesStore) async throws -> Bool)?
+    func setCommentOwedCheck(_ check: (@Sendable (MessagesStore) async throws -> Bool)?) { commentOwedCheck = check }
     /// How often the upkeep runs again while something waits and Plain is online; nil never
     /// (tests run it by hand).
     var commentUpkeepEvery: TimeInterval? = FixedChoices.commentMentionUnknownAfter

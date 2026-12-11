@@ -1214,6 +1214,139 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
+    /// Review C7 item 1: two sheets tapped Delete on the same comment; each sent its own DELETE,
+    /// and one's refusal ended the row while the other's `204` was still on its way, so the
+    /// cards were never taken back. The second tap joins the Delete under way: one request, one
+    /// outcome for both, and the cards go.
+    @Test func test52f7_c7_1_aSecondDeleteOfTheSameCommentJoinsTheOneUnderWay() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let ben = friends[0]
+        let gate = Gate()
+        remote.deleteGate = gate
+        let engine = ana.engine, tap = tapped(clock.now)
+        let first = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        try await eventually("the first DELETE is on its way") { remote.count("delete") == 1 }
+        let second = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        try await eventually("the second tap joined it") { await engine.commentDeleteJoins == 1 }
+        await gate.open()
+        #expect(await first.value == .deleted)
+        #expect(await second.value == .deleted)
+        #expect(remote.count("delete") == 1, "one request")
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        await stop([ana, ben.device])
+    }
+
+    /// Review C7 item 2: the upkeep's check of what is owed failed to read, and that counted as
+    /// nothing owed: no wait was armed, and a lost answer waited for a reconnect. A failed check
+    /// counts as owed; the scheduler alone sends the card.
+    @Test func test13e_c7_2_aCheckThatFailsToReadKeepsTheUpkeepArmed() async throws {
+        let ticker = Ticker()
+        let (ana, friends, remote) = try await scene(anaWaits: Self.upkeepWaits(ticker))
+        let ben = friends[0]
+        await ana.engine.setCommentUpkeepEvery(Self.every)
+        let failures = Counter()
+        await ana.engine.setCommentOwedCheck { store in
+            if await failures.value == 0 {
+                await failures.add()
+                throw StoreWriteFailed()
+            }
+            return try await MessagesEngine.commentWorkOwed(store)
+        }
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        // The post landed; its answer was lost.
+        _ = await post(ana, draft(id, friends)) { .failure(.offline) }
+        #expect(await states(ana, id) == [ben.id: .waiting])
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        #expect(await failures.value == 1, "its check failed")
+        await ticker.tick()
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        await ana.engine.setCommentOwedCheck(nil)
+        await finish(ticker, [ana, ben.device])
+    }
+
+    /// What a subscriber (a sheet's service) hears of the pending Deletes from now on, up to a
+    /// marker emitted after `body`.
+    private func pendingDeletesHeard(_ engine: MessagesEngine, during body: () async throws -> Void) async rethrows -> [Set<UUID>] {
+        let marker: Set<UUID> = [UUID()]
+        let subscribed = Gate()
+        let heard = Task {
+            var all: [Set<UUID>] = []
+            var ready = false
+            for await event in engine.events() {
+                switch event {
+                case .account: if !ready { ready = true; await subscribed.open() }
+                case .commentsDeleting(let ids):
+                    if ids == marker { return all }
+                    if ready { all.append(ids) }
+                default: continue
+                }
+            }
+            return all
+        }
+        await subscribed.wait()
+        try await body()
+        await engine.emit(.commentsDeleting(marker))
+        return await heard.value
+    }
+
+    /// Review I4 item 2: a publication of the pending Deletes read before a Sign Out was emitted
+    /// after it, so Cara's sheet hid Ana's comment. A publication begun before a switch of
+    /// account is dropped.
+    @Test func test52b5_i4_2_aPublicationReadBeforeASwitchOfAccountIsDropped() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown])
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        let engine = ana.engine
+        let read = Gate(), hold = Gate()
+        await engine.setCommentsDeletingAfterRead {
+            await read.open()
+            await hold.wait()
+        }
+        let heard = try await pendingDeletesHeard(engine) {
+            await engine.publishCommentsDeleting()
+            await read.wait()
+            try await switchToCara(ana)
+            await engine.setCommentsDeletingAfterRead(nil)
+            await hold.open()
+            try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        }
+        #expect(!heard.contains { $0.contains(id) }, "Cara never hears of Ana's pending Delete")
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review I4 item 2: two publications of the pending Deletes, the older one's read coming back
+    /// last, put the older state back: a comment whose Delete was confirmed stayed hidden. The
+    /// older one is dropped.
+    @Test func test52b6_i4_2_anOlderPublicationThatComesBackLastIsDropped() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let ben = friends[0]
+        remote.script(deletes: [.unknown])
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        let engine = ana.engine
+        let read = Gate(), hold = Gate()
+        await engine.setCommentsDeletingAfterRead {
+            await read.open()
+            await hold.wait()
+        }
+        let heard = try await pendingDeletesHeard(engine) {
+            // The older one reads the Delete as pending, and waits.
+            await engine.publishCommentsDeleting()
+            await read.wait()
+            await engine.setCommentsDeletingAfterRead(nil)
+            // The upkeep sends the DELETE again and it is confirmed: the newer one says nothing
+            // is pending.
+            await engine.commentMentionsUpkeep()
+            await hold.open()
+            try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        }
+        #expect(heard.last == [], "the latest word is that nothing is pending")
+        #expect(!heard.dropFirst(heard.firstIndex(of: []) ?? heard.count).contains { $0.contains(id) }, "never hidden again")
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        await stop([ana, ben.device])
+    }
+
     /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
     /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {

@@ -281,6 +281,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Tests: plans for a long history (over `FixedChoices.messagesMeasureWindow` rows) worked out
     /// on the main thread. None should be: they are made with the measure, off it.
     private(set) var longPlansMadeHereForTests = 0
+    /// Tests: measures back from off the main thread that never showed, and why (`voided`: what
+    /// may show changed; `replanned`: other rows showed since its plan; `stale`: a newer one
+    /// showed, or the width changed).
+    private(set) var measuresNotShownForTests: [String] = []
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
@@ -660,7 +664,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let maxOffset = max(0, layout.contentHeight - height)
             // Each is set where it belongs, not moved by the change: UIKit may already have pulled
             // the offset in as the room grew.
-            if hold != nil, collectionView.isDragging, lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance) {
+            if hold?.dragging == true, lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance) {
                 // The keyboard dragged down with the finger near the end, springing back: the
                 // newest message rides the composer as far under it as it was.
                 setOffset(min(maxOffset, max(0, layout.contentHeight - height - lastSeenDistance)))
@@ -985,21 +989,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     // Other rows showed since this plan was made against those before them: it is
                     // made again with a measure from the cache just kept, off the main thread, never
                     // here, where it would walk the history (Codex review on d01f5bc30).
+                    #if DEBUG
+                    self.measuresNotShownForTests.append("replanned")
+                    #endif
                     Self.retire(plan)
                     self.measureQueued = true
                 } else {
                     self.shownGeneration = generation
                     self.apply(plan)
-                    // A Retry that settled changes its footer: measured again below.
-                    if self.settleWatched(found) { self.measureQueued = true }
+                    // A Retry that settled changes its footer: measured again below. Judged only
+                    // while what this measure began with still stands: a Retry's wait that ended
+                    // as its rows showed made "Couldn't send" since, and a "Sending" seen before it
+                    // would take that away (the suites at 186360876).
+                    if inputs == self.inputsVersion, self.settleWatched(found) { self.measureQueued = true }
                 }
             } else {
+                #if DEBUG
+                self.measuresNotShownForTests.append(inputsChanged ? "voided" : "stale")
+                #endif
                 Self.retire((plan.rows, cache))
             }
             // What changed meanwhile measures now, from the rows just shown. After a change to
             // what may show, from the history as it shows now: the messages last asked for may be
             // from before it.
-            if inputsChanged {
+            if inputsChanged || inputs != self.inputsVersion {
                 self.measureQueued = false
                 self.measure(self.shownMessages(), width: self.measuredWidth)
             } else if self.measureQueued || generation != self.measureGeneration {
@@ -1798,19 +1811,32 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var typingFrozen = false
 
     private func freezeRowMotion() {
-        for cell in collectionView.visibleCells where cell.layer.animation(forKey: "transform") != nil {
-            let seen = cell.layer.presentation()?.affineTransform() ?? cell.transform
-            cell.layer.removeAnimation(forKey: "transform")
-            cell.transform = seen
-            if !seen.isIdentity, let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index) {
-                frozenRows[rows[index].id] = seen
+        for cell in collectionView.visibleCells where Self.stopTransformMotion(cell) {
+            if !cell.transform.isIdentity, let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index) {
+                frozenRows[rows[index].id] = cell.transform
             }
         }
-        if typingView.layer.animation(forKey: "transform") != nil {
-            let seen = typingView.layer.presentation()?.affineTransform() ?? typingView.transform
-            typingView.layer.removeAnimation(forKey: "transform")
-            typingView.transform = seen
-            typingFrozen = typingFrozen || !seen.isIdentity
+        if Self.stopTransformMotion(typingView) { typingFrozen = typingFrozen || !typingView.transform.isIdentity }
+    }
+
+    /// Stops the view's transform where the eye sees it, whatever the animation's key (UIKit's
+    /// `animate(_:changes:)` names its own: the suites at 186360876 found no "transform" key).
+    /// True when one ran.
+    static func stopTransformMotion(_ view: UIView) -> Bool {
+        let moving = (view.layer.animationKeys() ?? []).filter { key in
+            (view.layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath?.hasPrefix("transform") == true
+        }
+        guard !moving.isEmpty else { return false }
+        let seen = view.layer.presentation()?.affineTransform() ?? view.transform
+        for key in moving { view.layer.removeAnimation(forKey: key) }
+        view.transform = seen
+        return true
+    }
+
+    /// Whether the view's transform is gliding (tests).
+    static func transformMoves(_ view: UIView) -> Bool {
+        (view.layer.animationKeys() ?? []).contains { key in
+            (view.layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath?.hasPrefix("transform") == true
         }
     }
 

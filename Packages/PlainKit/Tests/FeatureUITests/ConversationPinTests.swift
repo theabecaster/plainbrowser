@@ -859,10 +859,13 @@ import UIKit
         window.append(theirs)
         screen.model.replaceHistory(window, in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
-        let rising = list.visibleCells.filter { $0.layer.animation(forKey: "transform") != nil }
-        try #require(!rising.isEmpty, "no row rose (the arrival's motion did not start)")
+        let rising = list.visibleCells.filter(ConversationViewController.transformMoves)
+        let animations = list.visibleCells.prefix(3).map { cell in
+            (cell.layer.animationKeys() ?? []).map { "\($0):\((cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath ?? "?")" }
+        }
+        try #require(!rising.isEmpty, "no row rose (the arrival's motion did not start); the cells' animations: \(animations)")
         controller.fingerDown()
-        let still = list.visibleCells.allSatisfy { $0.layer.animation(forKey: "transform") == nil }
+        let still = !list.visibleCells.contains(where: ConversationViewController.transformMoves)
         #expect(still, "rows went on moving under the still finger")
         /// Where each row shows on screen, the glide it stopped in included.
         func seen() -> [ChatTimeline.RowID: CGFloat] {
@@ -1297,7 +1300,9 @@ import UIKit
         case .dmRenamed:
             screen.model.rename(chat, to: "Gaby Hernández")
         }
-        var exposedAfter = exposed()
+        // The screen learns of a change made in the model on its next turn: until then the rows it
+        // shows are those it had. From the change on, no rows it shows may show what was taken.
+        var exposedAfter = false
         controller.onRowsShownForTests = { _ in if exposed() { exposedAfter = true } }
         gate.release()
         try await settle(screen) { $0.controller.rows.last?.id.message == MessagesFixtureModel.id(70_050) && !$0.controller.measureInFlight }
@@ -1329,13 +1334,15 @@ import UIKit
         window = Array(window.dropFirst()) + [photo]
         screen.model.replaceHistory(window, in: conversation)
         var shownFirst = false
+        var shows: [String] = []
         controller.onRowsShownForTests = { controller in
+            shows.append("\(controller.rows.count) first=\(controller.indexByMessage[first.id] != nil) photo=\(controller.indexByMessage[photo.id] != nil)")
             if controller.indexByMessage[first.id] != nil, controller.indexByMessage[photo.id] == nil { shownFirst = true }
         }
         defer { controller.onRowsShownForTests = nil }
         gate.release()
         try await settle(screen, until: lastRowIs(photo.id))
-        #expect(shownFirst, "the measure under way was voided by a photo that came in covered")
+        #expect(shownFirst, "the measure under way was voided by a photo that came in covered: shown \(shows), not shown \(controller.measuresNotShownForTests)")
         let index = try #require(controller.indexByMessage[photo.id])
         #expect(controller.rows[index].cover != nil, "the photo that came in under Hide Media shows uncovered")
     }
@@ -1632,6 +1639,8 @@ import UIKit
         let pileHeight = try #require(screen.controller.rows.last?.height)
         // A history this short is measured where it changes: the grid is there at once.
         screen.controller.openStackForTests(pile.id)
+        // The glide to the grid's top lands; where the view stands is decided there.
+        landGlide(screen)
         let gridHeight = try #require(screen.controller.rows.last?.height)
         #expect(gridHeight > screen.list.bounds.height + 60 && gridHeight > pileHeight, "a grid taller than the view: \(gridHeight) pt, view \(screen.list.bounds.height)")
         let index = try #require(screen.controller.indexByMessage[pile.id])

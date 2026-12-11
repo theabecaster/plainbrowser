@@ -79,12 +79,19 @@ import UIKit
 
     /// Within twice the cost at 60 (or 2 ms over it), times how much slower the host was while
     /// the 3,000 were timed; only a slower host widens it.
-    private static func expectFlat(_ name: String, small: Double, large: Double, calm: Double, busy: Double) {
+    private static func expectFlat(_ name: String, small: Double, large: Double, calm: Double, busy: Double, detail: String = "") {
         let load = max(1, busy / max(calm, 0.001))
         #expect(
             large <= load * max(2 * small, small + 2),
-            "\(name): \(large) ms of main-thread CPU at 3,000 messages against \(small) ms at 60 (host \(load)x as slow)"
+            "\(name): \(large) ms of main-thread CPU at 3,000 messages against \(small) ms at 60 (host \(load)x as slow)\(detail)"
         )
+    }
+
+    /// Where the main thread's time went in the last change (the screen's own clocks, DEBUG).
+    private static func split(_ controller: ConversationViewController) -> String {
+        func ms(_ duration: Duration) -> String { String(format: "%.1f", Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000) }
+        return "apply \(ms(controller.lastApply)) model \(ms(controller.lastModelChange)) return \(ms(controller.lastContinuation))"
+            + " transfers \(ms(controller.lastTransfers)) plansHere \(controller.longPlansMadeHereForTests) notShown \(controller.measuresNotShownForTests.suffix(4))"
     }
 
     /// Waits, without work on the main thread, until `done`; then until the screen is quiet (no
@@ -193,12 +200,14 @@ import UIKit
     @Test(.timeLimit(.minutes(5)), arguments: SideState.allCases)
     func aMessageComingIn(_ state: SideState) async throws {
         var medians: [Int: Double] = [:], references: [Int: Double] = [:]
+        var detail = ""
         for size in Self.sizes {
             let screen = try await open(size: size, state: state)
             var costs: [Double] = [], reference: [Double] = []
             for step in 0..<5 {
                 reference.append(Self.reference())
                 costs.append(try await arrival(screen, state: state, step: step))
+                detail += "\n  n=\(size) #\(step) \(String(format: "%.1f", costs.last ?? 0)) ms: \(Self.split(screen.controller))"
             }
             medians[size] = Self.median(costs)
             references[size] = Self.median(reference)
@@ -207,7 +216,7 @@ import UIKit
         }
         Self.expectFlat(
             "a message coming in (\(state.rawValue))", small: medians[60] ?? 0, large: medians[3000] ?? .infinity,
-            calm: references[60] ?? 0, busy: references[3000] ?? 0
+            calm: references[60] ?? 0, busy: references[3000] ?? 0, detail: detail
         )
     }
 

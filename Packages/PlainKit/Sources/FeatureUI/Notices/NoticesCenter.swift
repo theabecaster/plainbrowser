@@ -382,7 +382,8 @@ public final class NoticesCenter {
     /// Entries someone still sees that the newest first page left unplaced, and whose last word
     /// is older than it, are asked about: an open field's entry alone (one read each, one at a
     /// time; a field being sent waits for its send's answer), rows in view through their pages
-    /// (one read a page), then alone only when the list ended without them. Never a read of each
+    /// (one read a page, `noticesPlacePages` at most), then alone when the list ended without
+    /// them or the pages ran out. Never a read of each
     /// row at each refresh: the account's reads are 120 an hour.
     private func place() async {
         let generation = self.generation
@@ -394,13 +395,17 @@ public final class NoticesCenter {
             await probe(id)
             guard generation == self.generation, list == ledger.list else { return }
         }
-        // A toast being claimed needs no place: its claim has its own answer.
-        while unsettled().contains(where: { appeals[$0] == nil && isShown($0) }), let cursor = next, !pageFailed {
+        // A toast being claimed needs no place: its claim has its own answer. Read on a few pages
+        // at most (`noticesPlacePages`), then each row alone (review 113-1).
+        var pages = 0
+        while unsettled().contains(where: { appeals[$0] == nil && isShown($0) }), let cursor = next, !pageFailed,
+              pages < FixedChoices.noticesPlacePages {
+            pages += 1
             // The list's end may be asking for the same page: one read serves both.
             if let under = paging { await under.task.value } else { await startPage(cursor) }
             guard generation == self.generation, list == ledger.list else { return }
         }
-        guard next == nil else { return }
+        guard next == nil || pages == FixedChoices.noticesPlacePages else { return }
         for id in unsettled() where appeals[id] == nil && isShown(id) {
             await probe(id)
             guard generation == self.generation, list == ledger.list else { return }

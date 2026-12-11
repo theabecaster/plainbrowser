@@ -154,8 +154,9 @@ private final class NoticesModel {
     private var told: Set<ModerationNotice.Key> = []
     /// Toasts shown, each once.
     private var toasted: Set<ModerationNotice.Key> = []
-    /// Entries the person wrote an appeal for.
-    private var drafts: Set<String> = []
+    /// Entries the person wrote an appeal for, each with the number of answers delivered when
+    /// the words were written.
+    private var drafts: [String: Int] = [:]
     /// Answers the app has had a whole step to apply.
     private var applied = 0
     private var lastShown: Set<String> = []
@@ -271,8 +272,15 @@ private final class NoticesModel {
             guard let entry = pick(candidates) else { return }
             note("appeal \(entry.id)@\(entry.rev) opens")
             center.startAppeal(entry.id)
-            if (center.drafts[entry.id] ?? "").isEmpty { center.drafts[entry.id] = "My words about \(entry.id), long enough." }
-            drafts.insert(entry.id)
+            if (center.drafts[entry.id] ?? "").isEmpty {
+                // Words that went since the last check are checked before new ones take their place.
+                if let since = drafts[entry.id] {
+                    let exchanges = await server.exchanges
+                    wordsWent(entry.id, since: since, exchanges)
+                }
+                center.drafts[entry.id] = "My words about \(entry.id), long enough."
+                drafts[entry.id] = await server.exchanges.count
+            }
         case 11:
             let candidates = shown.filter { center.canSend($0.id) }
             guard let entry = pick(candidates) else { return }
@@ -452,13 +460,22 @@ private final class NoticesModel {
                 fail("L2: \(id) was removed with no per-entry absence and no newer complete first page")
             }
         }
-        // L5.
-        let appealed = await server.appealed
-        for id in drafts.sorted() where (center.drafts[id] ?? "").isEmpty {
-            drafts.remove(id)
-            if await server.stands(id), !appealed.contains(id) {
-                fail("L5: the draft for \(id) went while its entry stands and no appeal was sent")
-            }
+        // L5: words go only on an answer the app had: an appeal of the entry, sent after they
+        // were written, that the server took (its answer holds the entry with an appeal), or the
+        // entry's absence newer than its presence (review 112-2: not the server's state, which
+        // the app may not have heard, nor an appeal of an earlier decision).
+        for (id, since) in drafts.sorted(by: { $0.key < $1.key }) where (center.drafts[id] ?? "").isEmpty {
+            wordsWent(id, since: since, exchanges)
+        }
+    }
+
+    /// L5 for words that went: written after `since` answers, they went on an answer the app had.
+    private func wordsWent(_ id: String, since: Int, _ exchanges: [NoticesFixtureServer.Exchange]) {
+        drafts[id] = nil
+        let sent = exchanges.dropFirst(since).contains { $0.route == "appeal" && $0.asked == [id] && $0.appealed.contains(id) }
+        let known = ModelFacts(id, exchanges)
+        if !sent, known.absentAt <= known.presentAt {
+            fail("L5: the draft for \(id) went with no appeal taken and no absence the app heard")
         }
     }
 

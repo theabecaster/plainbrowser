@@ -32,6 +32,11 @@ extension FixedChoices {
     /// page is one of the account's 120 reads an hour, read only while unseen ones remain. A toast
     /// kept for a later open is looked for as deep before the entry's own answer decides.
     public static let noticesToastPages = 20
+    /// A row on screen the list no longer places is looked for this many pages deep, then read
+    /// on its own: a broken server that answers each page with nothing new under a new cursor
+    /// never spends the account's reads (review 113-1). Five pages is 250 entries, past any row
+    /// a person scrolled to without the list's end already holding it.
+    public static let noticesPlacePages = 5
     /// A limit's wait (429) is taken from the server only up to a day, its longest limit; a
     /// missing, broken or larger value waits a minute or a day, never a wait the app cannot
     /// count.

@@ -26,9 +26,13 @@ struct BannedAppealSection: View {
     /// Delete Account below move with it (a strip showed them step 27 pt in one frame under a
     /// value-scoped `.animation`, 2026-12-10).
     @State private var listed = false
-    /// The section is in the scroll view's visible part: the ban's entry is acknowledged only
-    /// then, and asked again when it scrolls back in (review 110-1, L3).
-    @State private var inView = true
+    /// The section is in the scroll view's visible part: the ban's entry is acknowledged, told
+    /// and counted on screen only then, and asked again when it scrolls back in (reviews 110-1,
+    /// 112-1). False until the scroll view says so: the action is called on appearing when the
+    /// section is already in view.
+    @State private var inView = false
+    /// The ban's entry this section counts on screen (`rowAppeared`), while it is in view.
+    @State private var counted: String?
 
     var body: some View {
         VStack(spacing: Spacing.m) {
@@ -38,18 +42,11 @@ struct BannedAppealSection: View {
                     .font(.subheadline)
                     .foregroundStyle(Style.ink)
                     .transition(.opacity)
-                    // Drawn, at each revision it shows: no toast says it again (another entry's
-                    // toast waits).
-                    .task(id: ban.key) { notices.told([ban.key]) }
+                    // Drawn and in view, at each revision it shows: no toast says it again (another
+                    // entry's toast waits). Out of view it is told when it scrolls back in.
+                    .task(id: inView ? ban.key : nil) { if inView { notices.told([ban.key]) } }
                 standing(ban)
                     .transition(.opacity)
-                    .onAppear { notices.rowAppeared(ban.id) }
-                    .onDisappear { notices.rowDisappeared(ban.id) }
-                    // Another ban in the same place keeps the view: the count follows the entry.
-                    .onChange(of: ban.id) { old, new in
-                        notices.rowDisappeared(old)
-                        notices.rowAppeared(new)
-                    }
             } else {
                 link
                     // Held invisible while the server is asked, so the review line never swaps
@@ -86,6 +83,13 @@ struct BannedAppealSection: View {
             "\(String(describing: notices.ban?.key))|\(String(describing: notices.ban.map { notices.appeals[$0.id] }))|\(listed)"
         )
         .onScrollVisibilityChange(threshold: 0.5) { inView = $0 }
+        // The ban's entry counts as on screen only while the section is in view (an appeal's
+        // answer acknowledges through it); another ban in the same place moves the count.
+        .onChange(of: inView ? notices.ban?.id : nil) { _, id in count(id) }
+        .onDisappear {
+            inView = false
+            count(nil)
+        }
         .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
             guard listed == empty else { return }
             // The first look sets it as it is; a change after it moves on the curve. Under
@@ -120,6 +124,15 @@ struct BannedAppealSection: View {
         var ban: ModerationNotice.Key?
         var retry: Int
         var inView: Bool
+    }
+
+    /// Moves the on-screen count to `id` (nil: none). Called twice with the same value, it does
+    /// nothing, so a disappearance and the change it causes never count twice.
+    private func count(_ id: String?) {
+        guard id != counted else { return }
+        if let counted { notices.rowDisappeared(counted) }
+        if let id { notices.rowAppeared(id) }
+        counted = id
     }
 
     /// The standing ban's entry as held, drawn or not.

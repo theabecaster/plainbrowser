@@ -1353,6 +1353,29 @@ import Testing
         #expect(center.notices.count == 55 && center.next == nil && !center.pageFailed)
     }
 
+    /// A row on screen the list no longer places, behind pages that bring nothing new under a new
+    /// cursor each time (a broken server): it is looked for `noticesPlacePages` pages deep, then
+    /// read on its own, and stays (review 113-1).
+    @Test func aRowTheListLostIsLookedForAFewPagesDeepThenReadAlone() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "x"), seen: true)
+        let endless = Endless(server: server)
+        let center = NoticesCenter(client: NoticesClient(transport: endless, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        center.rowAppeared("x")
+        await endless.start()
+        await center.refresh(force: true)
+        var read = false
+        for _ in 0..<1_000 {
+            read = await server.calls.contains("one")
+            if read { break }
+            await Task.yield()
+        }
+        #expect(read, "the row is read on its own")
+        #expect(await endless.pages == FixedChoices.noticesPlacePages)
+        #expect(center.notices.map(\.id) == ["x"])
+    }
+
     /// Pages that point at each other (A to B to A) with nothing new: Try Again, not a loop.
     @Test func pagesThatPointAtEachOtherOfferTryAgain() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
@@ -2412,6 +2435,28 @@ private actor Stuck: NoticesTransport {
             return try await server.accountData(for: request)
         }
         let body = try JSONSerialization.data(withJSONObject: ["notices": [Any](), "unseen": 0, "next": cursor])
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (body, response)
+    }
+}
+
+/// The fixture server until started; then every list page is empty and points at a new page.
+private actor Endless: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private var on = false
+    /// Later pages asked since started.
+    private(set) var pages = 0
+
+    init(server: NoticesFixtureServer) { self.server = server }
+
+    func start() { on = true }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard on, request.url?.path.hasSuffix("/notices") == true else { return try await server.accountData(for: request) }
+        if request.url?.query?.contains("before") == true { pages += 1 }
+        let body = try JSONSerialization.data(withJSONObject: ["notices": [Any](), "unseen": 0, "next": "p\(pages)"])
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         return (body, response)
     }

@@ -937,7 +937,13 @@ public struct SiteCommentPerson: Identifiable {
         let snapshot = fieldStore?.snapshot() ?? (text: draft, tokens: [])
         // The account that tapped Post: the post is sent only as it, however late it leaves.
         let poster = ownAccountID()?.lowercased()
-        guard mentionsOn, !snapshot.tokens.isEmpty else { return send(as: handle, account: poster, text: snapshot.text, tokens: []) }
+        // Where it goes and the page it shows, as on screen at the tap: a wait below changes
+        // neither (Cancel Reply, another Reply, or a closed sheet meanwhile).
+        let destination = postDestination()
+        let shownPage = showsPage ? page : nil
+        guard mentionsOn, !snapshot.tokens.isEmpty else {
+            return send(as: handle, account: poster, text: snapshot.text, tokens: [], to: destination, page: shownPage)
+        }
         // The daily counts, read once more before the recipients freeze (design §2.3): a friend
         // at the limit becomes `@handle` first. The field is held meanwhile.
         let posted = SiteCommentMentions.posted(snapshot.text, tokens: snapshot.tokens)
@@ -962,31 +968,57 @@ public struct SiteCommentPerson: Identifiable {
             guard !self.isClosed else {
                 // Closed: the words as tapped, a friend at the limit as `@handle` (as the field
                 // would have shown), sent from here.
-                self.send(as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over)
+                self.send(as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over, to: destination, page: shownPage)
                 return
             }
             self.fieldStore?.unname(over)
             let fresh = self.fieldStore?.snapshot() ?? snapshot
-            self.send(as: handle, account: poster, text: fresh.text, tokens: fresh.tokens)
+            self.send(as: handle, account: poster, text: fresh.text, tokens: fresh.tokens, to: destination, page: shownPage)
             self.refreshFriends()
         }
+    }
+
+    /// Where a Post goes, read at the tap: the reply's thread and whom it answers.
+    struct PostDestination {
+        var target: (thread: UUID, handle: String, account: String?)?
+        var replyTo: String?
+        var replyToAccount: String?
+    }
+
+    private func postDestination() -> PostDestination {
+        let target = replyTarget.flatMap { target in threads.contains { $0.id == target.thread } ? target : nil }
+        // A reply to a reply names who it answers; a reply to the comment itself does not.
+        var destination = PostDestination(target: target)
+        if let target, let thread = threads.first(where: { $0.id == target.thread }), thread.root.handle != target.handle {
+            destination.replyTo = target.handle
+            destination.replyToAccount = target.account
+        }
+        return destination
     }
 
     /// The post itself: the words with every name as `@handle`, shown at once, faded.
     /// `unnamed`: friends whose names go as plain `@handle` (the daily limit, read at Post, when
     /// the field is no longer there to turn them back into words).
-    private func send(as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = []) {
+    /// `destination` and `shownPage`: read at the tap. The page goes only as shown then and,
+    /// while the sheet is open, still shown now (a new address or layout meanwhile was never
+    /// measured on screen).
+    private func send(
+        as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = [],
+        to destination: PostDestination, page shownPage: String?
+    ) {
         var sent = SiteCommentMentions.posted(raw, tokens: tokens)
         sent.mentions.removeAll { unnamed.contains($0.accountID) }
         let text = sent.body
         guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else { return }
-        let target = replyTarget.flatMap { target in threads.contains { $0.id == target.thread } ? target : nil }
-        // A reply to a reply names who it answers; a reply to the comment itself does not.
-        var replyTo: String?
-        var replyToAccount: String?
-        if let target, let thread = threads.first(where: { $0.id == target.thread }), thread.root.handle != target.handle {
-            replyTo = target.handle
-            replyToAccount = target.account
+        let target = destination.target
+        let (replyTo, replyToAccount) = (destination.replyTo, destination.replyToAccount)
+        // The comment it answers left the sheet while Post waited: the reply goes nowhere else.
+        // The words stay in the field; the sheet says the comment is gone.
+        if let target, !isClosed, !threads.contains(where: { $0.id == target.thread }) {
+            withAnimation(SiteCommentsMotion.quick) { replyTarget = nil }
+            apply(.gone)
+            focusRequests += 1
+            return
         }
         // The same words to the same place after a failure: the same comment, sent again.
         let retried = failedPost.flatMap {
@@ -997,7 +1029,8 @@ public struct SiteCommentPerson: Identifiable {
         // the page only when the capsule showed it.
         var recipients: [String] = []
         for mention in sent.mentions where !recipients.contains(mention.accountID) { recipients.append(mention.accountID) }
-        let mentioning = recipients.isEmpty ? nil : SiteCommentMentionPost(mentions: sent.mentions, recipients: recipients, page: showsPage ? page : nil)
+        let sentPage = isClosed ? shownPage : (showsPage && page == shownPage ? shownPage : nil)
+        let mentioning = recipients.isEmpty ? nil : SiteCommentMentionPost(mentions: sent.mentions, recipients: recipients, page: sentPage)
         let shownMentions = sent.mentions.map { out in
             SiteCommentMention(
                 accountID: out.accountID, handle: tokens.first { $0.friend.accountID == out.accountID }?.friend.handle,

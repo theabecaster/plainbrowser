@@ -46,6 +46,7 @@ import UIKit
             let id: UUID
             let body: String
             let mentioning: SiteCommentMentionPost?
+            var parent: UUID?
         }
 
         private let lock = NSLock()
@@ -84,14 +85,14 @@ import UIKit
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
             await held()
-            return try record(comment, nil)
+            return try record(comment, nil, parent: parent)
         }
 
         func post(
             _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
         ) async throws(SiteCommentsPostFailure) -> SiteComment {
             await held()
-            return try record(comment, mentioning)
+            return try record(comment, mentioning, parent: parent)
         }
 
         func post(
@@ -99,7 +100,7 @@ import UIKit
         ) async throws(SiteCommentsPostFailure) -> SiteComment {
             lock.withLock { _accounts.append(account) }
             await held()
-            return try record(comment, mentioning)
+            return try record(comment, mentioning, parent: parent)
         }
 
         private func held() async {
@@ -107,8 +108,8 @@ import UIKit
             if let postHold { await postHold.wait() }
         }
 
-        private func record(_ comment: SiteComment, _ mentioning: SiteCommentMentionPost?) throws(SiteCommentsPostFailure) -> SiteComment {
-            lock.withLock { _posts.append(Post(id: comment.id, body: comment.body, mentioning: mentioning)) }
+        private func record(_ comment: SiteComment, _ mentioning: SiteCommentMentionPost?, parent: UUID?) throws(SiteCommentsPostFailure) -> SiteComment {
+            lock.withLock { _posts.append(Post(id: comment.id, body: comment.body, mentioning: mentioning, parent: parent)) }
             if let postFailure { throw postFailure }
             var stored = comment
             stored.isPending = false
@@ -845,8 +846,11 @@ import UIKit
         let client = Client()
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        measured(model, fits: true, page: Self.page)
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
+        #expect(model.showsPage)
         let hold = Hold(), asked = Hold()
         model.mentionCounts = { _, _ in
             await asked.open()
@@ -864,6 +868,49 @@ import UIKit
             #expect(client.posts[0].body == "hi @robin")
         } else {
             #expect(client.posts[0].mentioning?.recipients == [Self.robinID])
+            #expect(client.posts[0].mentioning?.page == Self.page, "review C15 item 1: the page shown at the tap still goes")
+        }
+    }
+
+    /// Independent round 12 item 1: the reply's place was read after the counts came back, so
+    /// Cancel Reply, or Reply on another comment, meanwhile moved the words. They go where the
+    /// tap sent them; a place that left the sheet meanwhile sends nothing and says so.
+    @Test(arguments: ["cancel", "other", "gone"])
+    func row17d_i12_1_aPostGoesWhereItWasTappedWhateverTheWait(change: String) async {
+        let client = Client()
+        let first = SiteComment(authorID: "00000000-0000-7000-8000-000000000011", handle: "ana", body: "first", created: Date())
+        let second = SiteComment(authorID: "00000000-0000-7000-8000-000000000012", handle: "bo", body: "second", created: Date())
+        client.page = SiteCommentsPage(comments: [first, second], mentionsOn: true)
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.reply(to: first)
+        #expect(model.replyTarget?.thread == first.id)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        let hold = Hold(), asked = Hold()
+        model.mentionCounts = { _, _ in
+            await asked.open()
+            await hold.wait()
+            return [:]
+        }
+        model.post()
+        await asked.wait()
+        switch change {
+        case "cancel": model.cancelReply()
+        case "other": model.reply(to: second)
+        default:
+            // Blocking its author takes the thread out of the sheet.
+            model.block(first)
+            await until { !model.threads.contains { $0.id == first.id } }
+        }
+        await hold.open()
+        if change == "gone" {
+            await until { !model.isPosting && model.toast != nil }
+            #expect(client.posts.isEmpty, "never as a comment of its own")
+            #expect(model.draft.contains("hi"), "the words stay")
+        } else {
+            await until { client.posts.count == 1 && !model.isPosting }
+            #expect(client.posts[0].parent == first.id, "where the tap sent it (\(change))")
         }
     }
 

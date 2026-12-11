@@ -58,7 +58,7 @@ import Testing
         await server.add(Self.removed())
         await center.becameActive()
         await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
-        #expect(await center.acknowledge(center.notices))
+        #expect(await center.acknowledge(center.notices, stillShown: { _ in true }))
         #expect(await server.acknowledged.map(\.rev) == [1, 2])
         #expect(center.notice("r1")?.state == .reversed && center.shown.count == 1)
     }
@@ -1024,7 +1024,7 @@ import Testing
         await center.becameActive()
         #expect(center.ban == nil)
         #expect(center.others.map(\.id) == ["r1"])
-        await center.acknowledge(center.notices.filter { $0.kind == .ban })
+        await center.acknowledge(center.notices.filter { $0.kind == .ban }, stillShown: { _ in true })
         #expect(center.ban?.canAppeal == true)
         center.rowAppeared("b1") // the person sees the row they appeal from
         center.startAppeal("b1")

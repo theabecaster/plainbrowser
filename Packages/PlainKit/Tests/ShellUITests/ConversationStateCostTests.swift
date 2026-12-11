@@ -188,7 +188,10 @@ import UIKit
         let arrived = try #require(UUID(uuidString: id))
         let controller = screen.controller
         try await until("the arrival") {
-            controller.indexByMessage[arrived] != nil || controller.rowsAfterMenu?.contains { $0.id.message == arrived } == true
+            // The newest held rows only: this poll runs on the main thread, and a walk of 3,000
+            // held rows on each look would count as the screen's (the suites at 17d85fdce: 22 ms
+            // at 3,000 under an open menu, with the screen's own clocks near zero).
+            controller.indexByMessage[arrived] != nil || controller.rowsAfterMenu?.suffix(4).contains { $0.id.message == arrived } == true
         }
         try await quiet(screen)
         // The quiet moment is no main-thread work; what ran in it, counts.

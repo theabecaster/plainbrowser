@@ -285,6 +285,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// may show changed; `replanned`: other rows showed since its plan; `stale`: a newer one
     /// showed, or the width changed).
     private(set) var measuresNotShownForTests: [String] = []
+    /// Tests: arrivals that rose into place (the appended rows' motion started).
+    private(set) var risesForTests = 0
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
@@ -1261,6 +1263,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // does not rise from the composer, and the bubble fades into it (ui-motion §4.2,
                 // a crossfade when the place does not change).
                 let rise = handoff ? 0 : Motion.rowRise
+                #if DEBUG
+                risesForTests += 1
+                #endif
                 for cell in cells {
                     let isNew = collectionView.indexPath(for: cell).map(fresh.contains) ?? false
                     if isNew { cell.alpha = 0 }
@@ -1819,25 +1824,28 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if Self.stopTransformMotion(typingView) { typingFrozen = typingFrozen || !typingView.transform.isIdentity }
     }
 
-    /// Stops the view's transform where the eye sees it, whatever the animation's key (UIKit's
-    /// `animate(_:changes:)` names its own: the suites at 186360876 found no "transform" key).
-    /// True when one ran.
+    /// Stops the view's transform where the eye sees it. UIKit's `animate(_:changes:)` (a
+    /// SwiftUI animation) may run it with no Core Animation key at all (the suites at 186360876
+    /// found none): a glide is told by the presentation differing from the view's own value, and
+    /// a value set without animation is where it stops. True when one ran.
     static func stopTransformMotion(_ view: UIView) -> Bool {
-        let moving = (view.layer.animationKeys() ?? []).filter { key in
+        let keyed = (view.layer.animationKeys() ?? []).filter { key in
             (view.layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath?.hasPrefix("transform") == true
         }
-        guard !moving.isEmpty else { return false }
         let seen = view.layer.presentation()?.affineTransform() ?? view.transform
-        for key in moving { view.layer.removeAnimation(forKey: key) }
-        view.transform = seen
+        guard !keyed.isEmpty || seen != view.transform else { return false }
+        for key in keyed { view.layer.removeAnimation(forKey: key) }
+        UIView.performWithoutAnimation { view.transform = seen }
         return true
     }
 
-    /// Whether the view's transform is gliding (tests).
+    /// Whether the view's transform is gliding: a keyed animation, or a presentation that is not
+    /// yet where the view is going (tests).
     static func transformMoves(_ view: UIView) -> Bool {
-        (view.layer.animationKeys() ?? []).contains { key in
+        let keyed = (view.layer.animationKeys() ?? []).contains { key in
             (view.layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath?.hasPrefix("transform") == true
         }
+        return keyed || (view.layer.presentation()?.affineTransform()).map { $0 != view.transform } == true
     }
 
     private func thawRowMotion() {

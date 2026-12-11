@@ -860,10 +860,12 @@ import UIKit
         screen.model.replaceHistory(window, in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
         let rising = list.visibleCells.filter(ConversationViewController.transformMoves)
-        let animations = list.visibleCells.prefix(3).map { cell in
-            (cell.layer.animationKeys() ?? []).map { "\($0):\((cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath ?? "?")" }
+        let animations = list.visibleCells.suffix(3).map { cell in
+            "keys \(cell.layer.animationKeys() ?? []) seen \(cell.layer.presentation()?.affineTransform().ty ?? .nan) model \(cell.transform.ty)"
         }
-        try #require(!rising.isEmpty, "no row rose (the arrival's motion did not start); the cells' animations: \(animations)")
+        try #require(
+            !rising.isEmpty, "no row rose (the arrival's motion did not start): rises \(controller.risesForTests), cells \(animations)"
+        )
         controller.fingerDown()
         let still = !list.visibleCells.contains(where: ConversationViewController.transformMoves)
         #expect(still, "rows went on moving under the still finger")
@@ -1318,7 +1320,13 @@ import UIKit
     @Test(.timeLimit(.minutes(1))) func aPhotoComingInCoveredLetsTheMeasureUnderWayShow() async throws {
         let screen = try await open(history(260))
         let controller = screen.controller
+        // Hide Media's own measure shows first (a measure the barrier below must not take for the
+        // arrival's: the suites at 17d85fdce held it and saw neither message).
+        var hideMediaShown = false
+        controller.onRowsShownForTests = { _ in hideMediaShown = true }
         screen.model.setHidesMedia(true, for: conversation)
+        try await settle(screen) { _ in hideMediaShown }
+        controller.onRowsShownForTests = nil
         try await settle(screen) { !$0.controller.measureInFlight }
         let gate = MeasureGate()
         controller.measureBarrierForTests = { await gate.hold() }
@@ -1639,13 +1647,14 @@ import UIKit
         let pileHeight = try #require(screen.controller.rows.last?.height)
         // A history this short is measured where it changes: the grid is there at once.
         screen.controller.openStackForTests(pile.id)
+        let opened = "glide \(screen.controller.scrollAnimates) target \(screen.controller.lastScrollTarget ?? .nan) follows \(screen.controller.followsNewest) \(describe(screen))"
         // The glide to the grid's top lands; where the view stands is decided there.
         landGlide(screen)
         let gridHeight = try #require(screen.controller.rows.last?.height)
         #expect(gridHeight > screen.list.bounds.height + 60 && gridHeight > pileHeight, "a grid taller than the view: \(gridHeight) pt, view \(screen.list.bounds.height)")
         let index = try #require(screen.controller.indexByMessage[pile.id])
         let top = try #require(screen.controller.layout.frame(at: index)).minY - screen.list.contentOffset.y
-        #expect(!screen.controller.followsNewest, "the grid is what the person looks at: \(describe(screen))")
+        #expect(!screen.controller.followsNewest, "the grid is what the person looks at: \(describe(screen)); opened: \(opened)")
         let theirs = incoming(21)
         screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))

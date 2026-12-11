@@ -93,25 +93,41 @@ final class ChatSendScrollTests: XCTestCase {
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
     /// 72a3e659d: rows still rising into place went on under the finger, and jumped when the next
-    /// message reloaded them). At the newest message of the long, busy group, someone writing
-    /// every 1.5 s, motion at a quarter speed: short still presses, again and again, some of them
-    /// while rows rise. The app watches the row at the eye on screen, frame by frame, during each
-    /// press (its presentation, as drawn: XCUITest cannot look during a press) and reports how far
-    /// it went and how many presses caught rows moving.
+    /// message reloaded them). Run club in the typing world: people start and stop writing and a
+    /// message comes in, each with its rise; motion at a tenth of its speed, so the rises last.
+    /// Short still presses, again and again, some while rows rise. The app watches every row on
+    /// screen at the touch, frame by frame, as drawn (XCUITest cannot look during a press): none
+    /// moves, and some presses came while one was still on its way.
     func testAStillFingerStopsTheRowsWhereTheEyeSeesThem() throws {
+        let report = try stillPresses(["-PlainMessagesDesign", "typing", "-PlainMessagesOpen", "conversation:1", "-PlainAnimationSpeed", "0.1"], count: 14)
+        XCTAssertGreaterThanOrEqual(report["caught"] ?? 0, 1, "no press came while rows were moving: \(report)")
+        XCTAssertGreaterThan(report["frames"] ?? 0, 10, "the rows were not watched: \(report)")
+        XCTAssertLessThanOrEqual(report["rows"] ?? .infinity, 0.5, "a row moved under the still finger: \(report)")
+    }
+
+    /// The same in the long, busy group (someone writes every 1.5 s, the window slides as each
+    /// message comes in): under still presses, the row at the eye stays where it shows while
+    /// messages come in (the suites at 931a2b80c saw rows 65 and 133 pt off, frame by frame,
+    /// with the model's own place unmoved: this says whether the eye saw it).
+    func testAStillFingerKeepsTheRowAtTheEyeInABusyGroup() throws {
+        let report = try stillPresses(["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.25"], count: 10)
+        XCTAssertGreaterThanOrEqual(report["changes"] ?? 0, 1, "no message came in under the finger: \(report)")
+        XCTAssertGreaterThan(report["frames"] ?? 0, 10, "the rows were not watched: \(report)")
+        XCTAssertLessThanOrEqual(report["seen"] ?? .infinity, 0.5, "the row at the eye moved under the still finger: \(report)")
+    }
+
+    /// Still presses on the history (at its right edge, past the bubbles: no menu, no tap), and
+    /// what the app saw under them (`-PlainReportHoldDrift`), field by field.
+    private func stillPresses(_ arguments: [String], count: Int) throws -> [String: Double] {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += [
-            "-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift", "-PlainAnimationSpeed", "0.25",
-        ]
+        app.launchArguments += arguments + ["-PlainReportHoldDrift"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
-        pause(2)
-        // At the right edge, past the bubbles: a press there opens no menu and taps nothing.
+        XCTAssertTrue(history.waitFor(timeout: 30), "the conversation opens")
         let still = history.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.5))
-        for _ in 0..<10 {
-            still.press(forDuration: 0.4)
-            pause(0.3)
+        for _ in 0..<count {
+            still.press(forDuration: 0.5)
+            pause(0.2)
         }
         let report = (history.value as? String) ?? ""
         let fields = Dictionary(report.split(separator: " ").compactMap { field -> (String, Double)? in
@@ -119,9 +135,12 @@ final class ChatSendScrollTests: XCTestCase {
             guard parts.count == 2, let value = Double(parts[1]) else { return nil }
             return (String(parts[0]), value)
         }, uniquingKeysWith: { $1 })
-        XCTAssertGreaterThanOrEqual(fields["caught"] ?? 0, 1, "no press came while rows were moving: \(report)")
-        XCTAssertGreaterThan(fields["frames"] ?? 0, 10, "the row at the eye was not watched: \(report)")
-        XCTAssertLessThanOrEqual(fields["seen"] ?? .infinity, 0.5, "the row at the eye moved under the still finger: \(report)")
+        let attachment = XCTAttachment(string: report)
+        attachment.name = "still-presses"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("STILL \(arguments.joined(separator: " ")): \(report)")
+        return fields
     }
 
     /// The frame strip of one send while reading a little above (`PLAIN_CAPTURE=1` only): the

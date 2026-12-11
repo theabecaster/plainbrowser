@@ -15603,8 +15603,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   a change of rows (frozen by row, not by cell, as cells are reused). The rows' rise is a UIKit
   animation without a Core Animation key a package test can find, so the proof is a UI test
   (`ChatSendScrollTests.testAStillFingerStopsTheRowsWhereTheEyeSeesThem`): real still presses
-  on the busy group at a quarter speed, while the app (Debug, `-PlainReportHoldDrift`) reads every
-  row's on-screen frame, as drawn, each frame of the press. Tested as a class: `ThreadLeaseTests` runs random steps of three
+  in a group where people start and stop writing and a message comes in, motion at a tenth of its
+  speed, while the app (Debug, `-PlainReportHoldDrift`) reads every row's on-screen frame, as
+  drawn, each frame of the press; some presses must come while a row still moves. Its twin in
+  the long, busy group checks the row at the eye through messages coming in under the finger. Tested as a class: `ThreadLeaseTests` runs random steps of three
   screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
   on the engine's store, and checks after every step that each open screen's oldest message is
   in the window, an anchor moves only for a reason, a closed lease never comes back and the cap

@@ -1692,20 +1692,29 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func reportHold() {
         guard Self.reportsHoldDrift else { return }
-        collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) caught=\(motionsCaught) frames=\(stillFrames)"
+        collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) rows=\(stillRowsDrift)"
+            + " moving=\(stillMovingFrames) skipped=\(stillSkipped) caught=\(motionsCaught) frames=\(stillFrames)"
     }
 
-    /// Under a still finger, where every row on screen at the touch shows, frame by frame, as the
-    /// eye sees it (its presentation, and the offset's), from the moment of the touch, before
-    /// anything is stopped: the farthest any of them went (`stillDrift`), the frames looked at,
-    /// and the presses that came while a row or the offset was still on its way (`motionsCaught`,
-    /// seen apart from the code that stops them). XCUITest cannot look during a press: the UI test
-    /// reads these after.
+    /// Under a still finger, where the rows on screen at the touch show, frame by frame, as the
+    /// eye sees them (their presentation, and the offset's), from the moment of the touch, before
+    /// anything is stopped: the farthest the row at the eye went (`stillDrift`), the farthest any
+    /// of them went (`stillRowsDrift`) and in how many frames one was off its place, the frames
+    /// looked at, and the presses that came while a row or the offset was still on its way
+    /// (`motionsCaught`, seen apart from the code that stops them). A frame right after a change
+    /// of rows is not looked at: its cells and offset are set but not yet drawn, so their
+    /// presentation is the frame before (`stillSkipped`). XCUITest cannot look during a press:
+    /// the UI test reads these after.
     private(set) var stillDrift: CGFloat = 0
+    private(set) var stillRowsDrift: CGFloat = 0
     private(set) var motionsCaught = 0
     private var stillFrames = 0
+    private var stillMovingFrames = 0
+    private var stillSkipped = 0
     private var stillWatch: CADisplayLink?
     private var stillTops: [UUID: CGFloat] = [:]
+    private var stillEye: UUID?
+    private var stillVersion = 0
 
     private func seenTop(of message: UUID) -> CGFloat? {
         guard let index = indexByMessage[message], let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) else { return nil }
@@ -1727,6 +1736,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         if moving { motionsCaught += 1 }
+        stillEye = rowAtTheEye()?.0
+        stillVersion = rowsVersion
         guard !stillTops.isEmpty else { return }
         let watch = CADisplayLink(target: self, selector: #selector(lookStill))
         watch.add(to: .main, forMode: .common)
@@ -1735,11 +1746,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     @objc private func lookStill() {
         guard fingerOn, hold?.dragging != true else { return stopStillWatch() }
+        guard stillVersion == rowsVersion else {
+            stillVersion = rowsVersion
+            stillSkipped += 1
+            return
+        }
         stillFrames += 1
+        var farthest: CGFloat = 0
         for (id, start) in stillTops {
             guard let top = seenTop(of: id) else { continue }
-            stillDrift = max(stillDrift, abs(top - start))
+            let moved = abs(top - start)
+            farthest = max(farthest, moved)
+            if id == stillEye { stillDrift = max(stillDrift, moved) }
         }
+        stillRowsDrift = max(stillRowsDrift, farthest)
+        if farthest > 0.5 { stillMovingFrames += 1 }
         reportHold()
     }
 
@@ -1747,6 +1768,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         stillWatch?.invalidate()
         stillWatch = nil
         stillTops = [:]
+        stillEye = nil
     }
     #endif
 

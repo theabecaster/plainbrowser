@@ -44,8 +44,9 @@ extension BrowserViewController {
             _ = tabForArrivingContent(private: showsPrivateMode)
             load(url, kind: .typed)
         case .showTabs:
-            // On a cold launch the saved tabs come in after the first frame; the switcher waits.
-            guard session.tabs.isSessionLoaded else {
+            // On a cold launch the saved tabs come in after the first frame; the switcher waits
+            // for them, or for the restore to end without them (a failed read).
+            guard session.tabs.isRestoreDone else {
                 showTabsAwaitingSession = true
                 return
             }

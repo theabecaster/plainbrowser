@@ -74,7 +74,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// opens a chat after it has seen the order before, so no launch time can race it.
         case arrival
         /// Group mentions (group-mentions): the standard world with Run club muted and unread,
-        /// Ivy mentioning the user (the wash, the list's `@`) and Sam mentioning Noor; a mention
+        /// Ivy mentioning the user (the list's `@`) and Sam mentioning Noor; a mention
         /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
         /// arriving (`playMention`), for the frame strips.
         case mentions

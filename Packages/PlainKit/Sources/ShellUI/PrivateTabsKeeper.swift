@@ -39,11 +39,18 @@ final class PrivateTabsKeeper {
         self.database = database
     }
 
+    /// The read `load` started, for a caller that waits for it (tests).
+    private(set) var reading: Task<Void, Never>?
+
     /// Reads the saved private tabs once (later calls do nothing) and gives them to `restore`.
     func load() {
         guard readState == .unread else { return }
         readState = .reading
-        Task { [weak self, database] in
+        readGeneration += 1
+        let generation = readGeneration
+        isReadInFlight = true
+        reading = Task { [weak self, database] in
+            defer { self?.readEnded(generation) }
             guard let store = await database()?.privateTabs else { return }
             let result = await store.read()
             self?.didRead(result)
@@ -109,9 +116,41 @@ final class PrivateTabsKeeper {
         }
     }
 
-    /// Writes now (the app is going to the background, or the delay passed).
+    /// The saves waiting for the read `load` started (`saveNow`), resumed when it ends.
+    private var readWaiters: [WaitOnce] = []
+    /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
+    var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
+
+    /// A read is going (`load`); a newer one started by an unlock counts as the same.
+    private var isReadInFlight = false
+    private var readGeneration = 0
+
+    private func readEnded(_ generation: Int) {
+        if generation == readGeneration { isReadInFlight = false }
+        let waiting = readWaiters
+        readWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    /// Writes now (the app is going to the background, or the delay passed). While the file's
+    /// first read is still going (the app left during launch), waits for it, then writes, so a
+    /// private tab opened meanwhile is in the file before the app is suspended. A caller whose
+    /// task is cancelled (its background time ran out) stops waiting; the read then schedules
+    /// the write itself.
     func saveNow() async {
-        guard readState == .read else { return }
+        // A read that found the file locked starts another once protected data is available: the
+        // save waits for that one too.
+        while readState == .reading, isReadInFlight, !Task.isCancelled {
+            let waiter = WaitOnce()
+            readWaiters.append(waiter)
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter.set($0) }
+            } onCancel: {
+                waiter.resume()
+            }
+            readWaiters.removeAll { $0 === waiter }
+        }
+        guard readState == .read, !Task.isCancelled else { return }
         pendingSave?.cancel()
         pendingSave = nil
         // Restored tabs never shown keep the history they came back with.

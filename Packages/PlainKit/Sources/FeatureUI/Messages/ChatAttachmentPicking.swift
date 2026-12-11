@@ -17,6 +17,9 @@ final class ChatAttachmentPicking: NSObject {
     var onPicked: ([ChatAttachmentDraft]) -> Void = { _ in }
     /// One line saying why an item was left out ("Files up to 100 MB can be sent.").
     var onRefused: (String) -> Void = { _ in }
+    /// The last pick's work (`finish`): it ends once its drafts were handed over or, no longer
+    /// wanted, their copies removed. Tests wait on it instead of the clock.
+    private(set) var working: Task<Void, Never>?
 
     /// Where picked copies wait for the send (`tmp/`, so iOS may clear it; a send copies them
     /// into the engine's own folder before it returns).
@@ -63,10 +66,11 @@ final class ChatAttachmentPicking: NSObject {
         _ work: @escaping @Sendable () async -> (drafts: [ChatAttachmentDraft], refused: String?)
     ) {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesPick)
-        Task { [weak self] in
+        working = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { await work() }.value
             Signposts.signposter.endInterval(Signposts.messagesPick, interval)
-            guard self != nil, stillWanted() else { return Self.discard(result.drafts) }
+            // Not wanted: the copies go before this work ends, off the main thread.
+            guard self != nil, stillWanted() else { return await Self.removeCopies(result.drafts) }
             if let refused = result.refused { self?.onRefused(refused) }
             if !result.drafts.isEmpty { self?.onPicked(result.drafts) }
         }
@@ -75,9 +79,15 @@ final class ChatAttachmentPicking: NSObject {
     /// Copies that will never be sent go, off the main thread.
     nonisolated static func discard(_ drafts: [ChatAttachmentDraft]) {
         guard !drafts.isEmpty else { return }
-        Task.detached(priority: .background) {
+        Task.detached(priority: .background) { await removeCopies(drafts) }
+    }
+
+    /// `discard`, for a caller that waits until the copies are gone.
+    nonisolated static func removeCopies(_ drafts: [ChatAttachmentDraft]) async {
+        guard !drafts.isEmpty else { return }
+        await Task.detached(priority: .background) {
             for draft in drafts { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
-        }
+        }.value
     }
 
     /// A fresh folder for one picked item, under `folder`.

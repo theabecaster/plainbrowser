@@ -66,10 +66,9 @@ import UniformTypeIdentifiers
         picking.onPicked = { drafts = $0 }
         picking.onRefused = { refused = $0 }
         picking.take(providers, limit: limit, source: "paste", stillWanted: stillWanted)
-        let waits = providers.contains(where: ChatAttachmentPicking.isMedia) ? 200 : 8
-        for _ in 0 ..< waits where drafts == nil && refused == nil { try? await Task.sleep(for: .milliseconds(25)) }
-        // Refused comes first, then the drafts in the same turn.
-        try? await Task.sleep(for: .milliseconds(50))
+        // The pick's own work, to its end: the drafts and the line handed over, or the copies
+        // of a paste no longer wanted removed. No pick (nothing to read) starts no work.
+        await picking.working?.value
         return (drafts ?? [], refused)
     }
 
@@ -145,7 +144,8 @@ import UniformTypeIdentifiers
         }
         #expect(asked)
         #expect(made.drafts.isEmpty && made.refused == nil, "nothing for the tray, nothing said")
-        // Its copy goes (off the main thread): no new folder holds the 77 x 33 picture.
+        // Its copy went (off the main thread) before the pick's work ended: no new folder holds
+        // the 77 x 33 picture.
         func left() -> [String] {
             let after = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
             return after.subtracting(before).filter { name in
@@ -155,8 +155,6 @@ import UniformTypeIdentifiers
                 }
             }
         }
-        // A background task: slow to start while other suites run.
-        for _ in 0 ..< 200 where !left().isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
         #expect(left().isEmpty)
     }
 

@@ -158,29 +158,39 @@ struct ChatInfoMembersRow: View {
         Button {
             state.showsMembers = true
         } label: {
-            HStack(spacing: Spacing.m) {
-                Label(MessagesWording.members, systemImage: "person.2").foregroundStyle(Style.ink)
-                Spacer(minLength: Spacing.s)
-                // At the accessibility sizes the word needs the row (it broke as "Mem-bers" at
-                // AX3, captures-3): two faces, not four.
-                HStack(spacing: -8) {
-                    ForEach(members.filter { !$0.isMe }.prefix(typeSize.isAccessibilitySize ? 2 : 4)) { member in
-                        ChatAvatar(person: member.person)
-                            .frame(width: 26, height: 26)
-                            .overlay(Circle().stroke(Style.card, lineWidth: 2))
-                    }
-                }
-                .accessibilityHidden(true)
-                Image(systemName: "chevron.forward")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Style.inkSecondary)
-                    .accessibilityHidden(true)
+            // The word keeps its line: the faces go first, four, then two, then none, whichever
+            // lets "Members" fit whole (it broke as "Mem-bers" at AX3 on the SE's and the Duo's
+            // outer widths, captures-3 and -7).
+            let others = members.filter { !$0.isMe }
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize { row(others.prefix(4)) }
+                row(others.prefix(2))
+                row(others.prefix(0))
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(MessagesWording.memberCount(members.count))
         .accessibilityIdentifier("chat.info.members")
+    }
+
+    private func row(_ faces: ArraySlice<ChatMember>) -> some View {
+        HStack(spacing: Spacing.m) {
+            Label(MessagesWording.members, systemImage: "person.2").foregroundStyle(Style.ink)
+            Spacer(minLength: Spacing.s)
+            HStack(spacing: -8) {
+                ForEach(Array(faces)) { member in
+                    ChatAvatar(person: member.person)
+                        .frame(width: 26, height: 26)
+                        .overlay(Circle().stroke(Style.card, lineWidth: 2))
+                }
+            }
+            .accessibilityHidden(true)
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Style.inkSecondary)
+                .accessibilityHidden(true)
+        }
     }
 }
 

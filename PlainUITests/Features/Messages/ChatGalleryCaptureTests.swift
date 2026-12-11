@@ -63,10 +63,12 @@ final class ChatGalleryCaptureTests: XCTestCase {
         pause(1)
         // The newest cover on screen: a photo in Ivy's chat.
         let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
-        // Hittable too: on the Duo's inner screen held upright the window's frame and the
-        // elements' are in different axes, and a cover under the composer was picked (captures-6).
-        let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) && $0.isHittable }
-        onScreen.max { $0.frame.minY < $1.frame.minY }?.tap()
+        // The newest whose middle is above the composer. Tapped at its frame in the window: on the
+        // Duo's inner screen `isHittable` and an element's own tap missed (captures-6, -7).
+        let composer = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+        let floor = composer.exists && !composer.frame.isEmpty ? composer.frame.minY : area.maxY
+        let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) && $0.frame.midY < floor }
+        if let cover = onScreen.max(by: { $0.frame.minY < $1.frame.minY }) { tapAtFrame(app, cover) }
         pause(1.5)
         shot("gallery-i-chat-one-shown")
         openInfo(app)
@@ -110,14 +112,14 @@ final class ChatGalleryCaptureTests: XCTestCase {
 
     private func dismissSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 3) { tapAtFrame(app, cancel) }
         _ = app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30)
     }
 
     private func openInfo(_ app: XCUIApplication) {
         let title = app.descendants(matching: .any).matching(identifier: "chat.title")
         _ = title.firstMatch.waitFor(timeout: 10)
-        (title.allElementsBoundByIndex.first { $0.isHittable } ?? title.firstMatch).tap()
+        tapAtFrame(app, title.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? title.firstMatch)
         _ = app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 10)
     }
 
@@ -127,4 +129,15 @@ final class ChatGalleryCaptureTests: XCTestCase {
     }
 
     private func shot(_ name: String) { attachEveryScreen(name) }
+
+    /// A tap at the middle of `element`'s frame, in the window's coordinates: the window and the
+    /// elements share axes on every screen, where an element's own tap missed on the Duo's inner
+    /// screen (its app frame is in the screen's portrait axes).
+    private func tapAtFrame(_ app: XCUIApplication, _ element: XCUIElement) {
+        let window = app.windows.firstMatch
+        let frame = element.frame
+        guard window.exists, !frame.isEmpty else { return element.tap() }
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)).tap()
+    }
 }

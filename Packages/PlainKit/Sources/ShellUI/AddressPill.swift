@@ -3078,6 +3078,15 @@ final class HostLabel: UILabel {
         drawCountForTest += 1
         #endif
         guard let fit = drawing, let context = UIGraphicsGetCurrentContext() else { return super.drawText(in: rect) }
+        #if DEBUG
+        // Measurement only (the stock comparison's settings): "direct" 1 draws the line straight
+        // into the target, no canvas; 2 draws it as a stock label does.
+        switch Canvas.settingsForTest["direct"] {
+        case 1: return drawLine(fit, in: context, look: .own)
+        case 2: return super.drawText(in: rect)
+        default: break
+        }
+        #endif
         guard let canvas = Canvas(label: self, target: context) else { return }
         #if DEBUG
         if plainLineForTest {

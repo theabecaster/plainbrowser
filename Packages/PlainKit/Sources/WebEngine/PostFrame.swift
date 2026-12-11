@@ -79,6 +79,8 @@ public final class PostFrame: EmbedObserver {
     /// signpost). Only while the frame is on screen.
     public func reload(_ why: String = "reload") {
         guard let tab, tab.showsPostFrame, surface?.superview != nil else { return }
+        // The person asked for this page again (`Tab.pageRequests`).
+        tab.pageRequests &+= 1
         Signposts.signposter.emitEvent(Signposts.postFrameReload, "\(why)")
         start()
     }

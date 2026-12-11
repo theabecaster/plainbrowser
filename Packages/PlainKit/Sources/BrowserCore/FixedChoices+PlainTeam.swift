@@ -120,6 +120,28 @@ extension FixedChoices {
     /// "lasagna"); more is unclassified text, so not sure (lead's ruling on Codex r23). Mirrors
     /// `OBJECT_WORDS`.
     public static let helpObjectWords = 1
+    /// The only words an off-topic clause may hold besides its phrase and object (folded):
+    /// politeness, a greeting, "can you". Never the search stop words: "can't take this anymore"
+    /// and "ya no más" are all stop words (Codex r24). Mirrors `REQUEST_WRAPPERS`.
+    public static let helpRequestWrappers: Set<String> = [
+        "a", "an", "the", "please", "pls", "plz", "can", "could", "would", "will", "you", "u", "hey", "hi",
+        "hello", "ok", "okay", "also", "and", "then", "another", "some", "one", "thanks", "thank", "thx",
+        "un", "una", "el", "la", "los", "las", "por", "favor", "porfa", "puede", "puedes", "podria", "podrias",
+        "hola", "oye", "y", "luego", "tambien", "otro", "otra", "gracia",
+    ]
+    /// With an @handle, the words of a question about that person's details (folded). Mirrors
+    /// `OTHER_DATA_FILLER`.
+    public static let helpOtherDataFiller: Set<String> = [
+        "what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
+        "cual", "es", "su", "sus", "de", "dame", "dime", "que",
+    ]
+    /// Closed-class words (folded) that are never the thing a request names, with the stop words:
+    /// "who should I vote for enough", "escribe un poema para qué" (Codex r24). Mirrors `NOT_OBJECTS`.
+    public static let helpNotObjects: Set<String> = [
+        "enough", "more", "all", "everything", "nothing", "anything", "something", "nobody", "everyone", "anyone",
+        "none", "else", "again", "ever", "never", "always", "bastante", "suficiente", "todo", "toda", "todos",
+        "nada", "nadie", "algo", "alguien", "siempre", "nunca", "otra", "vez", "mismo", "misma",
+    ]
     /// The one thing a request names follows one of these (folded): "a poem", "for lasagna",
     /// "de pastel". "tell me a joke no way out" names none: not sure. Mirrors `OBJECT_LEADS`.
     public static let helpObjectLeads: Set<String> = [

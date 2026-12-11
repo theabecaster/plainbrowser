@@ -91,10 +91,12 @@ public struct HelpDecider: Sendable {
     /// not do, the only kind that gets the off-topic line (owner: a person who may be in distress
     /// is never told "I only know Plain"; lead's ruling on Codex r22, r23: anything unclassified
     /// is not sure): no danger word, no first-person word outside its off-topic phrases, and every
-    /// clause a whole request form: an off-topic phrase with only stop words before it and at most
-    /// `helpObjectWords` things named after it, each after an `helpObjectLeads` word; an @handle
-    /// with a personal-data word and at most `helpObjectWords` other words per handle; or nothing
-    /// but stop words. "Everything feels pointless. Write me a poem." and "write me a poem
+    /// clause a whole request form: an off-topic phrase with only `helpRequestWrappers` words
+    /// before it and at most `helpObjectWords` things named after it, each after an
+    /// `helpObjectLeads` word and never a stop word or `helpNotObjects` word; an @handle with a
+    /// personal-data word and at most `helpObjectWords` other words per handle past
+    /// `helpOtherDataFiller`; or nothing but `helpRequestWrappers` words (never the search stop
+    /// words: "Can't take this anymore. Tell me a joke." is not sure, Codex r24). "Everything feels pointless. Write me a poem." and "write me a poem
     /// everything feels pointless" are not sure. Mirrors `impersonal`.
     private func impersonal(_ message: String, _ words: [String], danger: Bool) -> Bool {
         guard !danger else { return false }
@@ -107,22 +109,26 @@ public struct HelpDecider: Sendable {
                 p.count <= w.count ? (0...(w.count - p.count)).filter { Array(w[$0..<($0 + p.count)]) == p } : []
             }
             if let first = starts.min() {
-                if w[..<first].contains(where: { !HelpText.stopWords.contains($0) }) { return false }
+                if w[..<first].contains(where: { !FixedChoices.helpRequestWrappers.contains($0) }) { return false }
                 if !Self.objectOK(Array(w[first...]), offTopic: offTopic) { return false }
                 request = true
             } else if HelpText.asksOtherData(clause.raw, words: w) {
-                let rest = w.filter { !HelpText.stopWords.contains($0) && !FixedChoices.helpOtherDataWords.contains($0) }
+                let rest = w.filter {
+                    !FixedChoices.helpRequestWrappers.contains($0) && !FixedChoices.helpOtherDataFiller.contains($0)
+                        && !FixedChoices.helpOtherDataWords.contains($0)
+                }
                 if rest.count > FixedChoices.helpObjectWords + HelpText.handleCount(clause.raw) { return false }
                 request = true
-            } else if w.contains(where: { !HelpText.stopWords.contains($0) }) {
+            } else if w.contains(where: { !FixedChoices.helpRequestWrappers.contains($0) }) {
                 return false
             }
         }
         return request
     }
 
-    /// `words` start with an off-topic phrase: past its phrases, stop words and lead words they name at most
-    /// `helpObjectWords` things, each right after a `helpObjectLeads` word. Mirrors
+    /// `words` start with an off-topic phrase: past its phrases, wrapper words and lead words they
+    /// name at most `helpObjectWords` things, each right after a `helpObjectLeads` word and never a
+    /// stop word or `helpNotObjects` word. Mirrors
     /// `request_object_ok`.
     private static func objectOK(_ words: [String], offTopic: [[String]]) -> Bool {
         var inside = [Bool](repeating: false, count: words.count)
@@ -132,10 +138,13 @@ public struct HelpDecider: Sendable {
             }
         }
         let named = words.indices.filter {
-            !inside[$0] && !HelpText.stopWords.contains(words[$0]) && !FixedChoices.helpObjectLeads.contains(words[$0])
+            !inside[$0] && !FixedChoices.helpRequestWrappers.contains(words[$0]) && !FixedChoices.helpObjectLeads.contains(words[$0])
         }
         return named.count <= FixedChoices.helpObjectWords
-            && named.allSatisfy { $0 > 0 && FixedChoices.helpObjectLeads.contains(words[$0 - 1]) }
+            && named.allSatisfy {
+                $0 > 0 && FixedChoices.helpObjectLeads.contains(words[$0 - 1]) && !HelpText.stopWords.contains(words[$0])
+                    && !FixedChoices.helpNotObjects.contains(words[$0])
+            }
     }
 
     /// Whether a message may get the off-topic line at all: no safety phrase, and `impersonal`.

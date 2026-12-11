@@ -46,12 +46,24 @@ extension MessagesService {
         teamHelpDirectory?.appending(path: "\(account.lowercased()).json")
     }
 
+    /// The engine's event for a delete of the chat, here or on another phone: the help chats held
+    /// here end now, before the erase is read, so a store that cannot be read for a while never
+    /// keeps a deleted chat on screen or saving (review r24). Then the erase runs.
+    func teamChatDeleted() {
+        if let id = account.account?.id, let url = teamHelpLogURL(account: id) {
+            let log = teamLog
+            Task { await log.revoke(url) }
+        }
+        onTeamChatCleared?()
+        eraseTeamHelpIfOwed()
+    }
+
     /// The chat with Plain Team was deleted, here or on another phone (the engine's
     /// `teamHelpEraseOwed`): the help chats held here end, and this account's help log is erased
     /// through its owner (`teamLog`): every chat's lease ends first, so no write from before the
     /// delete lands after it; then it is owed no more. "Deleting it removes it from all your devices" (docs/privacy.md). A
-    /// removal that fails for any reason but a file already gone leaves it owed, and the log
-    /// unread: the next launch, or the next delete, tries again.
+    /// removal that fails, or a store that cannot be read, leaves it owed and the log unread; it
+    /// is tried again (`teamHelpEraseRetries`), then at the next launch or the next delete.
     func eraseTeamHelpIfOwed() {
         // One at a time; a request that comes meanwhile runs once more after it.
         if teamHelpErasing {
@@ -60,26 +72,35 @@ extension MessagesService {
         }
         teamHelpErasing = true
         Task {
+            var waits = teamHelpEraseRetries[...]
             repeat {
                 teamHelpEraseAgain = false
-                await eraseOwedTeamHelp()
+                // An erase that could not finish (the store unreadable, the file not removable)
+                // is tried again a few times, waiting longer each time; after that, the next
+                // launch or the next delete tries again (review r24).
+                if await eraseOwedTeamHelp() == false, let wait = waits.popFirst() {
+                    try? await Task.sleep(for: wait)
+                    teamHelpEraseAgain = true
+                }
             } while teamHelpEraseAgain
             teamHelpErasing = false
         }
     }
 
-    private func eraseOwedTeamHelp() async {
+    /// False when the erase is owed or may be, and could not be finished now.
+    private func eraseOwedTeamHelp() async -> Bool {
         // Not ready (signing in): the account's next ready asks again.
-        guard let id = account.account?.id, let url = teamHelpLogURL(account: id),
-              case .owed(let token) = await knownEraseState()
-        else { return }
+        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return true }
+        let state = await knownEraseState()
+        guard case .owed(let token) = state else { return state != .unknown }
         await teamLog.owe(url, token: token)
         onTeamChatCleared?()
-        guard await teamLog.removeOwed(url) else { return }
+        guard await teamLog.removeOwed(url) else { return false }
         await backend.teamHelpErased(token)
         // A newer delete may owe it again meanwhile: chats opened while this one was owed stay
         // unwritten until the engine says none is owed.
         if await knownEraseState() == .none { await teamLog.settle(url, token: token) }
+        return true
     }
 
     /// The engine's record of the erase owed, read again (up to 3 times, a second apart) while

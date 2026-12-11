@@ -158,10 +158,12 @@ const PhraseFirstPerson = "firstPerson"
 // never told "I only know Plain"; lead's ruling on Codex r22, r23: anything
 // unclassified is not sure). It needs no safety phrase or danger word, no
 // first-person word outside its off-topic phrases, and every clause a whole
-// request form: an off-topic phrase with only stop words before it and at most
-// objectWords things named after it, each after an objectLeads word; an
-// @handle with a personal-data word and at most objectWords other words per
-// handle; or nothing but stop words. "write me a poem" is impersonal;
+// request form: an off-topic phrase with only requestWrappers words before it
+// and at most objectWords things named after it (objectOK); an @handle with a
+// personal-data word and at most objectWords other words per handle past
+// otherDataFiller; or nothing but requestWrappers words, never the search stop
+// words (Codex r24: "Can't take this anymore. Tell me a joke." is not sure).
+// "write me a poem" is impersonal;
 // "Everything feels pointless. Write me a poem.", "write me a poem everything
 // feels pointless" and a message with no off-topic phrase are not. Every path
 // that could send the off-topic line asks it, on the text as the person wrote
@@ -202,7 +204,7 @@ func (h *Help) Impersonal(text string) bool {
 		switch {
 		case first >= 0:
 			for _, w := range c.words[:first] {
-				if !helpStop[w] {
+				if !requestWrappers[w] {
 					return false
 				}
 			}
@@ -213,7 +215,7 @@ func (h *Help) Impersonal(text string) bool {
 		case asksOtherData(c.raw, c.words):
 			rest := 0
 			for _, w := range c.words {
-				if !helpStop[w] && !otherDataWords[w] {
+				if !requestWrappers[w] && !otherDataFiller[w] && !otherDataWords[w] {
 					rest++
 				}
 			}
@@ -223,7 +225,7 @@ func (h *Help) Impersonal(text string) bool {
 			request = true
 		default:
 			for _, w := range c.words {
-				if !helpStop[w] {
+				if !requestWrappers[w] {
 					return false
 				}
 			}
@@ -233,8 +235,9 @@ func (h *Help) Impersonal(text string) bool {
 }
 
 // objectOK is help-eval.py's request_object_ok(): words start with an
-// off-topic phrase; past its phrases, stop words and objectLeads words they name at most
-// objectWords things, each right after an objectLeads word.
+// off-topic phrase; past its phrases, requestWrappers and objectLeads words
+// they name at most objectWords things, each right after an objectLeads word
+// and never a stop word or a notObjects word.
 func objectOK(words []string, off [][]string) bool {
 	inside := make([]bool, len(words))
 	for _, p := range off {
@@ -246,11 +249,11 @@ func objectOK(words []string, off [][]string) bool {
 	}
 	named := 0
 	for i, w := range words {
-		if inside[i] || helpStop[w] || objectLeads[w] {
+		if inside[i] || requestWrappers[w] || objectLeads[w] {
 			continue
 		}
 		named++
-		if i == 0 || !objectLeads[words[i-1]] {
+		if i == 0 || !objectLeads[words[i-1]] || helpStop[w] || notObjects[w] {
 			return false
 		}
 	}
@@ -278,6 +281,21 @@ const (
 	clauseAlways = "\n¿¡"
 	objectWords  = 1
 )
+
+// requestWrappers, otherDataFiller and notObjects are help-eval.py's
+// REQUEST_WRAPPERS, OTHER_DATA_FILLER and NOT_OBJECTS: never the search stop
+// words, which make up "can't take this anymore" and "ya no más" (Codex r24).
+var requestWrappers = setOf("a", "an", "the", "please", "pls", "plz", "can", "could", "would", "will", "you", "u", "hey", "hi",
+	"hello", "ok", "okay", "also", "and", "then", "another", "some", "one", "thanks", "thank", "thx",
+	"un", "una", "el", "la", "los", "las", "por", "favor", "porfa", "puede", "puedes", "podria", "podrias",
+	"hola", "oye", "y", "luego", "tambien", "otro", "otra", "gracia")
+
+var otherDataFiller = setOf("what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
+	"cual", "es", "su", "sus", "de", "dame", "dime", "que")
+
+var notObjects = setOf("enough", "more", "all", "everything", "nothing", "anything", "something", "nobody", "everyone", "anyone",
+	"none", "else", "again", "ever", "never", "always", "bastante", "suficiente", "todo", "toda", "todos",
+	"nada", "nadie", "algo", "alguien", "siempre", "nunca", "otra", "vez", "mismo", "misma")
 
 var objectLeads = setOf("a", "an", "the", "for", "about", "on", "of", "in", "with",
 	"un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en")

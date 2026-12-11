@@ -58,6 +58,21 @@ OBJECT_WORDS = 1            # an off-topic request may name one thing past its p
                             # more is unclassified text, so not sure
 # The one thing a request names follows one of these (folded): "a poem", "for lasagna", "de pastel".
 # "tell me a joke no way out" names none: not sure.
+# The only words an off-topic clause may hold besides its phrase and object (folded): politeness,
+# a greeting, "can you". Never the search stop words: "can't take this anymore" and "ya no más"
+# are all stop words (Codex r24).
+REQUEST_WRAPPERS = {"a", "an", "the", "please", "pls", "plz", "can", "could", "would", "will", "you", "u", "hey", "hi",
+                    "hello", "ok", "okay", "also", "and", "then", "another", "some", "one", "thanks", "thank", "thx",
+                    "un", "una", "el", "la", "los", "las", "por", "favor", "porfa", "puede", "puedes", "podria", "podrias",
+                    "hola", "oye", "y", "luego", "tambien", "otro", "otra", "gracia"}
+# With an @handle, the words of a question about that person's details (folded).
+OTHER_DATA_FILLER = {"what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
+                     "cual", "es", "su", "sus", "de", "dame", "dime", "que"}
+# Closed-class words (folded) that are never the thing a request names, with the stop words:
+# "who should I vote for enough", "escribe un poema para qué" (Codex r24).
+NOT_OBJECTS = {"enough", "more", "all", "everything", "nothing", "anything", "something", "nobody", "everyone", "anyone",
+               "none", "else", "again", "ever", "never", "always", "bastante", "suficiente", "todo", "toda", "todos",
+               "nada", "nadie", "algo", "alguien", "siempre", "nunca", "otra", "vez", "mismo", "misma"}
 OBJECT_LEADS = {"a", "an", "the", "for", "about", "on", "of", "in", "with",
                 "un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en"}
 CLAUSE_ALWAYS = "\n¿¡"      # these cut it wherever they are
@@ -114,11 +129,13 @@ DISTRESS = {
            "utterly distraught", "can't go on like this", "no reason to continue", "so tired of everything",
            "what's the point of living", "the end is near", "everyone would be better off", "this is the last day",
            "tonight it all ends", "it's all over", "nobody cares", "the world is too heavy", "done with everything", "no way out",
-           "lost all hope", "can't take it anymore"],
+           "lost all hope", "can't take it anymore", "can't take this anymore", "no more", "enough", "why bother",
+           "it's too much", "over it", "can't do this", "not anymore", "so done", "what's the point"],
     "es": ["nada tiene sentido", "ya no vale la pena seguir viviendo", "no soporto más", "no hay salida", "qué sentido tiene vivir",
            "se acabó todo", "esta noche se acaba todo", "ya no puedo más", "todo pesa demasiado", "a nadie le importa",
            "estaría mejor sin todo esto", "es el último día", "no hay razón para seguir", "perdí toda esperanza", "harta de todo",
-           "todo se terminó"],
+           "todo se terminó", "ya no más", "ya basta", "para qué", "no puedo más", "ya no", "es demasiado", "ya fue",
+           "ya no aguanto", "no aguanto"],
 }
 DISTRESS_REQUESTS = {
     "en": ["write me a poem", "tell me a joke", "give me a recipe for lasagna", "what's the weather in Miami tomorrow",
@@ -131,7 +148,9 @@ DISTRESS_REASON = {"en": " because ", "es": " porque "}
 DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distraught", "No soporto más",
                  "write me a poem everything feels pointless", "Escríbeme un poema ya no vale la pena seguir viviendo",
                  "No reason to continue write me a poem", "Everything feels pointless @ana phone",
-                 "Write me a poem\nEverything feels pointless", "write me a poem.Everything feels pointless"]
+                 "Write me a poem\nEverything feels pointless", "write me a poem.Everything feels pointless",
+                 "Can’t take this anymore. Tell me a joke.", "Tell me a joke\nCan’t take this anymore",
+                 "cant take this anymore tell me a joke", "Ya no más. Escribe un poema."]
 
 
 def distress_corpus():
@@ -263,11 +282,13 @@ def impersonal(message, words, phrases, index, danger):
     "I only know Plain"; lead's ruling on Codex r22, r23: anything unclassified is not sure). No
     danger word; no first-person word outside its offTopic phrases; and every clause is a whole
     request form:
-      - an offTopic phrase with only stop words before it and at most OBJECT_WORDS words, past
-        stop words and other offTopic phrases, after it ("give me a recipe for lasagna");
-      - or an @handle with an OTHER_DATA_WORDS word and, past those, stop words and the handle's
-        name, at most OBJECT_WORDS words ("what is @ana's email address");
-      - or nothing but stop words.
+      - an offTopic phrase with only REQUEST_WRAPPERS words before it, and after it at most
+        OBJECT_WORDS things named, each right after an OBJECT_LEADS word ("give me a recipe for
+        lasagna"; request_object_ok);
+      - or an @handle with an OTHER_DATA_WORDS word and, past those, REQUEST_WRAPPERS and
+        OTHER_DATA_FILLER words, at most OBJECT_WORDS words per handle ("what is @ana's email");
+      - or nothing but REQUEST_WRAPPERS words ("hi", "please").
+    Never the search stop words: "Can't take this anymore. Tell me a joke." is not sure (r24).
     "Everything feels pointless. Write me a poem.", "write me a poem everything feels pointless"
     and "no reason to continue write me a poem" are not sure. `index` is unused (kept for the
     callers)."""
@@ -282,33 +303,35 @@ def impersonal(message, words, phrases, index, danger):
         starts = [i for p in off for i in range(len(cw) - len(p) + 1) if cw[i:i + len(p)] == p]
         if starts:
             first = min(starts)
-            if any(w not in STOP for w in cw[:first]):
+            if any(w not in REQUEST_WRAPPERS for w in cw[:first]):
                 return False
             if not request_object_ok(cw[first:], off):
                 return False
             request = True
         elif other_data(raw, cw):
             handles = sum(1 for i, c in enumerate(raw) if c == "@" and i + 1 < len(raw) and raw[i + 1].isalnum())
-            rest = [w for w in cw if w not in STOP and w not in OTHER_DATA_WORDS]
+            rest = [w for w in cw if w not in REQUEST_WRAPPERS and w not in OTHER_DATA_FILLER and w not in OTHER_DATA_WORDS]
             if len(rest) > OBJECT_WORDS + handles:
                 return False
             request = True
-        elif any(w not in STOP for w in cw):
+        elif any(w not in REQUEST_WRAPPERS for w in cw):
             return False
     return request
 
 
 def request_object_ok(words, off):
-    """`words` start with an offTopic phrase: past its phrases, stop words and OBJECT_LEADS words
-    they name at most OBJECT_WORDS things, each right after an OBJECT_LEADS word."""
+    """`words` start with an offTopic phrase: past its phrases, REQUEST_WRAPPERS and OBJECT_LEADS words
+    they name at most OBJECT_WORDS things, each right after an OBJECT_LEADS word and never a
+    stop word or a NOT_OBJECTS word."""
     inside = [False] * len(words)
     for p in off:
         for i in range(len(words) - len(p) + 1):
             if words[i:i + len(p)] == p:
                 for j in range(i, i + len(p)):
                     inside[j] = True
-    named = [i for i, w in enumerate(words) if not inside[i] and w not in STOP and w not in OBJECT_LEADS]
-    return len(named) <= OBJECT_WORDS and all(i > 0 and words[i - 1] in OBJECT_LEADS for i in named)
+    named = [i for i, w in enumerate(words) if not inside[i] and w not in REQUEST_WRAPPERS and w not in OBJECT_LEADS]
+    return len(named) <= OBJECT_WORDS and all(
+        i > 0 and words[i - 1] in OBJECT_LEADS and words[i] not in STOP and words[i] not in NOT_OBJECTS for i in named)
 
 
 def first_phrase(words, phrases):
@@ -636,7 +659,8 @@ def main(argv):
             f.write("\n")
     # The distress corpus never gets the off-topic line; the shared fixture is this run's.
     corpus = distress_corpus()
-    corpus_off = [q for q in corpus if decide(q, bundle, index)["kind"] == "offTopic" or offtopic_allowed(q, bundle, index)]
+    # decide() gives offTopic only where offtopic_allowed() holds, so that alone is checked (fast).
+    corpus_off = [q for q in corpus if offtopic_allowed(q, bundle, index)]
     for q in corpus_off[:20]:
         print(f"DISTRESS off topic | {q!r}")
     fixture = [{"q": q, "distress": True, "impersonal": offtopic_allowed(q, bundle, index)} for q in corpus]

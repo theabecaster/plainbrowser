@@ -137,39 +137,43 @@ final class BarScrollMotionTests: XCTestCase {
                 if attempt == 4 { XCTFail("one-step reveal: the reveal's frame was not sampled in 4 tries") }
                 continue
             }
-            // Drawn as set, on screen: the reveal's frame draws its own glass or the last frame's
-            // (the hidden bar's), and the frame after draws the reveal's glass or its own. Opening
-            // the field holds the main thread (about 120 ms in every run), so the frame after is
-            // often late: drawn then as neither, it may show a model set in the stall, and the
-            // reveal is tried again. A glass still drawn hidden a frame after the reveal fails,
-            // late or not.
-            guard first + 1 < reveal.count else {
-                summaries.append(String(format: "one-step reveal, try %d: no frame after the reveal's, tried again", attempt))
-                if attempt == 4 { XCTFail("one-step reveal: no frame after the reveal's in 4 tries") }
-                continue
-            }
-            let next = reveal[first + 1]
+            // From here the reveal's frame is evidence, and it is judged before any try again: a
+            // wrong reveal seen once fails, whatever later tries show. Drawn as set, on screen: it
+            // draws its own glass or the last frame's (the hidden bar's), and it sets the glass at
+            // rest.
             func drawn(_ s: Sample) -> String {
                 String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                        s.model.minX, s.model.minY, s.model.width, s.model.height)
             }
             let revealAsSet = distance(revealFrame.drawn, revealFrame.model) <= 1.5
                 || before.map { distance(revealFrame.drawn, $0.model) <= 1.5 } == true
+            XCTAssertTrue(revealAsSet, "one-step reveal, the reveal's frame: \(drawn(revealFrame))")
+            let m = revealFrame.model
+            XCTAssertLessThanOrEqual(distance(m, resting), 1,
+                                     String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",
+                                            m.minX, m.minY, m.width, m.height, resting.minX, resting.minY, resting.width, resting.height))
+            // The frame after draws the reveal's glass or its own. Opening the field holds the main
+            // thread (80 to 293 ms in 8 runs of 8), so the frame after is late, and the search
+            // sheet's morph has moved the glass by then. A late frame drawn as no sampled model while
+            // the morph runs may show a morph model set in the stall: the reveal is tried again. A
+            // glass still drawn hidden fails, late or not; so does any other glass drawn off its set
+            // while no morph runs.
+            guard first + 1 < reveal.count else {
+                summaries.append(String(format: "one-step reveal, try %d: no frame after the reveal's, tried again", attempt))
+                if attempt == 4 { XCTFail("one-step reveal: no frame after the reveal's in 4 tries") }
+                continue
+            }
+            let next = reveal[first + 1]
             let nextAsSet = distance(next.drawn, next.model) <= 1.5 || distance(next.drawn, revealFrame.model) <= 1.5
             let stillHidden = before.map { distance(next.drawn, $0.model) <= 1.5 } == true
-            if !nextAsSet && !stillHidden && next.time - revealFrame.time > 1.5 * tick {
+            if !nextAsSet && !stillHidden && next.morphing && next.time - revealFrame.time > 1.5 * tick {
                 summaries.append(String(format: "one-step reveal, try %d: the frame after the reveal's late (%.0f ms) and drawn as no sampled model, tried again",
                                         attempt, (next.time - revealFrame.time) * 1000))
                 if attempt == 4 { XCTFail("one-step reveal: the frame after the reveal's late and unread in 4 tries") }
                 continue
             }
             judged = true
-            XCTAssertTrue(revealAsSet, "one-step reveal, the reveal's frame: \(drawn(revealFrame))")
             XCTAssertTrue(nextAsSet && !stillHidden, "one-step reveal, the frame after: \(drawn(next))\(stillHidden ? " (still hidden)" : "")")
-            let m = revealFrame.model
-            XCTAssertLessThanOrEqual(distance(m, resting), 1,
-                                     String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",
-                                            m.minX, m.minY, m.width, m.height, resting.minX, resting.minY, resting.width, resting.height))
             // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
             // next frames are the field opening).
             summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0 in one frame; glass set %.1f,%.1f %.1fx%.1f in the first frame at rest (the morph %@)",

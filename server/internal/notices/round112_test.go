@@ -36,8 +36,13 @@ func TestTheBackfillMakesNoGuardForAnAccountDeletedMeanwhile(t *testing.T) {
 	ana := e.user("ana")
 	c := e.post(ana, "held")
 	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
-	// Its thread expired: the decision stands alone.
+	// The previous build restored it, then its thread expired: the decision
+	// stands alone and is no longer its comment's, so the backfill takes it.
+	e.oldState(c, "visible")
 	e.exec(`DELETE FROM comments WHERE id = $1`, c)
+	if e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1 AND state = 'active'`, c) != 1 {
+		t.Fatal("no lone decision to backfill")
+	}
 	ctx := context.Background()
 	deletion, err := e.app.Pool.Begin(ctx)
 	if err != nil {

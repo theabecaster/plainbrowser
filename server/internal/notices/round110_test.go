@@ -40,11 +40,11 @@ func waitBlocked(t *testing.T, e *env, done <-chan error) string {
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("retention ran without waiting (%v)", err)
+			t.Fatalf("it ran without waiting (%v)", err)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	t.Fatal("retention never waited")
+	t.Fatal("it never waited")
 	return ""
 }
 

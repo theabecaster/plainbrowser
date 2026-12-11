@@ -69,6 +69,9 @@ import Testing
     @Test func aRecordAppliedAfterHideMediaKeepsIt() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
+        // Ben's phone has the chat before Plain closes (`Pair.make` returns once Ana opened it).
+        _ = await pair.ana.send("hi", in: c)
+        try await eventually("Ben has the chat") { await pair.ben.texts(in: c) == ["hi"] }
         try await pair.ben.engine.closeForTest()
         // The account's record can't be reached: the change stays pending on the phone.
         await pair.server.fail("/account/settings", times: 1_000)

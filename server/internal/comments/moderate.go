@@ -608,17 +608,25 @@ func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Ta
 	return res, err
 }
 
-// closeOnDelete is E9: the author deleted a held or removed comment. Its
-// decision closes (quietly) and a waiting appeal is withdrawn. One the
-// comment moved past before (a previous build) is left to the backfill,
-// which closes it: the author's deletion goes on.
-func closeOnDelete(ctx context.Context, tx pgx.Tx, c *row, now time.Time) error {
+// deleteHidden is E9: the author deletes a held or removed comment. The
+// text goes, and its decision closes (quietly) with a waiting appeal
+// withdrawn. The decision is read before the change, as every decision
+// this build moves: the change counts, and the close notes the count.
+// One the comment moved past before (a previous build) is left to the
+// backfill, which closes it: the author's deletion goes on.
+func deleteHidden(ctx context.Context, tx pgx.Tx, c *row, now time.Time) error {
 	ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
 	if errors.Is(err, modevents.ErrMoved) {
-		return nil
+		ev, err = nil, nil
 	}
-	if err != nil || ev == nil {
+	if err != nil {
 		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID); err != nil {
+		return err
+	}
+	if ev == nil {
+		return nil
 	}
 	return modevents.Close(ctx, tx, ev, now)
 }

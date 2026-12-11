@@ -387,10 +387,7 @@ func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) erro
 		// Its author no longer sees it. The text goes; the state stays
 		// hidden for good, so a deletion never loosens moderation. The
 		// report keeps its copy. Its decision closes (E9).
-		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID); err != nil {
-			return err
-		}
-		return closeOnDelete(ctx, tx, c, now)
+		return deleteHidden(ctx, tx, c, now)
 	}
 	if c != root {
 		// A visible reply goes.

@@ -3,7 +3,6 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
-import Network
 import Observation
 import UniformTypeIdentifiers
 
@@ -136,8 +135,8 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
-    @ObservationIgnored private let network = MessagesNetwork()
+    /// Whether this phone has a network at all, for the line above: the app's one watcher.
+    @ObservationIgnored private let network = NetworkPath.shared
 
     /// Set by the shell with the app's state: before the first `setActive(true)` the stream is
     /// off by design, and that is no reason to say "You're offline."
@@ -693,29 +692,5 @@ final class MessagesServiceModel: MessagesUIModel {
                 : (change.isDevicesOnly ? String(localized: "You accepted \(who)'s devices.") : String(localized: "You accepted \(who)'s new key."))
         }
     }
-}
-/// The phone's network path, followed for Messages' connection line: "You're offline." only when
-/// there is no network; with one, a gone connection means the server can't be reached.
-@Observable
-@MainActor
-final class MessagesNetwork {
-    enum State { case unknown, online, offline, cellularOff }
-    private(set) var state = State.unknown
-    @ObservationIgnored private let monitor = NWPathMonitor()
-
-    init() {
-        // On a queue of its own: the handler is @Sendable and hops to the main actor.
-        monitor.pathUpdateHandler = { @Sendable [weak self] path in
-            let state: State = path.status == .satisfied ? .online
-                : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
-            Task { @MainActor in
-                guard let self, self.state != state else { return }
-                self.state = state
-            }
-        }
-        monitor.start(queue: DispatchQueue(label: "Plain.Messages.path", qos: .utility))
-    }
-
-    isolated deinit { monitor.cancel() }
 }
 #endif

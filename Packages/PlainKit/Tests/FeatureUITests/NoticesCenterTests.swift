@@ -1084,8 +1084,9 @@ import Testing
         #expect(await server.entry("b1")?.seen == true)
     }
 
-    /// Ask for a Review on a ban whose acknowledgment is owed acknowledges it, then opens the field.
-    @Test func askForAReviewOnAnOwedBanAcknowledgesItFirst() async throws {
+    /// Ask for a Review on a ban whose acknowledgment is owed opens the field at once, and the
+    /// acknowledgment is tried again then.
+    @Test func askForAReviewOnAnOwedBanOpensAndAcknowledges() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
         await center.becameActive()
@@ -1093,8 +1094,43 @@ import Testing
         #expect(await center.acknowledgeBan(stillShown: { _ in true }) == false)
         center.rowAppeared("b1")
         center.startAppeal("b1")
-        #expect(await Self.until { center.appeals["b1"] == .editing }, "the field opened once the ban was acknowledged")
-        #expect(center.ban?.canAppeal == true && center.owedBan == nil)
+        #expect(center.appeals["b1"] == .editing, "the field opens at once")
+        #expect(await Self.until { center.owedBan == nil }, "the acknowledgment went with the tap")
+        #expect(center.ban?.canAppeal == true)
+    }
+
+    /// Still offline: Ask for a Review opens the field (never a dead tap), the send tries the
+    /// acknowledgment first and keeps the words when it fails; the next send acknowledges the
+    /// ban and the appeal goes (lead, 2026-12-11).
+    @Test func askForAReviewWhileTheAcknowledgmentStillFailsOpensTheField() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }) == false)
+        // The tap's own try and the send's both fail.
+        await server.fail("seen", with: .offline)
+        await server.fail("seen", with: .offline)
+        center.rowAppeared("b1")
+        center.startAppeal("b1")
+        #expect(center.appeals["b1"] == .editing, "the field opens while the acknowledgment fails")
+        center.drafts["b1"] = "I never sent those messages."
+        #expect(center.canSend("b1"))
+        await center.sendAppeal("b1")
+        #expect(center.appeals["b1"] == .failed(.couldNotSend) && center.drafts["b1"] == "I never sent those messages.")
+        #expect(await server.entry("b1")?.appeal == nil)
+        var turns = 0
+        while await server.failuresLeft("seen") > 0, turns < 10_000 {
+            turns += 1
+            await Task.yield()
+        }
+        #expect(await server.failuresLeft("seen") == 0)
+        #expect(await Self.until { center.appeals["b1"] != .sending })
+        // Back online: the send acknowledges the ban, then the appeal goes.
+        await center.sendAppeal("b1")
+        #expect(await server.entry("b1")?.seen == true)
+        #expect(await server.entry("b1")?.appeal?.state == .waiting)
+        #expect(center.ban?.appeal?.state == .waiting && center.owedBan == nil)
     }
 
     // MARK: Review round 4

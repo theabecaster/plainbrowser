@@ -123,7 +123,7 @@ struct BannedAppealSection: View {
         .onChange(of: notices.pagesOf) { if ackFailed { retries &+= 1 } }
         // And when the phone's connection comes back.
         .task(id: ackFailed) {
-            guard ackFailed, await NetworkPath.returns() else { return }
+            guard ackFailed, await NetworkPath.shared.returns() else { return }
             retries &+= 1
         }
     }

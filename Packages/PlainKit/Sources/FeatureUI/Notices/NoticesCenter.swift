@@ -1150,16 +1150,17 @@ public final class NoticesCenter {
 
     /// Appeal opens the field in place (no second screen, no confirmation).
     public func startAppeal(_ id: String) {
-        // The ban shown while its acknowledgment is owed: Ask for a Review acknowledges it first
-        // (the person is reading it now), then opens the field if the window opened.
-        if owedBan?.id == id, let held = notice(id), !isDrawable(held), !held.canAppeal {
+        // The ban shown while its acknowledgment is owed opens its field as an acknowledged one
+        // would (never a dead tap; lead, 2026-12-11), and its acknowledgment is tried again now,
+        // the person reading it; the send acknowledges it first if that still fails.
+        let owed = opensOnAcknowledgment(id)
+        guard let notice = notice(id), notice.canAppeal || owed, let phase = notice.appealPhase else { return }
+        if owed {
             Task { @MainActor [weak self] in
-                guard let self, await acknowledgeBan(stillShown: { [weak self] in self?.isShown($0) ?? false }) else { return }
-                startAppeal(id)
+                guard let self else { return }
+                _ = await acknowledgeBan(stillShown: { [weak self] in self?.isShown($0) ?? false })
             }
-            return
         }
-        guard let notice = notice(id), notice.canAppeal, let phase = notice.appealPhase else { return }
         // A new field starts from its own draft, never from the words of an appeal sent before.
         sentWords[id] = nil
         // Words written against an earlier decision keep naming it: the server then says it
@@ -1191,12 +1192,19 @@ public final class NoticesCenter {
     /// The send arrow is on: the field is open, not sending, the text fits the server's bounds,
     /// and the server's limit has lifted. After a server failure the arrow is the way to try
     /// again; under "You're offline." it is off until the text is edited (docs/state-rules.md).
+    /// The owed ban (`owedBan`) whose window an acknowledgment opens: its field works now, and
+    /// its send acknowledges it first.
+    private func opensOnAcknowledgment(_ id: String) -> Bool {
+        guard owedBan?.id == id, let held = notice(id), !isDrawable(held) else { return false }
+        return Self.expected(held) == .canAppeal(until: nil)
+    }
+
     public func canSend(_ id: String) -> Bool {
         switch appeals[id] {
         case .editing?, .failed(.couldNotSend)?: break
         default: return false
         }
-        guard limitedUntil[id] == nil, notice(id)?.canAppeal == true else { return false }
+        guard limitedUntil[id] == nil, notice(id)?.canAppeal == true || opensOnAcknowledgment(id) else { return false }
         return NoticeRules.appealFit(drafts[id] ?? "") == .fits
     }
 
@@ -1212,6 +1220,17 @@ public final class NoticesCenter {
             return
         }
         let generation = self.generation
+        if opensOnAcknowledgment(id) {
+            // The ban's acknowledgment goes first: its window opens only then (api §12b). Still
+            // failing, the words stay and the arrow tries again, as for any send that couldn't go.
+            appeals[id] = .sending
+            let acknowledged = await acknowledgeBan(stillShown: { [weak self] in self?.isShown($0) ?? false })
+            guard generation == self.generation else { return }
+            guard acknowledged, notice(id)?.canAppeal == true else {
+                appeals[id] = acknowledged ? nil : .failed(isOnline() ? .couldNotSend : .offline)
+                return
+            }
+        }
         let started = ledger.start()
         appeals[id] = .sending
         let interval = Signposts.signposter.beginInterval(Signposts.noticesAppeal)

@@ -173,6 +173,8 @@ public actor NoticesFixtureServer: NoticesTransport {
     public func fail(_ route: String, with failure: Failure) {
         failures[route, default: []].append(failure)
     }
+    /// Failures still queued for `route`.
+    public func failuresLeft(_ route: String) -> Int { failures[route]?.count ?? 0 }
 
     public func setRoutesOff(_ off: Bool) { routesOff = off }
     public func setDelay(_ value: Duration) { delay = value }

@@ -143,8 +143,9 @@ import Testing
                 return gates.entered
             }
             reach.yield(call)
-            // The first read shows at once; the next two wait for the test.
-            if call >= 2 { _ = gates.gates[call - 2].wait(timeout: .now() + 10) }
+            // The first read shows at once; the next two wait for the test (the newer one makes
+            // its conversion again after the older one showed: that one goes straight through).
+            if (2...3).contains(call) { _ = gates.gates[call - 2].wait(timeout: .now() + 10) }
             return items.count
         }
         // Each read's conversion says when it begins: the test waits for that, never for time.
@@ -168,6 +169,68 @@ import Testing
         gates.gates[1].signal()
         #expect(await newer.value)
         #expect(thread.messages.last?.id != shown, "the newer read's message is not in the window")
+    }
+
+    /// An older read that shows first moves what a newer one compared against: the newer one
+    /// makes its compare and conversion again, so a change the older read showed and the newer
+    /// one saw undone (a reaction taken back, a message deleted) never stays (Codex review on
+    /// 9931d0444). The older read waits at its conversion, the newer one after its answer.
+    @Test(.timeLimit(.minutes(1))) func aNewerReadThatSawAChangeUndoneShowsItAfterAnOlderOne() async throws {
+        let pair = try await Pair.make()
+        try await store(60, in: pair)
+        let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
+        final class Gate: @unchecked Sendable {
+            let lock = NSLock()
+            var calls = 0
+            var held = false
+            let older = DispatchSemaphore(value: 0)
+        }
+        let gate = Gate()
+        let (reached, reach) = AsyncStream<Int>.makeStream()
+        thread.derive = { items, _ in
+            let call = gate.lock.withLock {
+                gate.calls += 1
+                return gate.calls
+            }
+            reach.yield(call)
+            // The second conversion is the older read's: it waits for the test.
+            if call == 2 { _ = gate.older.wait(timeout: .now() + 10) }
+            return items.count
+        }
+        var calls = reached.makeAsyncIterator()
+        #expect(await thread.refresh())
+        let before = thread.messages.map(\.id)
+        // The older read sees one more message.
+        try await store(1, in: pair)
+        let older = Task { await thread.refresh() }
+        while let call = await calls.next(), call < 2 {}
+        // It is deleted before the newer read: that one sees the window as it shows now.
+        let database = try #require(await pair.ana.engine.store)
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM message WHERE id = (SELECT max(id) FROM message)")
+        }
+        let (answered, answer) = AsyncStream<Void>.makeStream()
+        let (resume, resumeNewer) = AsyncStream<Void>.makeStream()
+        thread.readAnsweredForTests = {
+            // Only the first read that answers from here on, the newer one, is held.
+            let first = gate.lock.withLock {
+                defer { gate.held = true }
+                return !gate.held
+            }
+            guard first else { return }
+            answer.yield()
+            for await _ in resume { break }
+        }
+        let newer = Task { await thread.refresh() }
+        for await _ in answered { break }
+        // The older read shows first, with the message.
+        gate.older.signal()
+        #expect(await older.value)
+        #expect(thread.messages.map(\.id) != before, "the older read never showed its message")
+        // Then the newer one, which saw it gone.
+        resumeNewer.yield()
+        #expect(await newer.value)
+        #expect(thread.messages.map(\.id) == before, "the deleted message stayed after the newer read")
     }
 
     @Test func theEarlierPagesGoAtOnceAndStayGone() async throws {

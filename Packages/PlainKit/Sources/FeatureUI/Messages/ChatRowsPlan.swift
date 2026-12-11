@@ -40,8 +40,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var freshCount = 0
     var freshNewest: UUID?
     var freshOwn: UUID?
-    /// Key change rows and whether each still waits (the accept's haptic).
-    var keyChanges: [(UUID, Bool)] = []
+    /// Key change rows and whether each still waits (the accept's haptic), by message: the
+    /// screen looks up only the rows it accepted, never all of them (Codex review on 9931d0444).
+    var keyChanges: [UUID: Bool] = [:]
     /// Messages whose photos or file are on their way up or down (`ConversationViewController.moves`):
     /// the only ones whose rings the screen watches.
     var moving: [UUID] = []
@@ -59,7 +60,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var y: CGFloat = 0
         var index: [UUID: Int] = [:]
         index.reserveCapacity(new.count)
-        var keyChanges: [(UUID, Bool)] = []
+        var keyChanges: [UUID: Bool] = [:]
         var moving: [UUID] = []
         for (i, row) in new.enumerated() {
             if case .bubble(_, let bubble) = row.row, ConversationViewController.moves(bubble.message) { moving.append(bubble.message.id) }
@@ -67,7 +68,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             heights.append(row.height)
             y += row.height
             if row.id.part == .message { index[row.id.message] = i }
-            if let change = row.keyChange { keyChanges.append((row.id.message, change.isPending)) }
+            if let change = row.keyChange { keyChanges[row.id.message] = change.isPending }
         }
         var plan = ChatRowsPlan(
             rows: new, heights: heights, tops: tops, rowsHeight: y, indexByMessage: index, basis: basis, shape: .other,

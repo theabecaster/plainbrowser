@@ -632,7 +632,15 @@ public final class MessagesThread {
     @ObservationIgnored public var derive: (@Sendable (_ items: [MessageItem], _ last: Derived?) -> any Sendable)?
     /// The last read's window and what `derive` made of it. `messages` holds the same array
     /// (its storage) until something changes it on the main actor (a send, a cut).
-    @ObservationIgnored public private(set) var derived: Derived?
+    @ObservationIgnored public private(set) var derived: Derived? {
+        didSet { derivedVersion &+= 1 }
+    }
+    /// Counts each new `derived`: a read whose conversion began from an older one makes it again.
+    @ObservationIgnored private var derivedVersion = 0
+    #if DEBUG
+    /// Called when a read's off-main work is back, before it shows: a test holds a read there.
+    @ObservationIgnored var readAnsweredForTests: (@MainActor () async -> Void)?
+    #endif
     public struct Derived: Sendable {
         public let items: [MessageItem]
         public let output: any Sendable
@@ -716,6 +724,11 @@ public final class MessagesThread {
     /// newer one's; false when a newer read is still on its way, or the window's size changed.
     func refresh() async -> Bool { await load() }
 
+    /// Whether two windows share one array (no compare of their messages).
+    private static func sameStorage(_ a: [MessageItem], _ b: [MessageItem]) -> Bool {
+        a.count == b.count && a.withUnsafeBufferPointer { a in b.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress } }
+    }
+
     @discardableResult
     private func load() async -> Bool {
         generation += 1
@@ -731,51 +744,68 @@ public final class MessagesThread {
             // Off the main actor: which waiting bubbles the store has now, the window, whether it
             // changed (a compare that walks it when an edit is near the end), and what the screen
             // makes of it. The main actor only puts the results in place.
-            let previous = messages, last = derived, optimisticBefore = optimistic
-            let (stillWaiting, merged, changed, output) = await Task.detached(priority: .userInitiated) {
-                // An optimistic bubble stays until the store has it.
-                var stillWaiting = optimisticBefore
-                if !stillWaiting.isEmpty {
-                    let stored = Set(page.items.map(\.id))
-                    stillWaiting.removeAll { stored.contains($0.id) }
+            while true {
+                let previous = messages, last = derived, lastVersion = derivedVersion, optimisticBefore = optimistic
+                let (stillWaiting, merged, changed, output) = await Task.detached(priority: .userInitiated) {
+                    // An optimistic bubble stays until the store has it.
+                    var stillWaiting = optimisticBefore
+                    if !stillWaiting.isEmpty {
+                        let stored = Set(page.items.map(\.id))
+                        stillWaiting.removeAll { stored.contains($0.id) }
+                    }
+                    let merged = stillWaiting.isEmpty ? page.items : page.items + stillWaiting
+                    let changed = previous != merged
+                    let stale = last.map { $0.items != merged } ?? true
+                    return (stillWaiting, merged, changed, stale ? derive(merged, last) : nil)
+                }.value
+                #if DEBUG
+                await readAnsweredForTests?()
+                #endif
+                guard mine > shownRead, mine > lastVoidRead else {
+                    // A newer read showed meanwhile: this one's page, window and conversion, and the
+                    // window and conversion it began from, as long as the history, go off the
+                    // main actor too (Codex reviews on aa347c39c, c532467f0 and 9931d0444).
+                    releaseOffMain((page, merged, output, previous, last))
+                    return shownRead >= mine
                 }
-                let merged = stillWaiting.isEmpty ? page.items : page.items + stillWaiting
-                let changed = previous != merged
-                let stale = last.map { $0.items != merged } ?? true
-                return (stillWaiting, merged, changed, stale ? derive(merged, last) : nil)
-            }.value
-            guard mine > shownRead, mine > lastVoidRead else {
-                // A newer read showed meanwhile: this one's page, window and conversion, as long
-                // as the history, go off the main actor too (Codex reviews on aa347c39c and
-                // c532467f0).
-                releaseOffMain((page, merged, output))
-                return shownRead >= mine
-            }
-            if optimistic != optimisticBefore {
-                // A send (or its failure) during the work: the bubbles the store has go, the new
-                // one stays, and the screen makes that window on the main actor (`derived` is for
-                // the window without it). A send's moment, not a message coming in.
-                let stored = Set(optimisticBefore.lazy.map(\.id)).subtracting(stillWaiting.lazy.map(\.id))
-                optimistic.removeAll { stored.contains($0.id) }
-                messages = optimistic.isEmpty ? page.items : page.items + optimistic
-                if let output { derived = Derived(items: merged, output: output) }
-            } else {
-                optimistic = stillWaiting
-                if changed {
-                    // The same array in both: the screen finds its messages made, in a step.
-                    messages = merged
+                // The compare and the conversion were made from what showed when this read began.
+                // An older read that showed meanwhile, or a send or its failure here, moved that:
+                // they are made again from what shows now, off the main actor (Codex review on
+                // 9931d0444: after an older read showed a reaction, a newer one that saw it gone
+                // found "nothing changed" and left it). Storage, not contents: a change here
+                // copies the window, since `previous` holds it.
+                guard Self.sameStorage(messages, previous), derivedVersion == lastVersion else {
+                    releaseOffMain((merged, output, previous, last))
+                    continue
+                }
+                if optimistic != optimisticBefore {
+                    // A send (or its failure) that left the window as it was: the bubbles the store
+                    // has go, the new one stays, and the screen makes that window on the main
+                    // actor (`derived` is for the window without it). A send's moment, not a
+                    // message coming in.
+                    let stored = Set(optimisticBefore.lazy.map(\.id)).subtracting(stillWaiting.lazy.map(\.id))
+                    optimistic.removeAll { stored.contains($0.id) }
+                    messages = optimistic.isEmpty ? page.items : page.items + optimistic
                     if let output { derived = Derived(items: merged, output: output) }
-                } else if let output {
-                    derived = Derived(items: previous, output: output)
+                } else {
+                    optimistic = stillWaiting
+                    if changed {
+                        // The same array in both: the screen finds its messages made, in a step.
+                        messages = merged
+                        if let output { derived = Derived(items: merged, output: output) }
+                    } else if let output {
+                        derived = Derived(items: previous, output: output)
+                    }
                 }
+                // The window and the screen's messages just replaced, and the page and window this
+                // read made (kept, or not when nothing changed or a send came meanwhile), are as
+                // long as the history: their last references go off the main actor, so a message
+                // coming in never frees a history's worth on it (Codex reviews on 3ed2fb811 and
+                // c532467f0). What is kept is already held twice (`messages` and `derived`), so
+                // this hold for a moment copies nothing more on a send.
+                releaseOffMain((previous, last, page, merged, output))
+                break
             }
-            // The window and the screen's messages just replaced, and the page and window this
-            // read made (kept, or not when nothing changed or a send came meanwhile), are as long
-            // as the history: their last references go off the main actor, so a message coming
-            // in never frees a history's worth on it (Codex reviews on 3ed2fb811 and c532467f0).
-            // What is kept is already held twice (`messages` and `derived`), so this hold for a
-            // moment copies nothing more on a send.
-            releaseOffMain((previous, last, page, merged, output))
         } else {
             // An optimistic bubble stays until the store has it.
             if !optimistic.isEmpty {

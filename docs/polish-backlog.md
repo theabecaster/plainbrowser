@@ -37,6 +37,11 @@ New items go under "Open" or "New".
   willDecelerate: true)` and lands this screen's own move by hand, so it checks the screen's
   state changes, not that a real throw stops when a jump takes over. A UI test that flicks and
   then taps a quote, reading the offset after, would.
+- **The adapter cost test calls `convert` directly (2026-12-11, chat-send-scroll, Codex review
+  on 9931d0444):** `MessagesAdapterCostTests` times the conversion and checks counts; a change
+  that made `messages(in:)` convert on the main actor again, or dropped reuse, would pass. Drive
+  a `MessagesThread`'s derived hand-off through the adapter and bound the main actor's share
+  against a same-run reference.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

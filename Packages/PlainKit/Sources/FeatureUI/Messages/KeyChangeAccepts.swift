@@ -11,10 +11,12 @@ struct KeyChangeAccepts<ID: Hashable> {
     }
 
     /// `rows`: each key change row's id and whether it still waits for Accept. true when a row
-    /// accepted here now shows settled (once for any number of them); those stop waiting.
-    mutating func confirm(_ rows: [(ID, Bool)]) -> Bool {
+    /// accepted here now shows settled (once for any number of them); those stop waiting. Only
+    /// the rows accepted here are looked up: a message that comes in costs what is waiting, not
+    /// every key change the loaded history holds (Codex review on 9931d0444).
+    mutating func confirm(_ rows: [ID: Bool]) -> Bool {
         guard !waiting.isEmpty else { return false }
-        let settled = rows.filter { waiting.contains($0.0) && !$0.1 }.map(\.0)
+        let settled = waiting.filter { rows[$0] == false }
         waiting.subtract(settled)
         return !settled.isEmpty
     }

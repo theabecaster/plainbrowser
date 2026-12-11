@@ -85,7 +85,12 @@ struct TeamHelpLogRemovalTests {
         // its lease never writes (review r25).
         await engine.setFailing(true)
         let waiting = Task { await store.open(file) }
-        while await engine.reads < 3 { await Task.yield() }
+        var spins = 0
+        while await engine.reads < 3, spins < 200_000 {
+            spins += 1
+            await Task.yield()
+        }
+        #expect(await engine.reads >= 3, "an open did not wait while the engine could not say")
         waiting.cancel()
         let (unknown, never) = await waiting.value
         #expect(unknown == nil, "a chat opened while the engine cannot say read the log")

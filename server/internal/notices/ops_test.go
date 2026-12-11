@@ -610,3 +610,35 @@ func TestAClearedLogRowNeverCountsForTheNextAuthor(t *testing.T) {
 		t.Fatalf("ben counts an older removal of his comment's id: %s", out)
 	}
 }
+
+// A refused appeal answer prints nothing on stdout, the note's warning
+// included (docs/moderation-cli.md: failure is nothing on stdout, one line
+// on stderr): a stale revision, and a hidden comment's uphold with a note.
+func TestARefusedAnswerWithANotePrintsNothing(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ban := e.banEvent(ana)
+	e.seen(ana, ban.ID, ban.Rev)
+	e.want(e.appeal(ana, ban.ID, "ban", ban.Rev, "I did nothing wrong here."), 200, "")
+	c := e.post(e.user("ben"), "words")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ben")
+	hold := e.commentEvent(c)
+	for _, args := range [][]string{
+		{"appeals", "uphold", ban.ID, "--account", "@ana", "--rev", itoa(ban.Rev + 5), "--answer", "kept", "--note", "We looked again."},
+		{"appeals", "reverse", ban.ID, "--account", "@ana", "--rev", itoa(ban.Rev + 5), "--note", "Sorry, our mistake."},
+		{"appeals", "uphold", hold.ID, "--account", "@ben", "--rev", itoa(hold.Rev), "--rule", "3", "--note", "We looked again."},
+	} {
+		before := e.snapshot()
+		out, err := e.ops(args...)
+		if err == nil {
+			t.Fatalf("plain-server %v went through: %s", args, out)
+		}
+		if out != "" {
+			t.Fatalf("plain-server %v refused (%v) with stdout %q", args, err, out)
+		}
+		if e.snapshot() != before {
+			t.Fatalf("plain-server %v changed something", args)
+		}
+	}
+}

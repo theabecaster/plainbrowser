@@ -549,16 +549,16 @@ struct TierTests {
         try await waitUntil("form result") { tab.title == "B" && !tab.isLoading }
         let webView = try #require(harness.pool.existingWebView(for: tab))
         try kill(webView)
-        let slot = try #require(harness.pool.slot(for: tab))
-        try await waitUntil("crash recovered") { tab.isAwaitingResubmit && !slot.recoversFromCrash }
-        // No reload of the crash's own came (it would have been held).
-        #expect(tab.heldFormResends == 0)
+        try await waitUntil("waits after the crash") { tab.isAwaitingResubmit }
 
         // A reload that is not the user's is held.
         webView.reload()
         try await waitUntil("held (posts \(posts(harness)))") { tab.heldFormResends > 0 || posts(harness) > 1 }
         try await waitUntil("settled") { !webView.isLoading }
+        _ = try await harness.evaluate("0", in: tab)
         #expect(posts(harness) == 1)
+        // Only that one: the crash brought no reload of its own.
+        #expect(tab.heldFormResends == 1)
         #expect(tab.isAwaitingResubmit)
     }
 

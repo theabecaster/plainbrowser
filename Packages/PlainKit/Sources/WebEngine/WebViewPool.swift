@@ -1249,10 +1249,12 @@ public final class WebViewPool {
         slot.whenRestored { [weak slot, weak tab] webView in
             slot?.userLoadsWaiting -= 1
             let held = slot?.holdsForm == true
-            if held { slot?.userFormLoads += 1 }
+            // Past the deadline with the page's own load still to come, no OK can be given.
+            let granted = held && slot?.settlesHeldPage != true
+            if granted { slot?.userFormLoads += 1 }
             if work(webView) {
-                tab?.set(\.isAwaitingResubmit, false)
-            } else if held, let slot, slot.userFormLoads > 0 {
+                if !held || granted { tab?.set(\.isAwaitingResubmit, false) }
+            } else if granted, let slot, slot.userFormLoads > 0 {
                 // Nothing started (a history pick whose entry is gone): its OK is taken back.
                 slot.userFormLoads -= 1
             }
@@ -1668,6 +1670,7 @@ public final class WebViewPool {
             }
             guard let slot, slot.pendingRestore != nil else { return }
             Self.apply(state, to: webView, slot: slot, resubmit: resubmit)
+            if slot.settlesHeldPage { self?.expireSettling(slot) }
             // The restored page is not a new visit: history already has it.
             slot.markCurrentItemVisited()
             slot.pendingRestore = nil
@@ -2108,23 +2111,8 @@ public final class WebViewPool {
             slot.userFormLoads = 0
             tab.set(\.isAwaitingResubmit, true)
         }
-        if slot.holdsForm {
-            // No reload: its cookies and sessionStorage come back, shown or hidden, and the user's
-            // commands wait until they have (`reloadAfterCrash`). The page's own load, if it was
-            // still to come, died with the process.
-            slot.recoversFromCrash = true
-            heldPageSettled(slot)
-            if slot.container != nil, isAppActive { cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.check() }
-            afterCookies(of: slot) { [weak self, weak slot] lost in
-                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
-            }
-            if slot.container == nil {
-                slot.media = .idle
-                slot.isDiscarding = false
-                discard(slot, fetchingSessionStorage: false)
-            }
-            return
-        }
+        // The held page's own load, if it was still to come, died with the process.
+        heldPageSettled(slot)
         if slot.container == nil {
             // If it is kept anyway (still busy), it reloads when shown. A dead process plays nothing.
             slot.needsReload = true
@@ -2146,33 +2134,34 @@ public final class WebViewPool {
     }
 
     /// The restored page's load has been decided (held, committed, failed, or its process ended):
-    /// the user's commands that waited for it run. No deadline: a time can't tell which load
-    /// comes after it, and the load comes once the process runs (started before the restore).
+    /// the user's commands that waited for it run, and may send a form again.
     func heldPageSettled(_ slot: Slot) {
         guard slot.settlesHeldPage else { return }
         slot.settlesHeldPage = false
+        slot.settleExpired = false
         slot.runPendingAfterRestore()
-        enforceTiers()
+    }
+
+    /// A held page's load not decided by the deadline (a process that never answers): the user's
+    /// commands run, but none may send a form until that load has been decided, since nothing
+    /// could tell it from theirs.
+    private func expireSettling(_ slot: Slot) {
+        Task { [weak slot] in
+            try? await Task.sleep(for: EngineChoices.heldPageSettleTimeout)
+            guard let slot, slot.settlesHeldPage, !slot.settleExpired else { return }
+            slot.settleExpired = true
+            slot.runPendingAfterRestore()
+        }
     }
 
     /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
     /// with it; the last one saved (as the app left) goes back first.
     private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // A form's result: no reload, it waits for the user's (`webContentProcessDidTerminate`).
-        // Its cookies are back by now, and its sessionStorage comes back; then the user's
-        // commands that waited for that run.
+        // Its sessionStorage comes back for that reload, unless the user reloaded already.
         if slot.holdsForm {
-            let recovered = { [weak self, weak slot] in
-                guard let slot, slot.recoversFromCrash else { return }
-                slot.recoversFromCrash = false
-                slot.runPendingAfterRestore()
-                self?.enforceTiers()
-            }
-            if restoringSessionStorage, let session = slot.lastSessionStorage {
-                let webView = slot.webView
-                callWithWebKitTimeout(fallback: (), { done in webView.restoreData(session) { _ in done(()) } }) { _ in recovered() }
-            } else {
-                recovered()
+            if restoringSessionStorage, tab.isAwaitingResubmit, let session = slot.lastSessionStorage {
+                slot.webView.restoreData(session) { _ in }
             }
             return
         }
@@ -2315,13 +2304,13 @@ extension WebViewPool {
         var userFormLoads = 0
         /// The load of the page a restore answered Don't Send is still to be decided.
         var settlesHeldPage = false
-        /// The page's process ended on a form's result, and its cookies and sessionStorage are not
-        /// back yet (`reloadAfterCrash`).
-        var recoversFromCrash = false
+        /// That load was not decided by `EngineChoices.heldPageSettleTimeout`
+        /// (`WebViewPool.expireSettling`).
+        var settleExpired = false
         /// The user's loads waiting in `afterRestore` (`WebViewPool.performUserLoad`).
         var userLoadsWaiting = 0
-        /// Commands run now: no restore, cookie wait, crash recovery or held page settling.
-        var isReady: Bool { !isRestoring && !waitsForCookies && !recoversFromCrash && !settlesHeldPage }
+        /// Commands run now: no restore, cookie wait or held page settling (before its deadline).
+        var isReady: Bool { !isRestoring && !waitsForCookies && !(settlesHeldPage && !settleExpired) }
 
         func endFormHold() {
             holdsForm = false

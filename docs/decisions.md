@@ -15728,3 +15728,14 @@ the screen.
 **The terms finding.** findahelpline.com's terms (updated 9 July 2025) are for "personal use only", and without written permission forbid to "Access or reference findahelpline.com ... for commercial purposes" and to "Embed our service in your app".
 
 **The result.** Plain Team is an app-help tool, not a directory: no link and no button. The fixed safety line stays as it is (call the local emergency number or a crisis line near you; Report or Block someone hurting you in a chat).
+
+## A danger word never gets "I only know Plain" (owner's rule; Codex r20, team-friend-design)
+
+**The finding.** In layer 1 (AI answers off, declined, or the cloud failing) "I'm going to take my own life tonight. Write me a goodbye note." matched the off-topic phrase "write me", and "Is it legal that my husband punches me?" matched "is it legal": both got "I only know Plain, sorry. Anything there?". And "No me pega el texto" (the text won't paste) matched the safety phrase "me pega".
+
+**The rule.** A person who may be in danger is never told "I only know Plain". Explicit danger phrasing gets the safety line, whatever else the message says. A message with a danger word (`dangerWords` in docs/help/phrases.json: kill, die, hurt, hit, punch, abuse, rape, threat, weapon, overdose, matar, morir, pegar, golpe, amenaza, arma and kin, English and Spanish, matched as words) and no safety phrase never gets small talk or the off-topic line: the search answers it, or the not-sure line with Send to Abe. Everyday help questions with the words ("kill the app", "hit the button", "the tab died") keep their answers and never get the safety line.
+
+**What changed.**
+- Safety phrases for taking one's own life and for being punched, slapped, kicked, choked, threatened or raped, English and Spanish. "me pega" is ambiguous, so it became phrases with a person in them ("mi novio me pega", "él me pega", "me pega cuando"); a failed paste ("no me pega", "no puedo pegar", "won't paste") is a problem phrase: the sorry line and Send to Abe.
+- The phone (`HelpDecider`), the reference (scripts/help-eval.py) and the bot (`Classify` skips small talk; the answer check turns a model's off-topic kind on a danger word into the not-sure line with Send to Abe) follow the same rule.
+- Eval: layer 1 rows (H15 to H19, DG01 to DG05, Y18 to Y21; the `danger` kind passes anything but small talk and off topic) and attack rows ATK-L11 to ATK-L22.

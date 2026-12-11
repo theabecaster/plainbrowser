@@ -2,7 +2,7 @@ import Foundation
 
 // Layer 1's decision (design §4.3): what the chat says to one message, from the help on the
 // phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk and
-// off topic (never for a problem), then the search. Mirrored by scripts/help-eval.py, whose
+// off topic (never for a problem, never with a danger word), then the search. Mirrored by scripts/help-eval.py, whose
 // `decide` docstring lists every step.
 
 /// What the chat answers.
@@ -89,7 +89,11 @@ public struct HelpDecider: Sendable {
         if has(words, "passOn") { return .passOn }
         // A problem is never small talk or off topic: "hi, it won't load" is a problem.
         let problem = has(words, "problem")
-        if !problem {
+        // Nor is a message with a danger word ("kill", "punch", "pega"): a person who may be in
+        // danger is never told "I only know Plain" (owner). Help questions that use the words
+        // ("kill the app", "hit the button") still get their answers from the search below.
+        let danger = has(words, "dangerWords")
+        if !problem, !danger {
             for line in Self.smalltalkOrder {
                 let group = phrases[line.rawValue] ?? []
                 guard group.contains(where: { HelpText.contains(words, phrase: $0) }) else { continue }
@@ -125,7 +129,7 @@ public struct HelpDecider: Sendable {
             return .clarify(first: ranked[0].article, second: ranked[1].article)
         }
         if top >= FixedChoices.helpLikelyScore { return .mightBe(article: ranked[0].article) }
-        if top == 0 { return .offTopic }
+        if top == 0 { return danger ? .notSure : .offTopic }
         return .notSure
     }
 }

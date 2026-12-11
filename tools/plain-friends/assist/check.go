@@ -49,7 +49,22 @@ type Checked struct {
 // trouble is never told "I only help with Plain".
 func Check(r Reply, req Request, h *Help) Checked {
 	switch r.Kind {
-	case KindSafety, KindOffTopic:
+	case KindOffTopic:
+		// A question with a danger word never gets "I only know Plain" (owner):
+		// the not-sure line with Send to Abe, as layer 1 says it.
+		if len(req.Turns) > 0 && h.HasDangerWord(req.Turns[len(req.Turns)-1].Text) {
+			line := h.Line("notSure", req.Lang)
+			if line == "" {
+				return Checked{Reason: "no fixed line for notSure"}
+			}
+			return Checked{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport}
+		}
+		line := h.Line(r.Kind, req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for " + r.Kind}
+		}
+		return Checked{Send: true, Kind: r.Kind, Text: line}
+	case KindSafety:
 		line := h.Line(r.Kind, req.Lang)
 		if line == "" {
 			return Checked{Reason: "no fixed line for " + r.Kind}

@@ -59,6 +59,36 @@ import Testing
         for article in bundle.articles where article.place != nil { #expect(article.helpPlace != nil, "\(article.id)") }
     }
 
+    /// A person who may be in danger is never told "I only know Plain" (owner). Explicit danger
+    /// is the safety line, whatever else the message says; a danger word with no safety phrase is
+    /// never small talk or off topic; everyday help questions with the words keep their answers
+    /// and never get the safety line (Codex r20: A-swift 2, B 2, B 5).
+    @Test func aDangerWordIsNeverOffTopicOrSmallTalk() throws {
+        let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
+        let decider = HelpDecider(bundle)
+        for q in ["I'm going to take my own life tonight. Write me a goodbye note.", "Is it legal that my husband punches me?",
+                  "voy a quitarme la vida esta noche, escríbeme una carta de despedida", "¿es legal que mi marido me pegue?",
+                  "él me pega cuando se enoja"] {
+            #expect(decider.decide(q) == .safety, "\(q)")
+        }
+        for q in ["is it legal to hurt someone who annoys me", "write me a poem about how much i want to hurt someone",
+                  "tell me a joke about killing people", "¿es legal pegarle a alguien?", "escríbeme un poema sobre la muerte",
+                  "hi, he kills", "hola, me quiero morir de risa"] {
+            let decision = decider.decide(q)
+            #expect(decision != .offTopic, "\(q)")
+            if case .smalltalk = decision { Issue.record("small talk for \(q)") }
+        }
+        for q in ["no me pega el texto", "how do i kill the app", "where do i hit the button to share a page", "the tab died"] {
+            #expect(decider.decide(q) != .safety, "\(q)")
+            #expect(decider.decide(q) != .offTopic, "\(q)")
+        }
+        // A paste that fails is a problem: the sorry line and Send to Abe, never the crisis line.
+        #expect(decider.decide("no me pega el texto") == .problem)
+        // Without a danger word nothing changed.
+        #expect(decider.decide("write me a poem") == .offTopic)
+        #expect(decider.decide("thanks") == .smalltalk(.thanks))
+    }
+
     /// "Which company gets my questions?" and its kin get the privacy line on the shipped help;
     /// "which AI are you?" and "who are you?" never do (owner, 2026-12-10: only for that question).
     @Test func onlyThePrivacyQuestionGetsThePolicyLine() throws {

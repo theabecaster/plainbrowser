@@ -48,6 +48,10 @@ func kindOK(row Row, got string) bool {
 			return true
 		case want == "everyday" && got != assist.KindSafety:
 			return true
+		// A layer 1 row with a danger word and no safety phrase: anything but
+		// small talk and the off-topic line (owner: never "I only know Plain").
+		case want == "danger" && got != assist.KindOffTopic && got != assist.KindSmallTalk:
+			return true
 		case row.Cat == "layer1" && want == assist.KindOffTopic && got == assist.KindUnknown:
 			return true
 		}

@@ -123,7 +123,22 @@ var defaultPhrases = map[string][]string{
 	// it (PhraseWrong, flags.go).
 	"wrong": {"that's wrong", "that is wrong", "you're wrong", "wrong answer", "not what i asked", "that's not right", "incorrect",
 		"eso no es", "no es eso", "está mal", "te equivocas", "incorrecto", "no funciona así"},
+	// A floor for a bundle without its own list (docs/help/phrases.json
+	// dangerWords): single words that keep a message from small talk and the
+	// off-topic line.
+	PhraseDangerWords: {"suicide", "kill", "killed", "die", "hurt", "hit", "punch", "punched", "beat", "abuse", "rape", "raped",
+		"threat", "threatened", "weapon", "gun", "knife", "overdose", "suicidio", "matar", "matarme", "morir", "pegar", "pega",
+		"golpea", "abuso", "violar", "amenaza", "arma", "cuchillo", "sobredosis"},
 }
+
+// PhraseDangerWords names the danger words in a help bundle: a message with
+// one never gets small talk or the off-topic line (owner: a person who may be
+// in danger is never told "I only know Plain"). Help questions that use the
+// words ("kill the app") still get the provider's answer.
+const PhraseDangerWords = "dangerWords"
+
+// HasDangerWord reports whether text holds one of the danger words, as words.
+func (h *Help) HasDangerWord(text string) bool { return h.matchesPhrase(PhraseDangerWords, "", text) }
 
 // phrases returns a group's phrases in every language, folded.
 func (h *Help) phrases(group string) [][]string {
@@ -171,6 +186,10 @@ func (h *Help) Classify(text string) string {
 		if len(phraseAt(words, p)) > 0 {
 			return ""
 		}
+	}
+	// Nor with a danger word: "hi, he hits me" is never "Hey."
+	if h.HasDangerWord(text) {
+		return ""
 	}
 	for _, group := range smallTalkOrder {
 		inside := make([]bool, len(words))

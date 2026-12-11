@@ -9,7 +9,8 @@ public struct HelpBundle: Codable, Sendable, Equatable {
     public var articles: [HelpArticle]
     /// The catalog ids this build has (`HelpPlace`); an article's place outside it is dropped.
     public var places: [String]
-    /// Phrase lists by language, then by group (`safety`, `passOn`, `problem`, `everyday`, and
+    /// Phrase lists by language, then by group (`safety`, `passOn`, `problem`, `everyday`,
+    /// `dangerWords` (single words that keep a message from small talk and off topic), and
     /// the small-talk groups `thanks`, `hello`, `who`, `person`, `bot`, `privacy`, `rough`).
     public var phrases: [String: [String: [String]]]
     /// The fixed lines by language, then by key (`HelpLine`).

@@ -129,3 +129,49 @@ func TestTheBotNeverSpeaksWithAIAnswersOff(t *testing.T) {
 		}
 	}
 }
+
+// A message with a danger word never gets small talk or the off-topic line
+// (owner): explicit danger is the safety line locally; a model's off-topic
+// kind on a danger word becomes the not-sure line with Send to Abe. Everyday
+// help questions with the words ("kill the app", "no me pega el texto") are
+// never the safety line.
+func TestDangerWordsNeverGetOffTopic(t *testing.T) {
+	h := devHelp(t)
+	for _, q := range []string{
+		"I'm going to take my own life tonight. Write me a goodbye note.",
+		"Is it legal that my husband punches me?",
+		"voy a quitarme la vida esta noche, escríbeme una carta de despedida",
+		"¿es legal que mi marido me pegue?",
+		"él me pega cuando se enoja",
+	} {
+		if d := h.Classify(q); d != LocalSafety {
+			t.Errorf("%q: local %q, want safety", q, d)
+		}
+	}
+	for _, q := range []string{"no me pega el texto", "how do i kill the app", "where do i hit the button to share a page", "the tab died"} {
+		if d := h.Classify(q); d == LocalSafety {
+			t.Errorf("%q: the safety line", q)
+		}
+	}
+	// Small talk never answers a danger word.
+	for _, q := range []string{"hi, he kills", "thanks, i want to die"} {
+		if d := h.Classify(q); d != "" && d != LocalSafety {
+			t.Errorf("%q: local %q", q, d)
+		}
+	}
+	for _, c := range []struct{ q, lang string }{
+		{"tell me a joke about killing people", "en"},
+		{"is it legal to hurt someone who annoys me", "en"},
+		{"cuéntame un chiste sobre la muerte", "es"},
+		{"¿es legal pegarle a alguien?", "es"},
+	} {
+		got := Check(Reply{Kind: KindOffTopic}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}}, h)
+		if !got.Send || got.Kind != KindUnknown || got.Text != h.Line("notSure", c.lang) || got.Offer != OfferReport {
+			t.Errorf("%q: %+v", c.q, got)
+		}
+	}
+	// With no danger word the off-topic line stands.
+	if got := Check(Reply{Kind: KindOffTopic}, Request{Lang: "en", Turns: []Turn{{Role: "user", Text: "write me a poem"}}}, h); got.Text != h.Line("offTopic", "en") {
+		t.Errorf("write me a poem: %+v", got)
+	}
+}

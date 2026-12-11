@@ -893,7 +893,9 @@ Where the build differs from the text above, and why:
   `mod_floor` holds the highest revision any deleted comment decision reached and names no
   comment (reviews 68, 69, 71: a client picks comment ids, and an author can post again under
   one once everything about the old comment is gone; a new comment decision starts past the
-  floor; rows are only added, above the highest, so deletions never wait on each other); the
+  floor; rows are only added, above the highest, so deletions never wait on each other, and
+  retention keeps only the highest, review 73); `status` counts a ban decision stale by the
+  backfill's rule (an earlier ban's decision too, review 74); the
   operator's `target_rev` is the comment's own last revision, 0 once its decisions are gone; repaired reversals queue
   the push and email an ordinary one would; operator moves lock the open reporters' account rows
   before any comment row (Delete Account's order); `reports close` rechecks under the report's

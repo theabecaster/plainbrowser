@@ -141,9 +141,6 @@ struct CompletenessTests {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
         harness.pool.pressRecency = .seconds(3_600)
-        // The page's answer is waited for as any WebKit wait (`webKitWait`), so a missing answer
-        // never stands in for an expired press.
-        harness.pool.pressedElementTimeout = webKitWait
         let tab = try await harness.loadedTab("/framed-linked")
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         let slot = try #require(harness.pool.slot(for: tab))
@@ -160,7 +157,8 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
 
         // The main document's linked image: the page's query reads the window it is given. Asked
-        // directly, an error throws, so a null here is the query's own answer.
+        // directly, an error throws, so the null below is the query's own answer: the proof of
+        // expiry (a menu without the image could also mean the page never answered).
         _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
         let backdate = { (age: Double) async throws in
             _ = try await webView.callAsyncJavaScript(
@@ -168,19 +166,21 @@ struct CompletenessTests {
                 arguments: ["age": age], in: nil, contentWorld: UserScripts.world
             )
         }
-        let query = { () async throws -> [String: Any]? in
+        let query = { () async throws -> Any? in
             try await webView.callAsyncJavaScript(
                 UserScripts.pressedImageQuery, arguments: ["within": harness.pool.pressRecencyMilliseconds],
                 in: nil, contentWorld: UserScripts.world
-            ) as? [String: Any]
+            )
         }
         let image = harness.server.url("/image.png")
         try await backdate(recent)
-        #expect(try await query()?["src"] as? String == image.absoluteString)
+        let answer = try #require(try await query() as? [String: Any])
+        #expect(answer["src"] as? String == image.absoluteString)
         // The pool passes its window: the menu has the image.
         #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == image)
         try await backdate(old)
-        #expect(try await query() == nil)
+        let expired = try await query()
+        #expect(expired == nil || expired is NSNull, "the query answers null, not \(String(describing: expired))")
         #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == nil)
     }
 

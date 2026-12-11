@@ -112,6 +112,7 @@ extension BrowserViewController {
         postViewerMarker("postViewer.ready").accessibilityValue = "waiting"
         debugShowWebsiteAfterOpening(generation)
         debugWidenAfterOpening(generation)
+        debugNarrowUnderSheet(generation)
         #endif
 
         let viewerView = viewer.view ?? makePostViewerView()
@@ -833,6 +834,36 @@ extension BrowserViewController {
                     updateDuoLayout()
                     view.setNeedsLayout()
                     postViewerMarker("debug.widen").accessibilityValue = said
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    /// `-PlainNarrowUnderSheet` (a wide window): once a post rests beside the chat and a sheet is
+    /// up over it (its Share), the window is laid out narrow, as a fold or an iPad resize would
+    /// (a layout pass first, then Messages follows it), and the sheet goes once Messages has
+    /// followed. The marker `debug.narrow` says what was left: whether Messages is open, and the
+    /// viewer's phase. The stand-in for a fold under a sheet, which a test cannot make.
+    private func debugNarrowUnderSheet(_ generation: Int) {
+        guard TestIsolation.isActive, ProcessInfo.processInfo.arguments.contains("-PlainNarrowUnderSheet") else { return }
+        Task { [weak self] in
+            for _ in 0..<12000 {
+                guard let self, viewerUI.generation == generation else { return }
+                if viewerUI.placement == .pageArea, viewerUI.rules.phase == .shown, messagesUI.zoom == nil,
+                   presentedViewController is UIActivityViewController {
+                    Self.debugNarrowLayout = true
+                    view.setNeedsLayout()
+                    view.layoutIfNeeded()
+                    var waited = 0
+                    while isMessagesOpen, waited < 400 {
+                        try? await Task.sleep(for: .milliseconds(5))
+                        waited += 1
+                    }
+                    presentedViewController?.dismiss(animated: false)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    postViewerMarker("debug.narrow").accessibilityValue = "open=\(isMessagesOpen) viewer=\(viewerUI.rules.phase)"
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(5))

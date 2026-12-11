@@ -271,6 +271,53 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
     }
 
+    /// A window that narrows under a sheet with a post open beside the chat (a fold, an iPad
+    /// resize, while the post's Share is up): Messages cannot show over the window under the
+    /// sheet, so it closes, and the post, which is Messages', goes with it. Before, the layout
+    /// pass moved the post over Messages first, and it stayed there over the page with Messages
+    /// closed (independent round 27). A test cannot fold at a chosen moment, so the app lays the
+    /// window out narrow once Share is up, then puts the sheet away (`-PlainNarrowUnderSheet`).
+    /// Wide windows only (the Duo's inner screen, an iPad).
+    func testNarrowingUnderASheetTakesThePostWithMessages() throws {
+        let origin = "http://" + server.address("")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainPostViewTestSite", origin,
+            "-PlainFixturePost", origin + "/post/www.instagram.com/p/ABC123/", "-PlainNarrowUnderSheet",
+        ]
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitFor(timeout: 10))
+        try XCTSkipUnless(window.frame.width >= 600, "needs a wide window: the Duo's inner screen or an iPad (window is \(Int(window.frame.width)) pt wide)")
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 30), "the chat beside the page")
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 10), "the post's card")
+        app.tapMiddle(of: card)
+        let viewer = app.descendants(matching: .any)["postViewer"].firstMatch
+        let more = app.buttons["postViewer.more"].firstMatch
+        XCTAssertTrue(more.waitFor(timeout: 10) && app.showsInWindow(viewer), "the post beside the chat")
+        pause(1)
+        more.tap()
+        let share = app.buttons["Share…"].firstMatch
+        XCTAssertTrue(share.waitFor(timeout: 5), "the post's menu has Share")
+        share.tap()
+        let narrowed = app.descendants(matching: .any)["debug.narrow"].firstMatch
+        XCTAssertTrue(narrowed.waitFor(timeout: 20), "the window narrowed under the Share sheet")
+        let said = narrowed.value as? String ?? ""
+        XCTAssertTrue(said.contains("open=false"), "under a sheet, Messages closed: \(said)")
+        XCTAssertTrue(said.contains("viewer=closed"), "and the post went with it: \(said)")
+        pause(1)
+        attachScreenInUse(app, "narrowed-under-sheet")
+        XCTAssertFalse(viewer.exists, "no post is left over the page")
+        XCTAssertFalse(messagesOnScreen(app), "Messages is closed")
+        app.terminate()
+    }
+
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered

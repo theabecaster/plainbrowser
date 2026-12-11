@@ -55,7 +55,9 @@ ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" b
   (`reports show`, `comments show`, `appeals show`) on the service's own database, with or
   without `--json`: who looked at what is part of the record. The others write nothing.
 - Flags: `--json`, `--silent` and `--mistake` take no value; every other flag takes one. A flag
-  given twice is refused (exit 1, nothing runs).
+  given twice is refused (exit 1, nothing runs). A value never starts with `--`: `--note --json`
+  is refused (`--note needs a value`), so a switch is never taken for a value. Free text that
+  starts with `--` goes as `--note-b64` or `--reason-b64`.
 - Free text (a note, a reason) may be sent as base64url of UTF-8, padded or not:
   `--note-b64 <b64>` for `--note`, `--reason-b64 <b64>` for `--reason`. Only these two. Giving
   one both ways, bad base64, text that is not UTF-8 or that holds a NUL, or any other `--*-b64`
@@ -291,7 +293,7 @@ pages: only rows with a smaller `id`.
 ```
 
 A row of an op that changed nothing, and an `ops cancel` row, end `(no change)` in the human
-output; `log --op` gives their `changed`. Such a row names no comment and carries no note, so the
+output, and a pending op's row `(pending)`; `log --op` gives their `changed`. Such a row names no comment and carries no note, so the
 repeat counts never count it.
 
 ## `log --op <token> [--json]`
@@ -300,25 +302,31 @@ Whether an op ran (read only; also with `--database`). Not with `--limit` or `--
 
 ```json
 {"v": 1, "op": "<token>",
- "status": "done" | "cancelled" | "unknown",   // cancelled: ops cancel took the token first
- "row": null | Entry + {"op_id": "<token>", "changed": true}}   // Entry: one of log's entries
+ "status": "done" | "cancelled" | "pending" | "unknown",   // cancelled: ops cancel took the token first
+ "row": null | Entry + {"op_id": "<token>", "changed": true | false | null}}   // Entry: one of log's entries
 ```
 
-Without `--json`, one line: `op <token>: unknown`, or `op <token>: done|cancelled  <the row as log
-prints it>`.
+`pending` (`changed` null): a `ban`, `unban` or `appeals reverse` in flight, or one whose bucket
+change may stand while its database change failed. Check the account itself (`account
+history`), or send the same command again with the same token and arguments: it resumes.
+
+Without `--json`, one line: `op <token>: unknown`, or `op <token>: done|cancelled|pending  <the
+row as log prints it>`.
 
 ## `ops cancel --op <token> [--json]`
 
 A write (never with `--database`). Under the token's lock, as the writes take it, and with their
 date window, it records the token on a row of its own (`ops cancel`, `changed` false), so a write
-sent with it and still on its way is refused (`op_used`) and changes nothing. When an op already has the token it writes nothing and says what happened:
+sent with it and still on its way is refused (`op_used`) and changes nothing. When an op already
+has the token it writes nothing and says what happened:
 
 ```json
-{"v": 1, "ok": true, "op": "<token>", "status": "done" | "cancelled", "row": Entry + {"op_id", "changed"}}
+{"v": 1, "ok": true, "op": "<token>", "status": "done" | "cancelled" | "pending", "row": Entry + {"op_id", "changed"}}
 ```
 
 `done`: the write ran (its `row.changed` says whether it changed anything); `cancelled`: this or
-an earlier cancel took the token. Without `--json`, one line as `log --op` prints it. Its errors
+an earlier cancel took the token; `pending`: the op is pending (`log --op`), and stays so: a
+cancel never hides a bucket change that may stand. Without `--json`, one line as `log --op` prints it. Its errors
 with `--json` are the error object below.
 
 ## `comments sites [--json]`
@@ -530,6 +538,15 @@ the command prints and behaves exactly as above.
   row (`op_used`), before anything is read or changed. Under the lock the write records the token
   on its own log row (`log --op` finds it), in the same transaction as its change. The database's
   unique index on the token stays the backstop: a second row with it rolls the write back whole.
+- `ban`, `unban` and `appeals reverse`, which change the bucket outside the database, first
+  commit a claim: the token's row, pending (`changed` null), with a digest of the arguments.
+  Their transaction then makes that row final, only while it is still pending (refused `op_used`
+  before the bucket changes otherwise). A refusal before the bucket changes removes the claim. A
+  failure after it leaves the row pending for good, whatever becomes of the command or its lock:
+  the error says `"changed": null`. The same command sent again with the same token and the same
+  arguments resumes it: the bucket change is made again (writing or removing the `banned/`
+  object twice is harmless) and the row made final, with the success object. Other arguments are
+  refused `invalid`; another command with the token, `op_used`.
 - A write that changes nothing in the database (a comment held already, an account banned already
   or not banned, the same close again) still records its token, on a row of its own, in its own
   transaction, so `log_id` is never null on success. Its `changed` is false, unless the repeat
@@ -592,13 +609,16 @@ After any error the command looks the token up. When a row carries it (an earlie
 same op, or a failure after the commit), the object says so: `log_id` is that row's id and
 `changed` is that row's `changed` (false for an `ops cancel` row). A caller never concludes
 "nothing happened" from `changed: false` alone when `log_id` is there; `log --op` gives the row.
-`changed` is null when what stands is not known: `ban`, `unban` or `appeals reverse` of a ban
-changed the bucket and then the database failed (the `banned/` object may be written or removed
-while no row says so; `account history` and a repeat of the command with a new token set it
-right), or the look-up itself failed. Otherwise, with no row, `changed` is false: nothing changed.
+`changed` is null when what stands is not known: the token's row is pending (`ban`, `unban` or
+`appeals reverse` changed the bucket and then the database failed: send it again with its token
+to resume it), the bucket changed with no row to say so, or the look-up itself failed. A failure
+before the command ran (configuration, database, bucket) looks the row up when the database
+opened, and says null when it did not. Otherwise, with no row, `changed` is false: nothing
+changed.
 
 A caller that lost an answer: `log --op <token> --json`. `done`: the write happened (`row`).
-`unknown`: it never committed; to make sure it never will, `ops cancel --op <token>`, then send a
+`pending`: send the same command with the same token again (it resumes). `unknown`: it never
+committed; to make sure it never will, `ops cancel --op <token>`, then send a
 new write with a new token.
 
 ## Receiving mail at plainbrowser.com (for `PLAIN_REPORT_ALERT_EMAIL`)

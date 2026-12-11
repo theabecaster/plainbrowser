@@ -84,6 +84,14 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 					wrote = time.Time{}
 					return
 				}
+				// What the previous build logs with it (overlap_model_test): the
+				// backfill dates the decision by it.
+				if state == "held" {
+					e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments hold', $2)`, e.clock.Now(), c.String())
+				} else {
+					e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'removed', closed_at = $2 WHERE comment_id = $1 AND state = 'open'`, c, e.clock.Now())
+					e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), c.String())
+				}
 				// comments_kept dates the wait by the database's clock; the
 				// tests' clock is a fake one: the wait as at the write's time.
 				e.exec(`UPDATE report_keeps SET waits_since = $2 WHERE kind = 'comment' AND report_id = $1 AND waits_since IS NOT NULL`, cr, e.clock.Now())
@@ -151,19 +159,23 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 				s := open[r.IntN(len(open))]
 				trail = append(trail, itoa(dayOf(e.clock.Now()))+" "+s.name)
 				comments, bans := decisions(ofComment, c), decisions(ofBan, ana.id)
-				hadWrite, hadBan := !wrote.IsZero(), !banned.IsZero()
 				s.do()
-				// A decision of the comment made or revised after its write
-				// ends that restriction's wait: the decision holds from now on.
-				if hadWrite && decidedSince(comments, decisions(ofComment, c)) {
-					wrote = time.Time{}
-				}
-				// A ban decision made after the previous build's ban ends its wait.
-				if hadBan && decidedSince(bans, decisions(ofBan, ana.id)) {
-					banned = time.Time{}
-				}
+				// A day or more on, the daily job: retention, then the backfill
+				// (which may decide what the step left). Run twice, so what the
+				// backfill ended is released too: the check is the steady state,
+				// at most a day after the step.
 				e.clock.Advance(time.Duration(1+r.IntN(60)) * day)
 				e.runJob("expire_mod_events")
+				e.runJob("expire_mod_events")
+				// A decision of the comment made or revised since its write (by
+				// the step or the job's backfill) ends that restriction's wait:
+				// the decision holds from now on. The same for a ban decision.
+				if !wrote.IsZero() && decidedSince(comments, decisions(ofComment, c)) {
+					wrote = time.Time{}
+				}
+				if !banned.IsZero() && decidedSince(bans, decisions(ofBan, ana.id)) {
+					banned = time.Time{}
+				}
 				now := e.clock.Now()
 				commentLive := !wrote.IsZero() && restricted() && now.Before(wrote.Add(bound))
 				banLive := !banned.IsZero() && isBanned() && now.Before(banned.Add(bound))

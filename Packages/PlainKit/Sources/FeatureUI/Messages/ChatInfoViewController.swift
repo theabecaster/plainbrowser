@@ -86,7 +86,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private let tabsBar = ChatGalleryTabsBar()
     /// The tab on show (not `tab`: UIViewController has one, the tab bar's).
     private(set) var selectedTab: ChatGalleryTab = .media
-    private var tabs: [ChatGalleryTab: TabData] = [:]
+    private var tabs: [ChatGalleryTab: TabData] = [:] {
+        didSet { resumeIfSettled() }
+    }
     private var byID: [String: ChatGalleryItem] = [:]
     private var revision = -1
     /// Tiles decode at their own size, a few at a time while scrolling (design §9).
@@ -394,6 +396,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         while let current = ancestor {
             if current.isBeingDismissed || current.isMovingFromParent {
                 closed = true
+                resumeIfSettled()
                 if !handingOff { host?.galleryNote([]) }
                 return
             }
@@ -413,9 +416,64 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return query
     }
 
+    /// Whether the tab on show is being read again (or will be, once its page lands): an item
+    /// still listed may be on its way out (its message unsent or deleted meanwhile).
+    private var reading: Bool {
+        guard let data = tabs[selectedTab] else { return false }
+        return data.refreshing || data.stale
+    }
+
+    /// Callers waiting for the read again to land (`settled`).
+    private var afterRead: [CheckedContinuation<Void, Never>] = []
+
+    private func resumeIfSettled() {
+        guard !afterRead.isEmpty, !reading || closed else { return }
+        let waiting = afterRead
+        afterRead = []
+        for continuation in waiting { continuation.resume() }
+    }
+
+    /// The item as the list has it once no read again is under way, and not covered by the visit
+    /// as it is now; nil when it went or is covered. A tap, a menu action and Save's permission
+    /// wait for it: during a read again a listed item may already be unsent or deleted (code-9).
+    private func settled(_ id: String) async -> ChatGalleryItem? {
+        while reading, !closed {
+            await withCheckedContinuation { afterRead.append($0) }
+        }
+        return listedNow(id)
+    }
+
+    /// The item listed now and not covered by the visit now.
+    private func listedNow(_ id: String) -> ChatGalleryItem? {
+        guard !closed, let now = byID[id], !(host?.galleryIsCovered(liveQuery(now)) ?? false) else { return nil }
+        return now
+    }
+
+    /// Runs `act` on the item once `settled`: at once when no read is under way (the common
+    /// case, so a tap opens in the same frame), else when the read lands.
+    private func whenSettled(_ id: String, _ act: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void) {
+        guard reading else {
+            if let now = listedNow(id) { act(self, now) }
+            return
+        }
+        Task { [weak self] in
+            guard let self, let now = await self.settled(id) else { return }
+            act(self, now)
+        }
+    }
+
     // MARK: The list
 
     private func apply(animated: Bool) {
+        // A Pin or Unpin's move waits for the hold menu to close: any other update meanwhile waits
+        // with it, so the tile does not move under the closing preview (code-9), unless something
+        // leaves the list (covered, gone), which goes at once.
+        if moveWaiting {
+            let next = shown(selectedTab)
+            if Set(byID.keys).isSubset(of: Set((next.pinned + next.items).map(\.id))) {
+                return
+            }
+        }
         guard let structure, structure.exists else {
             dataSource.apply(NSDiffableDataSourceSnapshot(), animatingDifferences: false)
             return
@@ -709,11 +767,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             .margins(.all, 0)
         }
         let tile = UICollectionView.CellRegistration<ChatGalleryTileCell, ChatGalleryItem> { [weak self] cell, _, item in
-            guard let self, let media = item.media else { return }
-            cell.show(
-                item, media: media, pictures: self.pictures, hidden: self.hiddenTile == item.id,
-                transfer: media.state == .loading ? self.fractions[item.id] ?? nil : nil
-            )
+            self?.configureTile(cell, item)
         }
         let line = UICollectionView.CellRegistration<UICollectionViewListCell, ChatGalleryItem> { [weak self] cell, _, item in
             self?.configureLine(cell, item)
@@ -924,6 +978,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // Covered or gone before the decode began: none (review round 5).
             guard self?.byID[id] != nil else {
                 self?.linkDecoding.remove(id)
+                if self?.linkTickets[id] === ticket { self?.linkTickets[id] = nil }
                 return
             }
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
@@ -980,6 +1035,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        // A tile shown again without being configured again (UIKit keeps a cell that left by a
+        // little): its picture, cancelled when it left (`didEndDisplaying`), starts again.
+        if let cell = cell as? ChatGalleryTileCell, cell.cancelled, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] {
+            configureTile(cell, item)
+        }
         // The next page is asked for two screens ahead.
         let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
         if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
@@ -990,6 +1050,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-auto")
             model.loadGalleryItem(item, in: conversation)
         }
+    }
+
+    private func configureTile(_ cell: ChatGalleryTileCell, _ item: ChatGalleryItem) {
+        guard let media = item.media else { return }
+        cell.show(
+            item, media: media, pictures: pictures, hidden: hiddenTile == item.id,
+            transfer: media.state == .loading ? fractions[item.id] ?? nil : nil
+        )
     }
 
     /// Photos asked for by their tile's showing, once each.
@@ -1027,8 +1095,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] else { return }
-        open(item, at: indexPath)
+        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), byID[id] != nil else { return }
+        whenSettled(id) { controller, item in
+            guard let indexPath = controller.dataSource.indexPath(for: .gallery(id)) else { return }
+            controller.open(item, at: indexPath)
+        }
     }
 
     private func open(_ item: ChatGalleryItem, at indexPath: IndexPath) {
@@ -1124,17 +1195,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The Media tab's photos and videos the viewer can show, in the gallery's order.
     private func viewerOrder() -> [MediaViewerItem] {
         let shown = shown(.media)
-        let hidesMedia = model.summary(conversation)?.hidesMedia ?? false
-        return ChatGalleryRules.groups(pinned: shown.pinned, items: shown.items).flatMap(\.1).compactMap { Self.viewerItem($0, hidesMedia: hidesMedia) }
+        let summary = model.summary(conversation)
+        let hidesMedia = summary?.hidesMedia ?? false
+        let marks = summary?.hiddenMessageIDs
+        return ChatGalleryRules.groups(pinned: shown.pinned, items: shown.items).flatMap(\.1).compactMap {
+            Self.viewerItem($0, hidesMedia: hidesMedia, marks: marks)
+        }
     }
 
     /// A hidden item's, and every one in a Hide Media chat: never to picture in picture, which
-    /// would outlive the visit.
-    static func viewerItem(_ item: ChatGalleryItem, hidesMedia: Bool) -> MediaViewerItem? {
+    /// would outlive the visit. Hidden by the chat's marks as they are now (a Hide from another
+    /// phone before the page is read again, independent review 6), or by the page's own flag.
+    static func viewerItem(_ item: ChatGalleryItem, hidesMedia: Bool, marks: Set<UUID>? = nil) -> MediaViewerItem? {
         guard let media = item.media, media.state == .ready, media.file != nil else { return nil }
         return MediaViewerItem(
             media: media, message: item.message, sender: item.isOwn ? MessagesWording.youName : item.sender.name, date: item.date,
-            isHidden: item.isHidden || hidesMedia
+            isHidden: item.isHidden || isMarked(item, marks: marks) || hidesMedia
         )
     }
 
@@ -1251,10 +1327,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let id = item.id
         func live(_ run: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void) -> UIActionHandler {
             { [weak self] _ in
-                // Listed now, and not covered by the visit as it is now (covered or gone since the
-                // menu opened: nothing).
-                guard let self, let now = self.byID[id], !(self.host?.galleryIsCovered(self.liveQuery(now)) ?? false) else { return }
-                run(self, now)
+                // Listed once any read again lands, and not covered by the visit as it is then
+                // (covered or gone since the menu opened: nothing).
+                self?.whenSettled(id, run)
             }
         }
         var top: [UIMenuElement] = []
@@ -1307,12 +1382,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// its place before the place moves.
     private var menuClosing = false
     private var afterMenuCloses: (() -> Void)?
+    /// A move waits for the menu's close: updates meanwhile wait too (its own apply takes them in).
+    private var moveWaiting = false
 
     /// Pin and Unpin (design §8): the item's ink goes first (`stepFadeOut`), then it takes its
     /// place in the pinned group (or back in its month) and the gap closes, on `Motion.content`.
     /// Reduce Motion: the list crossfades to its new order, nothing moves.
     private func movePinned(_ id: String) {
         guard !menuClosing else {
+            moveWaiting = true
             afterMenuCloses = { [weak self] in self?.movePinned(id) }
             // A close whose end never comes (the interaction torn down) holds nothing for long.
             DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesGalleryMenuCloseWait) { [weak self] in
@@ -1324,6 +1402,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             return
         }
+        moveWaiting = false
         guard !Motion.prefersCrossfade, view.window != nil else {
             Motion.crossfade(collectionView) { self.apply(animated: false) }
             return
@@ -1368,9 +1447,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let id = item.id
         Task { [weak self] in
             // Photos' permission can take a while: covered or gone meanwhile, nothing is saved.
+            // Listed and not covered as the list and the visit are then, a read again landed first
+            // (review code-9: the cached list alone let a revoked item through).
             let saved = await MediaSaving.save(file, video: media.kind == .video) { [weak self] in
                 guard let self else { return false }
-                return self.byID[id] != nil
+                return await self.settled(id) != nil
             }
             self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
             if saved { Haptic.success.play(in: self?.view) }
@@ -1434,6 +1515,28 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     func showAllForTest() { showAll() }
     /// Photos and videos in the list now.
     var listedMedia: Int { byID.values.filter { $0.media != nil }.count }
+    /// The items in the list now.
+    var listedForTest: [ChatGalleryItem] { Array(byID.values) }
+    /// A read again is under way (or due once a page lands).
+    var readingForTest: Bool { reading }
+    /// A tap on an item's tile or row.
+    func tapForTest(_ id: String) {
+        guard let indexPath = dataSource.indexPath(for: .gallery(id)) else { return }
+        collectionView(collectionView, didSelectItemAt: indexPath)
+    }
+    /// The menu's Share.
+    func shareForTest(_ id: String) {
+        guard let item = byID[id], let indexPath = dataSource.indexPath(for: .gallery(id)) else { return }
+        share(item, at: indexPath)
+    }
+    /// What Save asks just before it saves, after Photos' answer.
+    func saveAllowedForTest(_ id: String) async -> Bool { await settled(id) != nil }
+    /// A tab's segment.
+    func pickForTest(_ tab: ChatGalleryTab) { pick(tab) }
+    /// Link pictures still being decoded for items no longer listed (covered or gone).
+    var linkDecodesForUnlisted: Int { linkTickets.keys.filter { byID[$0] == nil }.count }
+    /// Link pictures being decoded now.
+    var linkDecodes: Int { linkTickets.count }
     #endif
 }
 
@@ -1545,6 +1648,7 @@ final class ChatGalleryTileCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ item: ChatGalleryItem, media: ChatMedia, pictures: ChatMediaPictures, hidden: Bool, transfer: Double?) {
+        cancelled = false
         self.media = media
         tile.show(media, pictures: pictures, radius: 0)
         tile.isHidden = hidden
@@ -1562,7 +1666,12 @@ final class ChatGalleryTileCell: UICollectionViewCell {
         ].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// The picture's load was cancelled as the tile left the screen (`cancel`): shown again,
+    /// it is asked for again.
+    private(set) var cancelled = false
+
     func cancel(_ pictures: ChatMediaPictures) {
+        cancelled = true
         if let media { pictures.cancel(media) }
     }
 

@@ -199,6 +199,122 @@ import Testing
         #expect(await ben.probe.conversations.first { $0.id == chat }?.hidesMedia == false)
     }
 
+    // MARK: Gallery pins (chat-gallery design §7)
+
+    /// Each phone's gallery pins, item to `local_only`.
+    private func galleryPins(_ d: TestDevice) async -> [String: Int64] {
+        let store = await d.engine.store
+        return ((try? await store?.read { db in
+            var pins = [String: Int64]()
+            for r in try Row.fetchAll(db, sql: "SELECT item, local_only FROM gallery_pin") { pins[r["item"] as String] = r["local_only"] as Int64 }
+            return pins
+        }) ?? nil) ?? [:]
+    }
+
+    private func settingsPending(_ d: TestDevice) async -> Bool {
+        let store = await d.engine.store
+        return ((try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil) != nil
+    }
+
+    private func galleryKey(_ message: String) throws -> String {
+        MessagesEngine.galleryKey(message: try #require(ID16(uuidString: message)), attachment: 0)
+    }
+
+    /// Two phones pin at once while the record is held: one write loses the race, reads the
+    /// record again and goes on top (a conflict), so both pins are the account's, on both phones
+    /// and on a new one (the pins outlive a reinstall through the account, review code-9).
+    @Test func galleryPinsFollowTheAccountThroughAConflict() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let a = await ana1.send("first", in: chat)
+        let b = await ana1.send("second", in: chat)
+        try await eventually("ben has them") { await ben.texts(in: chat).count == 2 }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has them") { await ana2.texts(in: chat).count == 2 }
+        let ka = try galleryKey(a), kb = try galleryKey(b)
+
+        await server.hold("/v1/account/settings")
+        #expect(await ana1.engine.setGalleryPinned(true, key: ka, conversationID: chat))
+        #expect(await ana2.engine.setGalleryPinned(true, key: kb, conversationID: chat))
+        await server.release("/v1/account/settings")
+        try await eventually("both pins on both phones") {
+            let one = await galleryPins(ana1), two = await galleryPins(ana2)
+            let pendingOne = await settingsPending(ana1), pendingTwo = await settingsPending(ana2)
+            let settled = !pendingOne && !pendingTwo
+            return settled && one == [ka: 0, kb: 0] && two == [ka: 0, kb: 0]
+        }
+        // Unpin on one phone: gone from the other.
+        #expect(await ana2.engine.setGalleryPinned(false, key: ka, conversationID: chat))
+        try await eventually("unpinned on ana1") { await galleryPins(ana1) == [kb: 0] }
+        // A new phone of the account (a reinstall) gets the pin back from the record.
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana3 restored") { await galleryPins(ana3) == [kb: 0] }
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// A pin past the record's limit stays on this phone (`local_only`). The order of a pin and an
+    /// unpin made while the record is held decides: a pin made while full stays this phone's own
+    /// though an unpin after it frees a place; an unpin first makes room, and the pin after it
+    /// is the account's.
+    @Test func aPinPastTheLimitStaysOnThisPhoneInTheOrderItWasMade() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let x = await ana1.send("one more", in: chat)
+        let y = await ana1.send("and another", in: chat)
+        try await eventually("ben has them") { await ben.texts(in: chat).count == 2 }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        // The record full: pins of messages not here (kept, waiting for them).
+        let full = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
+        #expect(await ana1.engine.noteSettings(full.map { .galleryPin(chat, $0, true) }))
+        try await eventually("ana2 has the full record") {
+            let pins = await galleryPins(ana2)
+            let pending = await settingsPending(ana1)
+            return pins.count == full.count && !pending
+        }
+        let kx = try galleryKey(x), ky = try galleryKey(y)
+
+        // Pin while full, then unpin one: the pin stays this phone's own.
+        await server.hold("/v1/account/settings")
+        #expect(await ana1.engine.setGalleryPinned(true, key: kx, conversationID: chat))
+        #expect(await ana1.engine.setGalleryPinned(false, key: full[0], conversationID: chat))
+        await server.release("/v1/account/settings")
+        try await eventually("settled") { await settingsPending(ana1) == false }
+        try await eventually("ana2 follows the unpin") { await galleryPins(ana2)[full[0]] == nil }
+        #expect(await galleryPins(ana1)[kx] == 1, "kept on this phone only")
+        #expect(await galleryPins(ana2)[kx] == nil, "not the account's")
+
+        // Unpin first, then pin: the place freed takes it, on the account.
+        await server.hold("/v1/account/settings")
+        #expect(await ana1.engine.setGalleryPinned(false, key: full[1], conversationID: chat))
+        #expect(await ana1.engine.setGalleryPinned(true, key: ky, conversationID: chat))
+        await server.release("/v1/account/settings")
+        try await eventually("ana2 has it") {
+            let two = await galleryPins(ana2)
+            return two[ky] == 0 && two[full[1]] == nil
+        }
+        #expect(await galleryPins(ana1)[ky] == 0)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A pin of a message unsent before the pin is written takes no place: nothing kept, nothing
+    /// sent (review code-9: the message is read again inside the pin's own write).
+    @Test func aPinOfAnUnsentMessageTakesNoPlace() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let gone = await ana1.send("never mind", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
+        try await ana1.engine.unsend(messageID: gone, conversationID: chat)
+        try await eventually("unsent") { await ana1.texts(in: chat) == ["<unsent>"] }
+        let key = try galleryKey(gone)
+        #expect(await ana1.engine.setGalleryPinned(true, key: key, conversationID: chat) == false)
+        #expect(await galleryPins(ana1).isEmpty)
+        #expect(await settingsPending(ana1) == false)
+        await stop(ana1, ben)
+    }
+
     @Test func aDeleteThatArrivesBeforeTheRecordHidesTheChat() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")

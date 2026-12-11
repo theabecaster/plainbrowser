@@ -32,8 +32,11 @@ final class ChatGalleryCaptureTests: XCTestCase {
         pick(app, "Media")
         pause(1.2)
         let tile = app.descendants(matching: .any).matching(identifier: "chat.gallery.tile").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(tile, "a tile on screen to hold")
         tile?.press(forDuration: 0.8)
-        pause(1.2)
+        // The still is the menu: a capture of anything else fails (review code-9).
+        XCTAssertTrue(app.buttons["chat.gallery.showInChat"].firstMatch.waitFor(timeout: 5), "the hold menu shows")
+        pause(0.6)
         shot("gallery-e-menu")
         app.terminate()
     }
@@ -106,21 +109,21 @@ final class ChatGalleryCaptureTests: XCTestCase {
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
-        _ = app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 30)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 30), "Info shows its tabs")
         return app
     }
 
     private func dismissSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3) { tapAtFrame(app, cancel) }
-        _ = app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30), "the chat shows")
     }
 
     private func openInfo(_ app: XCUIApplication) {
         let title = app.descendants(matching: .any).matching(identifier: "chat.title")
         _ = title.firstMatch.waitFor(timeout: 10)
         tapAtFrame(app, title.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? title.firstMatch)
-        _ = app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 10)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 10), "Info shows its tabs")
     }
 
     private func pick(_ app: XCUIApplication, _ name: String) {

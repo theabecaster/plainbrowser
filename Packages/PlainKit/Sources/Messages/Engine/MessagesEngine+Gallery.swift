@@ -465,31 +465,38 @@ extension MessagesEngine {
     func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {
         guard let conversation = ID16(uuidString: conversationID), Self.galleryMessage(ofKey: key) != nil, let store else { return false }
         let chat = conversation.uuidString
+        // A pin on this phone names a message here: one gone meanwhile (a menu chosen as it went,
+        // a history cleared) takes no place (review, code-8). Read again inside each write that
+        // keeps the pin, so nothing between this first look and the write can leave one behind
+        // (code-9); once kept, the store's triggers note a later removal (`gallery_pin_gone`).
+        guard let message = Self.galleryMessage(ofKey: key) else { return false }
+        let messageBytes = message.bytes
+        let stillHere: @Sendable (Database) throws -> Bool = { db in
+            try db.int(
+                "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
+                [chat, messageBytes]
+            ) != nil
+        }
         if pinned {
-            // A pin on this phone names a message here: one gone meanwhile (a menu chosen as it
-            // went) takes no place (review, code-8).
-            guard let message = Self.galleryMessage(ofKey: key), (try? await store.read({ db in
-                try db.int(
-                    "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
-                    [chat, message.bytes]
-                )
-            })) ?? nil != nil else { return false }
+            guard (try? await store.read(stillHere)) == true else { return false }
             // Pins of messages gone since free their places first.
             await dropGonePins()
             var record = await knownSettings() ?? [:]
             for op in await pendingSettings() { Self.apply(op, to: &record) }
             if Self.galleryPinCount((record["gallery_pins"] as? [String: Any]) ?? [:]) >= FixedChoices.messagesGalleryPinsSynced {
-                let kept = await store.attempt("messages.galleryPinLocalOnly") { db -> Void in
+                let kept = await store.attempt("messages.galleryPinLocalOnly") { db -> Bool in
+                    guard try stillHere(db) else { return false }
                     let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
                     try db.execute(
                         sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)",
                         arguments: [chat, key, order]
                     )
-                } != nil
-                guard kept else { return false }
+                    return true
+                }
+                guard kept == true else { return false }
                 // Pending as well, so it keeps its order among the unpins on their way (review
                 // round 3); the record refuses it while full, and `keepOverflow` keeps it here.
-                return await noteSettings([.galleryPin(chat, key, true)])
+                return await noteSettings([.galleryPin(chat, key, true)], onlyIf: stillHere)
             }
         } else {
             let localOnly = (try? await store.read { db in
@@ -503,7 +510,7 @@ extension MessagesEngine {
                 guard removed else { return false }
             }
         }
-        return await noteSettings([.galleryPin(chat, key, pinned)])
+        return await noteSettings([.galleryPin(chat, key, pinned)], onlyIf: pinned ? stillHere : nil)
     }
 
     /// Unpins the pins of messages unsent or deleted since (`gallery_pin_gone`, filled by the

@@ -233,15 +233,104 @@ import UIKit
         window.isHidden = true
     }
 
+    /// Info over a window, its first page read, with nothing covered.
+    @MainActor private func openInfo(_ model: MessagesFixtureModel, _ chat: UUID, host: StubHost) async throws -> (ChatInfoViewController, UIWindow) {
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        let deadline = Date().addingTimeInterval(30)
+        while controller.listedForTest.isEmpty || controller.readingForTest, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            controller.view.layoutIfNeeded()
+        }
+        return (controller, window)
+    }
+
+    /// Something open over Info (the share sheet here; Quick Look and the viewer close the same
+    /// way, `closeIfGone`) closes once its item is covered: a Hide from another phone, Hide Media
+    /// (review code-9, independent 6).
+    @MainActor @Test func whatIsOpenClosesWhenItsItemIsCovered() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let item = try #require(controller.listedForTest.first { $0.media?.file != nil } ?? controller.listedForTest.first)
+        controller.shareForTest(item.id)
+        #expect(controller.presentedViewController is UIActivityViewController)
+        host.covered = [item.message]
+        host.changed?()
+        let deadline = Date().addingTimeInterval(10)
+        while controller.presentedViewController != nil, controller.presentedViewController?.isBeingDismissed != true, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(controller.presentedViewController == nil || controller.presentedViewController?.isBeingDismissed == true, "the sheet closed")
+        #expect(!controller.listedForTest.contains { $0.message == item.message })
+    }
+
+    /// A tap during a read again waits for it: an item whose message was unsent meanwhile opens
+    /// nothing, and Save refuses it (review code-9: the cached list alone let it through).
+    @MainActor @Test func aTapOrSaveDuringAReadAgainWaitsForIt() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let item = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil } ?? controller.listedForTest.first)
+        #expect(await controller.saveAllowedForTest(item.id), "listed and not covered: allowed")
+        model.unsend(item.message, in: chat)
+        // The change reaches Info: the tab is read again.
+        let deadline = Date().addingTimeInterval(10)
+        while !controller.readingForTest, controller.listedForTest.contains(where: { $0.id == item.id }), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        controller.tapForTest(item.id)
+        #expect(await controller.saveAllowedForTest(item.id) == false, "gone once the read landed")
+        #expect(controller.presentedViewController == nil, "the tap opened nothing")
+        #expect(!controller.listedForTest.contains { $0.id == item.id })
+    }
+
+    /// A link picture still being decoded for an item that is covered stops with it: none is
+    /// left running for an item no longer listed (independent review 6).
+    @MainActor @Test func aCoveredLinksPictureStops() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.pickForTest(.links)
+        let deadline = Date().addingTimeInterval(30)
+        while controller.listedForTest.allSatisfy({ $0.link == nil }) || controller.readingForTest, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            controller.view.layoutIfNeeded()
+        }
+        let links = controller.listedForTest.filter { $0.link != nil }
+        #expect(!links.isEmpty)
+        host.covered = Set(links.map(\.message))
+        host.changed?()
+        #expect(controller.linkDecodesForUnlisted == 0)
+        #expect(controller.listedForTest.allSatisfy { $0.link == nil })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(controller.linkDecodes == 0, "nothing decodes for what is covered")
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         var hidesMedia = true
         var shown: Set<UUID> = []
         /// What Show All was given (the gallery's covered items at the tap).
         var shownByShowAll: Set<UUID> = []
+        /// Messages covered whatever they carry (a Hide from another phone).
+        var covered: Set<UUID> = []
         var changed: (@MainActor () -> Void)?
         func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-            !shown.contains(item.message) && !shownByShowAll.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
+            if covered.contains(item.message) { return true }
+            return !shown.contains(item.message) && !shownByShowAll.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
         }
         func galleryShowAll(_ loaded: Set<UUID>) {
             shownByShowAll.formUnion(loaded)

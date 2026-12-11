@@ -493,8 +493,11 @@ final class ChatGalleryBridge: ChatGalleryHost {
         let conversation = conversation
         messages?.dismiss(animated: true) {
             guard let conversation else { return }
-            // Covered while Info closed (a Hide, the visit's end): nothing opens.
-            guard !conversation.hiddenState.isCovered(id: item.message, isHidden: item.isMarked, carriesMedia: item.carriesMedia) else {
+            // Covered while Info closed (a Hide, here or from another phone, or the visit's end):
+            // nothing opens. The chat's marks as they are now decide, not the ones read when the
+            // row was tapped (independent review 6).
+            let marked = conversation.summary.map { $0.hiddenMessageIDs.contains(item.message) } ?? item.isMarked
+            guard !conversation.hiddenState.isCovered(id: item.message, isHidden: marked, carriesMedia: item.carriesMedia) else {
                 conversation.noteGalleryItems([])
                 return
             }

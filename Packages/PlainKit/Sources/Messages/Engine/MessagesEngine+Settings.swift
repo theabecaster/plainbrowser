@@ -147,11 +147,19 @@ extension MessagesEngine {
     /// shown. False when it could not be stored: a Hide the store did not take stays covered
     /// ahead (`MessagesService.settle`), an Unhide that failed ends there at once.
     @discardableResult
-    func noteSettings(_ ops: [SettingsOp]) async -> Bool {
+    ///
+    /// `onlyIf`, read in the same transaction as the write: false keeps nothing and returns false
+    /// (a pin whose message went while it was on its way, review code-9).
+    func noteSettings(_ ops: [SettingsOp], onlyIf condition: (@Sendable (Database) throws -> Bool)? = nil) async -> Bool {
         guard !ops.isEmpty else { return true }
         // No store (signed out, or not open yet): nothing was kept, so nothing reports success.
         guard let store else { return false }
-        guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
+        let kept = await store.attempt("messages.noteSettings", { db -> Bool in
+            if let condition, try !condition(db) { return false }
+            try Self.keepSettings(ops, in: db)
+            return true
+        })
+        guard kept == true else { return false }
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()

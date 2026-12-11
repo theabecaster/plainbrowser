@@ -32,9 +32,11 @@ var RuleNames = map[int]string{
 	8: "Pretending to be someone else", 9: "Getting around Plain's limits or a ban", 10: "Others' work", 11: "Explicit content in public",
 }
 
-// PushBody is the push's only text: no rule, site or handle on a lock
-// screen.
-const PushBody = "An update about your account"
+// PushKey is the push's only text, sent as its alert's loc-key (as the
+// message push sends NEW_MESSAGE): no rule, site or handle on a lock
+// screen. The key is the approved English text itself, so a phone whose app
+// has no entry for it still shows exactly that text.
+const PushKey = "An update about your account"
 
 type outRow struct {
 	id      int64
@@ -334,7 +336,7 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []id
 	if len(devs) == 0 {
 		return "no_device", nil, nil, nil
 	}
-	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"body": PushBody}}})
+	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"loc-key": PushKey}}})
 	var tokensGone []gone
 	var took []ids.ID
 	retry := false

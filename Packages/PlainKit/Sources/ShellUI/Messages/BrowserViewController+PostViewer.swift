@@ -236,6 +236,8 @@ extension BrowserViewController {
         viewerView.onClose = { [weak self] in self?.closePostViewer() }
         viewerView.onOpenAsTab = { [weak self] in self?.promotePostViewer() }
         viewerView.onBack = { [weak self] in
+            // Another page in the viewer: a card's post still waiting on iOS does not replace it.
+            self?.messagesNewerPageAsked()
             // The full site's first page goes back to the post frame it came from.
             guard let tab = self?.messagesUI.viewer.tab, !tab.returnToPostFrame() else { return }
             tab.goBack()

@@ -839,6 +839,9 @@ extension BrowserViewController {
         // The page beside (or under) Messages now, and how many pages had been asked of it.
         let page = currentTab
         let pageRequests = page?.pageRequests
+        // And the post viewer's page, which is its own tab (Codex r58).
+        let viewerPage = messagesUI.viewer.tab
+        let viewerRequests = viewerPage?.pageRequests
         let scene = view.window?.windowScene
         Task { [weak self, weak controller] in
             let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
@@ -849,7 +852,8 @@ extension BrowserViewController {
             // So does Messages closed or another section in the pane meanwhile (Codex r54), and
             // any page asked of that tab, by whatever door (Codex r55).
             guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen,
-                  self.currentTab === page, self.currentTab?.pageRequests == pageRequests else { return }
+                  self.currentTab === page, self.currentTab?.pageRequests == pageRequests,
+                  self.messagesUI.viewer.tab === viewerPage, self.messagesUI.viewer.tab?.pageRequests == viewerRequests else { return }
             self.messagesOpenPostInPlain(post, from: controller)
         }
     }

@@ -1,0 +1,257 @@
+package notices_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"plainbrowser.com/server/internal/apns"
+	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/reportalerts"
+)
+
+// The push and the emails (design §6, §7): 10 minutes held, sent under the
+// decision's lock, dropped when it moved on; generic text; 2 pushes a day;
+// one email per ban, unban and ban answer, only to an email sign-in, with
+// no sign-in link.
+func TestOutboxSends(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	ev := e.banEvent(ana)
+	e.runJob("mod_notices")
+	if len(e.push.Sent()) != 0 || len(e.mail.Sent()) != 0 {
+		t.Fatal("sent inside the 10 minutes")
+	}
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	pushes, mails := e.push.Sent(), e.mail.Sent()
+	if len(pushes) != 1 || len(mails) != 1 || e.outbox(ev.ID) != "push1sent,email1sent" {
+		t.Fatalf("sent %d pushes, %d mails; %s", len(pushes), len(mails), e.outbox(ev.ID))
+	}
+	var payload map[string]any
+	_ = json.Unmarshal(pushes[0].N.Payload, &payload)
+	if string(pushes[0].N.Payload) != `{"aps":{"alert":{"loc-key":"An update about your account"}}}` || pushes[0].N.CollapseID != "plain.account" {
+		t.Fatalf("push: %s", pushes[0].N.Payload)
+	}
+	m := mails[0]
+	if m.To != "ana@example.org" || m.Subject != "Your Plain account was closed" || !strings.Contains(m.Text, "@ana for breaking this rule: Harassment.") ||
+		!strings.Contains(m.Text, "Plain never asks you to sign in from an email.") || strings.Count(m.Text, "https://") != 1 ||
+		!strings.Contains(m.Text, "https://plainbrowser.com/terms") || m.HTML != "" || m.IdempotencyKey != "plain-mod-"+ev.ID+"-1" {
+		t.Fatalf("email: %+v", m)
+	}
+	// A repeat of the job sends nothing more.
+	e.runJob("mod_notices")
+	if len(e.push.Sent()) != 1 || len(e.mail.Sent()) != 1 {
+		t.Fatal("sent twice")
+	}
+	// The answer to a ban appeal: a push and an email.
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "ban", 1, "I did nothing wrong at all."), 200, "")
+	e.mustOps("appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if len(e.mail.Sent()) != 2 || e.mail.Sent()[1].Subject != "Plain answered your appeal" || len(e.push.Sent()) != 2 {
+		t.Fatalf("answer: %d mails, %d pushes", len(e.mail.Sent()), len(e.push.Sent()))
+	}
+	// The unban: the day's two pushes are used, so its push is cancelled;
+	// its email goes.
+	e.mustOps("unban", "@ana", "--rev", "2")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if len(e.push.Sent()) != 2 || len(e.mail.Sent()) != 3 || e.mail.Sent()[2].Subject != "Your Plain account is open again" ||
+		e.count(`SELECT count(*) FROM mod_outbox WHERE outcome = 'day_limit'`) != 1 {
+		t.Fatalf("unban: %d pushes, %d mails", len(e.push.Sent()), len(e.mail.Sent()))
+	}
+}
+
+// A decision that moved on before its row was due: only the newest is
+// sent; a comment decision never mails; an account without an email
+// address gets none; an account without a device, no push.
+func TestOutboxMovedOnAndNoAddress(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	ev := e.banEvent(ana)
+	e.clock.Advance(time.Minute)
+	e.seen(ana, ev.ID, 1) // told in the app: the unban is no mistake
+	e.mustOps("unban", "@ana", "--rev", "1")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if e.outbox(ev.ID) != "push1cancelled,email1cancelled,push2sent,email2sent" || e.mail.Sent()[0].Subject != "Your Plain account is open again" {
+		t.Fatalf("moved on: %s", e.outbox(ev.ID))
+	}
+	// Ben: no email address, no device.
+	e.exec(`DELETE FROM devices WHERE account_id = $1`, ben.id)
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
+	bev := e.banEvent(ben)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if e.str(`SELECT string_agg(channel || ':' || outcome, ',' ORDER BY id) FROM mod_outbox WHERE event_id::text = $1`, bev.ID) != "push:no_device,email:no_address" {
+		t.Fatalf("no address: %s", e.str(`SELECT string_agg(channel || ':' || outcome, ',') FROM mod_outbox WHERE event_id::text = $1`, bev.ID))
+	}
+	if len(e.mail.Sent()) != 1 {
+		t.Fatal("mailed an account without an address")
+	}
+}
+
+// A failing provider is retried with a growing wait for a day, then the
+// row fails; a token APNs calls gone is forgotten.
+func TestOutboxRetries(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mail.SetFail(errors.New("down"))
+	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+		return apns.Result{Status: 410, Reason: "Unregistered"}, nil
+	})
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	ev := e.banEvent(ana)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if e.count(`SELECT count(*) FROM devices WHERE account_id = $1 AND push_token IS NULL`, ana.id) != 1 {
+		t.Fatal("a gone token was kept")
+	}
+	if e.str(`SELECT outcome FROM mod_outbox WHERE event_id::text = $1 AND channel = 'email'`, ev.ID) != "retry:mail" {
+		t.Fatal("no retry")
+	}
+	for i := 0; i < 40; i++ {
+		e.clock.Advance(time.Hour)
+		e.runJob("mod_notices")
+	}
+	if e.str(`SELECT state FROM mod_outbox WHERE event_id::text = $1 AND channel = 'email'`, ev.ID) != "failed" {
+		t.Fatal("never gave up")
+	}
+}
+
+// The operator hears of appeals by email only (owner, 2026-12-09: no push
+// to his phone): the alert mail names a new appeal once, under the alerts'
+// pace and caps, and the digest lists every waiting one; each by decision
+// id, kind, age and handle, never the appeal's text or who reported.
+func TestAppealsInOperatorMail(t *testing.T) {
+	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "public words")
+	e.report(ben, c)
+	e.runJob("report_alerts") // the report's alert
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "SECRET-APPEAL-TEXT please."), 200, "")
+	e.clock.Advance(time.Hour)
+	before := len(e.mail.Sent())
+	e.runJob("report_alerts")
+	sent := e.mail.Sent()
+	if len(sent) != before+1 {
+		t.Fatalf("%d mails", len(sent)-before)
+	}
+	m := sent[len(sent)-1]
+	if m.To != "ops@example.org" || !strings.Contains(m.Subject, "1 new appeal") || !strings.Contains(m.Text, ev.ID) || !strings.Contains(m.Text, "@ana") {
+		t.Fatalf("alert: %+v", m)
+	}
+	for _, never := range []string{"SECRET-APPEAL-TEXT", "@ben"} {
+		if strings.Contains(m.Text, never) || strings.Contains(m.Subject, never) {
+			t.Fatalf("the alert holds %q", never)
+		}
+	}
+	// Named once: the next alert run sends nothing for it.
+	e.clock.Advance(time.Hour)
+	e.runJob("report_alerts")
+	if len(e.mail.Sent()) != before+1 {
+		t.Fatal("the appeal was alerted twice")
+	}
+	// The digest lists it, overdue after 14 days.
+	e.clock.Advance(15 * day)
+	e.clock.Set(time.Date(e.clock.Now().Year(), e.clock.Now().Month(), e.clock.Now().Day(), 23, 0, 0, 0, time.UTC))
+	e.runJob("report_digest")
+	d := e.mail.Sent()[len(e.mail.Sent())-1]
+	if !strings.Contains(d.Subject, "1 appeal waiting") || !strings.Contains(d.Subject, "1 overdue") || !strings.Contains(d.Text, ev.ID) ||
+		strings.Contains(d.Text, "SECRET-APPEAL-TEXT") {
+		t.Fatalf("digest: %+v", d)
+	}
+	// Nothing about appeals ever goes to a phone.
+	if len(e.push.Sent()) != 0 {
+		t.Fatal("a push for the operator")
+	}
+}
+
+// sendsWith runs during while a mail is on its way.
+type sendsWith struct {
+	mail.Sender
+	during func()
+}
+
+func (s *sendsWith) Send(ctx context.Context, m mail.Message) error {
+	if s.during != nil {
+		s.during()
+		s.during = nil
+	}
+	return s.Sender.Send(ctx, m)
+}
+
+// A hold's appeal is in the operator's alert; while that mail is on its
+// way, the hold is upheld (the comment removed) and its removal appealed.
+// That new appeal was in no mail: the next alert names it.
+func TestAnAppealMadeWhileItsAlertIsSentIsAlertedNext(t *testing.T) {
+	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
+	ana := e.user("ana")
+	c := e.post(ana, "public words")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "hidden", 1, "This was a fair comment."), 200, "")
+	sender := &sendsWith{Sender: e.mail, during: func() {
+		e.mustOps("appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1", "--rule", "3")
+		e.seen(ana, ev.ID, 2)
+		e.want(e.appeal(ana, ev.ID, "removed", 2, "Still a fair comment."), 200, "")
+	}}
+	alerts := &reportalerts.Service{Pool: e.app.Pool, Clock: e.clock, Log: slog.New(slog.DiscardHandler), Mail: sender,
+		To: "ops@example.org", Rules: config.DefaultReportAlerts()}
+	e.clock.Advance(time.Hour)
+	if err := alerts.Alert(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.str(`SELECT string_agg(phase || ':' || (alerted_at IS NOT NULL)::text, ',' ORDER BY phase) FROM mod_appeals WHERE event_id::text = $1`, ev.ID); got != "hidden:false,removed:false" {
+		t.Fatalf("after the first mail: %s", got)
+	}
+	e.clock.Advance(time.Hour)
+	before := len(e.mail.Sent())
+	if err := alerts.Alert(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.Sent()) != before+1 || e.str(`SELECT (alerted_at IS NOT NULL)::text FROM mod_appeals WHERE event_id::text = $1 AND phase = 'removed'`, ev.ID) != "true" {
+		t.Fatal("the removal's appeal was not alerted")
+	}
+}
+
+// A reopening still waiting when the previous build closes the account
+// again (it makes no decision) never says the account is open (review 56).
+func TestAReopeningAfterAPreviousBuildsBanIsCancelled(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	ev := e.banEvent(ana)
+	e.mustOps("unban", "@ana", "--rev", "1")
+	// The previous build's ban: the account's row, no decision.
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if got := e.outbox(ev.ID); !strings.HasSuffix(got, "push2cancelled,email2cancelled") {
+		t.Fatalf("outbox: %s", got)
+	}
+	for _, m := range e.mail.Sent() {
+		if m.Subject == "Your Plain account is open again" {
+			t.Fatal("told the account is open while it is closed")
+		}
+	}
+}

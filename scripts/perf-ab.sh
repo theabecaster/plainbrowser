@@ -213,7 +213,9 @@ fi
 # ---------------------------------------------------------------- the driver (any checkout)
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/remote.zsh"
-QUEUE=${0:A:h}/lib/plain-remote.zsh
+# The installed queue (every lane runs the same one), else the repo copy.
+QUEUE=$HOME/.claude/scripts/plain-remote.zsh
+[[ -f $QUEUE ]] || QUEUE=${0:A:h}/lib/plain-remote.zsh
 BUDGETS=perf/budgets.json
 LOG=docs/perf-log.md
 
@@ -347,8 +349,10 @@ tmo 120 scp -q -o ConnectTimeout=10 $SELF $ssh_host:$dir/tool/perf-ab.sh
 wait_limit=${PLAIN_AB_WAIT:-3600}
 deadline=$(jq -r .simAb.deadlineSeconds $BUDGETS)
 phase() {  # $1 slots, $2 wait limit, $3 time limit once running, $4 --build|--measure
-  local r=0
-  PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $ssh_host $lane \
+  local r=0 kind=sim
+  # The builds start no simulator (a build job, PLAIN_REMOTE_KIND); the rounds hold the whole host.
+  [[ $4 == --build ]] && kind=build
+  PLAIN_REMOTE_KIND=$kind PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $ssh_host $lane \
     "perl -e 'alarm shift; exec @ARGV' $3 zsh -c '. \$HOME/$dir/tool/env.zsh; zsh \$HOME/$dir/tool/perf-ab.sh $4'" || r=$?
   (( r == 75 )) && { print -u2 "perf-ab: no free slot${${1:#1}:+s (both)} on $host within $2 s; refusing (run it again later)"; return 3; }
   (( r == 124 || r == 137 || r == 142 )) && { print -u2 "perf-ab: past the $3 s time limit; stopped"; return 3; }

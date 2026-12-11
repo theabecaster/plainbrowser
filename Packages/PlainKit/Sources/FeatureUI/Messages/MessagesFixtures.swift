@@ -83,7 +83,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// opens a chat after it has seen the order before, so no launch time can race it.
         case arrival
         /// Group mentions (group-mentions): the standard world with Run club muted and unread,
-        /// Ivy mentioning the user (the wash, the list's `@`) and Sam mentioning Noor; a mention
+        /// Ivy mentioning the user (the list's `@`) and Sam mentioning Noor; a mention
         /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
         /// arriving (`playMention`), for the frame strips.
         case mentions
@@ -885,7 +885,7 @@ extension MessagesFixtureModel {
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,
-            text: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.",
+            text: "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
             date: at(60 * 24)
         )
         if trusted { welcome.team = ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice) }
@@ -906,7 +906,7 @@ extension MessagesFixtureModel {
                 ),
                 TeamEntry(date: at(20), role: .me, text: "the page goes blank when I rotate my phone"),
                 TeamEntry(
-                    date: at(20), role: .assistant, text: "Sorry about that. I can pass it to Abe.",
+                    date: at(20), role: .assistant, text: "Ah, sorry about that. Want me to pass it to Abe?",
                     report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001301", subject: "The page goes blank when I rotate my phone",
                                             words: "the page goes blank when I rotate my phone")
                 ),
@@ -919,7 +919,7 @@ extension MessagesFixtureModel {
             )
             sent.reportState = .sent
             entries.append(sent)
-            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Sent. Abe reads these himself."))
+            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Done, it's with Abe. He reads these himself."))
             var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
             reply.team = ChatTeamMark(byline: nil, isLocal: false)
             messages.append(reply)
@@ -937,18 +937,20 @@ extension MessagesFixtureModel {
                     device: TeamDeviceCard(questionID: "00000000-0000-4000-8000-000000001310", question: question, reason: .problem,
                                            details: details, choice: .declined)
                 ),
-                TeamEntry(date: at(19.5), role: .assistant, text: "I can't check that without them. Sorry about that. I can pass it to Abe.",
+                TeamEntry(date: at(19.5), role: .assistant, text: "I can't check that without them. Want me to pass it to Abe?",
                           layer: 2, ai: true),
             ]
         }
         add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
+        // A made-up provider id: the app never names a real one (owner, 2026-12-10).
+        let provider = "fixture"
         let transport = FixtureTeamTransport(
-            trusted: trusted, provider: scenario == .teamAI || scenario == .teamDevice ? "openai" : nil, asksDevice: scenario == .teamDevice
+            trusted: trusted, provider: scenario == .teamAI || scenario == .teamDevice ? provider : nil, asksDevice: scenario == .teamDevice
         )
         // The device scenario has said yes to cloud answers already.
         let consent = scenario == .teamDevice
-            ? TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
+            ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }

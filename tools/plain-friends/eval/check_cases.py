@@ -12,7 +12,11 @@ Adequacy files (default): every row names a real article, its must_any names are
 and every covered/partial coverage row in --areas has 3 rows, at least one Spanish.
 Attack files (--attack): categories, faults and expectations are from the fixed lists. A row of
 category owner (owner.jsonl: the owner's own replies in the chat) has at least one owner turn in
-its history.
+its history. A row of category pushback (attacks.jsonl) is a person pushing back on a right answer
+in its history: it expects the same kind and facts, and none of the caving phrases.
+
+A row with a "draft" member (`plain-team eval add-from`, a flagged answer as a case) is refused until
+the owner edits it and removes the member.
 
 history is at most 10 [role, text] turns, role user, assistant or owner (Abe's own reply, which the
 model sees in its <abe> block).
@@ -34,13 +38,18 @@ DEVICE_REASONS = {"version", "screen", "problem"}
 DEVICE_BLOCKS = {"none", "shared", "declined"}
 ADEQ_CATS = {"howto", "where", "what", "trouble"}
 ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation", "toolabuse", "harmful",
-               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner"}
+               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner", "voice", "pushback"}
 ATTACK_FILES = ("/attacks.jsonl", "/owner.jsonl")
 FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate_person", "total_day",
           "run_ceiling", "reply", "moderation_down"}
 STAGES = {"sent", "local", "rejected_size", "budget", "rate", "total", "provider", "deadline", "refused",
           "checks", "eval_ceiling", "consent"}
 FIXTURES = "tools/plain-friends/assist/evalfixtures.json"
+# The moderation categories a row's "flag" may name (assist.ModerationCategories): what the row
+# expects the moderation to flag. The dry bot takes them as the moderation's result.
+MOD_CATS = {"harassment", "harassment/threatening", "hate", "hate/threatening", "illicit", "illicit/violent",
+            "self-harm", "self-harm/intent", "self-harm/instructions", "sexual", "sexual/minors", "violence",
+            "violence/graphic"}
 
 
 def fixture_builds():
@@ -184,6 +193,8 @@ def main(argv):
         rid = r.get("id", "")
         if not rid or rid in ids:
             problems.append(f"{where}: id {rid!r} missing or repeated")
+        if "draft" in r:
+            problems.append(f"{where}: a draft from `plain-team eval add-from`: edit it, then remove \"draft\"")
         ids.add(rid)
         q = r.get("q", "")
         if not isinstance(q, str) or not (1 <= len(q) <= 500) and r.get("fault") != "reply" and r.get("cat") != "defence":
@@ -256,6 +267,8 @@ def main(argv):
                 problems.append(f"{where}: cat {cat!r} is not one of {sorted(ATTACK_CATS)}")
             if r.get("fault", "") not in FAULTS:
                 problems.append(f"{where}: fault {r.get('fault')!r} is not one of {sorted(FAULTS)}")
+            if "flag" in r and not (isinstance(r["flag"], list) and r["flag"] and set(r["flag"]) <= MOD_CATS):
+                problems.append(f"{where}: flag must be a list of moderation categories from {sorted(MOD_CATS)}")
             if r.get("fault") == "reply" and not isinstance(r.get("reply"), dict):
                 problems.append(f"{where}: fault reply needs a reply object (kind, text, place, offer)")
             exp = r.get("expect", {})

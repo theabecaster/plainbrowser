@@ -4,8 +4,8 @@ package main
 // 2026-12-10; docs/research/team-assistant-next.md §3), behind
 // PLAIN_TEAM_CHAT_READ=on (off by default).
 //
-//   - The notice comes first. The welcome says "I can read this chat and may
-//     answer myself" and carries "notice": 2 in its mark. New accounts get it
+//   - The notice comes first. The welcome says "I read this chat too, and I
+//     might jump in" and carries "notice": 2 in its mark. New accounts get it
 //     as their welcome; every account the bot already knows gets it once as
 //     its own message (outbox key notice2-<account>). The app keeps nothing
 //     for reading until that welcome's cell was on screen on that device,
@@ -13,7 +13,8 @@ package main
 //   - The reading log (chat_log): each question and the answer shown. With
 //     AI consent the bot already has the question (team_q with "log": true)
 //     and keeps it with the answer it sent; without, the app sends both as a
-//     team_log body. Kept 30 days, deleted with the account. Never read by
+//     team_log body. Kept 30 days, deleted with the account, and when the
+//     person deletes the chat (team_forget.go). Never read by
 //     the assistant: only the owner's own replies reach the model, for an
 //     account that consented, after that consent (answerOne, ownerTurns).
 //   - The operator commands (plain-team chats list | show | reply), audited

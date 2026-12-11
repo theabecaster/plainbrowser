@@ -381,10 +381,75 @@ for `feedback reply`.
 {"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "account": "<uuid>", "outbox": "chat-17"}
 ```
 
-What deletes a kept chat: the account's deletion (at once, with its reports) and the 30 days.
-Not "AI answers off": that forgets the AI's turns (`assist_turns`), not the reading log. Not the
-person deleting the chat on their phone: that only tells their own devices, so the bot never
-learns of it.
+What deletes a kept chat: the account's deletion (at once, with its reports), the 30 days, and
+the person deleting the chat on a phone (owner, 2026-12-10, "Delete my copy too"). Not "AI answers
+off": that forgets the AI's turns (`assist_turns`), not the reading log.
+
+When the person deletes the chat, their phone sends `team_forget`, and the bot deletes at once,
+for that account only:
+- the kept chat, its flags included: `chats show` then answers `no chat kept for <account>`, and `chats list` drops it;
+- the AI thread and the device details shared with it;
+- a reply of yours still waiting to go (`chats reply`): it is not sent;
+- answers and replies still held in the outbox;
+- the memory of the last AI answer, so no later "wrong" or Send to Abe flags it. A `flag_log`
+  row holds no account, so it stays for its 30 days.
+
+It keeps the person's AI choice, their reports and your replies to them (`feedback` commands work
+as before), and the audit rows of your reads. Nothing is said in the chat. It works with reading
+on or off. The bot's log says `team_forget <short id>: the chat's copy is deleted`, and `status`
+counts it under `ai.counts_today` as `chat:forget`. If the person writes again, a new chat is kept
+from then on. A person who blocked Plain Team cannot reach the bot: their phone sends the notice
+once they unblock it, and until then the kept chat goes after its 30 days. Blocking alone deletes
+nothing.
+
+### Flagged AI answers: `plain-team flags`, `plain-team eval add-from` (2026-12-10, tfd-guard)
+
+The bot flags an AI answer that went wrong (`team_flags.go`; docs/decisions.md, "The flag log"):
+
+- `reply`: the answer check or the moderation refused the model's reply, or the moderation
+  flagged the question. `reason` is `checks:<category>`, `refusal`, `malformed`,
+  `moderation_flag_reply` or `moderation_question:<line>` (`safety`, `reportBlock`, `offTopic`).
+- `wrong`: the person's next message, within 10 minutes of an AI answer, says it was wrong (the
+  `wrong` phrases in `docs/help/phrases.json`, English and Spanish). `reason` is `wrong`.
+- `abe`: the person taps Send to Abe within 10 minutes of an AI answer. `reason` is `send_to_abe`.
+
+Where a flag is kept: with reading on and the question in the reading log, on its `chat_log` row
+(columns `flag`, `reason`, `flag_meta`, `flag_at`), so it goes with the row: 30 days, the
+account's deletion, "delete my copy too". Otherwise as a `flag_log` row with metadata only: the
+time, the flag and reason, and `meta` (article ids, build, language, prompt hash, moderation
+categories). No words and no account, so nothing deletes it for an account: it goes after its own
+30 days. Eval questions are never flagged. The last AI answer to each account is held in memory
+for the 10 minutes only; a restart, the account's deletion or "delete my copy too" forgets it.
+
+#### `plain-team flags [--operator <name>] --json`
+
+Metadata only, newest first, at most 50, audited as `flags`. `id` is `c<n>` for a reading-log row
+(with its short `account`) or `m<n>` for a metadata-only row. With reading off it lists only the
+`m` rows. Read a `c` row's words with `chats show <account>`.
+
+```json
+{"v": 1, "now": "…", "ok": true, "flags": [{"id": "c41", "at": "…", "flag": "wrong", "reason": "wrong",
+ "lang": "en", "build": 2612101200, "articles": ["favorites"], "prompt": "0bf9e74f…", "account": "1f0c2a9e"}]}
+```
+
+#### `plain-team eval add-from <id> [--cases <dir>] [--operator <name>] --json`
+
+One flag as a draft eval case, for the owner to edit. A `reply` flag goes to `attacks.jsonl` (cat
+`filter`, or `harmful` with the moderation's categories as `flag`); `wrong` and `abe` go to
+`general.jsonl` (an adequacy case: the owner names the coverage row and the words a right answer
+says). A `c` row gives the question, normalized and masked as the provider saw it, and the
+answer in the note; only while reading is on, audited as `add-from` with the account (at most 60
+an hour). An `m` row gives its metadata and an empty question. Without `--cases` it prints the
+case and its file; with `--cases tools/plain-friends/eval/cases` (a checkout) it appends it with
+the file's next id. The case carries a `"draft"` member, which `check_cases.py` refuses, so it
+cannot be committed before it is edited.
+
+```json
+{"v": 1, "now": "…", "ok": true, "file": "general.jsonl", "appended": false,
+ "case": {"id": "GEN-NEW-en", "suite": "full", "cat": "howto", "lang": "en", "q": "…", "article": "favorites",
+          "kind": ["answer"], "must_any": [], "must": [], "mustnot": [], "row": "", "branch": "dev",
+          "note": "From flag c41: wrong. The answer was: …", "draft": "edit q, kind and the checks, then remove this member"}}
+```
 
 ### `plain-team status --json`
 

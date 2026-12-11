@@ -141,30 +141,31 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
 /// The fixed lines of the chat (§2.4, §11), written in `docs/help/lines.json`. The defaults here
 /// are the same words, for a build whose help file lacks one.
 public enum HelpLine: String, Sendable, CaseIterable {
-    case safety, offTopic, notSure, mightBe, sorry, stillWrong, thanks, hello, who, person, rough, passOn, sent, tooMany, tooManyAll
+    case safety, offTopic, notSure, mightBe, sorry, stillWrong, thanks, hello, who, person, bot, rough, passOn, sent, tooMany, tooManyAll
     case cantReach, welcome
 
     public var fallback: String {
         switch self {
         case .safety:
-            "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them."
-        case .offTopic: "I only help with Plain. Anything there?"
-        case .notSure: "Not sure. I can pass it to Abe."
-        case .mightBe: "This might be it:"
-        case .sorry: "Sorry about that. I can pass it to Abe."
-        case .stillWrong: "Still wrong? Send it to Abe."
-        case .thanks: "Any time."
-        case .hello: "Hi. What can I help with in Plain?"
-        case .who: "I'm Plain's automatic help. I answer from Plain's help and can open things for you. Abe reads what you send him."
-        case .person: "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe, and his replies show his name."
-        case .rough: "Sorry it's been rough. What were you trying to do?"
+            "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them."
+        case .offTopic: "I only know Plain, sorry. Anything there?"
+        case .notSure: "Not sure on that one. Want me to pass it to Abe?"
+        case .mightBe: "Could be this one:"
+        case .sorry: "Ah, sorry about that."
+        case .stillWrong: "Still not right? Send it to Abe."
+        case .thanks: "Anytime."
+        case .hello: "Hey. What can I help with in Plain?"
+        case .who: "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you."
+        case .person: "Nope, I'm the Plain Team AI. Need a person? Just say so."
+        case .bot: "Yep, I'm the Plain Team AI. Need a person? Just say so."
+        case .rough: "Sorry it's being a pain. What were you trying to do?"
         case .passOn: "Sure. Check this and tap Send to Abe."
-        case .sent: "Sent. Abe reads these himself."
-        case .tooMany: "You've sent a lot today. Try again tomorrow."
-        case .tooManyAll: "Abe has a lot to read today. Try again tomorrow."
-        case .cantReach: "Plain Team can't be reached safely. Update Plain."
+        case .sent: "Done, it's with Abe. He reads these himself."
+        case .tooMany: "That's a lot for today. Try again tomorrow?"
+        case .tooManyAll: "Abe's got a lot to read today. Try again tomorrow?"
+        case .cantReach: "Can't reach Plain Team safely right now. Update Plain and try again."
         case .welcome:
-            "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
+            "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in."
         }
     }
 }

@@ -35,6 +35,9 @@ const (
 	CountDeviceDeclined = "device:declined"
 	CountDeviceInvalid  = "device:invalid"
 	CountDeviceCapped   = "device:capped"
+	// A team_forget honoured: the person deleted the Plain Team chat and its
+	// copy here went (ForgetChat).
+	CountChatForget = "chat:forget"
 )
 
 // CountsKeptDays is how long a day's counts are kept.

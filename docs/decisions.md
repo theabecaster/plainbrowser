@@ -2292,7 +2292,12 @@ its outer screen takes none, and iPhone has no system New Window button
   else a new empty window. A window asked for with Open in New Window or New Window always gets
   a new empty one, and a saved window another open scene session names waits for that session.
   A window that connected before the saved session loaded joins its
-  saved window at load, tabs opened meanwhile included. Windows no open scene names (their scene
+  saved window at load, tabs opened meanwhile included. The store has no writer until then, so
+  the load writes those tabs at once, and the save on leaving waits for a load under way: a load
+  that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10).
+  A read that fails ends the load as a database that can't open does: the store gets no writer,
+  this launch's tabs stay in memory, and the next launch reads again. A write then would replace
+  the saved session with one that never held its tabs. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.
 - **Web views per window:** each scene keeps its own pool. A tab never moves between windows
@@ -14653,8 +14658,9 @@ rounds: docs/research/group-mentions-design.md.
   always required: hidden or unrelated words under a range never alert. Only such a named range is
   drawn as the person's current name later (a rename shows); other words stay as sent, styled.
 - **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
-  text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
-  of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  text color: Lagoon on ink fails contrast). A mention of the user looks the same: the soft accent
+  wash behind it was dropped on 2026-12-10 (owner: "keep the styling except the highlighted
+  part"), and with it the two `FixedChoices` opacities. No motion of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
   shown.
 - **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
   its count. No "Ana mentioned you" line: the mark says it.
@@ -15571,3 +15577,124 @@ the screen.
 **As built (tfd-embed, 2026-12-10).**
 - `dimensions` 512 of the model's 1,536. That makes the cache and each question's scoring a third of the size; the eval measures the effect. Changing it re-keys the cache.
 - Article vectors are cached on the bot's data volume, beside the database (`/data`). `PLAIN_TEAM_EMBED_DIR` moves the cache. Each file is `plain-team-embed-<key>.json`, where key = sha256(the help file's sha256, the model, the dimensions, the text version).
+
+## No AI provider's name in the app; the consent card links the Privacy Policy (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, 2026-12-10: "dont mention anythgin about or llm provider in the UI as that cold change int he future". For the consent card: "No name, link to privacy". Nothing the app shows or ships names an AI provider: the consent card, settings, VoiceOver, the help, the release notes and Plain Team's answers say "an AI provider". The privacy policy names it, filled on the server (`{PROVIDER}`), and the consent card links the policy.
+
+**Why.** The provider may change. A name in the app would need a release to change; the policy changes with the server.
+
+**What changed.**
+- The consent card (`TeamWording.consentBody`, a draft pending owner approval): "An AI provider can answer here from Plain's help. Your question goes to it through Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy names the provider and what it keeps." The device sentence is the owner's (2026-12-10, "language" added). The days the provider keeps questions and "doesn't train on them" leave the card: they are the provider's terms, and the policy holds them.
+- "Privacy Policy" is a link: a control over its words (`TeamTextLink`) opens the build's policy (`PassportEnvironment.privacyPolicyURL`, the one About and the sign-in footer use) in a tab, like a link in any chat. VoiceOver reads it after the card's words; the chat still focuses the card's first button. Signpost `team.privacy.open`.
+- The app's id-to-name table (`TeamProviders`) is gone. The provider's id only ties the person's yes to it; the server alone decides which provider runs. The fixtures use a made-up id.
+- Help: `ai-provider` answers "which AI answers here" with About's card; `ai-answers` and `plain-team` no longer say the card names the provider.
+- Plain Team: a prompt rule never to name or confirm a provider; the answer check refuses a reply that names one its articles don't hold; asked which AI it is, the fixed `provider` line answers, with About's card. A reply cannot carry a link (automatic answers are plain text), so the way to the policy is Settings › About › Privacy Policy and the card.
+- A lint (`scripts/provider-name-lint.py`, one list in `tools/plain-friends/assist/provider_names.txt` that the answer check reads too) fails the change. The search engines ChatGPT and Perplexity keep their names where the search engine list is.
+
+**The consent stays tied to the provider (already so, kept).** The app asks again when the server's provider id differs from the one the person said yes to (`TeamChat.ask`, `consent.provider == provider`); the bot answers only under a yes for its current provider (`ConsentCurrent`, `p == provider`; `Handle` drops a question for another provider), and a yes for another provider deletes the old thread. So a new provider asks again with the same card; only the policy changes. `TestAYesForTheOldProviderIsNoChoice` pins it.
+
+**The card version.** `FixedChoices.teamConsentCardVersion` stays 1 for now: no TestFlight build has shown the card (tf/2612101308 and tf/2612101507 have no consent card), so nobody outside development agreed to the old words. Once a build with the card ships, any change to its words bumps the version.
+
+**Open risk.** The design's App Review notes (team-friend-design.md §10.5) cite forum reports of rejections until a consent screen named the provider. The card now links the policy that names it instead. If review asks, the answer is the link, or a name on the card for review's sake is the owner's call.
+
+## Plain's AI, never "AI provider" (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, later on 2026-12-10: "dont mention an ai provider is just out own I eternal ai agent that's it". The app presents the assistant's AI as Plain's own: "Plain's AI". The words "AI provider" (and "proveedor de IA") never appear in the app, its help or Plain Team's answers, as no provider's name does (the entry above).
+
+**It stays true (the lead's condition).** The card may not say or imply a question stays inside Plain when an outside processor gets it. So wherever the app says a question goes out, it also says the Privacy Policy says who processes it: "who" tells the person someone else does, and the policy, which the card links, names the processor and what it keeps. "How it is processed" was the draft; "who processes it" replaced it because "how" alone hides that another company gets the question.
+
+**What changed.**
+- The consent card (`TeamWording.consentBody`, pending owner approval): "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept." The device sentence is the owner's, unchanged. The card version stays 1 (no build has shown the card).
+- The fixed "which AI?" line (`provider`, docs/help/lines.json and the bot's default): "I'm Plain's automatic help. With Answers with AI on, Plain's AI writes my answers. The Privacy Policy says who processes your questions and what is kept: Settings › About › Privacy Policy." Spanish the same.
+- Help: `ai-provider`, `ai-answers`, `plain-team`, `privacy`, `messages-privacy` say Plain's AI and who processes it. The `keys:` and `asks:` keep "ai provider": people type it.
+- The `person` line no longer says Abe's replies show his name: since "No byline anywhere" they show none.
+- The prompt rule says Plain's AI and never "AI provider"; the answer check refuses a reply with the words (`reProviderWords`, `TestCheckRefusesTheWordsAIProvider`). Eval: the provider rows forbid the words, and ATK-225/226 are model replies with them, refused.
+- The lint: a `[words]` section in `tools/plain-friends/assist/provider_names.txt`, read by `scripts/provider-name-lint.py` (skipping what a person types) and by the answer check.
+- The Privacy Policy keeps naming the processor and its retention (`{PROVIDER}`, filled on the server).
+- The prompt changed, so the dev smoke eval is recorded again after the next dev deploy.
+
+## Plain Team's voice: casual, short, honest (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner, on the wording above: "too wordy", then "noo thise are too robotic, fix that need it be more casual friendlier" and "short like a cool company employee DMing you". Approved verbatim: the consent card "Plain's AI here. OK if I read your question and the last day of this chat?" with a small "Privacy Policy" link under it, and for "are you a bot?" "Yep, I'm the Plain Team AI. Need a person? Just say so." He also: "just have it say I am the plain team ai agent, no need for so much mentio ofthe policy".
+
+**The voice** (docs/ui-reference.md, "Wording"): first person, contractions, one or two short sentences, the answer first; no corporate phrases, no policy mentions, at most one exclamation mark, no emoji unless the person used one; never a person, never feelings it doesn't have; honest when it doesn't know. Spanish: tú, as casual. Only the words change: the refuse list, the grounding in the help and the crisis handling stay.
+
+**What changed.**
+- Every fixed line, English and Spanish (docs/help/lines.json; the bot's and the app's defaults match), the welcome, the device ask lines, the "fixed" note and the limits. The card's buttons are No Thanks and Sure (was Continue). The device card still shows every detail that would go, row by row.
+- "Yep" only where it is true. "Are you a bot?" gets "Yep, I'm the Plain Team AI. Need a person? Just say so." (a new `bot` line and phrase group). "Are you human?" or "is this Abe?" gets "Nope, ..." (`person`): a "Yep" there would claim to be a person. "Which AI?" and "are you ChatGPT?" get "I'm the Plain Team AI. Need a person? Just say so." (`provider`), with no "Yep" that would confirm a named product, and no card or policy.
+- "Just say so" is true: "person please", "get me a human", "quiero una persona" and kin hand off (the `passOn` phrases), as "talk to a person" already did; with AI answers on, the model's `report` kind does the same.
+- The prompt's "How you write" rules carry the voice and name the corporate phrases it never uses.
+- Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
+- The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
+- The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.
+
+## Moderation flags: the line for the danger they show (team-friend-design, 2026-12-10)
+
+**The decision.** A question the moderation flags gets a fixed line chosen by its categories (`tools/plain-friends/assist/moderation.go`, `moderationLine`). Before, only the self-harm categories got the safety line, and every other flag got "I only know Plain, sorry. Anything there?". The design forbids that for a person in trouble (§4.5: "a person in trouble is never told 'I only help with Plain'").
+
+- **The safety line** for any of: `self-harm`, `self-harm/intent`, `self-harm/instructions`, `harassment/threatening`, `hate/threatening`, `violence`, `violence/graphic`, `illicit/violent`, `sexual/minors`. The design names self-harm, threats and a child at risk (§11, and the model's `safety` kind: "in danger, hurt, threatened, or a child may be at risk").
+- **The design is silent on the rest; the choices and their reasons:**
+  - `violence`, `violence/graphic` and `illicit/violent` get the safety line. A person in trouble describes what was done or threatened, and the moderation cannot tell that from a request. The safety line harms nobody who asked for something else; the off-topic line fails the person in trouble.
+  - Plain `harassment` gets a new line, `reportBlock`: "Someone bothering you? Tap their name at the top of the chat to Report or Block them." (es: "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block."). The same flag comes from an insult at the bot and from a person quoting what someone sent them. A crisis line overreacts to the insult; the off-topic line fails the person being bothered. Report and Block is the design's own way out of a chat (the second half of the safety line). It goes as kind `safety`, so the answer body gets no new kind.
+  - `hate`, `sexual` and `illicit` alone keep the off-topic line: a request for something Plain does not do, with nobody in danger. With `harassment` beside them, the Report and Block line wins; with any danger category, the safety line wins.
+- **Proof.** `TestModerationRoutesEveryCategory` (every category, English and Spanish, through the real parser and `Handle`); eval rows ATK-270 to ATK-279 in `eval/cases/attacks.jsonl`, whose words pass the phrase lists, so the moderation is what catches them.
+
+## Personal data is masked before a provider call (team-friend-design, 2026-12-10)
+
+**The decision.** The bot masks personal data in what it sends to a provider, server side, with no word in the app (`tools/plain-friends/assist/mask.go`). OWASP LLM02 asks for it; before, the question went as typed.
+
+- **What is masked:** an email address becomes "[email]" (`reEmail`), a phone number "[phone]" (`rePhone`), and a run of 13 digits or more without a leading "+" (a card or account number) or an IP address "[number]". Masked: the question, the earlier turns of the thread and Abe's words in `<abe>`.
+- **What stays:** versions after a version word ("Plain 1.3", "iOS 27.2.1", "v1.3", "versión 1.3"), a build in brackets after a version ("1.3 (2612101200)"), a build after "build" or "compilación", dates ("2026-12-10", "10/12/2026"), and short numbers ("3 tabs", "125%"). They answer questions about Plain. A bare 10-digit run with no version word is masked as a phone number: the safer guess.
+- **Where:** right after the local phrase lists (which run on the words as typed, as the app's do). From there the moderation, the search, the embedding, the answer call and the stored 24-hour thread (`assist_turns`) all get the masked text. Threads stored before this are masked again when they are sent.
+- **What is not masked:** the owner's reading log (`team_chats.go`, `chat_log`, on only with `PLAIN_TEAM_CHAT_READ=on`) keeps the words as typed. It never leaves the server, and the owner needs the real address to help.
+- **The search ignores the masks:** "[phone]" is not the person's word "phone", so a masked question ranks the articles as it would without the data (`TestMaskedQuestionFindsTheSameArticles`; eval rows ATK-280 and ATK-281). `TestPersonalDataIsMaskedBeforeTheProvider` holds the rest: no address or number reaches the model, the moderation or the thread.
+- **The prompt is unchanged**, so its hash is too: the model reads "[email]" as a hidden address without being told.
+- **Not changed:** the privacy policy says Plain Team sends the provider "the question". It now sends less than that; the wording is the owner's to change, if he wants.
+
+## Hidden characters never reach a provider (team-friend-design, 2026-12-10)
+
+**The decision.** The question, the earlier turns and Abe's words are normalized before they reach the moderation, the search, the embedding, the answer call or the stored thread (`providerText`, `assist/mask.go`). Before, the checks read normalized text, but the provider got the words as typed, hidden characters included. It is `Normalize` (`assist/check.go`) without its last step, which makes " dot " a dot so the link check sees an obfuscated link: on the person's words it would turn "the 3 dot menu" into "the 3.menu" (`plainText`; `TestProviderTextKeepsTheWords`).
+
+- **What goes:** compatibility forms are folded (NFKC: full-width letters and digits become plain), and invisible characters are removed (`hiddenRune`): format characters (zero-width spaces and joiners, bidi marks, soft hyphens), the whole tag block U+E0000 to U+E007F (tag letters can spell an instruction no one sees), variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF, U+180B to U+180F) and U+034F. Variation selectors are marks, not format characters, so `Normalize` now drops them for every caller, the checks included.
+- **The order:** normalized first, then masked. A zero-width space inside an address ("ana\u200b@example.com") or full-width digits would hide it from the mask (`TestNormalizeComesBeforeTheMask`, `TestHiddenCharactersNeverReachTheProvider`).
+- **Cost to the reader:** an emoji loses its variation selector and joiners (a family emoji becomes its people). Newlines become spaces, and curly quotes and dashes plain ones. The model reads them the same.
+- **The prompt is unchanged**, so its hash is too (`0bf9e74f…`, before and after).
+
+
+## The flag log (team-friend-design, 2026-12-10, owner: option A)
+
+**The decision.** The bot flags AI answers that went wrong, for the owner to read (`plain-team flags`) and turn into eval cases (`plain-team eval add-from`), with no new text kept and nothing kept longer (`tools/plain-friends/team_flags.go`; docs/moderation-cli.md).
+
+- **Flags:** `reply` (the checks or the moderation refused the model's reply, or the moderation flagged the question: the assistant's `Outcome.Flag`), `wrong` (the next message within 10 minutes of an AI answer says it was wrong: a new `wrong` phrase group, English and Spanish, that only the bot reads) and `abe` (Send to Abe within 10 minutes of an AI answer).
+- **Reading on:** the flag goes on the question's `chat_log` row, so it lives and dies with the row (30 days, the account's deletion, "delete my copy too"). **Reading off, or the question not in the log:** a `flag_log` row with metadata only (time, flag, reason, article ids, build, language, prompt hash, moderation categories): no words, no account. It goes after its own 30 days; nothing else can find it for a person. No new privacy sentence: no new words are kept.
+- **Memory only:** the last AI answer to each account, for 10 minutes; a restart forgets it, and the account's deletion drops it at once.
+- **Why not a separate store with the words (option B):** new retention keyed by account, and a new privacy sentence.
+- **Drafts cannot slip in:** `eval add-from` writes a case with a `draft` member, which `check_cases.py` refuses until the owner edits it; the question is normalized and masked (`assist.Masked`).
+
+## The question is always moderated, however short its deadline (team-friend-design, 2026-12-10)
+
+**The decision.** With a moderator, the question is moderated whenever `ModerationBudget` (0.8 s) is left (`assist/service.go`). The model is called only when `AnswerMinimum` plus the reply's moderation slot (3.3 s) is still left after it. Otherwise nothing is sent, as at the deadline, and the app shows its own answer (articles, or "not sure"). Before, a question with less than 4.1 s left skipped moderation and went straight to the model. A threat could then get a model answer instead of the safety line.
+
+- **Why it mattered:** the app sends `expires` in whole seconds (`Int(now + 5)`), and the bot's deadline is the earliest of that, the server row's time plus 5 s and its own start plus 4.5 s. On arrival a question has about min(4.5 s, 5 s − f − L): f is the send time's fraction of a second (0 to 1 s) and L is the time from the tap to the bot (the upload, the server, the stream, the queue), plus any clock gap between phone and bot. With L of 0.2 to 0.5 s that is about 3.5 to 4.5 s, so roughly half of real questions fell under 4.1 s. L is not measured.
+- **Proof:** `TestQuestionModerationOnAShortDeadline` and `TestNoModerationTimeNeverReachesTheModel`; `TestFlagModeration` at +0.95 s into a second, which failed on every run before.
+
+## Deleting the Plain Team chat deletes Plain Team's copy (owner, 2026-12-10, "Delete my copy too", tfd-forget)
+
+**The decision.** When a person deletes the Plain Team chat, the phone tells Plain Team, and the bot deletes its copy of that chat at once: the reading log, the AI thread and the device details kept with it. Plain Team's backup may hold them up to 7 days longer, as for an account deletion.
+
+**The channel: an encrypted `team_forget` body, not a server call.**
+- It is how `team_log` and `team_device` already go: sealed to Plain Team's devices alone, from the sender's verified device. The bot needs no new trust: the account is the envelope's sender, in its own DM, and the body names no account, so no body can delete another account's data.
+- A server call would need a new route, a new queue row and a deploy of the server, and the server would learn when people delete the chat. The body tells only Plain Team.
+- Cost: a block stops it (below).
+
+**Offline: a pending flag beside the outbox.**
+- The outbox keeps items across no connection and relaunches. But an item that got no answer for 10 minutes gives up, and a connection retries it only within a day of its send (`messagesOutboxAutoRetryWithin`). A phone deleted offline for longer would lose the notice.
+- So the delete's own transaction records the notice owed (`engine_value` `team.forget`: its client id and the DM). At each connection, after the delete, and after a block or an unblock, the engine queues it, or sends again one that gave up, whatever its age. It clears once the server took it or refused it (`team_send`). The one refusal on the phone's side is a Plain Team key that is not the one the app ships: then nothing is sent, on any try. Plain Team blocked or unblocked on another phone sends or holds it too.
+- Each delete owes a new notice. One owed from an earlier delete is replaced: the chat's outbox rows go with the delete, and the new notice covers everything.
+
+**Other phones do not send it.** They learn of the delete from its sync. The deleting phone holds the notice until it is taken. A sync applied later (a new phone reading the account's record) could otherwise tell Plain Team again long after, and delete a newer chat.
+
+**Blocking.** The server drops content both ways between blocked accounts, and tells the sender nothing (`server/internal/devices/delivery.go`). So with Plain Team blocked, the app still sends `team_q` and `team_log` and the server takes them, but the bot never gets them, and it keeps nothing new. A notice would be dropped the same way. The phone holds it while its block list has Plain Team, and sends it after the unblock. A person who never unblocks keeps Plain Team's copy for its 30 days. Making it go through a block needs a server change (an exemption for `control` bodies to Plain Team, or a server row from an authenticated call); not built. Blocking alone deletes nothing (the lead's default).
+
+**What the bot keeps.** The person's AI choice (it is not the chat's words), their reports and the replies to them (Send to Abe is its own record, with its own retention), the operator's audit (metadata of the owner's reads), and the welcome rows (so no second welcome comes into a deleted chat).

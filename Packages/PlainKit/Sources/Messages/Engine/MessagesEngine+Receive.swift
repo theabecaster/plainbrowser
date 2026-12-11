@@ -421,6 +421,8 @@ extension MessagesEngine {
             }
             // Blocked on another of the account's devices: their bubble leaves here too.
             if r.blocked { await typingEnded(byBlocked: r.accountID) }
+            // Plain Team blocked or unblocked on another phone: a notice owed here waits or goes.
+            if r.accountID == config.plainTeam { Task { await self.flushTeamForget() } }
             return own.account
         case .void(let r):
             try await store.write { db in try self.commitQueue(r.q, in: db) }

@@ -362,30 +362,57 @@ func (h *Help) Line(name, lang string) string {
 	return ""
 }
 
-// defaultLines are the fixed lines of §3 and §11, used when a bundle has none.
+// defaultLines are the fixed lines of §3 and §11, used when a bundle has none:
+// the same words as docs/help/lines.json (a test compares them).
 var defaultLines = map[string]map[string]string{
+	"provider": {
+		"en": "I'm the Plain Team AI. Need a person? Just say so.",
+		"es": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
 	"safety": {
-		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
-		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu zona o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, toca su nombre arriba en el chat para Report o Block.",
+		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
+		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
+	},
+	"reportBlock": {
+		"en": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
+		"es": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
 	},
 	"offTopic": {
-		"en": "I only help with Plain. Anything there?",
-		"es": "Solo ayudo con Plain. ¿Algo de Plain?",
+		"en": "I only know Plain, sorry. Anything there?",
+		"es": "Solo sé de Plain, perdona. ¿Algo de Plain?",
 	},
-	// The rest as in docs/help/lines.json, for a bundle without them.
-	"passOn": {"en": "I'll pass it to Abe.", "es": "Se lo paso a Abe."},
-	"thanks": {"en": "Any time.", "es": "Cuando quieras."},
-	"hello":  {"en": "Hi. Ask me anything about Plain.", "es": "Hola. Pregúntame lo que quieras sobre Plain."},
+	"passOn": {
+		"en": "Sure. Check this and tap Send to Abe.",
+		"es": "Claro. Revisa esto y toca Send to Abe.",
+	},
+	"thanks": {
+		"en": "Anytime.",
+		"es": "Cuando quieras.",
+	},
+	"hello": {
+		"en": "Hey. What can I help with in Plain?",
+		"es": "Hola. ¿En qué te ayudo con Plain?",
+	},
 	"who": {
-		"en": "I'm Plain's automatic help. I answer from Plain's help and can open things for you; Abe reads what you send him.",
-		"es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
+		"en": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
+		"es": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
 	},
 	"person": {
-		"en": "No, I answer automatically. When you need a person, I'll pass it to Abe, and his replies show his name.",
-		"es": "No, respondo automáticamente. Si necesitas a una persona, se lo paso a Abe, y sus respuestas llevan su nombre.",
+		"en": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
+		"es": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
 	},
-	"rough":   {"en": "Sorry it's been rough. What were you trying to do?", "es": "Siento que esté siendo difícil. ¿Qué intentabas hacer?"},
-	"notSure": {"en": "Not sure. I can pass it to Abe.", "es": "No estoy seguro. Puedo pasárselo a Abe."},
+	"bot": {
+		"en": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
+		"es": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	"rough": {
+		"en": "Sorry it's being a pain. What were you trying to do?",
+		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
+	},
+	"notSure": {
+		"en": "Not sure on that one. Want me to pass it to Abe?",
+		"es": "No lo tengo claro. ¿Se lo paso a Abe?",
+	},
 }
 
 // HelpSource gives the help of a build, or false for a build it does not know.

@@ -1,8 +1,10 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import PerfSignposts
 import SwiftUI
 import UIKit
+import os
 
 /// What Plain Team's cards on screen read from the window: compared to redraw them only when
 /// it changed.
@@ -90,6 +92,11 @@ extension ConversationViewController {
             presentReportEditor(draft, entry: message.id, line: message.team?.reportLine ?? "")
         case .consent(let yes):
             team.answerConsent(yes, entry: message.id)
+        case .privacy:
+            // The policy names the provider and what it keeps (owner, 2026-12-10). It opens in a
+            // tab, like a link in any chat.
+            Signposts.signposter.emitEvent(Signposts.teamPrivacyOpen)
+            host?.conversation(self, openLink: PassportEnvironment.current().privacyPolicyURL)
         case .device(let share):
             // The card folds where it is, and what is below closes up with it (`teamFolds`).
             team.update(facts: deviceFacts())
@@ -128,11 +135,12 @@ extension ConversationViewController {
         guard isConsentCardWanted else { return }
         collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredVertically, animated: !Motion.prefersCrossfade)
         // Once the scroll has come to rest: the card found again by its id (the chat may have
-        // changed), its button brought in (a tall card at a large text size), and focused.
+        // changed), its button brought in (a tall card at a large text size), and focused. The
+        // Privacy Policy link in its words is not a button: VoiceOver reaches it in reading order.
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.helpPlaceSettle) { [weak self] in
             guard let self, self.teamActions == action, self.isConsentCardWanted, let index = self.indexByMessage[id],
                   let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
-                  let button = cell.teamControls.first(where: { ($0 as? UIControl)?.isEnabled == true }) else { return }
+                  let button = cell.teamControls.first(where: { !($0 is TeamTextLink) && ($0 as? UIControl)?.isEnabled == true }) else { return }
             self.collectionView.scrollRectToVisible(button.convert(button.bounds, to: self.collectionView).insetBy(dx: 0, dy: -Spacing.l), animated: false)
             UIAccessibility.post(notification: .screenChanged, argument: button)
         }

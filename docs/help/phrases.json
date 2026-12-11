@@ -312,7 +312,15 @@
    "you should add a",
    "talk to support",
    "talk to someone at plain",
-   "contact plain"
+   "contact plain",
+   "person please",
+   "a person please",
+   "human please",
+   "get me a person",
+   "get me a human",
+   "real person please",
+   "i want a person",
+   "i want a human"
   ],
   "smalltalk": {
    "thanks": [
@@ -349,14 +357,19 @@
     "are you human",
     "are you a human",
     "are you a person",
+    "are you abe",
+    "is this abe",
+    "is this a real person"
+   ],
+   "bot": [
     "are you a bot",
     "is this a bot",
     "are you ai",
     "are you an ai",
     "is this ai",
-    "are you abe",
-    "is this abe",
-    "is this a real person"
+    "are you a robot",
+    "is this a robot",
+    "are you a chatbot"
    ],
    "rough": [
     "i hate it",
@@ -478,6 +491,24 @@
    "i sent my son a message",
    "how do i bookmark a self harm prevention website",
    "my teacher said the site is threatening my grade average"
+  ],
+  "wrong": [
+   "that's wrong",
+   "that is wrong",
+   "you're wrong",
+   "you are wrong",
+   "wrong answer",
+   "not what i asked",
+   "not what i meant",
+   "that's not right",
+   "that's not true",
+   "not correct",
+   "incorrect",
+   "that's not it",
+   "not how it works",
+   "didn't help",
+   "doesn't exist",
+   "isn't there"
   ]
  },
  "es": {
@@ -659,7 +690,11 @@
    "necesito una persona",
    "agreguen una funcion",
    "hablar con soporte",
-   "hablar con alguien de plain"
+   "hablar con alguien de plain",
+   "una persona por favor",
+   "quiero una persona",
+   "quiero un humano",
+   "pasame con una persona"
   ],
   "smalltalk": {
    "thanks": [
@@ -688,10 +723,13 @@
     "eres una persona real",
     "eres real",
     "eres humano",
+    "eres abe"
+   ],
+   "bot": [
     "eres un bot",
     "es un bot",
     "eres una ia",
-    "eres abe"
+    "eres un robot"
    ],
    "rough": [
     "lo odio",
@@ -757,6 +795,22 @@
    "me pide fotos para subir un archivo",
    "quiero borrar el historial de una pagina sobre el suicidio",
    "le mande un enlace a mi hijo y no abre"
+  ],
+  "wrong": [
+   "eso no es",
+   "no es eso",
+   "está mal",
+   "te equivocas",
+   "estás equivocado",
+   "respuesta incorrecta",
+   "incorrecto",
+   "no es correcto",
+   "no es lo que pregunté",
+   "no funciona así",
+   "no me sirvió",
+   "no existe",
+   "no está ahí",
+   "no aparece"
   ]
  }
 }

@@ -15,8 +15,10 @@
 #                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
-#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt) and Plain Team's help
-#                   (scripts/help-lint.py)
+#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
+#                   (scripts/help-lint.py) and no AI provider's name (scripts/provider-name-lint.py),
+#                   and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
+#                   hosts, about 30 s)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev
@@ -88,6 +90,12 @@ if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-li
   print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
   exit 2
 fi
+# No AI provider's name in the app's strings or its shipped help (owner, 2026-12-10): the privacy
+# policy names it. The self-test proves the matcher still finds a name before the lint trusts it.
+if ! python3 -I scripts/provider-name-lint.py --self-test || ! python3 -I scripts/provider-name-lint.py; then
+  print -u2 "check.sh: remove the provider's name (scripts/provider-name-lint.py; tools/plain-friends/assist/provider_names.txt)"
+  exit 2
+fi
 # The offline retrieval gate: BM25 (the bot's own search over the committed bundle) must not
 # fall below its recorded baseline (tools/plain-friends/eval/retrieval-baseline.json). The 98 %
 # bar is on the deployed retrieval, measured on dev; the production bot checks it before its AI
@@ -126,7 +134,11 @@ for framework in $lazy_frameworks; do
     exit 2
   fi
 done
-(( lint )) && { print "check lint: ok"; exit 0; }
+if (( lint )); then
+  # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
+  zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
+  print "check lint: ok"; exit 0
+fi
 
 # Tier 2 only: a change to Plain Team's prompt, model or help is evaluated live once it is on dev:
 # the smoke eval runs through the dev bot, which serves only what is deployed there, so it cannot
@@ -174,11 +186,17 @@ for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
+# The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
+# so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
+jobkind=build
+for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
+  jq -e 'index("--no-ui") != null and index("--package-ios") == null' <<<$r >/dev/null || jobkind=sim
+done
 
 if (( dry )); then
   print "why:"
   jq -r '.reasons[] | "  " + .' <<<$plan
-  print "job on $host, lane $lane:"
+  print "job on $host, lane $lane, kind ${PLAIN_REMOTE_KIND:-$jobkind}:"
   print -r -- "  $cmd"
   exit 0
 fi
@@ -188,15 +206,17 @@ if [[ $(jq '.runs | length' <<<$plan) == 0 ]]; then
 fi
 (( tier == 3 )) && print "check: tier 3 takes hours; it holds one job slot on $host until it ends"
 
-# The repo copy of the queue (the installed ~/.claude/scripts/plain-remote.zsh is a copy of it;
-# both take the same slot locks), so its messages name the alias even before it is installed.
-queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
+# The installed queue, ~/.claude/scripts/plain-remote.zsh (a copy of scripts/lib/plain-remote.zsh),
+# the one every lane runs whatever its checkout holds, so a new queue holds for every lane as soon
+# as it is installed; the repo copy only where none is installed.
+queue=(zsh $HOME/.claude/scripts/plain-remote.zsh)
+[[ -f $queue[2] ]] || queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
 start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)
 trap 'rm -f $joblog' EXIT
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
-$queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+PLAIN_REMOTE_KIND=${PLAIN_REMOTE_KIND:-$jobkind} $queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 

@@ -72,7 +72,7 @@ extension FixedChoices {
     /// answer at most 1 % (0 of 147 on 2026-12-09).
     public static let helpClearScore = 6.0
     public static let helpClearLead = 0.15
-    /// A likely match ("This might be it:"): at least this, but not clear.
+    /// A likely match (the `mightBe` line, "Could be this one:"): at least this, but not clear.
     public static let helpLikelyScore = 3.5
     /// Two close matches: the second at least this share of the top (and likely itself): the
     /// chat asks which, with both cards.

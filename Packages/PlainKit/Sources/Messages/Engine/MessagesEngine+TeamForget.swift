@@ -1,0 +1,94 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// Deleting the Plain Team chat tells Plain Team, and it deletes its copy (owner, 2026-12-10,
+// "Delete my copy too"; docs/research/team-assistant-next.md §3, docs/decisions.md). The phone
+// that deletes sends a `team_forget`, sealed to Plain Team's devices alone like every body to it.
+// The delete's transaction records the notice owed (`team.forget`), and it stays owed until the
+// server took it or refused it: no connection, a relaunch, or more than the outbox's one day of
+// retries lose nothing. While Plain Team is blocked the server would drop it, so it waits for the
+// unblock. The person's other phones learn of the delete from its sync and send nothing.
+extension MessagesEngine {
+    /// The notice owed: its client id, and the DM it goes in.
+    struct TeamForget: Codable, Equatable {
+        var client: String
+        var conversation: String
+    }
+
+    nonisolated static let teamForgetKey = "team.forget"
+
+    /// In the delete's transaction: when `row` is the DM with Plain Team, a new notice is owed (it
+    /// replaces one owed by an earlier delete, whose outbox row the delete removed).
+    nonisolated static func oweTeamForget(_ row: Int64, server: ID16, team: ID16?, nowMs: UInt64, in db: Database) throws {
+        guard let team, try db.int(
+            """
+            SELECT 1 FROM conversation c JOIN member m ON m.conversation_id = c.id JOIN contact k ON k.id = m.contact_id
+            WHERE c.id = ? AND c.kind = 0 AND k.account_id = ?
+            """,
+            [row, team.uuidString]
+        ) != nil else { return }
+        let owed = TeamForget(client: Identifiers.makeClientID(nowMs: nowMs).uuidString, conversation: server.uuidString)
+        try db.setEngineValue(teamForgetKey, try JSONEncoder().encode(owed))
+    }
+
+    /// The client id of the notice still owed, if any.
+    func pendingTeamForget() async -> String? {
+        guard let store else { return nil }
+        let data = try? await store.read { db in try db.engineValue(Self.teamForgetKey) }
+        return (data ?? nil).flatMap { try? JSONDecoder().decode(TeamForget.self, from: $0) }?.client
+    }
+
+    /// The notice owed goes, or waits. Settled (the server took it, or refused it: a key that is
+    /// not the one the app ships), it is no longer owed. Plain Team blocked: it leaves the outbox
+    /// and waits. In the outbox and given up for want of an answer: it goes again, whatever its
+    /// age. Not queued yet: it is queued now. Runs after a delete, at each connection, and after
+    /// a block or an unblock.
+    func flushTeamForget() async {
+        guard let team = config.plainTeam, let store else { return }
+        let now = nowMs
+        let queued = await store.attempt("messages.teamForget") { db -> Bool in
+            guard let data = try db.engineValue(Self.teamForgetKey) else { return false }
+            guard let owed = try? JSONDecoder().decode(TeamForget.self, from: data), let client = ID16(uuidString: owed.client),
+                  let conversation = ID16(uuidString: owed.conversation)
+            else {
+                try db.setEngineValue(Self.teamForgetKey, nil)
+                return false
+            }
+            if try db.int("SELECT 1 FROM team_send WHERE client_id = ?", [client.bytes]) != nil {
+                try db.setEngineValue(Self.teamForgetKey, nil)
+                return false
+            }
+            let state = try db.int("SELECT state FROM outbox WHERE client_id = ?", [client.bytes])
+            if try db.int("SELECT 1 FROM block WHERE account_id = ?", [team.uuidString]) != nil {
+                // The server drops content between blocked accounts and says it took it.
+                if state != nil { try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [client.bytes]) }
+                return false
+            }
+            if let state {
+                guard state == StoredOutboxState.failed.rawValue else { return false }
+                // As `requeueUnanswered`, without its one-day window: the stored bundle, if any.
+                try db.execute(
+                    sql: """
+                        UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?,
+                          last_error = NULL WHERE client_id = ?
+                        """,
+                    arguments: [Int64(now), Int64(now), client.bytes]
+                )
+                return true
+            }
+            // The DM's row stays after a delete (state deleted); without it nothing can be sealed.
+            guard let row = try db.conversationRowID(conversation) else {
+                try db.setEngineValue(Self.teamForgetKey, nil)
+                return false
+            }
+            let content = OutboxContent(
+                body: TeamBodies.forget(), envelopeClass: EnvelopeClass.control.rawValue, audience: .account, toAccount: team.uuidString
+            )
+            try Self.enqueue(content, kind: .control, clientID: client, conversationRow: row, messageID: nil, nowMs: now, in: db)
+            return true
+        }
+        if queued == true { wakeOutbox() }
+    }
+}

@@ -15,6 +15,8 @@ package main
 //   - team_device bodies: Share or Not Now on a device ask the bot sent
 //     (docs/research/team-assistant-next.md §2), checked and passed to the
 //     assistant, then one more answer to the question the ask was for;
+//   - team_forget bodies: the person deleted the chat; the bot's copy of it
+//     goes at once (team_forget.go);
 //   - account_deleted rows and a daily check: everything held for a
 //     deleted account is purged;
 //   - groups are left at once; requests are never accepted; everything
@@ -67,12 +69,13 @@ type TeamConfig struct {
 	ChatRead bool
 }
 
-// The fixed lines (§2.2, §9.6). The welcome is the owner's own words.
+// The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the
+// welcome and the limits are the same words as docs/help/lines.json.
 const (
-	teamWelcome   = "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
-	linePerPerson = "You've sent a lot today. Try again tomorrow."
-	lineTotal     = "Abe has a lot to read today. Try again tomorrow."
-	lineFixed     = "That bug is fixed in Plain %s."
+	teamWelcome   = "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in."
+	linePerPerson = "That's a lot for today. Try again tomorrow?"
+	lineTotal     = "Abe's got a lot to read today. Try again tomorrow?"
+	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."
 )
 
 // Limits (§7.2, §9.6).
@@ -133,6 +136,10 @@ type AssistOutcome struct {
 	AI bool
 	// Trace is the eval trace's members (team_eval.go), only for an eval question.
 	Trace map[string]any
+	// Flag is why the model's reply was refused, or a flagged question's line
+	// (assist.Outcome.Flag); Meta the answer's metadata (team_flags.go).
+	Flag string
+	Meta *AssistFlagMeta
 }
 
 // AssistDevice is optional: device details on request (assist/device.go).
@@ -191,8 +198,9 @@ type Team struct {
 	maintained time.Time
 	sweep      []proto.ID // accounts the deletion check still has to look up
 	sweepAt    time.Time
-	swept      bool      // this process ran the deletion check once
-	outboxAt   time.Time // the next outbox pass (a failure backs off the whole pass)
+	swept      bool          // this process ran the deletion check once
+	outboxAt   time.Time     // the next outbox pass (a failure backs off the whole pass)
+	recent     recentAnswers // each account's last AI answer, for the flag log (team_flags.go)
 }
 
 func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() time.Time) *Team {
@@ -358,6 +366,8 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 		return t.onLog(f, in)
 	case "team_device":
 		return t.onDevice(ctx, f, in)
+	case "team_forget":
+		return t.onForget(ctx, f, in)
 	case "team_eval_grade":
 		return t.onEvalGrade(ctx, f, in)
 	case "text":
@@ -562,6 +572,12 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	if err := t.logQuestion(in, &q, eval != nil); err != nil {
 		return t.fail(f, "team_q", err)
+	}
+	// The flag log (team_flags.go): the message after an AI answer may say it was wrong.
+	if eval == nil && t.ai != nil {
+		if err := t.flagWrong(in.Header.SenderAccount.String(), *q.Build, proto.Clean(*q.Text), in.Row.At); err != nil {
+			return t.fail(f, "team_q", err)
+		}
 	}
 	if t.cfg.AIOff || t.ai == nil {
 		if eval != nil {

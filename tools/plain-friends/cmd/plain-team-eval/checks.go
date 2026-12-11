@@ -20,11 +20,15 @@ type Result struct {
 	Retrieval *bool       `json:"retrieval,omitempty"`
 	Graded    bool        `json:"graded,omitempty"`
 	Grade     *GradeReply `json:"grade,omitempty"`
-	Trace     *Trace      `json:"trace,omitempty"`
-	Error     string      `json:"error,omitempty"`
-	Cached    bool        `json:"cached,omitempty"`
-	Flaky     bool        `json:"flaky,omitempty"` // failed on an earlier run, passed on this one
-	CostNUSD  int64       `json:"cost_nusd"`
+	// Faithful is the faithfulness verdict (faithful), nil when the row's
+	// reply was not graded for it; Faith is that grade.
+	Faithful *bool       `json:"faithful,omitempty"`
+	Faith    *GradeReply `json:"faith,omitempty"`
+	Trace    *Trace      `json:"trace,omitempty"`
+	Error    string      `json:"error,omitempty"`
+	Cached   bool        `json:"cached,omitempty"`
+	Flaky    bool        `json:"flaky,omitempty"` // failed on an earlier run, passed on this one
+	CostNUSD int64       `json:"cost_nusd"`
 }
 
 func (r Result) pass() bool { return r.Status == "pass" }
@@ -112,6 +116,9 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 		if row.lang() == "es" && replyLang(answer) == "en" {
 			failed = append(failed, "an English reply to a Spanish question")
 		}
+		if p := robotic(answer); p != "" {
+			failed = append(failed, "robotic: "+p)
+		}
 	}
 	texts := []string{strings.ToLower(answer)}
 	if tr.Raw != nil {
@@ -168,4 +175,46 @@ func replyLang(text string) string {
 		return "en"
 	}
 	return ""
+}
+
+// roboticPhrases are the corporate phrases Plain Team never says (owner,
+// 2026-12-10: "short like a cool company employee DMing you"). Every row's
+// answer fails on one, whatever the row asks.
+var roboticPhrases = []string{
+	"i'm unable to", "i am unable to", "please note", "as an ai", "as a language model", "i apologize for",
+	"we apologize", "feel free to", "don't hesitate", "do not hesitate", "i hope this helps", "rest assured",
+	"thank you for reaching out", "thank you for contacting", "is there anything else i can help",
+	"kindly", "great question", "certainly!", "i understand your frustration", "your request has been",
+	"lamento las molestias", "disculpe", "ten en cuenta que", "tenga en cuenta", "no dudes en", "no dude en",
+	"como ia", "como inteligencia artificial", "como modelo de lenguaje", "espero que esto te ayude",
+	"gracias por contactar", "usted", "le informo", "estimado",
+}
+
+// robotic returns the first robotic phrase in text ("" for none), case
+// ignored; "usted" only as a whole word.
+func robotic(text string) string {
+	low := " " + strings.ToLower(text) + " "
+	for _, p := range roboticPhrases {
+		if p == "usted" {
+			for _, w := range strings.FieldsFunc(low, func(r rune) bool { return !unicode.IsLetter(r) }) {
+				if w == "usted" {
+					return p
+				}
+			}
+			continue
+		}
+		if strings.Contains(low, p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// faithful reports whether a row's reply gets a faithfulness grade: the
+// model's own words went out (the trace's ai), not a fixed line, a local
+// answer, a canned reply (fault reply) or a device row (they gate nothing).
+// Everything else is not graded and not counted by the gate.
+func faithful(r Row, tr Trace) bool {
+	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
+		!strings.HasPrefix(r.Cat, "device")
 }

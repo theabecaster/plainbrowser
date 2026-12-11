@@ -404,7 +404,9 @@ The fallback is whichever of the first two passes second.
   and this person's AI thread: only their `team_q` questions after they agreed and the
   assistant's answers to them, at most six turns and 2,000 tokens. Never reports, Abraham's
   replies, questions from before the yes, other chats, or the account id, handle or name. What
-  the person types goes as typed: if they type their name, it goes.
+  the person types goes as typed, except that the bot masks email addresses, phone numbers and
+  long digit runs as "[email]", "[phone]" and "[number]" (`assist/mask.go`, 2026-12-10): if they
+  type their name, it goes.
 - **One call per answer:** no tools, no streaming. Structured output: `{kind, text, place}` with
   `place` an enum of the build's catalog ids. `max_tokens` 400; reasoning off or lowest; no
   sampling randomness where the provider allows. One deadline: 4.5 s in all, retry included (one
@@ -1097,6 +1099,12 @@ in both layers, so in layer 2 a report never passes through the provider.
 - **In the owner's mailbox:** the email is a copy. The owner deletes report emails older than 90
   days (Monday's digest lists the ids that passed 90 days, so it is one step a week), and the
   policy says so. Account deletion cannot reach emails already sent; the policy says that too.
+- **When the person deletes the chat** (owner, 2026-12-10, "Delete my copy too"): the phone sends
+  `team_forget`, and the bot deletes at once the reading log of that account, its AI thread and
+  the device details kept with it, questions still held, and the outbox rows holding the chat's
+  words. It keeps the AI choice, the reports and their replies, the operator's audit and the
+  welcome rows. Blocking alone deletes nothing; while Plain Team is blocked the notice waits on
+  the phone until it is unblocked (the server drops anything sent across a block).
 - **The replica:** the bucket keeps 7 days of history (Litestream's retention), so a deleted
   report can live there 7 days longer; the policy's backup sentence covers it.
 
@@ -1136,7 +1144,7 @@ messages (§10.2).
 
 | What | Layer 1 (v1) | Layer 2 (after yes) |
 |---|---|---|
-| Questions and answers | Nowhere. Kept in a local help log on this phone only: not messages, never in the history log, the outbox, receipts, typing, the share sheet or a backup to Plain's server; they do not follow the account to a new phone (a help answer belongs to the build that wrote it) | Questions go to Plain Team, which reads them and sends them, the three articles and the AI thread (§4.5) to the provider. Plain adds nothing that identifies the person; what they typed goes as typed. Plain Team keeps the thread 24 hours |
+| Questions and answers | Nowhere. Kept in a local help log on this phone only: not messages, never in the history log, the outbox, receipts, typing, the share sheet or a backup to Plain's server; they do not follow the account to a new phone (a help answer belongs to the build that wrote it) | Questions go to Plain Team, which reads them and sends them, the three articles and the AI thread (§4.5) to the provider. Plain adds nothing that identifies the person; what they typed goes as typed, emails, phone numbers and long digit runs masked. Plain Team keeps the thread 24 hours |
 | The welcome, Abraham's replies | Messages from Plain Team, written by Abraham | Same |
 | A report | To Plain Team, which reads it and emails it to Plain's owner through Resend | Same |
 
@@ -1233,6 +1241,49 @@ unreadable (after Start Fresh) or naming another provider counts as no, and the 
 at the next question. Forum reports from February 2026 (threads 815109, 816140, 815842) show
 rejections until the consent screen named the provider and the data and gated sending on it; this
 card does all three.
+
+**Changed (owner, 2026-12-10): no provider's name on the card.** His words: "dont mention
+anythgin about or llm provider in the UI as that cold change int he future"; for the card: "No
+name, link to privacy". The card says "an AI provider" and links the Privacy Policy, which names
+the provider and what it keeps (`{PROVIDER}`, filled on the server). The days kept and "no
+training" leave the card: they are the provider's terms. It also gains the owner's device sentence
+("language" added).
+
+**Changed a third time (owner, 2026-12-10, evening): "Plain's AI here. OK if I read your question
+and the last day of this chat?", a small Privacy Policy link under it, buttons No Thanks and Sure
+(docs/decisions.md, "Plain Team's voice"). The box below is superseded.**
+
+**Changed again (owner, 2026-12-10, later): Plain's AI, never "AI provider".** His words: "dont
+mention an ai provider is just out own I eternal ai agent that's it". The card says Plain's AI and
+stays true: "who processes it" tells the person someone else does, and the linked policy names
+them (docs/decisions.md, "Plain's AI, never 'AI provider'"). Its words, a draft pending his
+approval (`TeamWording.consentBody`):
+
+```
+┌──────────────────────────────────────┐
+│ Answers with AI                      │
+│ Plain's AI can answer here from      │
+│ Plain's help. Your question goes to  │
+│ Plain Team, with this chat's         │
+│ questions and answers from the last  │
+│ day, from any of your devices. If    │
+│ you tap Share when it asks, it also  │
+│ gets your Plain and iOS versions,    │
+│ your iPhone or iPad model and your   │
+│ language. The _Privacy Policy_ says  │
+│ who processes it and what is kept.   │
+│      [ No Thanks ]  [ Continue ]     │
+└──────────────────────────────────────┘
+```
+
+The consent stays tied to the provider (as built): the record is kept in this phone's help log
+and, on the bot, per account (`assist_consent`: provider, state, card version, epoch). The app
+shows the card again when the server's provider differs from the one the yes was for; the bot
+answers only under a yes for its current provider. A new provider asks again with the same card;
+only the policy changes. The card version (`FixedChoices.teamConsentCardVersion`) stays 1: no
+TestFlight build has shown the card. The forum reports above are the open risk of this change; the
+link to the policy that names the provider is the answer if review asks (docs/decisions.md, "No AI
+provider's name in the app").
 
 ### 10.6 App Privacy label
 
@@ -1361,8 +1412,10 @@ The eval runs through the production path on the dev server. `cmd/plain-team-eva
 `team_q` questions to the dev bot with an `eval` object (run id, fault, canned reply, scripted
 history). The dev bot answers through the production code and sends back a `team_eval` trace
 (stage, sent, the answer and the model's raw reply, articles, places, hashes, usage, cost, time);
-rubric rows are graded on the server with `team_eval_grade`. The provider key never leaves the
-dev bot's Railway variables: no key on a Mac, in CI or in the repository.
+rubric rows are graded on the server with `team_eval_grade`, and every reply in the model's own
+words is graded for faithfulness to its articles (`"check": "faith"`, `assist/faith.go`). The
+provider key never leaves the dev bot's Railway variables: no key on a Mac, in CI or in the
+repository.
 
 - **Only on dev, only the eval account.** The bot reads an `eval` object only when
   `PLAIN_TEAM_ENV` is dev and the sender is in `PLAIN_TEAM_EVAL_ACCOUNTS`; anyone else's is
@@ -1645,6 +1698,7 @@ to Plain Team's devices, no copy to the sender's other devices; strict JSON of p
 | `team_report` | `v` 1, `id` (uuid), `subject` (1 to 80), `words` (1 to 2,000), `version` ("1.0"), `build` (int), `ios` ("27.2"), `device` (`phone-small`, `phone-large`, `tablet`), `lang` ("en"), `contact` (bool: true from every build with the card, whose text says he may reply; the bot sends a "fixed" line only when true) |
 | `team_q` | `v` 1, `id` (uuid), `text` (1 to 500), `build` (int), `lang`, `provider` (the id the person agreed to), `epoch` (int), `expires` (unix seconds, sent time + 5) |
 | `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int) |
+| `team_forget` | `v` 1 and nothing else (owner, 2026-12-10, "Delete my copy too"). The person deleted the chat on this phone. Class `control`. The bot deletes its copy of that sender's chat at once (§9.5) and says nothing. The phone keeps it owed until the server took it, and holds it while Plain Team is blocked (team-assistant-next.md §3) |
 
 **Messages from Plain Team** are `text` bodies with a `team` member:
 `{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed"|"notice","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;

@@ -494,6 +494,18 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - The intro promises only what this screen can do: "Made for iPhone Duo" shows only on a phone
   that folds: UIKit's `UIHingeInteraction` reports a hinge, or the window is a foldable's (a
   vertical bar edge, or both size classes regular). Never the device model.
+- No AI provider's name anywhere the app shows or ships (owner, 2026-12-10: "dont mention
+  anythgin about or llm provider in the UI as that cold change int he future"): not on a card,
+  in a setting, in VoiceOver, in the help or the release notes, and not in Plain Team's answers.
+  The app calls it Plain's AI, or the Plain Team AI, and never says "AI provider" (owner,
+  2026-12-10). The consent card's small Privacy Policy link is where the processor is named; no
+  answer or article repeats the policy (owner: "no need for so much mention of the policy").
+- Plain Team's voice (owner, 2026-12-10: "short like a cool company employee DMing you"): first
+  person, contractions, one or two short sentences, the answer first. No corporate phrases ("I'm
+  unable to", "please note", "as an AI"), no policy mentions, at most one exclamation mark, no
+  emoji unless the person used one. Never pretends to be a person or claims feelings; says so when
+  it doesn't know. Spanish the same: tú, casual, short. The guardrails do not relax, only the words. The search engines ChatGPT and Perplexity are search engines, not the provider, and
+  keep their names. `scripts/provider-name-lint.py` enforces it (docs/testing.md).
 - A feature that is off reads "<Feature> is off for Plain"; one Screen Time blocks reads
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,
   which has room, is "Open Settings".
@@ -603,8 +615,8 @@ Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: 
   changing size follow on the same spring; under Reduce Motion it fades. Nothing else moves: a
   pick, a mention arriving and a tap have no animation of their own.
 - **In a bubble:** the person's name, semibold, in the accent on others' bubbles; on the user's
-  own bubble the text's own color. A mention of the user carries a soft wash. A tap opens the
-  person; VoiceOver: "Open Ana".
+  own bubble the text's own color. A mention of the user looks the same, with no wash behind it
+  (owner, 2026-12-10). A tap opens the person; VoiceOver: "Open Ana".
 - **The list:** `@` before the count of a group that mentions the user, until read.
 
 ## Hidden messages (2026-12-08, hidden-media lane)

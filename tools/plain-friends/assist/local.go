@@ -24,7 +24,7 @@ const (
 // and SMALLTALK_EXTRA_WORDS; helpStop and smallTalkFiller its STOP and
 // SMALLTALK_FILLER (copied by hand; local_test.go checks them against the
 // script).
-var smallTalkOrder = []string{"person", "who", "rough", "thanks", "hello"}
+var smallTalkOrder = []string{"person", "bot", "who", "rough", "thanks", "hello"}
 
 const smallTalkExtraWords = 3
 
@@ -112,10 +112,15 @@ var defaultPhrases = map[string][]string{
 	"thanks": {"thanks", "thank you", "thx", "ty", "gracias", "muchas gracias"},
 	"hello":  {"hi", "hello", "hey", "hola", "buenas"},
 	"who":    {"who are you", "what are you", "who is this", "quien eres", "que eres"},
-	"person": {"are you a real person", "are you real", "are you human", "are you a human", "are you a bot", "is this a bot",
+	"person": {"are you a real person", "are you real", "are you human", "are you a human",
 		"eres una persona", "eres una persona real", "eres real", "eres humano"},
+	"bot":     {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
 	"rough":   {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
 	"problem": {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
+	// Not a local answer: the bot reads it only to flag the AI answer before
+	// it (PhraseWrong, flags.go).
+	"wrong": {"that's wrong", "that is wrong", "you're wrong", "wrong answer", "not what i asked", "that's not right", "incorrect",
+		"eso no es", "no es eso", "está mal", "te equivocas", "incorrecto", "no funciona así"},
 }
 
 // phrases returns a group's phrases in every language, folded.
@@ -142,7 +147,7 @@ func (h *Help) phrases(group string) [][]string {
 }
 
 // Classify returns the local decision for a message: LocalSafety,
-// LocalPassOn, a small-talk group ("person", "who", "rough", "thanks",
+// LocalPassOn, a small-talk group ("person", "bot", "who", "rough", "thanks",
 // "hello"), or "" when the provider may see it.
 func (h *Help) Classify(text string) string {
 	words := phraseFold(text)
@@ -242,7 +247,7 @@ func (h *Help) matchesPhrase(group, _ string, text string) bool {
 // localOutcome turns a local decision into what the chat shows: the bundle's
 // fixed line for it (or the built-in one). No line means send nothing.
 func (h *Help) localOutcome(decision, lang string) Outcome {
-	kind := map[string]string{LocalSafety: KindSafety, LocalPassOn: KindReport, "person": KindIdentity, "who": KindIdentity,
+	kind := map[string]string{LocalSafety: KindSafety, LocalPassOn: KindReport, "person": KindIdentity, "bot": KindIdentity, "who": KindIdentity,
 		"rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk}[decision]
 	line := h.Line(decision, lang)
 	if kind == "" || line == "" {

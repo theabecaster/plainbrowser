@@ -76,21 +76,23 @@ final class PlainTeamTests: XCTestCase {
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 5), "the ready card")
         send.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Sent. Abe reads these himself.")).element(boundBy: 1)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with Abe. He reads these himself.")).element(boundBy: 1)
             .waitFor(timeout: 5), "the second Sent line")
         shot("team-sent")
     }
 
-    /// Cloud answers offered: the first question shows the consent card naming the provider;
-    /// Continue sends it and the answer comes back with its card.
+    /// Cloud answers offered: the first question shows the consent card, which names no provider
+    /// with a small Privacy Policy link under it (owner, 2026-12-10); Sure sends it and the answer comes
+    /// back with its card.
     func testTheConsentCardThenACloudAnswer() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
         ask("where do I keep my cards", in: app)
         let yes = app.buttons["team.consent.yes"].firstMatch
         XCTAssertTrue(yes.waitFor(timeout: 3), "the consent card")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "OpenAI's AI can answer here")).firstMatch.exists,
-                      "it names the provider")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain's AI here. OK if I read")).firstMatch.exists,
+                      "the card's words")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.exists, "the Privacy Policy link")
         shot("team-consent")
         tapOnceStill(yes, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
@@ -112,7 +114,7 @@ final class PlainTeamTests: XCTestCase {
         let share = app.buttons["team.device.share"].firstMatch
         XCTAssertTrue(share.waitFor(timeout: 5), "the device card")
         XCTAssertTrue(app.buttons["team.device.notNow"].firstMatch.exists, "Not Now beside Share")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "can I see these details?")).firstMatch.exists,
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Can I see these?")).firstMatch.exists,
                       "the fixed ask")
         let rows = app.descendants(matching: .any).matching(identifier: "team.device.row")
         XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH 'Plain '")).firstMatch.exists, "the version row")

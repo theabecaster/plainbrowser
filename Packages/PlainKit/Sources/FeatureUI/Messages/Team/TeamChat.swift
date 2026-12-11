@@ -167,25 +167,6 @@ nonisolated public struct TeamConsent: Codable, Hashable, Sendable {
     public var epoch: Int
 }
 
-/// A provider as the consent card names it (§10.2, §10.5): checked against each provider's terms
-/// at build time (design §4.4, §4.6); a provider not listed is never offered.
-nonisolated public enum TeamProviders {
-    public struct Info: Sendable, Equatable {
-        public var name: String
-        /// How long the provider keeps what it is sent, in days (its terms).
-        public var days: Int
-    }
-
-    public static func info(_ id: String) -> Info? {
-        switch id {
-        case "openai": Info(name: "OpenAI", days: 30)
-        case "anthropic": Info(name: "Anthropic", days: 30)
-        case "gemini": Info(name: "Google", days: 55)
-        default: nil
-        }
-    }
-}
-
 /// What the chat needs from the network and the account, so the real service and the fixtures
 /// drive the same chat.
 @MainActor
@@ -405,7 +386,10 @@ public final class TeamChat {
         _ = await readTrust()
         if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
             lastAssistCheck = Date()
-            provider = await transport.assistProvider().flatMap { TeamProviders.info($0) == nil ? nil : $0 }
+            // The app never names the provider (owner, 2026-12-10): its id only ties the person's
+            // answer to it, so a new provider asks again. The server picks it; the privacy policy
+            // names it.
+            provider = await transport.assistProvider().flatMap { $0.isEmpty ? nil : $0 }
         }
         answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
         refreshes += 1
@@ -1179,13 +1163,15 @@ nonisolated public enum TeamWording {
     public static let reportTitle = "Send to Abe"
     public static let reportFooter = "He gets this by email and may reply here."
     public static let consentTitle = "Answers with AI"
-    public static let continueTitle = "Continue"
+    /// The consent card's yes, in Plain Team's voice (owner, 2026-12-10: casual, short).
+    public static let consentYes = "Sure"
     public static let noThanks = "No Thanks"
     public static let aiAnswers = "AI Answers"
 
-    // Device details on request (docs/research/team-assistant-next.md §2). Every string below is a
-    // draft: pending owner approval (2026-12-10). Plain Team's server holds the same ask lines
-    // (tools/plain-friends/assist/device.go, deviceAskLines); its test reads them here.
+    // Device details on request (docs/research/team-assistant-next.md §2). The ask lines are in
+    // Plain Team's casual voice (owner, 2026-12-10); the card under them shows every detail that
+    // would go. Plain Team's server holds the same ask lines (tools/plain-friends/assist/device.go,
+    // deviceAskLines); its test reads them here.
     public static let share = "Share"
     public static let notNow = "Not Now"
     public static let shared = "Shared"
@@ -1194,21 +1180,22 @@ nonisolated public enum TeamWording {
     /// The ask's fixed line for its reason, in the question's language (English or Spanish).
     public static func deviceAsk(_ reason: TeamDeviceReason, lang: String) -> String {
         switch (reason, lang == "es") {
-        case (.version, false): "To check this for your version, can I see these details?"
-        case (.version, true): "Para comprobarlo en tu versión, ¿puedo ver estos datos?"
-        case (.screen, false): "It depends on your device. Can I see these details?"
+        case (.version, false): "Can I see these? Then I can check your version."
+        case (.version, true): "¿Puedo ver estos datos? Así lo miro en tu versión."
+        case (.screen, false): "Depends on your device. Can I see these?"
         case (.screen, true): "Depende de tu dispositivo. ¿Puedo ver estos datos?"
-        case (.problem, false): "To look into this, can I see these details?"
-        case (.problem, true): "Para revisarlo, ¿puedo ver estos datos?"
+        case (.problem, false): "Can I see these? They'll help me look into it."
+        case (.problem, true): "¿Puedo ver estos datos? Me ayudan a revisarlo."
         }
     }
 
-    /// The consent card's words (§10.5), naming the provider and what it keeps.
-    public static func consentBody(provider: String) -> String {
-        let info = TeamProviders.info(provider)
-        let name = info?.name ?? provider
-        let keeps = info.map { " \(name) keeps them up to \($0.days) days and doesn't train on them." } ?? ""
-        return "\(name)'s AI can answer here from Plain's help. When you send a question, it goes to \(name) through Plain Team, with this chat's questions and answers from the last day, from any of your devices.\(keeps)"
-    }
+    /// The consent card's words (§10.5), approved by the owner verbatim (2026-12-10: "short like a
+    /// cool company employee DMing you"). Plain's own AI: no provider's name, not the words "AI
+    /// provider". Under them, the small `consentLink`; the policy names who processes questions and
+    /// what is kept. The device details are not here: the device card asks at that moment and
+    /// shows its four rows.
+    public static let consentBody = "Plain's AI here. OK if I read your question and the last day of this chat?"
+    /// The small link under `consentBody`: the words that open the privacy policy.
+    public static let consentLink = "Privacy Policy"
 
 }

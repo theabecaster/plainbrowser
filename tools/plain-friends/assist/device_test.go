@@ -134,7 +134,7 @@ func TestDeviceAskIsAFixedLineAndCapped(t *testing.T) {
 	// The next question, with the card unanswered: never two asks in a row.
 	// The model asking anyway gets the fixed "not sure" line.
 	out, _ = s.Handle(ctx, deviceQ(c, "q2", "and on the iPad?"))
-	if f.lastRequest().DeviceAsk || out.Kind != KindUnknown || out.Text != "Not sure. I can pass it to Abe." || out.AI {
+	if f.lastRequest().DeviceAsk || out.Kind != KindUnknown || out.Text != "Not sure on that one. Want me to pass it to Abe?" || out.AI {
 		t.Fatalf("over the cap: offered %v, %+v", f.lastRequest().DeviceAsk, out)
 	}
 	if s.countOf(t, CountDeviceCapped) != 1 {
@@ -172,7 +172,7 @@ func TestDeviceOffRemovesTheKind(t *testing.T) {
 	if strings.Contains(SchemaTextFor(req), KindDevice) || strings.Contains(Prompt(req), "<device") {
 		t.Fatal("off, the kind or the block is in the request")
 	}
-	if out.Kind == KindDevice || (out.Send && out.Text != "Not sure. I can pass it to Abe.") {
+	if out.Kind == KindDevice || (out.Send && out.Text != "Not sure on that one. Want me to pass it to Abe?") {
 		t.Fatalf("off, a device reply went: %+v", out)
 	}
 	// The variable: only "on" turns it on.

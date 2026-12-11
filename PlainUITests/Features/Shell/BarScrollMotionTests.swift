@@ -95,6 +95,13 @@ final class BarScrollMotionTests: XCTestCase {
         // time is always judged.
         var judged = false
         for attempt in 1...4 where !judged {
+            if attempt > 1 {
+                // Room to hide the bar again: the tries before ran the page toward its end, where
+                // the bar comes back by itself.
+                webView.swipeDown(velocity: .fast)
+                webView.swipeDown(velocity: .fast)
+                waitForRest(state)
+            }
             check(attempt == 1 ? "fast flick down for the reveal" : "fast flick down for reveal \(attempt)", probe, state, reaches: 1.9) {
                 webView.swipeUp(velocity: .fast)
             }
@@ -130,25 +137,35 @@ final class BarScrollMotionTests: XCTestCase {
                 if attempt == 4 { XCTFail("one-step reveal: the reveal's frame was not sampled in 4 tries") }
                 continue
             }
-            // The frame after it shows what the reveal's frame set (the drawn rect is a frame
-            // behind): without it on time the screen's reveal is unseen, and it is tried again.
-            guard first + 1 < reveal.count, reveal[first + 1].time - revealFrame.time <= 1.5 * tick else {
-                summaries.append(String(format: "one-step reveal, try %d: the frame after the reveal's was not sampled on time, tried again", attempt))
-                if attempt == 4 { XCTFail("one-step reveal: the frame after the reveal's was not sampled on time in 4 tries") }
+            // Drawn as set, on screen: the reveal's frame draws its own glass or the last frame's
+            // (the hidden bar's), and the frame after draws the reveal's glass or its own. Opening
+            // the field holds the main thread (about 120 ms in every run), so the frame after is
+            // often late: drawn then as neither, it may show a model set in the stall, and the
+            // reveal is tried again. A glass still drawn hidden a frame after the reveal fails,
+            // late or not.
+            guard first + 1 < reveal.count else {
+                summaries.append(String(format: "one-step reveal, try %d: no frame after the reveal's, tried again", attempt))
+                if attempt == 4 { XCTFail("one-step reveal: no frame after the reveal's in 4 tries") }
                 continue
             }
             let next = reveal[first + 1]
-            judged = true
-            // Drawn as set, on screen: the reveal's frame draws its own glass or the last frame's
-            // (the hidden bar's), the frame after draws the reveal's or its own. A glass left
-            // hidden on the screen while its model is back fails here.
-            let pairs: [(Sample, CGRect?)] = [(revealFrame, before?.model), (next, revealFrame.model)]
-            for (s, last) in pairs {
-                let ok = distance(s.drawn, s.model) <= 1.5 || last.map { distance(s.drawn, $0) <= 1.5 } == true
-                XCTAssertTrue(ok, String(format: "one-step reveal: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f",
-                                         s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                                         s.model.minX, s.model.minY, s.model.width, s.model.height))
+            func drawn(_ s: Sample) -> String {
+                String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                       s.model.minX, s.model.minY, s.model.width, s.model.height)
             }
+            let revealAsSet = distance(revealFrame.drawn, revealFrame.model) <= 1.5
+                || before.map { distance(revealFrame.drawn, $0.model) <= 1.5 } == true
+            let nextAsSet = distance(next.drawn, next.model) <= 1.5 || distance(next.drawn, revealFrame.model) <= 1.5
+            let stillHidden = before.map { distance(next.drawn, $0.model) <= 1.5 } == true
+            if !nextAsSet && !stillHidden && next.time - revealFrame.time > 1.5 * tick {
+                summaries.append(String(format: "one-step reveal, try %d: the frame after the reveal's late (%.0f ms) and drawn as no sampled model, tried again",
+                                        attempt, (next.time - revealFrame.time) * 1000))
+                if attempt == 4 { XCTFail("one-step reveal: the frame after the reveal's late and unread in 4 tries") }
+                continue
+            }
+            judged = true
+            XCTAssertTrue(revealAsSet, "one-step reveal, the reveal's frame: \(drawn(revealFrame))")
+            XCTAssertTrue(nextAsSet && !stillHidden, "one-step reveal, the frame after: \(drawn(next))\(stillHidden ? " (still hidden)" : "")")
             let m = revealFrame.model
             XCTAssertLessThanOrEqual(distance(m, resting), 1,
                                      String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",

@@ -81,7 +81,9 @@ func TestOperatorJSON(t *testing.T) {
 		t.Fatalf("human history: %s", out)
 	}
 	// The previous build's log rows name no account (review 58): a hold and
-	// a removal of a comment still hers count; one of a comment gone does not.
+	// a removal of a comment still hers, logged before the upgrade, count;
+	// one of a comment gone does not.
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now().Add(time.Hour))
 	old := e.post(ana, "before the upgrade")
 	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments auto-hold', $2), ($1, 'comments remove', $3), ($1, 'comments remove', $4)`,
 		e.clock.Now(), old.String()+": 3 reporters (accounts 7+ days old, active, not banned, not blocked by the author)", old.String(), ids.NewV4().String())
@@ -282,10 +284,16 @@ func TestBackfillRepairsAppeals(t *testing.T) {
 		t.Fatal("a waiting appeal on an inactive decision")
 	}
 	// A new ban of Cat while an old build's lifted ban left her decision
-	// active: repaired, not a raw error, and the object matches the database.
+	// active: refused until the backfill decides again (the account changed
+	// since that decision), then it bans, and the object matches the database.
 	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "x")
 	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, cat.id)
 	_ = e.bucket.Delete(t.Context(), "banned/"+cat.id.String()+".json")
+	e.refused("changed since this decision", "ban", "@cat", "--rule", "6", "--reason", "again", "--rev", e.banRev(cat))
+	if e.bucket.Has("banned/" + cat.id.String() + ".json") {
+		t.Fatal("a refused ban wrote its object")
+	}
+	e.mustOps("notices", "backfill")
 	e.mustOps("ban", "@cat", "--rule", "6", "--reason", "again", "--rev", e.banRev(cat))
 	if e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active'`, cat.id) != 1 ||
 		e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'reversed'`, cat.id) != 1 {
@@ -421,11 +429,11 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	held := e.clock.Now()
 	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, c)
 	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments hold', $2)`, held, c.String())
-	e.refused("a previous build restored it", "appeals", "reverse", first.ID, "--account", "@ana", "--rev", "1")
-	e.refused("a previous build restored it", "comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "1")
+	e.refused("changed since this decision", "appeals", "reverse", first.ID, "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "1")
 	// A delayed restore of the first hold, plain or as a mistake, never lifts the hold in force.
-	e.refused("a previous build restored it", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
-	e.refused("a previous build restored it", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1", "--mistake")
+	e.refused("changed since this decision", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1", "--mistake")
 	if e.state(c) != "held" {
 		t.Fatal("a refused command changed the comment")
 	}
@@ -460,8 +468,8 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, d)
 	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), d.String())
-	e.refused("a previous build restored it", "comments", "restore", d.String(), "--account", "@ana", "--rev", "1")
-	e.refused("a previous build restored it", "comments", "unsilence", d.String(), "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "comments", "restore", d.String(), "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "comments", "unsilence", d.String(), "--account", "@ana", "--rev", "1")
 	// A silent removal (rule 6) the previous build restored and removed again: a delayed
 	// unsilence of it is refused for that, not for being quiet.
 	q := e.post(ana, "bulk words")
@@ -472,7 +480,7 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, q)
 	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), q.String())
-	e.refused("a previous build restored it", "comments", "unsilence", q.String(), "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "comments", "unsilence", q.String(), "--account", "@ana", "--rev", "1")
 	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "removed 2") || !strings.Contains(out, "events reversed 2") {
 		t.Fatalf("backfill of the removals: %s", out)
 	}
@@ -481,9 +489,10 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 		t.Fatal("the removal in force has no decision of its own")
 	}
 	// The previous build restores and holds a third comment again, and its
-	// thread expires before any backfill: the decision stands alone, and an
-	// answer to its appeal is not refused (there is no restriction left to
-	// lift, and the backfill cannot reach it).
+	// thread expires before any backfill: an answer is refused until the
+	// daily job's backfill takes the decision as it stands, alone (nothing
+	// is left to restore); then it applies. The count outlives the comment
+	// while the decision names it.
 	f := e.post(ana, "third words")
 	e.mustOps("comments", "hold", f.String(), "--account", "@ana")
 	fev := e.commentEvent(f)
@@ -492,10 +501,10 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, f)
 	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, f)
 	e.exec(`DELETE FROM comments WHERE id = $1`, f)
-	// The retention job drops the count of a comment that is gone.
+	e.refused("changed since this decision", "appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "1")
 	e.runJob("expire_mod_events")
-	if e.count(`SELECT count(*) FROM comment_lifts WHERE comment_id = $1`, f) != 0 {
-		t.Fatal("the count of a comment that is gone is kept")
+	if e.str(`SELECT n || ':' || last FROM target_changes WHERE target = 'c:' || $1::text`, f) != "4:delete" {
+		t.Fatal("the count of a gone comment a decision names is not kept")
 	}
 	e.mustOps("appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "1")
 	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, fev.ID) != "reversed" {
@@ -524,8 +533,8 @@ func TestASilentDecisionGoesNinetyDaysAfterTheAction(t *testing.T) {
 
 // This build's command waits behind a previous build's transaction that
 // restored a held comment and held it again (its row lock), then sees the
-// lift it counted: the first hold's decision is not taken as current.
-func TestADecisionWaitingBehindARestoreSeesItsLift(t *testing.T) {
+// changes it counted: the first hold's decision is not taken as current.
+func TestADecisionWaitingBehindARestoreSeesItsChanges(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	c := e.post(ana, "words")
@@ -560,10 +569,44 @@ func TestADecisionWaitingBehindARestoreSeesItsLift(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "a previous build restored it") {
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "changed since this decision") {
 		t.Fatalf("remove after the restore: %v", err)
 	}
 	if e.state(c) != "held" {
 		t.Fatal("the refused removal changed the comment")
+	}
+}
+
+// Review 59: a log row Delete Account cleared names no account, like the
+// previous build's rows. It never counts for the next account that posts
+// under its comment's id: only a row logged before the upgrade counts, and
+// only for a comment that was there when it was logged.
+func TestAClearedLogRowNeverCountsForTheNextAuthor(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now().Add(-time.Hour))
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "words")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	if err := e.app.Auth.DeleteWithoutSession(t.Context(), ana.id, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM ops_log WHERE command = 'comments hold' AND account_id IS NULL AND note = $1`, c.String()) != 1 {
+		t.Fatal("the deletion did not clear the hold's log row")
+	}
+	repost := func(id ids.ID) {
+		now := e.clock.Now()
+		e.exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, $2, $3, 'mine now', '\x00', 'visible', '\x00000000', $4, $4, $5)`, id, host, ben.id, now, now.Add(365*day))
+	}
+	repost(c)
+	if out := e.mustOps("account", "history", "@ben"); strings.Contains(out, "REPEAT") {
+		t.Fatalf("ben counts ana's cleared hold: %s", out)
+	}
+	// A row from before the upgrade counts only for a comment that was there then.
+	d := ids.NewV7(e.clock.Now())
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 3, $2)`, e.clock.Now().Add(-2*time.Hour), d.String())
+	repost(d)
+	if out := e.mustOps("account", "history", "@ben"); strings.Contains(out, "REPEAT") {
+		t.Fatalf("ben counts an older removal of his comment's id: %s", out)
 	}
 }

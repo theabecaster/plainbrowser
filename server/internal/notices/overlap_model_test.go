@@ -32,13 +32,16 @@ import (
 // The previous build's steps are its SQL, as origin/dev's comments, ops and
 // auth packages write it. A failure names the seed and the steps.
 func TestOverlapModel(t *testing.T) {
-	seeds := []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
-	for i := range 3 {
+	var seeds []int64
+	for i := range 24 {
+		seeds = append(seeds, int64(i+1))
+	}
+	for i := range 4 {
 		seeds = append(seeds, time.Now().UnixNano()+int64(i))
 	}
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
-			runOverlap(t, seed, 70)
+			runOverlap(t, seed, 120)
 		})
 	}
 }
@@ -442,7 +445,7 @@ func (m *overlap) backfill() {
 		if n := m.e.count(`SELECT count(*) FROM mod_events e LEFT JOIN target_changes t
 				ON t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END
 			WHERE e.state = 'active' AND e.kind IN ('comment', 'ban')
-				AND NOT (e.changes_seen = coalesce(t.n, 0) OR (t.last = 'delete' AND e.changes_seen = t.n - 1))`); n != 0 {
+				AND NOT (e.changes_seen = coalesce(t.n, 0) OR coalesce(t.last = 'delete' AND e.changes_seen = t.n - 1, false))`); n != 0 {
 			m.fail("I3: %d active decisions are not their target's after the backfill", n)
 		}
 	}

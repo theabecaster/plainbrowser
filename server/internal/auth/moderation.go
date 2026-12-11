@@ -219,9 +219,8 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 		if a != nil {
 			// modevents' lock order: the comments (the ban's step), then the
 			// report the ban rests on, then the decisions. An active ban
-			// decision on an account that is not banned (a previous build
-			// lifted the ban) is repaired first, so the new one can be
-			// recorded.
+			// decision on an account that is not banned is not its ban (a
+			// previous build lifted it): the ban waits for the backfill.
 			if report != nil {
 				if err := modevents.KeepReports(ctx, tx, modevents.ReportKindOf(basis), []ids.ID{report.ID}, now); err != nil {
 					return err
@@ -230,9 +229,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 			if stale, err := modevents.ActiveBan(ctx, tx, id); err != nil {
 				return err
 			} else if stale != nil {
-				if err := modevents.RepairStaleBan(ctx, tx, stale, now); err != nil {
-					return err
-				}
+				return modevents.ErrMoved
 			}
 		}
 		// The report, locked now (after the comments, in modevents' lock
@@ -408,6 +405,9 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		}
 		var ev *modevents.Event
 		if a != nil {
+			// A decision that is not the account's ban now (a previous build
+			// lifted and replaced it) never authorizes lifting the ban that
+			// replaced it: ErrMoved, until the backfill decides again.
 			if ev, err = modevents.ActiveBan(ctx, tx, id); err != nil {
 				return err
 			}
@@ -415,16 +415,6 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		res.Event = ev
 		if u.Event != nil && (ev == nil || ev.ID != *u.Event) {
 			return errors.New("refused: that decision is not the account's standing ban (read it again). Nothing changed")
-		}
-		// A decision that is not the account's ban now (a previous build
-		// lifted and replaced it) never authorizes lifting the ban that
-		// replaced it: the backfill repairs it first.
-		if ev != nil {
-			if current, err := modevents.BanIsCurrent(ctx, tx, ev); err != nil {
-				return err
-			} else if !current {
-				return modevents.ErrBanMoved
-			}
 		}
 		if err := modevents.CheckRev(ev, u.Rev); err != nil {
 			return err
@@ -512,11 +502,6 @@ func (s *Service) UpholdBan(ctx context.Context, account, event ids.ID, rev int,
 		}
 		if err := modevents.CheckRev(ev, &rev); err != nil {
 			return err
-		}
-		if current, err := modevents.BanIsCurrent(ctx, tx, ev); err != nil {
-			return err
-		} else if !current {
-			return modevents.ErrBanMoved
 		}
 		if err := modevents.Uphold(ctx, tx, ev, code, note, by, s.now()); err != nil {
 			return err

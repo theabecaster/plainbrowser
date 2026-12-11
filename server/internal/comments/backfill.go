@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/modevents"
 )
 
@@ -69,6 +70,34 @@ func BackfillDecisions(ctx context.Context, pool interface {
 			continue // gone since the read: nothing to decide
 		}
 		if err != nil {
+			return total, err
+		}
+		total.Add(k)
+	}
+	// A decision whose comment is gone, under the account's guard (as an
+	// answer to it takes it), its row seen absent there.
+	for _, id := range t.Alone {
+		var k modevents.Counts
+		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			k = modevents.Counts{}
+			var account, comment ids.ID
+			err := tx.QueryRow(ctx, `SELECT account_id, comment_id FROM mod_events WHERE id = $1`, id).Scan(&account, &comment)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := guard(ctx, tx, account); err != nil {
+				return err
+			}
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1)`, comment).Scan(&exists); err != nil || exists {
+				return err
+			}
+			k, err = modevents.BackfillAlone(ctx, tx, id)
+			return err
+		}); err != nil {
 			return total, err
 		}
 		total.Add(k)

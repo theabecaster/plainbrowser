@@ -12,15 +12,20 @@
 -- for these few statements, until it commits: ACCESS EXCLUSIVE on the three
 -- report tables (a NOT NULL column with a constant default, no table
 -- rewrite, and a trigger each) and on sanctions (small, written only by
--- ban and unban; a column), and SHARE ROW EXCLUSIVE on comments (a trigger:
--- reads go on, writes wait). Nothing else in this transaction. Past 3
--- seconds of waiting for any one lock it rolls back and db.Migrate tries
--- again, as 0018 does; accounts are never locked.
+-- ban and unban; a column), and SHARE ROW EXCLUSIVE on comments and on
+-- accounts (a trigger each: reads and row locks go on, writes wait).
+-- Nothing else in this transaction. Past 3 seconds of waiting for any one
+-- lock it rolls back and db.Migrate tries again, as 0018 does.
 --
--- The comments trigger counts each lifted hold or removal (held or removed
--- to visible, by any build) in comment_lifts, in the restoring transaction,
--- under the comment's row lock. It is here, before any decision exists, so
--- every lift after a decision is counted (modevents.CommentIsCurrent).
+-- The change count of a moderation target (target_changes): a comment
+-- ('c:<id>') counts every insert, delete and change of its state or of
+-- whether it has text; an account ('b:<id>') every change of its ban. The
+-- triggers count in the changing transaction, under the row's lock,
+-- whichever build writes. A decision notes its target's count (0032), and
+-- is the target's only while the two agree (modevents.Lock): the previous
+-- build changes targets without decisions during the deploy overlap, and
+-- what it changed no longer matters, only that it did. They are here,
+-- before any decision exists, so every change after a decision is counted.
 --
 -- The id triggers (review 51) refuse a new comment or report whose id a
 -- decision, a hold or a keep still names, whichever build writes it: the
@@ -58,18 +63,41 @@ CREATE TRIGGER comment_reports_rev BEFORE UPDATE ON comment_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
 CREATE TRIGGER ai_reports_rev BEFORE UPDATE ON ai_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
-CREATE TABLE comment_lifts (
-    comment_id uuid PRIMARY KEY,
-    n          bigint NOT NULL
+-- A row outlives its comment (a thread that expired), so a decision of a
+-- comment that is gone still compares with it; the retention job drops a
+-- row nothing names any more. last is the last change's kind: a decision
+-- whose comment's only change since is its deletion still stands, alone.
+CREATE TABLE target_changes (
+    target text PRIMARY KEY,
+    n      bigint NOT NULL,
+    last   text NOT NULL CHECK (last IN ('insert', 'update', 'delete'))
 );
-CREATE FUNCTION comment_lifted() RETURNS trigger AS $$
+CREATE FUNCTION target_changed() RETURNS trigger AS $$
+DECLARE
+    k text;
 BEGIN
-    INSERT INTO comment_lifts (comment_id, n) VALUES (NEW.id, 1)
-    ON CONFLICT (comment_id) DO UPDATE SET n = comment_lifts.n + 1;
-    RETURN NEW;
+    IF TG_TABLE_NAME = 'accounts' THEN
+        k := 'b:' || NEW.id;
+    ELSIF TG_OP = 'DELETE' THEN
+        k := 'c:' || OLD.id;
+    ELSE
+        k := 'c:' || NEW.id;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        -- A new comment's id has no count; one taken again after a delete
+        -- moves the count its earlier comment left.
+        UPDATE target_changes SET n = n + 1, last = 'insert' WHERE target = k;
+    ELSE
+        INSERT INTO target_changes (target, n, last) VALUES (k, 1, lower(TG_OP))
+        ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = EXCLUDED.last;
+    END IF;
+    RETURN NULL;
 END $$ LANGUAGE plpgsql;
-CREATE TRIGGER comments_lifted AFTER UPDATE OF state ON comments FOR EACH ROW
-    WHEN (OLD.state IN ('held', 'removed') AND NEW.state = 'visible') EXECUTE FUNCTION comment_lifted();
+CREATE TRIGGER comments_changed AFTER INSERT OR DELETE ON comments FOR EACH ROW EXECUTE FUNCTION target_changed();
+CREATE TRIGGER comments_state_changed AFTER UPDATE OF state, body ON comments FOR EACH ROW
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR (OLD.body IS NULL) <> (NEW.body IS NULL)) EXECUTE FUNCTION target_changed();
+CREATE TRIGGER accounts_ban_changed AFTER UPDATE OF banned_at, ban_rule ON accounts FOR EACH ROW
+    WHEN (OLD.banned_at IS DISTINCT FROM NEW.banned_at OR OLD.ban_rule IS DISTINCT FROM NEW.ban_rule) EXECUTE FUNCTION target_changed();
 
 CREATE FUNCTION mod_id_unused() RETURNS trigger AS $$
 DECLARE

@@ -92,6 +92,8 @@ var (
 	ErrNotActive     = errors.New("refused: the decision is no longer active (reversed, retracted or closed). Nothing changed")
 	ErrAppealWaiting = errors.New("refused: an appeal of this decision waits; answer it with appeals uphold or appeals reverse. Nothing changed")
 	ErrNoAppeal      = errors.New("refused: no appeal of the current decision waits. Nothing changed")
+	// ErrMoved: the target changed since this decision (Lock).
+	ErrMoved = errors.New("refused: the target changed since this decision (a previous build changed it without a decision); run notices backfill, then read it again. Nothing changed")
 )
 
 // Event is one row of mod_events.
@@ -186,19 +188,78 @@ func Get(ctx context.Context, q db.Querier, id ids.ID) (*Event, error) {
 	return Scan(q.QueryRow(ctx, `SELECT `+Columns+` FROM mod_events WHERE id = $1`, id))
 }
 
-// Lock reads one event FOR UPDATE.
+// The one rule for a decision and its target (a comment, or an account's
+// ban). Triggers count every change of a target in target_changes, in the
+// changing transaction, whichever build writes it (0031): a comment's
+// insert, delete, state, and whether it has text; an account's ban. A
+// decision notes the count at each of its revisions (0032): this build
+// changes the target first and the decision after, in one transaction. A
+// decision describes its target while the two agree, or while the only
+// change since is the comment row's deletion (its thread expired: the
+// decision stands alone; an id taken again after it never agrees). A
+// count that moved on means the previous build changed the target without
+// a decision during the deploy overlap; what it did does not matter. Every
+// path that acts on a decision locks it through Lock, ActiveForComment or
+// ActiveBan, which refuse such a decision with ErrMoved; the outbox
+// (LockSend) drops its notices; the backfill decides again.
+const currentSQL = `(e.changes_seen = coalesce(t.n, 0) OR coalesce(t.last = 'delete' AND e.changes_seen = t.n - 1, false))`
+
+// fromTarget joins a decision (e) to its target's count (t).
+const fromTarget = ` FROM mod_events e LEFT JOIN target_changes t
+	ON t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id WHEN 'ban' THEN 'b:' || e.account_id END `
+
+// lock locks one decision FOR UPDATE and says whether it is its target's.
+func lock(ctx context.Context, tx pgx.Tx, where string, arg any) (*Event, bool, error) {
+	var current bool
+	ev, err := Scan(tx.QueryRow(ctx, `SELECT `+Columns+`, `+currentSQL+fromTarget+`WHERE `+where+` FOR UPDATE OF e`, arg), &current)
+	return ev, current, err
+}
+
+func checked(ev *Event, current bool, err error) (*Event, error) {
+	if err != nil || ev == nil {
+		return ev, err
+	}
+	if !current {
+		return nil, ErrMoved
+	}
+	return ev, nil
+}
+
+// Lock locks one event FOR UPDATE; ErrMoved when its target changed since.
 func Lock(ctx context.Context, tx pgx.Tx, id ids.ID) (*Event, error) {
-	return Scan(tx.QueryRow(ctx, `SELECT `+Columns+` FROM mod_events WHERE id = $1 FOR UPDATE`, id))
+	return checked(lock(ctx, tx, `e.id = $1`, id))
 }
 
-// ActiveForComment locks the active event of a comment, or returns nil.
+// LockSend locks one event for the outbox, which drops the notices of one
+// whose target changed since (current false) instead of refusing.
+func LockSend(ctx context.Context, tx pgx.Tx, id ids.ID) (ev *Event, current bool, err error) {
+	return lock(ctx, tx, `e.id = $1`, id)
+}
+
+// ActiveForComment locks the active event of a comment, or returns nil;
+// ErrMoved when the comment changed since it.
 func ActiveForComment(ctx context.Context, tx pgx.Tx, comment ids.ID) (*Event, error) {
-	return Scan(tx.QueryRow(ctx, `SELECT `+Columns+` FROM mod_events WHERE comment_id = $1 AND kind = 'comment' AND state = 'active' FOR UPDATE`, comment))
+	return checked(lock(ctx, tx, activeComment, comment))
 }
 
-// ActiveBan locks the active ban event of an account, or returns nil.
+// ActiveBan locks the active ban event of an account, or returns nil;
+// ErrMoved when the account's ban changed since it.
 func ActiveBan(ctx context.Context, tx pgx.Tx, account ids.ID) (*Event, error) {
-	return Scan(tx.QueryRow(ctx, `SELECT `+Columns+` FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active' FOR UPDATE`, account))
+	return checked(lock(ctx, tx, activeBan, account))
+}
+
+const (
+	activeComment = `e.comment_id = $1 AND e.kind = 'comment' AND e.state = 'active'`
+	activeBan     = `e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active'`
+)
+
+// adopt makes a decision its target's again without a new revision: the
+// backfill's word for one whose comment is gone, or whose change it cannot
+// name, so the operator can answer it.
+func adopt(ctx context.Context, tx pgx.Tx, e *Event) error {
+	_, err := tx.Exec(ctx, `UPDATE mod_events e SET changes_seen = coalesce((SELECT t.n FROM target_changes t
+		WHERE t.target = CASE e.kind WHEN 'comment' THEN 'c:' || e.comment_id ELSE 'b:' || e.account_id END), 0) WHERE e.id = $1`, e.ID)
+	return err
 }
 
 // CheckRev compares the operator's revision with the active decision's.
@@ -766,10 +827,12 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 	return e, queue(ctx, tx, e, true, a.Now)
 }
 
-// RepairStaleBan reverses an active ban decision of an account that is not
-// banned (a previous build lifted the ban during a deploy, or a crash), and
-// answers its waiting appeal, before a new ban is recorded.
-func RepairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
+// repairStaleBan reverses an active ban decision that is not the account's
+// ban now (a previous build lifted the ban, or lifted it and banned again,
+// during a deploy), and answers its waiting appeal. The push and the email
+// ("open again") go only when the account is open: a ban in force gets its
+// own decision, and nobody is told it ended.
+func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', reversed_at = $2, rev = rev + 1, toast_rev = rev + 1, changed_at = $2
 		WHERE id = $1`, e.ID, now); err != nil {
 		return err
@@ -778,8 +841,10 @@ func RepairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) err
 		return err
 	}
 	e.State, e.Rev = StateReversed, e.Rev+1
-	if err := queue(ctx, tx, e, true, now); err != nil {
-		return err
+	if !banned {
+		if err := queue(ctx, tx, e, true, now); err != nil {
+			return err
+		}
 	}
 	return dropHolds(ctx, tx, e.ID)
 }
@@ -955,14 +1020,17 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 // Counts is what a backfill did.
 type Counts struct {
 	Bans, Hidden, Removed, Reversed, Orphans, Closed, HeldToRemoved int64
+	// Alone: decisions of comments that are gone, taken as they stand
+	// (BackfillAlone).
+	Alone int64
 	// ReportEntries: reporters' entries added or corrected for reports a
 	// previous build closed during the deploy (ReportEntryTargets).
 	ReportEntries int64
 }
 
 func (c Counts) String() string {
-	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d; reporters' entries added or corrected %d",
-		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans, c.HeldToRemoved, c.ReportEntries)
+	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d; reporters' entries added or corrected %d; decisions of gone comments taken as they stand %d",
+		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans, c.HeldToRemoved, c.ReportEntries, c.Alone)
 }
 
 // Add sums two counts.
@@ -975,6 +1043,7 @@ func (c *Counts) Add(o Counts) {
 	c.Closed += o.Closed
 	c.HeldToRemoved += o.HeldToRemoved
 	c.ReportEntries += o.ReportEntries
+	c.Alone += o.Alone
 }
 
 // ReportEntryTarget is a closed report whose reporter has no entry, or an
@@ -1090,24 +1159,12 @@ func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, no
 type Targets struct {
 	// Bans are accounts whose ban and active ban decision disagree.
 	Bans []ids.ID
-	// Comments are comments whose state and active decision disagree.
+	// Comments are comments whose state and active decision disagree, or
+	// whose active decision is not theirs now.
 	Comments []ids.ID
-}
-
-// BanIsCurrent says whether an active ban decision is the account's ban
-// now: banned at the decision's time under its rule. A previous build,
-// during a deploy, can lift a ban and ban again (or under another rule)
-// without touching decisions; until the backfill repairs that, the old
-// decision is neither answered nor sent. The caller holds the account's
-// row.
-func BanIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
-	var current bool
-	err := tx.QueryRow(ctx, `SELECT coalesce(banned_at = $2 AND ban_rule IS NOT DISTINCT FROM $3, false) FROM accounts WHERE id = $1`,
-		e.Account, e.At, e.Rule).Scan(&current)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return current, err
+	// Alone are active comment decisions whose comment is gone and that are
+	// not its now (the previous build changed it before its thread expired).
+	Alone []ids.ID
 }
 
 // AutoReporters is how many people's reports an automatic hold needs
@@ -1135,60 +1192,42 @@ func autoHoldReporters(note string) int {
 	return v
 }
 
-// CommentIsCurrent says whether an active comment decision is still the
-// comment's. A previous build knows nothing of decisions: when it lifted
-// the restriction after this decision was made (the comment's count in
-// comment_lifts, kept by a trigger in the restoring transaction, is past
-// the one the decision noted: no clock or log order involved) and then held
-// or removed it again, this decision stands for a restriction that was
-// lifted, and the one in force now has none yet (BackfillComment gives it
-// one). This build's own restore reverses the decision in that same
-// transaction.
-func CommentIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
-	if e.Comment == nil {
-		return true, nil
-	}
-	var stale bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comment_lifts l, mod_events e WHERE e.id = $2
-			AND l.comment_id = $1 AND l.n > e.lifts_seen)`, *e.Comment, e.ID).Scan(&stale)
-	return !stale, err
-}
-
-// ErrCommentMoved refuses to act on a comment decision that is not the
-// comment's now (CommentIsCurrent).
-var ErrCommentMoved = errors.New("refused: the comment changed since this decision (a previous build restored it and decided again); run notices backfill, then read it again. Nothing changed")
-
-// ErrBanMoved refuses an answer to a ban decision that is not the account's
-// ban now (BanIsCurrent).
-var ErrBanMoved = errors.New("refused: the account's ban changed since this decision (a previous build lifted it or banned again); run notices backfill, then read it again. Nothing changed")
-
-// FindTargets reads the targets, without locks.
+// FindTargets reads the targets, without locks. The removed comments are
+// read with the log of removals once (a note is the comment's id), only for
+// comments with no active decision.
 func FindTargets(ctx context.Context, q db.Querier, now time.Time) (Targets, error) {
 	var t Targets
 	rows, err := q.Query(ctx, `SELECT a.id FROM accounts a WHERE a.banned_at IS NOT NULL
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')
-		UNION SELECT e.account_id FROM mod_events e JOIN accounts a ON a.id = e.account_id
-			WHERE e.kind = 'ban' AND e.state = 'active' AND (a.banned_at IS NULL OR e.at <> a.banned_at OR e.rule IS DISTINCT FROM a.ban_rule)
+		UNION SELECT e.account_id`+fromTarget+`JOIN accounts a ON a.id = e.account_id
+			WHERE e.kind = 'ban' AND e.state = 'active'
+			AND (NOT `+currentSQL+` OR a.banned_at IS NULL OR e.at <> a.banned_at OR e.rule IS DISTINCT FROM a.ban_rule)
 		ORDER BY 1`)
 	if t.Bans, err = collectIDs(rows, err); err != nil {
 		return t, err
 	}
-	rows, err = q.Query(ctx, `SELECT c.id FROM comments c JOIN accounts a ON a.id = c.account_id WHERE c.state = 'held'
+	rows, err = q.Query(ctx, `WITH removed AS MATERIALIZED (SELECT c.id FROM comments c JOIN accounts a ON a.id = c.account_id
+				WHERE c.state = 'removed' AND c.body IS NOT NULL
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')),
+			l AS (SELECT DISTINCT ON (x.note) x.note, x.at FROM ops_log x JOIN removed r ON x.note = r.id::text
+				WHERE x.command = 'comments remove' ORDER BY x.note, x.at DESC, x.id DESC)
+		SELECT c.id FROM comments c JOIN accounts a ON a.id = c.account_id WHERE c.state = 'held'
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')
-		UNION SELECT c.id FROM comments c JOIN accounts a ON a.id = c.account_id
-			JOIN LATERAL (SELECT x.at FROM ops_log x WHERE x.command = 'comments remove' AND x.note = c.id::text
-				ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true
-			WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > $1::timestamptz - interval '90 days'
-			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND (e.state = 'active' OR e.changed_at >= l.at))
-		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
-			WHERE e.kind = 'comment' AND e.state = 'active' AND c.state IN ('held', 'removed')
-			AND EXISTS (SELECT 1 FROM comment_lifts l WHERE l.comment_id = c.id AND l.n > e.lifts_seen)
-		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
-			WHERE e.kind = 'comment' AND e.state = 'active' AND (c.state = 'visible'
+		UNION SELECT r.id FROM removed r JOIN l ON l.note = r.id::text
+			WHERE l.at > $1::timestamptz - interval '90 days'
+			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = r.id AND e.kind = 'comment' AND e.changed_at >= l.at)
+		UNION SELECT e.comment_id`+fromTarget+`JOIN comments c ON c.id = e.comment_id
+			WHERE e.kind = 'comment' AND e.state = 'active' AND (NOT `+currentSQL+` OR c.state = 'visible'
 				OR (c.state IN ('removed', 'deleted') AND c.body IS NULL)
 				OR (e.phase = 'hidden' AND c.state = 'removed'))
 		ORDER BY 1`, now)
-	t.Comments, err = collectIDs(rows, err)
+	if t.Comments, err = collectIDs(rows, err); err != nil {
+		return t, err
+	}
+	rows, err = q.Query(ctx, `SELECT e.id`+fromTarget+`WHERE e.kind = 'comment' AND e.state = 'active' AND NOT `+currentSQL+`
+			AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = e.comment_id)
+		ORDER BY 1`)
+	t.Alone, err = collectIDs(rows, err)
 	return t, err
 }
 
@@ -1253,16 +1292,17 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 			}
 		}
 	}
-	ev, err := ActiveBan(ctx, tx, account)
+	ev, current, err := lock(ctx, tx, activeBan, account)
 	if err != nil {
 		return c, err
 	}
-	if banned != nil && ev != nil && (!ev.At.Equal(*banned) || ev.Rule == nil || rule == nil || *ev.Rule != *rule) {
-		// The decision is of an earlier ban: a previous build lifted it and
-		// banned again, or changed the rule. It ends as reversed, and the
-		// ban now gets its own decision below.
+	if banned != nil && ev != nil && (!current || !ev.At.Equal(*banned) || ev.Rule == nil || rule == nil || *ev.Rule != *rule) {
+		// The decision is not of the ban in force: a previous build lifted
+		// it and banned again, or changed the rule. It ends as reversed,
+		// quietly (the account is closed), and the ban now gets its own
+		// decision below.
 		c.Reversed++
-		if err := RepairStaleBan(ctx, tx, ev, now); err != nil {
+		if err := repairStaleBan(ctx, tx, ev, true, now); err != nil {
 			return c, err
 		}
 		ev = nil
@@ -1270,7 +1310,7 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 	switch {
 	case banned == nil && ev != nil:
 		c.Reversed++
-		return c, RepairStaleBan(ctx, tx, ev, now)
+		return c, repairStaleBan(ctx, tx, ev, false, now)
 	case banned != nil && ev == nil && rule != nil:
 		rev, err := nextRev(ctx, tx, `account_id = $1 AND kind = 'ban'`, account)
 		if err != nil {
@@ -1314,33 +1354,19 @@ type Comment struct {
 
 // BackfillComment decides one comment's decision again. The caller holds
 // the author's guard, the comment's root, the comment and its reports
-// (comments' moves' locks); this takes the decision's row next.
+// (comments' moves' locks); this takes the decision's row next. A decision
+// that is not the comment's now (the previous build changed it) is decided
+// from what the comment is: undone when it is visible, closed when its
+// author deleted it, the removal when a hold was removed, and replaced by
+// the hold in force when the comment is held again. Each tells the person
+// as the live command would.
 func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) (Counts, error) {
 	var c Counts
-	ev, err := ActiveForComment(ctx, tx, cm.ID)
+	ev, current, err := lock(ctx, tx, activeComment, cm.ID)
 	if err != nil {
 		return c, err
 	}
-	// A previous build restored the comment after this decision and held or
-	// removed it again: the decision was reversed then (as comments restore
-	// does, with its notices), and the restriction in force now is a new
-	// decision with its own appeal, made below from that build's log.
 	replaced := false
-	if ev != nil && (cm.State == "held" || cm.State == "removed") {
-		current, err := CommentIsCurrent(ctx, tx, ev)
-		if err != nil {
-			return c, err
-		}
-		if !current {
-			c.Reversed++
-			// Not readable now: the restriction in force is the new decision.
-			restored := false
-			if _, err := Reverse(ctx, tx, ev, Reversal{Restored: &restored, By: "server", Now: now}); err != nil {
-				return c, err
-			}
-			ev, replaced = nil, true
-		}
-	}
 	if ev != nil {
 		switch {
 		case cm.State == "visible":
@@ -1363,7 +1389,12 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 				return c, err
 			}
 			if rule == nil {
-				return c, nil // no log row to name the rule: left for the operator
+				// No log row names the rule: left for the operator, who can
+				// answer the hold's decision now (appeals uphold --rule).
+				if current {
+					return c, nil
+				}
+				return c, adopt(ctx, tx, ev)
 			}
 			// The removal is decided when that build made it, not now: its
 			// evidence and its 180 days count from then, even a time a little
@@ -1392,7 +1423,27 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 				return c, err
 			}
 			return c, queue(ctx, tx, ev, false, now)
+		case current:
+			return c, nil
+		case cm.State == "held" || cm.State == "removed":
+			// A previous build lifted the restriction and held or removed the
+			// comment again: the decision was reversed then (as comments
+			// restore does, with its notices), and the restriction in force is
+			// a new decision with its own appeal, made below from that build's
+			// log.
+			c.Reversed++
+			restored := false // not readable now: the restriction in force is the new decision
+			if _, err := Reverse(ctx, tx, ev, Reversal{Restored: &restored, By: "server", Now: now}); err != nil {
+				return c, err
+			}
+			ev, replaced = nil, true
+		default:
+			// Changed in a way no state shows: the decision is the comment's
+			// again.
+			return c, adopt(ctx, tx, ev)
 		}
+	}
+	if ev != nil {
 		return c, nil
 	}
 	if cm.Account == nil || cm.Body == nil {
@@ -1458,6 +1509,22 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 		return c, err
 	}
 	return c, holdReports(ctx, tx, e.ID, ReportComment, reports, e.At)
+}
+
+// BackfillAlone decides again an active decision whose comment is gone and
+// that is not its comment's: a previous build changed the comment before
+// its thread expired. Nothing is left to restore or remove, so the
+// decision stands alone, as it is, for the operator to answer. The caller
+// holds the account's guard and saw the comment row absent (a gone id is
+// never taken again while a decision names it).
+func BackfillAlone(ctx context.Context, tx pgx.Tx, event ids.ID) (Counts, error) {
+	var c Counts
+	ev, current, err := lock(ctx, tx, `e.id = $1`, event)
+	if err != nil || ev == nil || current || ev.State != StateActive {
+		return c, err
+	}
+	c.Alone++
+	return c, adopt(ctx, tx, ev)
 }
 
 // lastRemoval is the rule and time of a comment's last removal in ops_log.
@@ -1528,6 +1595,13 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 		}
 		c.Add(k)
 	}
+	for _, id := range t.Alone {
+		k, err := BackfillAlone(ctx, tx, id)
+		if err != nil {
+			return c, err
+		}
+		c.Add(k)
+	}
 	return c, nil
 }
 
@@ -1564,7 +1638,13 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')
 			AND (e.appeal_until IS NULL OR e.appeal_until < $1)
 			AND ((e.seen_rev >= e.rev AND e.changed_at < $1::timestamptz - interval '90 days') OR e.changed_at < $1::timestamptz - interval '365 days')`,
-		`DELETE FROM comment_lifts l WHERE NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = l.comment_id)`,
+		// A target's count goes once nothing can compare with it: its comment
+		// is gone and no decision names it, or its account is gone (with its
+		// decisions). A comment's count stays while its row does.
+		`DELETE FROM target_changes t WHERE (t.target LIKE 'c:%'
+				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid))
+			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid))`,
 		`DELETE FROM mod_targets t WHERE (t.target LIKE 'c:%' AND NOT EXISTS (SELECT 1 FROM comments c WHERE 'c:' || c.id = t.target))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target))`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,

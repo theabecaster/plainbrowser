@@ -107,22 +107,29 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		tokensGone = nil
 		now := s.now()
-		// A ban's sends hold its account's row first (as a ban does, before
-		// its decision): a new ban of the account waits for this send, so
-		// the later-ban check below sees every ban made before it goes.
+		// The target's row first (as every change of it does, before its
+		// decision): a ban's account, a comment's row while it exists. A
+		// change of the target, by either build, waits for this send, so the
+		// decision's check below holds until it goes.
 		var kind string
-		if err := tx.QueryRow(ctx, `SELECT kind FROM mod_events WHERE id = $1`, o.event).Scan(&kind); errors.Is(err, pgx.ErrNoRows) {
+		var comment *ids.ID
+		if err := tx.QueryRow(ctx, `SELECT kind, comment_id FROM mod_events WHERE id = $1`, o.event).Scan(&kind, &comment); errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		} else if err != nil {
 			return err
 		}
-		if kind == modevents.KindBan {
+		switch {
+		case kind == modevents.KindBan:
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, o.account); err != nil {
+				return err
+			}
+		case comment != nil:
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM comments WHERE id = $1 FOR SHARE`, *comment); err != nil {
 				return err
 			}
 		}
 		// The decision's lock first, then the row (design §6's order).
-		ev, err := modevents.Lock(ctx, tx, o.event)
+		ev, current, err := modevents.LockSend(ctx, tx, o.event)
 		if err != nil || ev == nil {
 			return err
 		}
@@ -149,7 +156,11 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 			_, err := tx.Exec(ctx, `UPDATE mod_outbox SET state = $2, outcome = $3, done_at = $4 WHERE id = $1`, o.id, state, outcome, now)
 			return err
 		}
-		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev {
+		// A decision its target moved past (a previous build changed it, or
+		// this build decided again) says nothing true any more: never an
+		// "open again" while the account is closed, a "restored" while the
+		// comment is held.
+		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev || !current {
 			return finish("cancelled", "moved_on")
 		}
 		// A day from the row's creation, whatever its retries' times: never
@@ -159,38 +170,6 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 				return finish("failed", "expired")
 			}
 			return finish("cancelled", "stale")
-		}
-		// A later ban of the account replaces what this one says: a
-		// reopening (or an answer) still waiting to go never arrives after
-		// the account was closed again.
-		if ev.Kind == modevents.KindBan {
-			var later bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND id <> $2
-				AND (at > $3 OR (at = $3 AND id > $2)))`, ev.Account, ev.ID, ev.At).Scan(&later); err != nil {
-				return err
-			}
-			if !later && ev.State == modevents.StateReversed {
-				// A reopening of an account that is closed again (a previous
-				// build's ban makes no decision): never "open again" while it
-				// is not. Read under the account's row lock taken above.
-				var banned bool
-				if err := tx.QueryRow(ctx, `SELECT banned_at IS NOT NULL FROM accounts WHERE id = $1`, ev.Account).Scan(&banned); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-				later = banned
-			}
-			if !later && ev.State == modevents.StateActive {
-				// An active ban that is not the account's ban now (a
-				// previous build's unban and ban): the backfill repairs it.
-				current, err := modevents.BanIsCurrent(ctx, tx, ev)
-				if err != nil {
-					return err
-				}
-				later = !current
-			}
-			if later {
-				return finish("cancelled", "moved_on")
-			}
 		}
 		// From the first try on the person may be told: --mistake no longer
 		// retracts, even after these rows are gone.

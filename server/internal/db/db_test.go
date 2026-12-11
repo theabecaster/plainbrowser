@@ -836,8 +836,8 @@ func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
 // the old build holds a write on a comment, the migration's queued lock holds
 // every other comment write behind it; it gives up after 3 seconds instead,
 // rolls back and is tried again, so another comment write goes through, and
-// the deploy goes on once the old write ends. Once in, a lifted hold is
-// counted for that comment.
+// the deploy goes on once the old write ends. Once in, a change of the
+// comment's state is counted for it.
 func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -915,8 +915,8 @@ func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT n FROM comment_lifts WHERE comment_id = $1`, held).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("lifts %d: %v", n, err)
+	if err := pool.QueryRow(ctx, `SELECT n FROM target_changes WHERE target = 'c:' || $1::uuid`, held).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("changes %d: %v", n, err)
 	}
 }
 
@@ -980,7 +980,7 @@ func TestTheIDTriggersGuardOnceDecisionsExist(t *testing.T) {
 
 // 0032's backfill waits behind an open transaction of the previous build
 // that restored a held comment and held it again, then makes that comment's
-// decision with the lift it counted: the decision is the hold in force.
+// decision with the changes it counted: the decision is the hold in force.
 func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -1035,13 +1035,13 @@ func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
 	if err := <-migrated; err != nil {
 		t.Fatal(err)
 	}
-	var seen, lifts int
-	if err := pool.QueryRow(ctx, `SELECT e.lifts_seen, l.n FROM mod_events e JOIN comment_lifts l ON l.comment_id = e.comment_id
-		WHERE e.comment_id = $1 AND e.state = 'active'`, comment).Scan(&seen, &lifts); err != nil {
+	var seen, changes int
+	if err := pool.QueryRow(ctx, `SELECT e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'c:' || e.comment_id
+		WHERE e.comment_id = $1 AND e.state = 'active'`, comment).Scan(&seen, &changes); err != nil {
 		t.Fatal(err)
 	}
-	if seen != 1 || lifts != 1 {
-		t.Fatalf("the decision noted %d lifts of %d: it is not the hold in force", seen, lifts)
+	if seen != 2 || changes != 2 {
+		t.Fatalf("the decision noted %d changes of %d: it is not the hold in force", seen, changes)
 	}
 }
 
@@ -1049,7 +1049,7 @@ func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
 // scan: a comment visible at that scan (here while the scan waits on another
 // held comment's row), held right after, then restored in a transaction
 // still open when the decisions are made, is waited for and read again.
-// One restored and held again gets a decision that notes that lift; one left
+// One restored and held again gets a decision that notes those changes; one left
 // visible gets none.
 func TestModNoticesMigrationLocksWhatEachDecisionReads(t *testing.T) {
 	ctx := context.Background()
@@ -1136,13 +1136,13 @@ func TestModNoticesMigrationLocksWhatEachDecisionReads(t *testing.T) {
 	if err := <-migrated; err != nil {
 		t.Fatal(err)
 	}
-	var seen, lifts int
-	if err := pool.QueryRow(ctx, `SELECT e.lifts_seen, l.n FROM mod_events e JOIN comment_lifts l ON l.comment_id = e.comment_id
-		WHERE e.comment_id = $1 AND e.state = 'active'`, rehold).Scan(&seen, &lifts); err != nil {
+	var seen, changes int
+	if err := pool.QueryRow(ctx, `SELECT e.changes_seen, t.n FROM mod_events e JOIN target_changes t ON t.target = 'c:' || e.comment_id
+		WHERE e.comment_id = $1 AND e.state = 'active'`, rehold).Scan(&seen, &changes); err != nil {
 		t.Fatal(err)
 	}
-	if seen != 1 || lifts != 1 {
-		t.Fatalf("the decision noted %d lifts of %d: it is not the hold in force", seen, lifts)
+	if seen != 3 || changes != 3 {
+		t.Fatalf("the decision noted %d changes of %d: it is not the hold in force", seen, changes)
 	}
 	var stale int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE comment_id = $1`, lifted).Scan(&stale); err != nil || stale != 0 {

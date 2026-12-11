@@ -276,7 +276,7 @@ func TestABanSendWaitsForABanUnderWay(t *testing.T) {
 	e.seen(ana, ev.ID, ev.Rev)
 	e.mustOps("unban", "@ana", "--rev", itoa(ev.Rev))
 	e.clock.Advance(10 * time.Minute)
-	// A ban under way: the account's row is taken, its decision not yet written.
+	// A ban under way: the account's row is taken and banned, its decision not yet written.
 	tx, err := e.app.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -302,6 +302,9 @@ func TestABanSendWaitsForABanUnderWay(t *testing.T) {
 	}
 	if !waited {
 		t.Fatal("the send never waited for the ban")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now()); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, rule, at, state, rev, toast_rev, seen_rev, changed_at)
 		VALUES ($1, $2, 'ban', 3, $3, 'active', 1, 1, 0, $3)`, ids.NewV7(e.clock.Now()), ana.id, e.clock.Now()); err != nil {
@@ -485,7 +488,7 @@ func TestABanThePreviousBuildBannedAgainIsRepaired(t *testing.T) {
 	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, ana.id)
 	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
 	e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, ana.id, e.clock.Now())
-	e.refused("ban changed since this decision", "appeals", "uphold", old, "--account", "@ana", "--rev", "1", "--answer", "kept")
+	e.refused("changed since this decision", "appeals", "uphold", old, "--account", "@ana", "--rev", "1", "--answer", "kept")
 	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "ban events added 1") || !strings.Contains(out, "events reversed 1") {
 		t.Fatalf("backfill: %s", out)
 	}
@@ -660,7 +663,7 @@ func TestAnUnbanOfAReplacedBanIsRefused(t *testing.T) {
 	old := e.banEvent(ana)
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 2 WHERE id = $1`, ana.id, e.clock.Now())
-	e.refused("ban changed since this decision", "unban", "@ana", "--rev", itoa(old.Rev))
+	e.refused("changed since this decision", "unban", "@ana", "--rev", itoa(old.Rev))
 	if e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, ana.id) != 1 {
 		t.Fatal("the replacement ban was lifted")
 	}
@@ -1012,15 +1015,15 @@ func TestAPreviousBuildNeverTakesANamedID(t *testing.T) {
 		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, m, d, ben.id, host, ana.id, now)
 	e.post(ben, "a new comment")
 	// Past the database (its trigger off, as on a database before report_revisions): the
-	// decision on ana's comment never acts on ben's.
+	// decision on ana's comment never acts on ben's, whose insert moved the id's count.
 	e.exec(`ALTER TABLE comments DISABLE TRIGGER comments_id_unused`)
 	e.exec(insert, c, host, ben.id, comments.AuthorTag(host, ben.id), now, now.Add(365*day))
 	e.exec(`ALTER TABLE comments ENABLE TRIGGER comments_id_unused`)
 	// Removed by the previous build too, so a restore reaches the decision.
 	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
 	before := e.snapshot()
-	e.refused("names a comment by someone else", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1")
-	e.refused("names a comment by someone else", "appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1")
+	e.refused("changed since this decision", "appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "1")
 	// The comment's own commands already check its author against --account.
 	e.refused("the comment's author is not the account given", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
 	if e.snapshot() != before {

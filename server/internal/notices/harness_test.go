@@ -301,7 +301,7 @@ func (e *env) rows() string {
 	var s string
 	if err := e.app.Pool.QueryRow(context.Background(), `SELECT concat_ws('|',
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comments t),
-		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comment_lifts t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM target_changes t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_events t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_targets t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_appeals t),

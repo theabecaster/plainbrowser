@@ -254,11 +254,17 @@ func (e *Env) counts12m(ctx context.Context, account ids.ID) (counts12m, error) 
 	since := e.Clock.Now().AddDate(-1, 0, 0)
 	// A row the previous build logged names no account (its automatic hold
 	// never did, its commands not always): it counts when its note's
-	// comment is still the account's. One whose comment has gone (thread
-	// expired, deleted) cannot be told apart and is not counted.
-	const mine = `(l.account_id = $1 OR (l.account_id IS NULL AND EXISTS (SELECT 1 FROM comments c WHERE c.account_id = $1
-		AND c.id = CASE WHEN split_part(l.note, ':', 1) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-			THEN split_part(l.note, ':', 1)::uuid END)))`
+	// comment is still the account's, was there when the row was logged,
+	// and the row is from before this feature's migration. A row logged
+	// since that names no account is one Delete Account cleared: it never
+	// comes back under the account that takes its comment's id next. One
+	// whose comment has gone (thread expired, deleted) cannot be told apart
+	// and is not counted.
+	const mine = `(l.account_id = $1 OR (l.account_id IS NULL
+		AND l.at < (SELECT m.applied_at FROM schema_migrations m WHERE m.name = 'mod_notices')
+		AND EXISTS (SELECT 1 FROM comments c WHERE c.account_id = $1 AND c.created_at <= l.at
+			AND c.id = CASE WHEN split_part(l.note, ':', 1) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+				THEN split_part(l.note, ':', 1)::uuid END)))`
 	err := e.Pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM ops_log l WHERE `+mine+` AND l.at > $2 AND l.command IN ('comments hold', $3)),
 		(SELECT count(*) FROM ops_log l WHERE `+mine+` AND l.at > $2 AND l.command = 'comments remove'),

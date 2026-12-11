@@ -278,18 +278,11 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 // checkTarget checks the operator's --rev for a hold or a removal: the
 // active decision's revision, or with none active, the comment's last
 // decision's (none when it never had one): a delayed command never decides
-// again after a restore it did not see.
+// again after a restore it did not see. An active decision the comment
+// moved past was refused when it was locked (modevents.ActiveForComment).
 func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.Event, rev *int) error {
 	if ev != nil {
-		if err := modevents.CheckRev(ev, rev); err != nil {
-			return err
-		}
-		if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
-			return err
-		} else if !current {
-			return modevents.ErrCommentMoved
-		}
-		return nil
+		return modevents.CheckRev(ev, rev)
 	}
 	last, err := modevents.CommentRev(ctx, tx, comment)
 	if err != nil {
@@ -297,31 +290,6 @@ func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.E
 	}
 	return modevents.CheckNew(last, rev)
 }
-
-// checkCurrent refuses an active comment decision that is no longer the
-// comment's (modevents.CommentIsCurrent): nothing is acted on until the
-// backfill gives the comment its decision. A comment row by another author
-// than the decision's is not the comment it was made on (an id taken again:
-// the database refuses that since report_revisions, so this is the last line). Nil ev
-// passes; nil c (its thread expired) checks only the lifts.
-func checkCurrent(ctx context.Context, tx pgx.Tx, ev *modevents.Event, c *row) error {
-	if ev == nil {
-		return nil
-	}
-	if c != nil && (c.Account == nil || *c.Account != ev.Account) {
-		return ErrIDTaken
-	}
-	if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
-		return err
-	} else if !current {
-		return modevents.ErrCommentMoved
-	}
-	return nil
-}
-
-// ErrIDTaken refuses a comment decision whose comment id now names another
-// person's comment (checkCurrent).
-var ErrIDTaken = errors.New("refused: the comment's id now names a comment by someone else, not the one decided on. Nothing changed")
 
 // Silent is a silent removal's two requirements (design §3): rule 6 and
 // the operator's written reason.
@@ -445,10 +413,6 @@ func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
 			return err
 		}
-		// A decision a previous build's restore left behind lifts nothing now.
-		if err := checkCurrent(ctx, tx, ev, c); err != nil {
-			return err
-		}
 		restored, err := restoreLocked(ctx, tx, c, root, t.Now)
 		if err != nil {
 			return err
@@ -495,10 +459,6 @@ func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Res
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
 			return err
 		}
-		// A decision a previous build's restore left behind is not unsilenced.
-		if err := checkCurrent(ctx, tx, ev, c); err != nil {
-			return err
-		}
 		reports, err := collectIDs(tx.Query(ctx, `SELECT id FROM comment_reports WHERE comment_id = $1 AND outcome = 'removed'`, c.ID))
 		if err != nil {
 			return err
@@ -510,8 +470,8 @@ func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Res
 
 // onEvent runs fn on a comment event under design §6's locks: the
 // comment's when its row exists (moveGuarded), else the account's guard
-// alone; then the event row. It refuses an event of another account, and
-// one that is not the comment's active decision.
+// alone; then the event row. It refuses an event of another account, one
+// that is not active, and one its comment moved past (modevents.Lock).
 func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn func(tx pgx.Tx, ev *modevents.Event, c, root *row) error) error {
 	var seen *modevents.Event
 	if err := db.Tx(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -540,13 +500,6 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 		}
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
 			return err
-		}
-		// Only while the comment exists: once its thread expired there is
-		// no restriction an answer could lift, and the backfill cannot reach it.
-		if c != nil {
-			if err := checkCurrent(ctx, tx, ev, c); err != nil {
-				return err
-			}
 		}
 		return fn(tx, ev, c, root)
 	}
@@ -656,9 +609,14 @@ func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Ta
 }
 
 // closeOnDelete is E9: the author deleted a held or removed comment. Its
-// decision closes (quietly) and a waiting appeal is withdrawn.
+// decision closes (quietly) and a waiting appeal is withdrawn. One the
+// comment moved past before (a previous build) is left to the backfill,
+// which closes it: the author's deletion goes on.
 func closeOnDelete(ctx context.Context, tx pgx.Tx, c *row, now time.Time) error {
 	ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
+	if errors.Is(err, modevents.ErrMoved) {
+		return nil
+	}
 	if err != nil || ev == nil {
 		return err
 	}

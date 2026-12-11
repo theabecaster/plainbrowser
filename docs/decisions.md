@@ -13944,8 +13944,16 @@ research it and use the same method." The research, with dated sources and what 
   each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
 - **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
   lets go without acting (Messages).
+- **Superseded for the bar's buttons (2026-12-11, fix-page-sheet-landscape): a bar button with a
+  hold menu (Back, Forward, Tabs, New Tab) shows no viewer** (`BarButton.menu`). Another lane found
+  the tabs menu out of reach by touch at the accessibility sizes: the viewer took an ordinary hold
+  and the menu came only about a second in. The menu's own words grow with the text size, so it
+  is the large view of that control. More and Messages, which have no menu, keep the viewer.
+  `LargeContentViewerTests.testAOneSecondHoldOpensTheBarButtonsMenus` holds Back and Tabs for a
+  second. The pill's Reload, Page Appearance and Listen still show the viewer first (below);
+  they are the pill's, not the bar's, and are left for a follow-up.
 - **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
-  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  first, then the menu** (the bar's buttons: superseded above). The `UILargeContentViewerInteraction` header asks for this ("so that a
   user can read text in the large content viewer first"). UIKit already orders it so for a
   button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
   menu opens about a second into the hold, with the viewer gone (screen captures every half

@@ -565,6 +565,17 @@ final class BarButton: MenuReportingButton {
     /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
     var isActive = false
 
+    /// A button whose hold opens a menu (Back, Forward, Tabs, New Tab) shows no large-content
+    /// viewer: at the accessibility sizes the viewer took the hold and the menu came only about a
+    /// second in, so an ordinary hold never reached it (fix-page-sheet-landscape, 2026-12-11). The
+    /// menu's own words grow with the text size. Without a menu (More, Messages) the viewer stays.
+    override var menu: UIMenu? {
+        didSet {
+            let shows = menu == nil
+            if showsLargeContentViewer != shows { showsLargeContentViewer = shows }
+        }
+    }
+
     /// The red dot at the symbol's top trailing corner while Messages has something unread.
     func setDot(_ shown: Bool) {
         if shown, dot == nil {

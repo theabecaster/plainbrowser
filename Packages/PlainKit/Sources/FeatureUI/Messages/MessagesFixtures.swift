@@ -373,9 +373,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func loadEarlier(in conversation: UUID) async {}
 
     public func messages(in conversation: UUID) -> [ChatMessage] {
-        var messages = history[conversation] ?? []
-        // This phone's store order: a fixture's history came in as it stands, oldest first.
-        for index in messages.indices where messages[index].storeOrder == 0 { messages[index].storeOrder = Int64(index + 1) }
+        let messages = history[conversation] ?? []
         let hidesMedia = summary(conversation)?.hidesMedia ?? false
         // A quote of a hidden message says so until it is shown, as the engine's quotes do.
         let hidden = Set(messages.filter { HiddenMessages.isHidden($0, hidesMedia: hidesMedia) }.map(\.id))

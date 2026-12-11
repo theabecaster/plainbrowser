@@ -1,0 +1,105 @@
+import BrowserCore
+import Foundation
+import Testing
+@testable import FeatureUI
+
+/// Show All and the visit as others read it (docs/state-rules.md, "Messages: hidden messages",
+/// "Who else reads the visit"): Show All shows what is loaded at the tap; what pages in later
+/// comes covered, with its own Show All; `HiddenVisitState` mirrors each change with one signal.
+@MainActor
+@Suite struct HiddenVisitStateTests {
+    static let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
+
+    static func text(_ words: String, hidden: Bool = true) -> ChatMessage {
+        var m = ChatMessage(id: UUID(), sender: ana, isOwn: false, text: words, date: Date())
+        m.isHidden = hidden
+        return m
+    }
+
+    /// An older page that comes in after Show All comes covered: covers, never a silent mix, and
+    /// a second Show All shows it (lead, 2026-12-10).
+    @Test func anOlderPageAfterShowAllComesCovered() {
+        let loaded = [Self.text("b"), Self.text("c")]
+        let older = Self.text("a")
+        var visit = HiddenVisit()
+        visit.confirm()
+        visit.show(loaded.map(\.id), in: loaded)
+        #expect(visit.apply([older] + loaded, hidesMedia: false).map(\.isCovered) == [true, false, false])
+        // Something hidden shows: the header's word is Hide Again; the new cover's menu has Show All.
+        #expect(visit.headerAction([older] + loaded, hidesMedia: false) == .hideAgain)
+        visit.show([older.id], in: [older] + loaded)
+        #expect(visit.apply([older] + loaded, hidesMedia: false).map(\.isCovered) == [false, false, false])
+    }
+
+    /// The chat holds hidden messages not loaded here (its gallery may show them): no change of
+    /// the loaded history ends the visit for want of hidden messages.
+    @Test func hiddenMessagesElsewhereKeepTheVisit() {
+        let plain = [Self.text("x", hidden: false)]
+        var visit = HiddenVisit()
+        visit.confirm()
+        let galleryItem = UUID()
+        visit.show([galleryItem])
+        visit.endIfNothingHidden(plain, hidesMedia: false, hiddenElsewhere: true)
+        #expect(visit.shown == [galleryItem])
+        visit.endIfNothingHidden(plain, hidesMedia: false)
+        #expect(visit.shown.isEmpty && !visit.mayShow)
+    }
+
+    @Test func eachChangeIsSignalledOnceWithWhatItWas() {
+        let loaded = [Self.text("b"), Self.text("c")]
+        let state = HiddenVisitState()
+        var visit = HiddenVisit()
+        var revisions = [state.revision]
+        func record(_ end: HiddenVisitState.End? = nil) {
+            state.record(visit, hidesMedia: false, end: end)
+            revisions.append(state.revision)
+        }
+        visit.confirm()
+        visit.show([loaded[0].id], in: loaded)
+        record()
+        #expect(state.lastChange == .shown)
+        #expect(state.shownIDs == [loaded[0].id])
+        // Nothing changed: no signal.
+        record()
+        #expect(revisions.suffix(2).allSatisfy { $0 == revisions.last })
+        visit.show([loaded[1].id], in: loaded)
+        record()
+        #expect(state.lastChange == .shown)
+        visit.hide(loaded[0].id)
+        record()
+        #expect(state.lastChange == .coveredAgain)
+        visit.hide(loaded[1].id)
+        record()
+        visit.closeIfNothingShows(loaded, hidesMedia: false)
+        record()
+        #expect(state.lastChange == .closed, "hiding the last shown message")
+        visit.confirm()
+        visit.show([loaded[0].id], in: loaded)
+        record()
+        visit.end()
+        record(.hideAgain)
+        #expect(state.lastChange == .ended(.hideAgain))
+        #expect(!state.mayShow && state.shownIDs.isEmpty)
+        #expect(Set(revisions).count == revisions.count - 1, "one bump per change, none for no change")
+    }
+
+    /// A gallery item, judged without its whole message: hidden by its mark or by the chat's Hide
+    /// Media, covered until this visit shows it (a tap, or a Show All that found it loaded).
+    @Test func aGalleryItemIsJudgedByItsMarkTheChatAndTheVisit() {
+        let state = HiddenVisitState()
+        var visit = HiddenVisit()
+        state.record(visit, hidesMedia: true)
+        let photo = UUID(), text = UUID()
+        #expect(state.isCovered(id: photo, isHidden: false, carriesMedia: true))
+        #expect(!state.isCovered(id: text, isHidden: false, carriesMedia: false))
+        #expect(state.isCovered(id: text, isHidden: true, carriesMedia: false))
+        visit.confirm()
+        visit.show([photo])
+        state.record(visit, hidesMedia: true)
+        #expect(!state.isCovered(id: photo, isHidden: false, carriesMedia: true))
+        // A Hide made here before the store has it counts.
+        visit.hide(photo)
+        state.record(visit, hidesMedia: true)
+        #expect(state.isCovered(id: photo, isHidden: false, carriesMedia: false))
+    }
+}

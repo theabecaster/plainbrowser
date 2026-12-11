@@ -176,8 +176,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The visit as the chat's gallery (or anything else over the conversation) reads it: what is
     /// covered, what shows, one signal for each change (docs/state-rules.md).
     let hiddenState = HiddenVisitState()
-    /// Show All's reach taken at its tap while the ask is open (`showAllHidden`).
-    var showAllReachAsking: HiddenVisit.Reach?
         /// Why the visit is ending, while `endHiddenVisit` ends it.
     var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.

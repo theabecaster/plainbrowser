@@ -596,7 +596,6 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
-        message.storeOrder = item.storeOrder
         message.mentions = item.mentions.compactMap { m in
             UUID(uuidString: m.accountID).map {
                 ChatMention(

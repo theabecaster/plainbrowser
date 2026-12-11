@@ -111,7 +111,7 @@ nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
 
 extension HiddenCoverRule {
     /// A gallery item's message, asked by the visit's one rule.
-    func isCovered(_ item: ChatGalleryCoverQuery) -> Bool {
+    nonisolated func isCovered(_ item: ChatGalleryCoverQuery) -> Bool {
         isCovered(id: item.message, isHidden: item.isMarked, carriesMedia: item.carriesMedia)
     }
 }

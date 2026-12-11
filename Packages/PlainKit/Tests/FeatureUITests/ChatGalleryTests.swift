@@ -200,7 +200,7 @@ import UIKit
     }
 
     /// A small seeded generator: the random states are the same on every run.
-    struct SplitMix: RandomNumberGenerator {
+    nonisolated struct SplitMix: RandomNumberGenerator {
         var state: UInt64
         init(seed: UInt64) { state = seed }
         mutating func next() -> UInt64 {

@@ -64,7 +64,7 @@ never removed within `v` 1.
 
 ```json
 {"v": 1, "version": "<commit or dev>", "env": "prod" | "dev",
- "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "notices"],
+ "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "notices"],
  "tells": ["app", "push", "email"]}
 ```
 
@@ -81,6 +81,7 @@ never removed within `v` 1.
 | `report_rev` | every `Report` has `rev`, and `reports close` needs `--rev <rev>` (below). Without it (an older server) send no `--rev` |
 | `report_kind` | `reports show`, `close` and `hold` take `--kind message\|comment\|ai` (the `Report`'s `kind`), and refuse an id that names reports of two kinds without it. Send it always; without the capability (an older server) send none |
 | `target_rev` | `comments show --json` has `target_rev`, `account history --json` has `ban_rev`: a target's last decision's revision (0: never had one). A `comments hold` or `comments remove` with no active decision, and a `ban` of an account not banned now, pass it as `--rev` when it is above 0; without the capability (an older server) send none |
+| `incarnation` | `comments show` (and its `--json` `comment.incarnation`) gives the comment's incarnation token; `comments hold` and `remove` take `--incarnation <token>` and refuse (`the comment under this id is not the one you read`, nothing changed) when its author deleted it and posted again under the id since. Without the flag they act and warn on stderr; pass it always (it becomes required) |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -381,11 +382,11 @@ Nothing changed` on stderr with exit 1. Every change below:
 |---|---|---|
 | `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
 | `reports hold <id> on\|off --reason <text>` | `hold on\|off` | sets the same. `off` on a report a decision still rests on keeps it until that decision's hold ends |
-| `comments hold <id> --account <a> [--rev <n>]` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
-| `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
+| `comments hold <id> --account <a> [--rev <n>] [--incarnation <token>]` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
+| `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
 | `comments restore <id> --account <a> [--rev <n>] [--mistake]` | `<id>: visible …` | refused: `it is visible` |
 | `comments unsilence <id> --account <a> --rev <n>` | `<id>: unsilenced …` | refused: `only an active silent removal` |
-| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>) [--rev <n>]` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first. A report purged or sent again since it was read: refused |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments) [--rev <n>]` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first. A report purged or sent again since it was read: refused |
 | `unban <account_id\|@handle> [--rev <n>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
 | `appeals uphold <event_id> --account <a> --rev <n> [--answer kept\|rule\|context] [--note <text>] [--rule <1-11>]` | `<event_id>: upheld …` | refused: `no appeal of the current decision waits` |
 | `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `no appeal of the current decision waits` |

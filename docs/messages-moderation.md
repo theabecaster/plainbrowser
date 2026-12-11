@@ -283,7 +283,7 @@ database (operations 9.5) writes nothing anywhere.
 | `reports show <id>` | The report (6.3) |
 | `reports close <id> --outcome no_action\|banned [--note <text>]` | Sets `state = closed` (rule below the table) |
 | `reports hold <id> on\|off --reason <text>` | Section 9 |
-| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>)` | 7.1. With `--report`, rules 1 to 9 |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments)` | 7.1. With `--report`, rules 1 to 9 |
 | `unban <account_id>` | 7.6 |
 | `invite mint [--count n]`, `invite hold <@handle>`, `invite release <@handle>` | Section 8; 7.5 |
 | `away <RFC 3339 time>\|off`, `gate off` | 7.4, section 8 |
@@ -359,8 +359,10 @@ Phase 1 has one sanction: the account ban. It is permanent until lifted (7.6).
 - `--report <id>`: the account is one of that report's `reported_account_ids`, and the report
   holds at least one `chosen` item that verifies (6.3) and whose `sender_account` is that
   account. Otherwise the command refuses and changes nothing; or
-- `--reason <text>`: no report. For what the owner sees first-hand (ban evasion, an
-  impersonating handle). The reason goes to `ops_log`.
+- `--reason account|comments`: no report. For what the owner sees first-hand (ban evasion, an
+  impersonating handle: `account`; comments the owner read: `comments`). A code, never text: it
+  is the decision's basis, as the notice says it, and `ops_log` keeps no words (2026-12-11). A
+  note of the owner's own stays on the owner's machine.
 
 The account may already be deleted (7.5): then the command needs `--report` and the account
 id, and one of three things is true. A pending case exists: the ban proceeds with its tags. No

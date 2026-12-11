@@ -10,10 +10,15 @@ import Testing
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
 
-    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async -> TestDevice {
+    private func device(
+        _ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil, sleeps: Sleeps? = nil
+    ) async -> TestDevice {
         await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory,
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }
+            sleep: { seconds in
+                sleeps?.record(seconds)
+                try? await Task.sleep(for: .milliseconds(5))
+            }
         )
     }
 
@@ -1184,6 +1189,41 @@ import Testing
         try FileManager.default.removeItem(at: sessionFile)
         try await eventually("the owed sync is in the session file") { owedInFile() }
         await server.fail("/v1/blocks", times: 0, of: "ana")
+        await stop(ana)
+    }
+
+    /// While the session file cannot be written and the list read hangs, the retries that keep
+    /// writing the flag never queue behind the running sync: once its answer comes, it ends.
+    @Test func blocksRetriesNeverPileUpBehindASlowList() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sleeps = Sleeps()
+        let ana = await device(directory: directory, sleeps: sleeps)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+
+        // The session file cannot be written; the list read fails (the sync is owed, its flag
+        // not written, retries keep coming), then hangs.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        await server.fail("/v1/blocks", times: Int.max, of: "ana")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        await server.hold("/v1/blocks", of: "ana")
+        await server.fail("/v1/blocks", times: 0, of: "ana")
+        try await eventually("a retry's list read hangs") { await server.waitingCount("/v1/blocks") == 1 }
+        let reads = await server.count("GET /v1/blocks")
+        let waited = sleeps.all.count
+        try await eventually("ten more retries came while it hangs") { sleeps.all.count >= waited + 10 }
+
+        // The answer comes: that sync ends, with no pass queued behind it.
+        await server.release("/v1/blocks")
+        try await eventually("the sync ended") { await ana.engine.blocksSync == nil }
+        #expect(await server.count("GET /v1/blocks") == reads, "no pass after it")
+        #expect(await !ana.engine.blocksSyncOwed, "nothing owed")
+        try FileManager.default.removeItem(at: sessionFile)
         await stop(ana)
     }
 

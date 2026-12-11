@@ -821,8 +821,10 @@ extension MessagesEngine {
             blocksOwedSaved = saveSession()
             if !blocksOwedSaved { scheduleBlocksRetry() }
         }
-        // Away from Plain, the owed sync itself waits for the next connect (`didConnect`).
-        guard active, let token else { return }
+        // Away from Plain, the owed sync itself waits for the next connect (`didConnect`). While
+        // a sync runs, it is left alone: its own failure owes the next one, so retries never
+        // wait on it or pile up behind a slow network.
+        guard active, blocksSync == nil, let token else { return }
         await syncBlocks(token: token)
     }
 

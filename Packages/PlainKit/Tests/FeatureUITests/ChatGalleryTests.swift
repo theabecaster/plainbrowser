@@ -221,8 +221,7 @@ import UIKit
         // Show All (the row's button): every photo and video loaded is listed; with Hide Media on
         // the row stays, for pages read later (lead, 2026-12-10).
         controller.showAllForTest()
-        let deadline = Date().addingTimeInterval(30)
-        while controller.listedMedia <= itsItems, Date() < deadline { await Task.yield() }
+        try await until(controller, "Show All lists them") { controller.listedMedia > itsItems }
         #expect(controller.listedMedia == page.items.count)
         #expect(controller.coverListed, "the row stays while Hide Media is on")
         // The visit covers them again (Hide Again, a Hide elsewhere): they leave at once, the
@@ -233,17 +232,37 @@ import UIKit
         window.isHidden = true
     }
 
+    struct TimedOut: Error { let what: String }
+
+    /// Waits until `condition` holds, checked at each change Info reports (`changesForTest`: an
+    /// apply, a tab's data, a close): a wait for the event, never for time. `seconds` only guards
+    /// against a hang. `each` runs at every change first (a layout, so cells come and go).
+    @MainActor private func until(
+        _ controller: ChatInfoViewController, _ what: String, seconds: Double = 30, each: () -> Void = {}, _ condition: () -> Bool
+    ) async throws {
+        each()
+        if condition() { return }
+        let (changes, end) = controller.changesForTest()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { end.finish() }
+        for await _ in changes {
+            each()
+            if condition() {
+                end.finish()
+                return
+            }
+        }
+        Issue.record("timed out: \(what)")
+        throw TimedOut(what: what)
+    }
+
     /// Info over a window, its first page read, with nothing covered.
     @MainActor private func openInfo(_ model: MessagesFixtureModel, _ chat: UUID, host: StubHost) async throws -> (ChatInfoViewController, UIWindow) {
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        controller.view.layoutIfNeeded()
-        let deadline = Date().addingTimeInterval(30)
-        while controller.listedForTest.isEmpty || controller.readingForTest, Date() < deadline {
-            await Task.yield()
-            controller.view.layoutIfNeeded()
+        try await until(controller, "the first page is listed", each: { controller.view.layoutIfNeeded() }) {
+            !controller.listedForTest.isEmpty && !controller.readingForTest
         }
         return (controller, window)
     }
@@ -263,11 +282,7 @@ import UIKit
         #expect(controller.presentedViewController is UIActivityViewController)
         host.covered = [item.message]
         host.changed?()
-        let deadline = Date().addingTimeInterval(10)
-        while controller.presentedViewController != nil, controller.presentedViewController?.isBeingDismissed != true, Date() < deadline {
-            await Task.yield()
-        }
-        #expect(controller.presentedViewController == nil || controller.presentedViewController?.isBeingDismissed == true, "the sheet closed")
+        try await until(controller, "the sheet closes") { controller.presentedViewController == nil }
         #expect(!controller.listedForTest.contains { $0.message == item.message })
     }
 
@@ -284,9 +299,8 @@ import UIKit
         #expect(await controller.saveAllowedForTest(item.id), "listed and not covered: allowed")
         model.unsend(item.message, in: chat)
         // The change reaches Info: the tab is read again.
-        let deadline = Date().addingTimeInterval(10)
-        while !controller.readingForTest, controller.listedForTest.contains(where: { $0.id == item.id }), Date() < deadline {
-            await Task.yield()
+        try await until(controller, "the change reaches Info") {
+            controller.readingForTest || !controller.listedForTest.contains { $0.id == item.id }
         }
         controller.tapForTest(item.id)
         #expect(await controller.saveAllowedForTest(item.id) == false, "gone once the read landed")
@@ -304,10 +318,8 @@ import UIKit
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
         controller.pickForTest(.links)
-        let deadline = Date().addingTimeInterval(30)
-        while controller.listedForTest.allSatisfy({ $0.link == nil }) || controller.readingForTest, Date() < deadline {
-            await Task.yield()
-            controller.view.layoutIfNeeded()
+        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
+            !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest
         }
         let links = controller.listedForTest.filter { $0.link != nil }
         #expect(!links.isEmpty)

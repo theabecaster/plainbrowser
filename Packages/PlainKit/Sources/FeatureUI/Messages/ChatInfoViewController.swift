@@ -87,7 +87,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The tab on show (not `tab`: UIViewController has one, the tab bar's).
     private(set) var selectedTab: ChatGalleryTab = .media
     private var tabs: [ChatGalleryTab: TabData] = [:] {
-        didSet { resumeIfSettled() }
+        didSet {
+            resumeIfSettled()
+            #if DEBUG
+            changedForTest()
+            #endif
+        }
     }
     private var byID: [String: ChatGalleryItem] = [:]
     private var revision = -1
@@ -551,6 +556,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.endOpenInterval()
         }
         closeIfGone()
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     private var shownItems: [String: ChatGalleryItem] = [:]
@@ -1228,7 +1236,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         openedMessage = nil
         openedTab = nil
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
-        if let viewer = presented as? MediaViewerController { viewer.closeNow() } else { presented.dismiss(animated: false) }
+        if let viewer = presented as? MediaViewerController {
+            viewer.closeNow()
+        } else {
+            #if DEBUG
+            presented.dismiss(animated: false) { [weak self] in self?.changedForTest() }
+            #else
+            presented.dismiss(animated: false)
+            #endif
+        }
     }
 
     /// What is open over Info closes once its item no longer shows in its tab: covered by the
@@ -1537,6 +1553,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var linkDecodesForUnlisted: Int { linkTickets.keys.filter { byID[$0] == nil }.count }
     /// Link pictures being decoded now.
     var linkDecodes: Int { linkTickets.count }
+
+    /// Every change of what Info lists or holds open (an apply, a tab's data, a close), for a test
+    /// that waits for the state it checks rather than for time.
+    private var changeWaiters: [AsyncStream<Void>.Continuation] = []
+    func changesForTest() -> (AsyncStream<Void>, AsyncStream<Void>.Continuation) {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        changeWaiters.append(continuation)
+        return (stream, continuation)
+    }
+    private func changedForTest() {
+        changeWaiters.removeAll { waiter in
+            if case .terminated = waiter.yield() { return true }
+            return false
+        }
+    }
     #endif
 }
 

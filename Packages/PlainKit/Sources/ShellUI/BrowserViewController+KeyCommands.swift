@@ -23,6 +23,8 @@ final class GestureUIState {
     var pinchDelegate: PinchToSummarize?
     /// The Back and Forward menus as last applied, so a pass changes them only when they change.
     var historyMenus: (back: Bool, forward: Bool, forwardInBack: Bool) = (false, false, false)
+    /// While an undo or redo runs: the page that was on screen before it (`browserUndoDidAct`).
+    var pageBeforeUndo: UUID??
 }
 
 /// The UIKit side of the shortcut table (BrowserCore `KeyShortcut`).
@@ -158,7 +160,8 @@ extension BrowserViewController {
 
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
-        if messagesOwnsTheKeys, shortcut.asksForAPage { givePageItsRoom(for: .outside) }
+        // ⌘Z gives way only if its undo brings a page (`browserUndoDidAct`).
+        if messagesOwnsTheKeys, shortcut.asksForAPage, shortcut != .undoCloseTab { givePageItsRoom(for: .outside) }
         switch shortcut {
         case .newTab, .newPrivateTab:
             if isShowingGallery, let shown = tabsUI.galleryTabs {
@@ -253,17 +256,32 @@ extension BrowserViewController {
     /// scroll it, which WebKit does itself) while a hardware keyboard is attached, else the
     /// browser (so the system's undo finds the last close). Never takes them from a field, a
     /// page's form or a sheet. Runs on the next turn, after UIKit has settled who has them.
-    func claimKeyFocusIfFree() {
+    /// `fromBrowser`: the browser holding them counts as free (Messages over the window has just
+    /// gone, and the page under it gets its keys back).
+    /// Never the page while Messages owns the keys: a key would act on a page out of sight.
+    func claimKeyFocusIfFree(fromBrowser: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
-                  !isEditingAddress, KeyFocusProbe.current() == nil else { return }
-            if GCKeyboard.coalesced != nil, !isShowingGallery, let tab = currentTab, !session.tabs.isEmpty(tab.id),
+                  !isEditingAddress else { return }
+            let holder = KeyFocusProbe.current()
+            guard holder == nil || (fromBrowser && holder === self) else { return }
+            if GCKeyboard.coalesced != nil, !isShowingGallery, !messagesOwnsTheKeys, let tab = currentTab,
+               !session.tabs.isEmpty(tab.id),
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
                 return
             }
             becomeFirstResponder()
         }
+    }
+
+    /// Messages has taken the window (its full-window surface): a view under it that holds the
+    /// keys (the page, its Reader, a find field) gives them to the browser, so a key never acts
+    /// on a page out of sight (Codex r61: Return on a page's focused link opened it under
+    /// Messages). A field inside Messages keeps them.
+    func messagesTakesTheKeys(from surface: UIView) {
+        guard let holder = KeyFocusProbe.current() as? UIView, !holder.isDescendant(of: surface) else { return }
+        becomeFirstResponder()
     }
 
     // MARK: Undo Close Tab
@@ -282,13 +300,22 @@ extension BrowserViewController {
     }
 
     /// The window's undo manager is about to undo or redo (a tab's close, a split's change),
-    /// however it was asked: ⌘Z or ⇧⌘Z (`perform`), the Edit menu, a shake, three fingers. What
-    /// it brings back is a page asked for, so Messages over the window gives way first, as it
-    /// does for a key that asks for a page. The rule sits on the undo, not on each way to it:
-    /// the keys' gate alone let a shake's Undo Close Tab reopen the tab under Messages (second
-    /// round 21).
+    /// however it was asked: ⌘Z (`perform`), the Edit menu, a shake, three fingers. The page on
+    /// screen now is noted, to tell afterwards what the undo did (`browserUndoDidAct`).
     @objc func browserUndoWillAct() {
-        if messagesOwnsTheKeys { givePageItsRoom(for: .outside) }
+        gestureUI.pageBeforeUndo = .some(currentTab?.id)
+    }
+
+    /// The undo is done. If it put another page on screen, that page is a page asked for, so
+    /// Messages over the window gives way, as it does for a key that asks for a page. Judged by
+    /// what the undo did, not by the way it was asked: the keys' gate alone let a shake's Undo
+    /// Close Tab reopen the tab under Messages (second round 21), and an undo that brings
+    /// nothing here (private, another profile's close, a card back in the switcher's other
+    /// list) leaves Messages where it is (Codex r61).
+    @objc func browserUndoDidAct() {
+        guard let before = gestureUI.pageBeforeUndo else { return }
+        gestureUI.pageBeforeUndo = nil
+        if messagesOwnsTheKeys, currentTab?.id != before { givePageItsRoom(for: .outside) }
     }
 
     /// A shake while a web view holds the keys: its own undo manager (empty outside a form) is

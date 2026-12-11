@@ -436,9 +436,12 @@ extension BrowserViewController {
             }
             if wanted {
                 state.surfaceInterval = signposter.beginInterval(Signposts.messagesOpen)
+                messagesTakesTheKeys(from: surface.view)
             } else {
                 signposter.emitEvent(Signposts.messagesClose)
                 surface.view.endEditing(true)
+                // The page under it gets its keys back (a hardware keyboard: Space scrolls it).
+                claimKeyFocusIfFree(fromBrowser: true)
             }
         }
         state.surfaceGeneration += 1

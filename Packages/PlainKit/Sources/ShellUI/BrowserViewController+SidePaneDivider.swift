@@ -780,8 +780,12 @@ extension BrowserViewController {
     ///
     /// Inside the window, Messages' own coverings need no other door: the surface covers every
     /// control that could ask and owns the keys (`allowsShortcut`; one that asks for a page comes
-    /// here) and the window's undo (`browserUndoWillAct`: a shake, the Edit menu, three fingers),
-    /// and the post viewer goes with any other tab (`show`) or address (`load`).
+    /// here), as does the window's undo when it brings a page (`browserUndoDidAct`: a shake, the
+    /// Edit menu), and the post viewer goes with any other tab (`show`) or address (`load`).
+    /// The newest intent owns the screen: a page asked for before Messages opened that ends after
+    /// it (a slow load, Reader still reading, a popup's Open, a post's link waiting on iOS) comes
+    /// in under Messages, as any load does; opening Messages was the later ask (as a card tapped
+    /// before a page was asked for does not open over it, `messagesOpenPost`).
     /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
     /// say ("The page with the pane over the whole width"): that rule is not this function's.
     ///

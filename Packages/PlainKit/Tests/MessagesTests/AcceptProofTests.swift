@@ -138,9 +138,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Ana's phone is done with what it holds and has nothing left to post there; then Ben's
-    /// phone handled whatever she posted.
+    /// Both ways: Ben's phone is done and has posted all it would there (his Accept's own name
+    /// among it); Ana's phone handled that, is done and has posted all it would; Ben's phone
+    /// handled that. A word of Ben's that could end her wait, and her name that could follow,
+    /// both had their chance.
     private func settledBoth(_ t: Asked) async throws {
+        try await settled(t.ben)
+        try await nothingDue(t.ben, t.conversation)
         try await settled(t.ana)
         try await nothingDue(t.ana, t.conversation)
         try await settled(t.ben)

@@ -816,7 +816,7 @@ extension MessagesEngine {
             // server's copy; the file at the sweep that follows), and its name, the lines that
             // say them, and their records in the account's history log.
             if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
-            startSideWork { await $0.sweepAfterLeaving() }
+            Task { await self.sweepAfterLeaving() }
         } else {
             // Added back to a group this account was removed from.
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])

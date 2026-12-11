@@ -663,7 +663,7 @@ extension MessagesEngine {
     /// Fetches, checks and opens a received card's picture, off the receive path: the message
     /// is already stored and shown with its stand-in, and its pending row (`recordCardImage`)
     /// names what to fetch.
-    nonisolated func fetchCardImage(messageID: Int64, conversation: ID16) {
+    func fetchCardImage(messageID: Int64, conversation: ID16) {
         startSideWork { await $0.downloadCardImage(messageID: messageID, conversation: conversation) }
     }
 

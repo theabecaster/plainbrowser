@@ -534,7 +534,7 @@ extension MessagesEngine {
                 let id = String(f.file.dropFirst("avatar-".count).dropLast(".jpg".count))
                 files[f.account.lowercased()] = ProfilePhotoFile(url: url, id: id)
             }
-            if !missing.isEmpty { startSideWork { await $0.refetchPhotos(missing: missing) } }
+            if !missing.isEmpty { startSideWork { [missing] in await $0.refetchPhotos(missing: missing) } }
         }
         if let url = ownPhotoURL, let photo = ownPhoto() {
             files[own.account.uuidString.lowercased()] = ProfilePhotoFile(url: url, id: Crypto.sha256(photo).hex)

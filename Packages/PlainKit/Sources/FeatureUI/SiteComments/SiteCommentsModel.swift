@@ -902,11 +902,18 @@ public struct SiteCommentPerson: Identifiable {
         let posted = SiteCommentMentions.posted(snapshot.text, tokens: snapshot.tokens)
         let accounts = Array(Set(snapshot.tokens.map(\.friend.accountID)))
         let own = failedPost.flatMap { $0.text == posted.body && $0.mentions == posted.mentions ? $0.id : nil }
+        let asker = accountKey
         isPosting = true
         run { [weak self] in
             guard let self else { return }
             let counts = await self.mentionCounts(accounts, own)
             guard !self.isClosed else { return }
+            // Another account (or none) since the tap: the draft was that account's, so nothing
+            // is sent. The field still holds it, its names as the new account's friends allow.
+            guard self.accountKey == asker else {
+                self.isPosting = false
+                return
+            }
             self.mentionCountsRead.merge(counts) { _, new in new }
             self.isPosting = false
             let over = Set(accounts.filter { counts[$0, default: 0] >= FixedChoices.commentMentionsPerFriendPerDay })
@@ -971,6 +978,7 @@ public struct SiteCommentPerson: Identifiable {
             loadReplies(of: target.thread)
         }
         scroll(to: pending.id, atTop: target == nil)
+        let asker = accountKey
         run { [weak self] in
             guard let self else { return }
             let result: Result<SiteComment, SiteCommentsPostFailure>
@@ -1001,6 +1009,16 @@ public struct SiteCommentPerson: Identifiable {
                 Haptic.success.play()
                 // The post's cards count against today's limit.
                 if mentioning != nil { self.readCounts() }
+            case .failure where self.accountKey != asker:
+                // Another account (or none) since the tap, and the post was refused for it
+                // (Messages sends a post only as the account that tapped): the words come back
+                // as plain words, with no names of the old account's friends and no line; the
+                // sheet already shows the new account.
+                withAnimation(SiteCommentsMotion.reflow) {
+                    self.remove(pending.id)
+                    self.isPosting = false
+                    self.setDraft(text)
+                }
             case .failure(let failure):
                 self.failedPost = (pending.id, text, target?.thread, replyToAccount, sent.mentions)
                 withAnimation(SiteCommentsMotion.reflow) {
@@ -1420,8 +1438,9 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
-    /// The account a Remove My Name answer belongs to: its id (else its handle); nil signed out.
-    private var removeMyNameAsker: String? {
+    /// The account signed in, for work that belongs to it (a Post, a Remove My Name answer): its
+    /// id (else its handle); nil signed out.
+    private var accountKey: String? {
         if account == .signedOut { return nil }
         if let own = ownAccountID() { return own.lowercased() }
         if case .signedIn(let handle, _) = account { return "@" + handle.lowercased() }
@@ -1440,7 +1459,7 @@ public struct SiteCommentPerson: Identifiable {
     public func removeMyName(from comment: SiteComment) {
         guard canRemoveMyName(comment) else { return }
         let id = comment.id
-        let asker = removeMyNameAsker
+        let asker = accountKey
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         run { [weak self] in
@@ -1452,7 +1471,7 @@ public struct SiteCommentPerson: Identifiable {
                 failed = true
             }
             signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(failed ? "failed" : "removed", privacy: .public)")
-            guard !self.isClosed, self.removeMyNameAsker == asker else { return }
+            guard !self.isClosed, self.accountKey == asker else { return }
             if failed {
                 self.removeNameFailed = true
                 return

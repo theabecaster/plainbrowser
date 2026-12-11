@@ -58,6 +58,10 @@ import UIKit
         var removeFails = false
         /// Holds each Remove My Name until opened.
         var removeHold: Hold?
+        /// Holds each post until opened.
+        var postHold: Hold?
+        private var _postsAsked = 0
+        var postsAsked: Int { lock.withLock { _postsAsked } }
         private var _removesAnswered = 0
         var removesAnswered: Int { lock.withLock { _removesAnswered } }
         var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
@@ -73,13 +77,20 @@ import UIKit
         }
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
-            try record(comment, nil)
+            await held()
+            return try record(comment, nil)
         }
 
         func post(
             _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
         ) async throws(SiteCommentsPostFailure) -> SiteComment {
-            try record(comment, mentioning)
+            await held()
+            return try record(comment, mentioning)
+        }
+
+        private func held() async {
+            lock.withLock { _postsAsked += 1 }
+            if let postHold { await postHold.wait() }
         }
 
         private func record(_ comment: SiteComment, _ mentioning: SiteCommentMentionPost?) throws(SiteCommentsPostFailure) -> SiteComment {
@@ -486,6 +497,75 @@ import UIKit
         await until { client.posts.count == 1 && !model.isPosting }
         #expect(client.posts[0].body == "hi @robin")
         #expect(client.posts[0].mentioning == nil, "nobody is told")
+    }
+
+    /// Review C5 item 1 (both reviewers): Post reads the daily counts first, and the account
+    /// changed meanwhile (here to Robin's; then to none). The draft was the old account's:
+    /// nothing is sent, and the field still holds the words.
+    @Test func row2_c5_1_anAccountChangeWhileTheCountsAreReadSendsNothing() async {
+        for signsOut in [false, true] {
+            let client = Client()
+            let (model, field, window) = await sheet(client)
+            let owner = Owner(Self.me)
+            model.ownAccountID = { owner.id }
+            type("hi @ro", in: field)
+            field.mentions.pick(robin, how: "test")
+            let hold = Hold()
+            let asked = Hold()
+            model.mentionCounts = { _, _ in
+                await asked.open()
+                await hold.wait()
+                return [:]
+            }
+            model.post()
+            await asked.wait()
+            if signsOut {
+                owner.id = nil
+                model.accountChanged(.signedOut)
+            } else {
+                owner.id = Self.robinID
+                model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
+            }
+            // What the field holds for the new account (its names as its friends allow).
+            let draft = model.draft
+            #expect(!draft.isEmpty)
+            await hold.open()
+            await until { !model.isPosting }
+            await settle()
+            #expect(client.postsAsked == 0, "nothing sent (signed out: \(signsOut))")
+            #expect(!model.isPosting)
+            #expect(model.draft == draft, "the words stay (signed out: \(signsOut))")
+            window.isHidden = true
+            model.close()
+        }
+    }
+
+    /// Review C5 item 1: the post was on its way when the account changed, and Messages refused
+    /// it (it sends a post only as the account that tapped). The new account's sheet gets the
+    /// words back as plain words, with no line and without being told it is signed out.
+    @Test func row2_c5_1b_aPostRefusedAfterAnAccountChangeGivesTheWordsBackQuietly() async {
+        let client = Client()
+        client.postFailure = .changed(.signedOut)
+        let hold = Hold()
+        client.postHold = hold
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        let owner = Owner(Self.me)
+        model.ownAccountID = { owner.id }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.postsAsked == 1 }
+        owner.id = Self.robinID
+        model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
+        await hold.open()
+        await until { !model.isPosting }
+        await settle()
+        #expect(model.account == .signedIn(handle: "robin", hasConversations: true), "still Robin's sheet")
+        #expect(model.postFailure == nil, "no line")
+        #expect(model.threads.isEmpty, "the faded comment went")
+        #expect(model.draft == "hi @robin", "the words, the name as plain words")
+        #expect(field.tokens.isEmpty, "no names of the old account's friends")
     }
 
     // MARK: The page capsule (D3)

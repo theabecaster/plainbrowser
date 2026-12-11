@@ -71,7 +71,7 @@ final class TopBarOrderTests: XCTestCase {
         app.buttons["forward"].firstMatch.tap()
         check(app, after: "forward")
 
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 4), "the switcher")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(app.buttons["galleryDone"].waitForNonExistence(timeout: 4))

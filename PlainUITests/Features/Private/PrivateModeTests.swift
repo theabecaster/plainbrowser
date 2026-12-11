@@ -38,9 +38,7 @@ final class PrivateModeTests: XCTestCase {
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
@@ -54,7 +52,7 @@ final class PrivateModeTests: XCTestCase {
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
@@ -198,9 +196,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// The tabs menu offers no Close Tab: nothing is open in this list.
     private func expectNoCloseTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2), "the Tabs slot stays: the other list has tabs", file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         let menuShown = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New")).firstMatch
         XCTAssertTrue(menuShown.waitFor(timeout: 3), "the tabs menu", file: file, line: line)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "Close Tab")).firstMatch.exists,
@@ -382,7 +378,7 @@ final class PrivateModeTests: XCTestCase {
             }),
             // The switcher's Private side and its "+" (New Private Tab left the page sheet).
             ("switcher", {
-                app.buttons["tabs"].firstMatch.tap()
+                app.openSwitcher()
                 XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
                 app.buttons["galleryPrivate"].tap()
                 // An empty private list offers its own New Private Tab; with private tabs, the "+".
@@ -594,7 +590,7 @@ final class PrivateModeTests: XCTestCase {
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         var ways: [(String, () -> Void)] = [
-            ("the tabs button", { app.buttons["tabs"].tap() }),
+            ("the tabs button", { app.openSwitcher() }),
             ("Show All Tabs", { self.tabsMenu(app, pick: "Show All Tabs") }),
         ]
         // The swipe up from the bar, where the bar sits at the bottom (not a top bar).
@@ -733,7 +729,7 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateStart(app, "before the switcher")
         pause(1)
         shotScreens("ep-1-private-start")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
         pause(1.2)
         shotScreens("ep-2-private-new-tab-card")
@@ -756,8 +752,8 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateStart(app, "no private tabs")
         pause(1)
         shotScreens("nt-2-private-no-tabs")
-        if app.buttons["tabs"].exists {
-            app.buttons["tabs"].tap()
+        if app.tabsButton.exists || app.hasPhoneBar(timeout: 0) {
+            app.openSwitcher()
             XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
             pause(1.2)
             shotScreens("nt-3-private-no-tabs-switcher")

@@ -325,7 +325,7 @@ extension XCUIApplication {
             buttons["newTab"].firstMatch.press(forDuration: 1)
             item = buttons[toPrivate ? "newTabMenu.private" : "newTabMenu.regular"]
         } else {
-            buttons["tabs"].firstMatch.press(forDuration: 1)
+            openTabsMenu()
             item = buttons[toPrivate ? "menu.newPrivateTab" : "menu.newTab"]
         }
         XCTAssertTrue(item.waitFor(timeout: 3), "the other kind of tab is offered", file: file, line: line)

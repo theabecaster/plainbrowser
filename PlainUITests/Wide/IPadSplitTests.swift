@@ -54,9 +54,7 @@ final class IPadSplitTests: XCTestCase {
     /// Page A, then page B in a new tab (from the Tabs button's menu): two regular tabs, B shown.
     private func openTwoTabs(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.go(to: server.address("/a"), heading: "Page A", file: file, line: line)
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3), "New Tab is not in the tabs menu", file: file, line: line)
         newTab.tap()

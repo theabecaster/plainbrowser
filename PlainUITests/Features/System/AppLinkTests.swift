@@ -54,13 +54,13 @@ final class AppLinkTests: XCTestCase {
     }
 
     private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 4), file: file, line: line)
-        // Back from another app, Plain's window zooms in for a moment and the button's frame
-        // moves with it: a tap aimed during that lands beside the button (on Messages, seen in
-        // the recordings). The tap waits until the button stands still.
-        XCTAssertTrue(tabs.waitForStableFrame(), "the tabs button never stood still", file: file, line: line)
-        tabs.tap()
+        // Back from another app, Plain's window zooms in for a moment and the bar's frames move
+        // with it: a tap aimed during that lands beside the button (on Messages, seen in the
+        // recordings). The tap waits until the button (Tabs, or on the phone bar More) stands still.
+        let button = app.hasPhoneBar(timeout: 4) ? app.buttons["more"].firstMatch : app.tabsButton
+        XCTAssertTrue(button.waitFor(timeout: 4), file: file, line: line)
+        XCTAssertTrue(button.waitForStableFrame(), "the bar's button never stood still", file: file, line: line)
+        app.openSwitcher(file: file, line: line)
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), file: file, line: line)
         let value = count == 1 ? "1 tab" : "\(count) tabs"
@@ -114,7 +114,7 @@ final class AppLinkTests: XCTestCase {
         app.waitForPage("Page B", timeout: 15)
         expectTabCount(app, 2)
         // The first link's tab is the one before it.
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()

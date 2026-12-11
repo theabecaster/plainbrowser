@@ -43,9 +43,7 @@ final class TabSearchTests: XCTestCase {
 
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let inMenu = NSPredicate(
             format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
         )
@@ -55,11 +53,9 @@ final class TabSearchTests: XCTestCase {
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
         let gallery = app.scrollViews["tabGallery"]
         for _ in 0..<2 {
-            tabs.tap()
+            app.openSwitcher()
             if gallery.waitFor(timeout: 3) { break }
         }
         XCTAssertTrue(gallery.exists, "the switcher opened")

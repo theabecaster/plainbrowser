@@ -84,9 +84,8 @@ final class LargeContentViewerTests: XCTestCase {
         app.waitForPage("Page A")
 
         // Tabs: the hold opens its menu.
-        let tabs = app.buttons["tabs"].firstMatch
         mark("tabs")
-        tabs.press(forDuration: 2.5)
+        app.openTabsMenu(holdFor: 2.5)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the tabs menu opens")
         attachMainScreen("tabs-menu")
@@ -104,7 +103,7 @@ final class LargeContentViewerTests: XCTestCase {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 3))

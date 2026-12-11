@@ -117,6 +117,16 @@ does not exist.
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.
 
+## The switcher and the tabs menu in UI tests
+
+Every UI test reaches the switcher and the tabs menu through `UITestSupport.swift`: `openSwitcher`,
+`openTabsMenu`, `pickInTabsMenu`, `barTabCount`, and `tabsButton` for tests about the button
+itself. The phone bar has no Tabs button (the grabber in the pill stands for it), so the helpers
+take the bar's own way in: the page sheet's Show All Tabs and More's hold there, Tabs elsewhere.
+A change to the bar's way in changes these helpers, not the tests (lane phone-bar-plain,
+2026-12-11). The perf runs open the switcher with `openSwitcherDirectly`, which keeps a sheet out
+of the measured transition.
+
 ## Writing tests that survive load
 
 The test Macs run several lanes at once: load averages of 50 to 400 are normal (2026-12-09). A

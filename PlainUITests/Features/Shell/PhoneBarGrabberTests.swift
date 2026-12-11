@@ -80,7 +80,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertTrue((pill.value as? String ?? "").hasSuffix("1 tab"), "the tab count: \(pill.value ?? "")")
-        XCTAssertFalse(app.buttons["tabs"].exists, "no tabs button on the phone bar")
+        XCTAssertFalse(app.tabsButton.exists, "no tabs button on the phone bar")
     }
 
     /// A swipe up from the pill is the swipe up: the page follows from its first points, the

@@ -62,7 +62,7 @@ final class KeyCommandTests: XCTestCase {
         // The close reaches the undo stack before Command-Z; nothing shows when.
         pause(0.6)
         try app.typeKeyReachingPlain("z", modifierFlags: .command)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let three = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "3 tabs"), object: gallery)

@@ -57,7 +57,7 @@ final class SidePaneTopCaptureTests: XCTestCase {
             shot("3-back-beside")
         }
         // A private tab: the band and the strip Night, the pane Paper.
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Private Tab")).firstMatch
         if newPrivate.waitFor(timeout: 3) {
             newPrivate.tap()

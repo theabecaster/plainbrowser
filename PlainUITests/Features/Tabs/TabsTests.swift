@@ -25,9 +25,7 @@ final class TabsTests: XCTestCase {
 
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         // Items with a subtitle read as "title, subtitle": match the start. In a regular window
         // the strip's and the sidebar's + are "New Tab" too, under the menu: not them.
         let inMenu = NSPredicate(
@@ -48,7 +46,7 @@ final class TabsTests: XCTestCase {
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery

@@ -100,7 +100,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "out of private: \(pill.label)")
         // The switcher's Private side is still locked.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -111,7 +111,7 @@ final class PrivateLockTests: XCTestCase {
     func testLeavingPrivateInTheAppLocks() throws {
         let app = try launchPrivatePage(answer: "cancel,unlock")
         // The switcher's Tabs side over a private screen is not leaving yet: the page is under it.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let regular = app.buttons["galleryRegular"]
         XCTAssertTrue(regular.waitFor(timeout: 3))
         regular.tap()
@@ -136,7 +136,7 @@ final class PrivateLockTests: XCTestCase {
         pause(0.6)
         XCTAssertFalse(unlockButton(app).exists, "a regular tab shows as it is")
         app.closeSearchSheet()
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -239,7 +239,7 @@ final class PrivateLockTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "a relaunch is never private: \(pill.label)")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -258,7 +258,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "and its history")
 
         // The last private tab closed: the next launch has none.
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
@@ -267,7 +267,7 @@ final class PrivateLockTests: XCTestCase {
         app.terminate()
         app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID"])
         app.closeSearchSheet()
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
         app.buttons["galleryPrivate"].tap()
         // Proves nothing appears: there is no state to wait for
@@ -297,7 +297,7 @@ final class PrivateLockTests: XCTestCase {
 
         app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel,unlock"])
         app.closeSearchSheet()
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -340,7 +340,7 @@ final class PrivateLockTests: XCTestCase {
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel",
         ])
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
@@ -349,7 +349,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists, "a close that stays in private never locks")
         XCTAssertFalse(app.otherElements["privateShield"].exists)
         // The switcher's ×.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let cardClose = app.buttons["closeTab"].firstMatch
         XCTAssertTrue(cardClose.waitFor(timeout: 3))
         cardClose.tap()

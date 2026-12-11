@@ -37,7 +37,7 @@ final class LaunchTests: XCTestCase {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
@@ -97,7 +97,7 @@ final class LaunchTests: XCTestCase {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
@@ -153,9 +153,7 @@ final class LaunchTests: XCTestCase {
         // A search from it opens a new tab; the page the user came back to stays.
         field.typeText(server.address("/c") + "\n")
         app.waitForPage("Page C")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
-        XCTAssertEqual(tabs.value as? String, "2 tabs")
+        XCTAssertEqual(app.barTabCount(), "2 tabs")
     }
 
 }

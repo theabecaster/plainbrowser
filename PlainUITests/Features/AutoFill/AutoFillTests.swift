@@ -332,9 +332,7 @@ final class AutoFillTests: XCTestCase {
     }
 
     private func newPrivateTab(_ app: XCUIApplication) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3))
         action.tap()

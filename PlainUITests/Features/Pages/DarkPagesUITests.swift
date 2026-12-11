@@ -501,9 +501,7 @@ final class DarkPagesUITests: XCTestCase {
         // The page paints; brightness comes from a screenshot, with no state to wait on.
         pause(2.5)
         // A second tab, a dark page of its own.
-        let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()

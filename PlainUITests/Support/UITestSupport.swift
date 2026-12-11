@@ -190,6 +190,73 @@ extension XCUIApplication {
     }
 }
 
+// MARK: - The switcher and the tabs menu
+
+/// Every test reaches the switcher and the tabs menu through these, so a change to the bar's way in
+/// touches this one place. The phone bar (every iPhone but the Duo, a compact iPad window) has no
+/// Tabs button: the grabber in the pill stands for it and has no element of its own; its ways in
+/// are the swipe up, the page sheet's Show All Tabs and More's hold (docs/state-rules.md).
+@MainActor
+extension XCUIApplication {
+    /// The bar's Tabs button, where the bar has one (the Duo's screens, iPad, a wide window). For
+    /// tests about the button itself; the way into the switcher or the menu is `openSwitcher` or
+    /// `openTabsMenu`.
+    var tabsButton: XCUIElement { buttons["tabs"].firstMatch }
+
+    /// Whether the bar on screen is the phone bar: More shows and Tabs does not. It waits for the
+    /// bar first (Tabs or More), so a bar still coming in is not taken for the phone bar.
+    func hasPhoneBar(timeout: TimeInterval = 3) -> Bool {
+        let tabs = tabsButton, more = buttons["more"].firstMatch
+        waitUntil(timeout: timeout) { tabs.exists || more.exists }
+        return !tabs.exists && more.exists
+    }
+
+    /// Opens the tab switcher the bar's own way: a tap on Tabs, or on the phone bar the page
+    /// sheet's Show All Tabs (More, then the chip). The swipe up has its own tests
+    /// (`PhoneBarGrabberTests`).
+    func openSwitcher(file: StaticString = #filePath, line: UInt = #line) {
+        if hasPhoneBar() {
+            buttons["more"].firstMatch.tap()
+            let chip = buttons["more.allTabs"]
+            XCTAssertTrue(chip.waitFor(timeout: 3), "the page sheet has Show All Tabs", file: file, line: line)
+            chip.tap()
+        } else {
+            let tabs = tabsButton
+            XCTAssertTrue(tabs.waitFor(timeout: 3), "Tabs is on the bar", file: file, line: line)
+            tabs.tap()
+        }
+    }
+
+    /// Opens the switcher with nothing on the way: a tap on Tabs, or on the phone bar Show All
+    /// Tabs' key (⇧⌘\), so the measured transition is the one Tabs' tap starts, with no sheet
+    /// closing over it. For the perf runs; `phoneBar` is looked up once (`hasPhoneBar`) before the
+    /// measured block, since every query costs the app's main thread.
+    func openSwitcherDirectly(phoneBar: Bool) {
+        if phoneBar {
+            typeKey("\\", modifierFlags: [.command, .shift])
+        } else {
+            tabsButton.tap()
+        }
+    }
+
+    /// Opens the tabs menu: a hold on Tabs, or on the phone bar a hold on More.
+    func openTabsMenu(holdFor duration: TimeInterval = 1.0, file: StaticString = #filePath, line: UInt = #line) {
+        let owner = hasPhoneBar() ? buttons["more"].firstMatch : tabsButton
+        XCTAssertTrue(owner.waitFor(timeout: 3), "the tabs menu's button is on the bar", file: file, line: line)
+        owner.press(forDuration: duration)
+    }
+
+    /// The tab count as the bar says it ("3 tabs", or "3 tabs, Work" with two profiles): Tabs'
+    /// value, or on the phone bar the end of the address's value ("apple.com, 3 tabs").
+    func barTabCount() -> String {
+        if hasPhoneBar() {
+            let value = buttons["addressPill"].firstMatch.value as? String ?? ""
+            return value.firstMatch(of: /\d+ tabs?(, [^,]+)?$/).map { String($0.output.0) } ?? ""
+        }
+        return tabsButton.value as? String ?? ""
+    }
+}
+
 // MARK: - The tabs menu and Site Settings
 
 @MainActor
@@ -198,9 +265,7 @@ extension XCUIApplication {
     /// Tab and Archived Tabs live there and in the switcher, not in the page sheet
     /// (docs/decisions.md, "The page sheet, simplified").
     func pickInTabsMenu(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 3), "Tabs is on the bar", file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        openTabsMenu(file: file, line: line)
         let item = buttons[identifier].firstMatch
         XCTAssertTrue(item.waitFor(timeout: 3), "\"\(identifier)\" is in the tabs menu", file: file, line: line)
         item.tap()

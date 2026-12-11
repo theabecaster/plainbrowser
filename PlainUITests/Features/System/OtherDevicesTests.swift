@@ -18,9 +18,7 @@ final class OtherDevicesTests: XCTestCase {
     }
 
     private func openTabsMenu(_ app: XCUIApplication) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.newTab"].waitFor(timeout: 3), "the tabs menu opened")
     }
 

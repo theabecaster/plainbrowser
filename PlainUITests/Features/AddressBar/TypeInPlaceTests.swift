@@ -43,11 +43,9 @@ final class TypeInPlaceTests: XCTestCase {
     }
 
     private func expectTabs(_ app: XCUIApplication, _ value: String, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 3), file: file, line: line)
-        let matches = NSPredicate { _, _ in (tabs.value as? String)?.hasPrefix(value) == true }
+        let matches = NSPredicate { _, _ in MainActor.assumeIsolated { app.barTabCount().hasPrefix(value) } }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: matches, object: nil)], timeout: 3), .completed,
-                       "\(message): the Tabs button reads \(String(describing: tabs.value))", file: file, line: line)
+                       "\(message): the bar reads \(app.barTabCount())", file: file, line: line)
     }
 
     /// Back returns to page A in the same tab's history, and the tab count did not change.
@@ -96,7 +94,7 @@ final class TypeInPlaceTests: XCTestCase {
         shot("3-page-sheet-new-tab")
         app.tapOutsideOverlay()
         XCTAssertTrue(chip.waitForNonExistence(timeout: 3))
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.openTabsMenu()
         let item = app.buttons["menu.newTab"]
         XCTAssertTrue(item.waitFor(timeout: 3), "the tabs menu has New Tab")
         // Settle before the shot.

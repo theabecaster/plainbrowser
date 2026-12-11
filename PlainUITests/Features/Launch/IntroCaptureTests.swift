@@ -186,8 +186,8 @@ final class IntroCaptureTests: XCTestCase {
         pause(1.0)
         if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
         pause(1.0)
-        guard app.buttons["tabs"].firstMatch.waitFor(timeout: 3) else { return }
-        app.buttons["tabs"].firstMatch.tap()
+        guard app.hasPhoneBar() || app.tabsButton.waitFor(timeout: 3) else { return }
+        app.openSwitcher()
         pause(1.5)
         shot("start-card-2-switcher", app)
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch

@@ -52,7 +52,7 @@ final class SidebarBarTests: XCTestCase {
         for layout in ["left", "right"] {
             let app = try launch(layout)
             app.go(to: server.address("/a"), heading: "Page A")
-            let toggle = app.buttons["tabs"]
+            let toggle = app.tabsButton
             let pill = app.buttons["addressPill"]
             XCTAssertTrue(toggle.waitFor(timeout: 3))
             XCTAssertTrue(app.buttons["back"].exists && app.buttons["forward"].exists, "\(layout): Back and Forward stay")
@@ -138,7 +138,7 @@ final class SidebarBarTests: XCTestCase {
         wait("three rows", timeout: 20) { rows.count == 3 }
         // Perf: the pauses pace each measured round the same way (the launch settles first).
         pause(2)
-        let toggle = app.buttons["tabs"]
+        let toggle = app.tabsButton
         let page = app.webViews.firstMatch
         let signposts = [Signposts.sidebarState, Signposts.scrollStep].map {
             XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name($0))
@@ -176,7 +176,7 @@ final class SidebarBarTests: XCTestCase {
             }
             let sidebar = sidebar(app)
             XCTAssertTrue(sidebar.waitFor(timeout: 3))
-            app.buttons["tabs"].tap()
+            app.tabsButton.tap()
             wait("\(layout): hidden") { !sidebar.exists }
             let window = app.windows.firstMatch
             let edge = window.coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0 : 1, dy: 0.55))
@@ -214,7 +214,7 @@ final class SidebarBarTests: XCTestCase {
             app.go(to: server.address("/a"), heading: "Page A")
             let sidebar = sidebar(app)
             XCTAssertTrue(sidebar.waitFor(timeout: 3))
-            app.buttons["tabs"].tap()
+            app.openSwitcher()
             wait("\(layout): hidden") { !sidebar.exists }
             let window = app.windows.firstMatch
             let fromLeft = layout == "left"
@@ -244,7 +244,7 @@ final class SidebarBarTests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(sidebar.waitFor(timeout: 3))
         XCTAssertGreaterThan(sidebar.frame.midX, window.frame.midX, "Left in right-to-left: the sidebar is on the right")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         wait("hidden") { !sidebar.exists }
         // A first page: nothing back, so the sidebar's edge (the right one) shows the sidebar.
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.55)).withOffset(CGVector(dx: -1, dy: 0))
@@ -286,7 +286,7 @@ final class SidebarBarTests: XCTestCase {
         app.go(to: server.address("/a"), heading: "Page A")
         let sidebar = sidebar(app)
         XCTAssertTrue(sidebar.waitFor(timeout: 3))
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         wait("hidden") { !sidebar.exists }
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 1, dy: 0))
         edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 160, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)

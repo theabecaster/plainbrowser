@@ -172,12 +172,10 @@ final class PageFeatureTests: XCTestCase {
     func testPageMenuFitsTheScreen() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         app.go(to: server.address("/b"), heading: "Page B")
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
@@ -254,13 +252,13 @@ final class PageFeatureTests: XCTestCase {
             XCTAssertEqual(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, accuracy: 2, "in the places' row")
         }
         closeMenu(app)
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         for id in ["menu.newPrivateTab", "menu.reopenClosedTab", "menu.archivedTabs"] {
             XCTAssertTrue(app.buttons[id].waitFor(timeout: 3), "\(id) is in the tabs menu")
         }
         closeMenu(app)
         // And visibly, without the long press: the switcher's Private side and its More menu.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3), "the switcher's Private side")
         app.buttons["galleryMenu"].tap()
         XCTAssertTrue(app.buttons["Reopen Closed Tab"].waitFor(timeout: 3), "Reopen Closed Tab in the switcher's More")

@@ -60,7 +60,7 @@ final class NewTabTests: XCTestCase {
 
     /// Opens the gallery and checks how many tabs the shown list holds (its accessibility value).
     private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), file: file, line: line)
         let value = count == 1 ? "1 tab" : "\(count) tabs"
@@ -181,14 +181,14 @@ final class NewTabTests: XCTestCase {
     func testNewTabOnAnEmptyTabFromTheSwitcherStays() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         expectNewTabField(app)
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
@@ -208,14 +208,14 @@ final class NewTabTests: XCTestCase {
     func testSwitcherFromAFreshNewTabShowsItsCard() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         expectNewTabField(app)
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the new tab stays, on its start screen")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '2 tabs'"), object: gallery)
         XCTAssertEqual(fastWait(for: [counted], timeout: 4), .completed, "Page A and the new tab")
@@ -243,7 +243,7 @@ final class NewTabTests: XCTestCase {
         expectNewTabField(app)
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1 tab'"), object: gallery)

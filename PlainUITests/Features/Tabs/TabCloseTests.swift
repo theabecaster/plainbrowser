@@ -21,9 +21,7 @@ final class TabCloseTests: XCTestCase {
 
     /// Picks an item from the tabs slot's long-press menu.
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3), file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
@@ -31,7 +29,7 @@ final class TabCloseTests: XCTestCase {
 
     /// Opens the tabs menu and checks whether `identifier` is in it, then closes it.
     private func tabsMenuHas(_ app: XCUIApplication, _ identifier: String) -> Bool {
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.closeTab"].waitFor(timeout: 3), "the tabs menu opened")
         let has = app.buttons[identifier].exists
         app.tapOutsideOverlay()
@@ -40,7 +38,7 @@ final class TabCloseTests: XCTestCase {
     }
 
     private func openSwitcher(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
@@ -107,7 +105,7 @@ final class TabCloseTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the last close rests, keyboard down")
         // Alone, it is the start screen with nothing open: no Tabs, no +.
-        XCTAssertFalse(app.buttons["tabs"].exists)
+        XCTAssertFalse(app.tabsButton.exists)
         let reopen = app.buttons["start.reopenClosedTab"]
         XCTAssertTrue(reopen.waitFor(timeout: 3))
         reopen.tap()
@@ -278,7 +276,7 @@ final class TabCloseTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         app.submit(server.address("/c"))
         app.waitForPage("Page C")
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.closeAllPrivateTabs"].waitFor(timeout: 3))
         // Settle before the shot.
         pause(0.6)
@@ -483,7 +481,7 @@ final class TabCloseTests: XCTestCase {
     func testCloseOtherTabsFromTheTabsMenuAsksAndIsOneUndo() throws {
         let app = try launchOpen(["/a", "/b", "/c"])
         app.waitForPage("Page C")
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         let item = app.buttons["menu.closeOtherTabs"]
         XCTAssertTrue(item.waitFor(timeout: 3))
         let close = app.buttons["menu.closeTab"], closeAll = app.buttons["menu.closeAllTabs"]
@@ -509,7 +507,7 @@ final class TabCloseTests: XCTestCase {
     func testCloseOtherTabsWithOneOtherDoesNotAsk() throws {
         let app = try launchOpen(["/a", "/b"])
         app.waitForPage("Page B")
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         closeOthers(app, count: 1)
         let reopen = app.buttons["toastButton"]
         waitUntil("the Reopen toast", timeout: 3) { reopen.exists }
@@ -567,7 +565,7 @@ final class TabCloseTests: XCTestCase {
         let app = try launchOpen(["/a"], privatePages: ["/b", "/c", "/opener"])
         app.waitForPage("Opener Page")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         closeOthers(app, count: 2, private: true)
         app.waitForPage("Opener Page")
         XCTAssertFalse(app.buttons["toastButton"].waitFor(timeout: 1.5), "no Reopen in private")

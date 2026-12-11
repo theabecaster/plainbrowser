@@ -375,7 +375,7 @@ final class FocusCaptureTests: XCTestCase {
             shot(name + "-closed")
         }
         go("/a", "Page A")
-        press(app.buttons["tabs"], app)
+        app.openTabsMenu()
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch, app)
         go("/b", "Page B")
         pageMenu("menu.otherPane")

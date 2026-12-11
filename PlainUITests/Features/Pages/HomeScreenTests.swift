@@ -96,9 +96,7 @@ final class HomeScreenTests: XCTestCase {
         // A page first: the empty tab's field hides the bar.
         app.submit(server.address("/b"))
         app.waitForPage("Page B")
-        let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()

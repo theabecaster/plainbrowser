@@ -185,7 +185,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         let app = launch([])
         app.go(to: server.address("/a"), heading: "Page A")
         pause(1)
-        app.buttons["tabs"].firstMatch.press(forDuration: 2.5)
+        app.openTabsMenu(holdFor: 2.5)
         pause(1)
         attachEveryScreen("mm17-tabs-menu")
         for (index, item) in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menu.'")).allElementsBoundByIndex.enumerated() {
@@ -240,7 +240,7 @@ final class MoreMenuCaptureTests: XCTestCase {
     /// walk goes on).
     private func tabsMenu(_ app: XCUIApplication, _ identifier: String) {
         // At the accessibility sizes the large content viewer shows first, then the menu.
-        app.buttons["tabs"].firstMatch.press(forDuration: 2.5)
+        app.openTabsMenu(holdFor: 2.5)
         let item = app.buttons[identifier].firstMatch
         if item.waitFor(timeout: 3) { item.tap() } else { app.tapOutsideOverlay() }
         pause(0.8)

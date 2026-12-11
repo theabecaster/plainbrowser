@@ -218,9 +218,7 @@ final class MediaTests: XCTestCase {
         // Settle before the shot.
         pause(1)
         shot("pip-in-page")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
@@ -231,7 +229,7 @@ final class MediaTests: XCTestCase {
         // Settle before the shot.
         pause(3)
         shot("pip-other-tab")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")

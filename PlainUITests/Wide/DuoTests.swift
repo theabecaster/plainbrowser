@@ -50,9 +50,7 @@ final class DuoTests: XCTestCase {
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
@@ -276,10 +274,10 @@ final class DuoTests: XCTestCase {
         XCTAssertFalse(app.buttons["newTab"].exists)
 
         // The Tabs button hides the sidebar and brings it back.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let hidden = NSPredicate { _, _ in !sidebar.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: hidden, object: nil)], timeout: 3), .completed)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(sidebar.waitFor(timeout: 3))
 
         chooseTabLayout(app, "Right")
@@ -372,7 +370,7 @@ final class DuoTests: XCTestCase {
         let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
         wait("two rows") { rows.count == 2 }
         XCTAssertEqual(app.webViews.firstMatch.frame.minX, pageMinX, accuracy: 2, "the second tab moves nothing")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         wait("the toggle hid it") { !sidebar.exists }
         wait("the page has the whole width") { abs(app.webViews.firstMatch.frame.width - window.frame.width) < 2 }
     }

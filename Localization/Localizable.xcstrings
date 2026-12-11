@@ -421,7 +421,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ anuló el envío de un mensaje."
+            "value" : "%@ deshizo el envío de un mensaje."
           }
         }
       }
@@ -6811,7 +6811,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se anuló el envío del mensaje"
+            "value" : "Se deshizo el envío del mensaje"
           }
         }
       }

@@ -966,8 +966,8 @@ extension MessagesFixtureModel {
         add(
             Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true,
             messages: [
-                ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
-                ChatMessage(id: next(), kind: .notice, sender: sam, isOwn: false, text: "Sam Okafor added Noor Haddad.", date: at(2, 19, 4)),
+                ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: String(localized: "You named the group “\("Run club")”."), date: at(6, 7, 30)),
+                ChatMessage(id: next(), kind: .notice, sender: sam, isOwn: false, text: String(localized: "\(sam.name) added \(noor.name)."), date: at(2, 19, 4)),
                 theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
                 theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
                 theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
@@ -1060,7 +1060,7 @@ extension MessagesFixtureModel {
 
         let route = theirs(sam, "Route for Sunday. 14k, flat, coffee at the end.", at(0, 8, 2))
         add(Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true, messages: [
-            ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
+            ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: String(localized: "You named the group “\("Run club")”."), date: at(6, 7, 30)),
             theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
             theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
             theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
@@ -1103,10 +1103,10 @@ extension MessagesFixtureModel {
         let day = Calendar.current.date(byAdding: .minute, value: -12, to: now) ?? now
         // A group an admin removed the user from: the history stays, the composer says why.
         add(Conversation.bookClub, title: "Book club", people: [ivy, noor], group: true, messages: [
-            ChatMessage(id: Self.id(9001), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran created the group.", date: day.addingTimeInterval(-3600)),
+            ChatMessage(id: Self.id(9001), kind: .notice, sender: ivy, isOwn: false, text: String(localized: "\(ivy.name) created the group."), date: day.addingTimeInterval(-3600)),
             ChatMessage(id: Self.id(9002), sender: noor, isOwn: false, text: "Next one is the lighthouse book", date: day.addingTimeInterval(-1800)),
-            ChatMessage(id: Self.id(9003), kind: .notice, sender: noor, isOwn: false, text: "Noor Haddad left the group.", date: day.addingTimeInterval(-600)),
-            ChatMessage(id: Self.id(9004), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran removed you.", date: day),
+            ChatMessage(id: Self.id(9003), kind: .notice, sender: noor, isOwn: false, text: String(localized: "\(noor.name) left the group."), date: day.addingTimeInterval(-600)),
+            ChatMessage(id: Self.id(9004), kind: .notice, sender: ivy, isOwn: false, text: String(localized: "\(ivy.name) removed you."), date: day),
         ])
         update(Conversation.bookClub) {
             $0.isReadOnly = true
@@ -1392,7 +1392,7 @@ extension MessagesFixtureModel {
             theirs("", at(180)) { [item($0, 0, .video, aspect: 0.5625, state: .remote, seconds: 62)] },
             theirs("", at(150)) { [item($0, 0, .photo, aspect: 1, state: .unavailable)] },
             edited,
-            ChatMessage(id: next(), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran unsent a message.", date: at(30)),
+            ChatMessage(id: next(), kind: .notice, sender: ivy, isOwn: false, text: String(localized: "\(ivy.name) unsent a message."), date: at(30)),
             theirs("Send me the group shot?", at(5)),
             uploading,
         ]

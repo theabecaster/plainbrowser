@@ -18,7 +18,7 @@
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
 #                   (scripts/help-lint.py) and no AI provider's name (scripts/provider-name-lint.py),
 #                   and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
-#                   hosts, about 30 s)
+#                   hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev

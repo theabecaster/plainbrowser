@@ -345,6 +345,10 @@ extension BrowserViewController {
     /// Messages is open and fills the window (a phone, the Duo closed).
     var isMessagesSurfaceOpen: Bool { isMessagesOpen && duo.layout != nil && !messagesShowsInPane }
 
+    /// Messages has the window's keys, as a sheet does: its full-window surface is open, or
+    /// Back's zoom is taking the screen to a chat (second round 15: ⌘L during it was lost).
+    var messagesOwnsTheKeys: Bool { isMessagesSurfaceOpen || messagesUI.isZoomingBack }
+
     /// The one way Messages opens or closes. It only changes the state (`SidePaneUIState.set`);
     /// the surface, the pane and the bar follow from the change, in the same turn
     /// (`sideRequestDidChange`). Asked for what already is, nothing happens.
@@ -1031,6 +1035,10 @@ extension BrowserViewController {
             surface.didMove(toParent: self)
             state.surface = surface
         }
+        // A move of the surface still running (Messages leaving after Done) ends now, its end
+        // with it: Back takes the surface (second round 15: the leave's end hid it after Back
+        // had shown it, and Messages ended open with nothing on screen).
+        settleMessagesSurface()
         surface.view.isHidden = false
         surface.view.alpha = 1
         surface.view.transform = .identity
@@ -1093,10 +1101,12 @@ extension BrowserViewController {
                 return
             }
             // Messages lands only on the screen Back left. Another tab on screen now (a tab
-            // picked, a key, Switch to Window) or a page asked for meanwhile is the newer
+            // picked, a key, Switch to Window), its tab gone from the window (Codex r50) or a
+            // page asked for meanwhile (⌘L included: Messages owns the keys) is the newer
             // intent, whatever door it came by: Messages does not take that screen (second
             // round 13, Codex r48, second round 14: each door found one at a time).
-            if asked != nil || tab == nil || tab !== currentTab {
+            let landsOnItsTab = tab.map { $0 === currentTab && session.tabs.existingTab($0.id) != nil } ?? false
+            if asked != nil || !landsOnItsTab {
                 if messagesShowsInPane {
                     // The window widened meanwhile: the full-window card has no place; it goes
                     // as a short swipe's does.

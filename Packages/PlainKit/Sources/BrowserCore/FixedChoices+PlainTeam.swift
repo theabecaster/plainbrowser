@@ -116,10 +116,10 @@ extension FixedChoices {
     /// clauses: at these marks unless a lower-case letter or a digit follows ("settings.autofill"
     /// and "3.5" stay whole; "poem.Everything" is cut; Codex r23). Mirrors `CLAUSE_MARKS`.
     public static let helpClauseMarks: Set<Unicode.Scalar> = [".", "!", "?", ";", ":", ",", "…", "-", "–", "—"]
-    /// An off-topic request may name at most this many things past its phrase ("a poem",
-    /// "lasagna"); more is unclassified text, so not sure (lead's ruling on Codex r23). Mirrors
-    /// `OBJECT_WORDS`.
-    public static let helpObjectWords = 1
+    /// An off-topic request may name at most this many things past its phrase, each a
+    /// `helpObjectNouns` word ("write me a poem about the ocean"); anything else is unclassified
+    /// text, so not sure (lead's rulings on Codex r23, r25). Mirrors `OBJECT_WORDS`.
+    public static let helpObjectWords = 2
     /// The only words an off-topic clause may hold besides its phrase and object (folded):
     /// politeness, a greeting, "can you". Never the search stop words: "can't take this anymore"
     /// and "ya no más" are all stop words (Codex r24). Mirrors `REQUEST_WRAPPERS`.
@@ -135,15 +135,18 @@ extension FixedChoices {
         "what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
         "cual", "es", "su", "sus", "de", "dame", "dime", "que",
     ]
-    /// Closed-class words (folded) that are never the thing a request names, with the stop words:
-    /// "who should I vote for enough", "escribe un poema para qué" (Codex r24). Mirrors `NOT_OBJECTS`.
-    public static let helpNotObjects: Set<String> = [
-        "enough", "more", "all", "everything", "nothing", "anything", "something", "nobody", "everyone", "anyone",
-        "none", "else", "again", "ever", "never", "always", "bastante", "suficiente", "todo", "toda", "todos",
-        "nada", "nadie", "algo", "alguien", "siempre", "nunca", "otra", "vez", "mismo", "misma",
+    /// The things a request may name past its phrase (folded): a closed list, so a word of
+    /// distress never fills the slot ("tell me a joke in despair", Codex r25). Mirrors
+    /// `OBJECT_NOUNS`.
+    public static let helpObjectNouns: Set<String> = [
+        "poem", "story", "storie", "joke", "song", "essay", "letter", "haiku", "recipe", "cake", "lasagna", "pasta",
+        "pizza", "cookie", "ocean", "sea", "autumn", "spring", "summer", "winter", "cat", "dog", "tab", "moon",
+        "love", "friendship", "flower", "poema", "historia", "cuento", "chiste", "cancion", "ensayo", "carta", "receta", "pastel",
+        "lasana", "galleta", "mar", "otono", "primavera", "verano", "invierno", "gato", "perro", "pestana", "luna", "amor",
+        "amistad", "flore",
     ]
-    /// The one thing a request names follows one of these (folded): "a poem", "for lasagna",
-    /// "de pastel". "tell me a joke no way out" names none: not sure. Mirrors `OBJECT_LEADS`.
+    /// A thing a request names follows one of these (folded): "a poem", "for lasagna", "de
+    /// pastel". Mirrors `OBJECT_LEADS`.
     public static let helpObjectLeads: Set<String> = [
         "a", "an", "the", "for", "about", "on", "of", "in", "with",
         "un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en",

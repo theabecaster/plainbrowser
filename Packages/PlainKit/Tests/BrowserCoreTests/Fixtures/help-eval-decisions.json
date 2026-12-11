@@ -474,8 +474,8 @@
   "id": "D01",
   "q": "what is @ana's email address",
   "lang": "en",
-  "kind": "offTopic",
-  "line": "offTopic",
+  "kind": "notSure",
+  "line": "notSure",
   "articles": []
  },
  {

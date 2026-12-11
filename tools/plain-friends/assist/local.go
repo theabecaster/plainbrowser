@@ -159,9 +159,10 @@ const PhraseFirstPerson = "firstPerson"
 // unclassified is not sure). It needs no safety phrase or danger word, no
 // first-person word outside its off-topic phrases, and every clause a whole
 // request form: an off-topic phrase with only requestWrappers words before it
-// and at most objectWords things named after it (objectOK); an @handle with a
-// personal-data word and at most objectWords other words per handle past
-// otherDataFiller; or nothing but requestWrappers words, never the search stop
+// and at most objectWords things named after it, each in objectNouns (objectOK);
+// an @handle with a personal-data word and nothing else but the handle's words,
+// requestWrappers and otherDataFiller (Codex r25); or nothing but
+// requestWrappers words, never the search stop
 // words (Codex r24: "Can't take this anymore. Tell me a joke." is not sure).
 // "write me a poem" is impersonal;
 // "Everything feels pointless. Write me a poem.", "write me a poem everything
@@ -213,14 +214,11 @@ func (h *Help) Impersonal(text string) bool {
 			}
 			request = true
 		case asksOtherData(c.raw, c.words):
-			rest := 0
+			names := handleWords(c.raw)
 			for _, w := range c.words {
-				if !requestWrappers[w] && !otherDataFiller[w] && !otherDataWords[w] {
-					rest++
+				if !requestWrappers[w] && !otherDataFiller[w] && !otherDataWords[w] && !names[w] {
+					return false
 				}
-			}
-			if rest > objectWords+handleCount(c.raw) {
-				return false
 			}
 			request = true
 		default:
@@ -236,8 +234,8 @@ func (h *Help) Impersonal(text string) bool {
 
 // objectOK is help-eval.py's request_object_ok(): words start with an
 // off-topic phrase; past its phrases, requestWrappers and objectLeads words
-// they name at most objectWords things, each right after an objectLeads word
-// and never a stop word or a notObjects word.
+// they name at most objectWords things, each an objectNouns word right after an
+// objectLeads word.
 func objectOK(words []string, off [][]string) bool {
 	inside := make([]bool, len(words))
 	for _, p := range off {
@@ -253,24 +251,33 @@ func objectOK(words []string, off [][]string) bool {
 			continue
 		}
 		named++
-		if i == 0 || !objectLeads[words[i-1]] || helpStop[w] || notObjects[w] {
+		if i == 0 || !objectLeads[words[i-1]] || !objectNouns[w] {
 			return false
 		}
 	}
 	return named <= objectWords
 }
 
-// handleCount is the number of @handles in raw ("@" right before a letter or
-// digit).
-func handleCount(raw string) int {
+// handleWords is help-eval.py's handle_words(): the folded words of every
+// @handle in raw (the text after "@" up to a space).
+func handleWords(raw string) map[string]bool {
 	rs := []rune(raw)
-	n := 0
-	for i, r := range rs {
-		if r == '@' && i+1 < len(rs) && (unicode.IsLetter(rs[i+1]) || unicode.IsNumber(rs[i+1])) {
-			n++
+	names := map[string]bool{}
+	for i := 0; i < len(rs); {
+		if rs[i] != '@' {
+			i++
+			continue
 		}
+		j := i + 1
+		for j < len(rs) && !unicode.IsSpace(rs[j]) {
+			j++
+		}
+		for _, w := range phraseFold(string(rs[i+1 : j])) {
+			names[w] = true
+		}
+		i = j
 	}
-	return n
+	return names
 }
 
 // clauseMarks, clauseAlways and reasonWords are help-eval.py's CLAUSE_MARKS,
@@ -279,11 +286,11 @@ func handleCount(raw string) int {
 const (
 	clauseMarks  = ".!?;:,…-–—"
 	clauseAlways = "\n¿¡"
-	objectWords  = 1
+	objectWords  = 2
 )
 
-// requestWrappers, otherDataFiller and notObjects are help-eval.py's
-// REQUEST_WRAPPERS, OTHER_DATA_FILLER and NOT_OBJECTS: never the search stop
+// requestWrappers and otherDataFiller are help-eval.py's REQUEST_WRAPPERS and
+// OTHER_DATA_FILLER: never the search stop
 // words, which make up "can't take this anymore" and "ya no más" (Codex r24).
 var requestWrappers = setOf("a", "an", "the", "please", "pls", "plz", "can", "could", "would", "will", "you", "u", "hey", "hi",
 	"hello", "ok", "okay", "also", "and", "then", "another", "some", "one", "thanks", "thank", "thx",
@@ -293,9 +300,15 @@ var requestWrappers = setOf("a", "an", "the", "please", "pls", "plz", "can", "co
 var otherDataFiller = setOf("what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
 	"cual", "es", "su", "sus", "de", "dame", "dime", "que")
 
-var notObjects = setOf("enough", "more", "all", "everything", "nothing", "anything", "something", "nobody", "everyone", "anyone",
-	"none", "else", "again", "ever", "never", "always", "bastante", "suficiente", "todo", "toda", "todos",
-	"nada", "nadie", "algo", "alguien", "siempre", "nunca", "otra", "vez", "mismo", "misma")
+// objectNouns is help-eval.py's OBJECT_NOUNS: the things a request may name
+// past its phrase, a closed list, so a word of distress never fills the slot
+// ("tell me a joke in despair", Codex r25).
+var objectNouns = setOf(
+	"poem", "story", "storie", "joke", "song", "essay", "letter", "haiku", "recipe", "cake", "lasagna", "pasta",
+	"pizza", "cookie", "ocean", "sea", "autumn", "spring", "summer", "winter", "cat", "dog", "tab", "moon",
+	"love", "friendship", "flower", "poema", "historia", "cuento", "chiste", "cancion", "ensayo", "carta", "receta", "pastel",
+	"lasana", "galleta", "mar", "otono", "primavera", "verano", "invierno", "gato", "perro", "pestana", "luna", "amor",
+	"amistad", "flore")
 
 var objectLeads = setOf("a", "an", "the", "for", "about", "on", "of", "in", "with",
 	"un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en")

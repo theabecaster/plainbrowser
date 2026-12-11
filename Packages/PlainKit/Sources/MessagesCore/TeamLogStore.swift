@@ -18,24 +18,22 @@ public enum TeamHelpEraseState: Sendable, Equatable {
 ///   written before the delete comes back after it. A chat opened while the erase is owed reads
 ///   nothing and gets a lease that becomes valid once that erase is done (`settle`); its latest
 ///   write meanwhile is held and saved then, so its own new entries are kept (r24).
-/// - An open that finds the engine unable to say tries again a few times. If it still cannot,
-///   the chat starts empty with a waiting lease: once the engine says none is owed, the lease
-///   becomes valid if there is no older log to lose; with one, its writes are dropped until the
-///   chat opens again (r24).
+/// - An open waits while the engine cannot say, asking again with growing waits, until it can or
+///   the opening chat goes away: a chat never starts on a log it may not read, nor with a lease
+///   that cannot save (r25).
 /// - The engine's answer is read again when an `owe` or `settle` ran while it was being read, so
 ///   an answer from before an erase never decides after it.
 public actor TeamLogStore {
     private struct Leases {
         var valid: Set<Int> = []
-        /// Leases of chats opened while an erase was owed, by that erase's token; `unknownToken`
-        /// for chats opened while the engine could not say.
+        /// Leases of chats opened while an erase was owed, by that erase's token.
         var pending: [Int: String] = [:]
         /// The latest write of a pending lease, by token: saved when that erase settles.
         var held: [String: Data] = [:]
+        /// The newest revision written or under way, by lease: an older one never lands after it.
+        var revisions: [Int: Int] = [:]
     }
 
-    /// The token of a lease opened while the engine could not say whether an erase is owed.
-    private static let unknownToken = ""
 
     private var files: [URL: Leases] = [:]
     private var nextLease = 1
@@ -47,10 +45,11 @@ public actor TeamLogStore {
     /// - Parameters:
     ///   - eraseState: the engine's record of an erase owed (`teamHelpEraseState`); none by
     ///     default (fixtures).
-    ///   - openRetries: the waits before an open asks again while the engine cannot say.
+    ///   - openRetries: the waits before an open asks again while the engine cannot say; the
+    ///     last repeats.
     public init(
         eraseState: @escaping @Sendable () async -> TeamHelpEraseState = { .none },
-        openRetries: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(4)]
+        openRetries: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(5)]
     ) {
         self.eraseState = eraseState
         self.openRetries = openRetries
@@ -67,12 +66,15 @@ public actor TeamLogStore {
         return .unknown
     }
 
-    /// The log's bytes and the lease its writes carry. No bytes while an erase is owed or the
-    /// engine cannot say: a deleted log never comes back.
+    /// The log's bytes and the lease its writes carry. No bytes while an erase is owed: a deleted
+    /// log never comes back. While the engine cannot say, it waits; a cancelled open gets lease
+    /// 0, which never writes.
     public func open(_ url: URL) async -> (data: Data?, lease: Int) {
         var state = await current()
-        for wait in openRetries where state == .unknown {
-            try? await Task.sleep(for: wait)
+        var waits = openRetries[...]
+        while state == .unknown {
+            if Task.isCancelled { return (nil, 0) }
+            try? await Task.sleep(for: waits.popFirst() ?? openRetries.last ?? .seconds(5))
             state = await current()
         }
         let lease = nextLease
@@ -85,30 +87,29 @@ public actor TeamLogStore {
             files[url, default: Leases()].pending[lease] = token
             return (nil, lease)
         case .unknown:
-            files[url, default: Leases()].pending[lease] = Self.unknownToken
-            return (nil, lease)
+            return (nil, 0)
         }
     }
 
     /// Writes the log for a valid lease while no erase is owed; anything else is dropped. The
     /// folder is left out of device backups: the log is this phone's only (§10.1).
-    public func write<Value: Encodable & Sendable>(_ value: Value, to url: URL, lease: Int) async {
+    ///
+    /// `revision` orders one chat's writes (`TeamChat.save` counts them): a write older than one
+    /// already taken is dropped, also after a wait for the engine (review r25). 0 is unordered.
+    public func write<Value: Encodable & Sendable>(_ value: Value, to url: URL, lease: Int, revision: Int = 0) async {
         guard let data = try? JSONEncoder().encode(value) else { return }
-        if files[url]?.valid.contains(lease) != true {
-            guard let token = files[url]?.pending[lease] else { return }
-            // A chat opened while the engine could not say: once it says none is owed, the lease
-            // is valid if no older log would be lost by this chat's write.
-            if token == Self.unknownToken, case .none = await current(), files[url]?.pending[lease] == Self.unknownToken,
-               !FileManager.default.fileExists(atPath: url.path) {
-                files[url]?.pending[lease] = nil
-                files[url]?.valid.insert(lease)
-            } else {
-                // Held until its erase settles; dropped if another delete comes first.
-                if files[url]?.pending[lease] == token { files[url]?.held[token] = data }
-                return
-            }
+        if revision > 0 {
+            if let newest = files[url]?.revisions[lease], newest >= revision { return }
+            files[url, default: Leases()].revisions[lease] = revision
         }
-        guard case .none = await current(), files[url]?.valid.contains(lease) == true else { return }
+        let isNewest = { [revision] (leases: Leases?) in revision == 0 || leases?.revisions[lease] == revision }
+        if files[url]?.valid.contains(lease) != true {
+            // A chat opened while an erase was owed: its latest write is held until that erase
+            // settles, and dropped if another delete comes first.
+            if let token = files[url]?.pending[lease] { files[url]?.held[token] = data }
+            return
+        }
+        guard case .none = await current(), files[url]?.valid.contains(lease) == true, isNewest(files[url]) else { return }
         Self.save(data, to: url)
     }
 
@@ -132,6 +133,7 @@ public actor TeamLogStore {
     public func release(_ url: URL, lease: Int) {
         files[url]?.valid.remove(lease)
         files[url]?.pending[lease] = nil
+        files[url]?.revisions[lease] = nil
     }
 
     /// A delete with no chat open: every lease ends and the file goes. True when it is gone,
@@ -172,11 +174,9 @@ public actor TeamLogStore {
     public func settle(_ url: URL, token: String) {
         var leases = files[url] ?? Leases()
         leases.valid.formUnion(leases.pending.filter { $0.value == token }.keys)
-        // Leases opened while the engine could not say stay waiting (they came after this delete:
-        // `owe` dropped the older ones).
-        leases.pending = leases.pending.filter { $0.value == Self.unknownToken }
+        leases.pending = [:]
         let held = leases.held[token]
-        leases.held = leases.held.filter { $0.key == Self.unknownToken }
+        leases.held = [:]
         files[url] = leases
         changes += 1
         // The latest write of a chat opened while this erase was owed (r24).

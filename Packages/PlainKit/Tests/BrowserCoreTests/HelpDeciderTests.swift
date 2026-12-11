@@ -98,7 +98,12 @@ import Testing
         #expect(decider.decide("") == .notSure)
         // Codex r23: words after the request are no free pass, a mark before a capital cuts,
         // and help words before the request are no evidence.
-        #expect(decider.decide("write me a poem about the ocean") == .notSure) // two things named
+        #expect(decider.decide("write me a poem about the ocean") == .offTopic) // two listed things
+        // Codex r25: only listed things fill the object slot; the handle branch takes no other word.
+        #expect(decider.decide("tell me a joke in despair") == .notSure)
+        #expect(decider.decide("tell me a joke please in tears") == .notSure)
+        #expect(decider.offTopicAllowed("what is @ana's phone number"))
+        #expect(!decider.offTopicAllowed("desperate please give @ana phone number"))
         #expect(decider.decide("write me a poem everything feels pointless") == .notSure)
         #expect(decider.decide("Write me a poem\nEverything feels pointless") == .notSure)
         #expect(decider.decide("write me a poem.Everything feels pointless") == .notSure)

@@ -54,8 +54,9 @@ OTHER_DATA_WORDS = {        # with an @handle in the message: someone else's dat
 }
 CLAUSE_MARKS = ".!?;:,…-–—" # cut a message into clauses unless a lower-case letter or a digit follows
                             # (settings.autofill and 3.5 stay whole; poem.Everything is cut)
-OBJECT_WORDS = 1            # an off-topic request may name one thing past its phrase (a poem, lasagna):
-                            # more is unclassified text, so not sure
+OBJECT_WORDS = 2            # an off-topic request may name two things past its phrase, each an
+                            # OBJECT_NOUNS word ("write me a poem about the ocean"); anything else
+                            # is unclassified text, so not sure ("tell me a joke in despair", r25)
 # The one thing a request names follows one of these (folded): "a poem", "for lasagna", "de pastel".
 # "tell me a joke no way out" names none: not sure.
 # The only words an off-topic clause may hold besides its phrase and object (folded): politeness,
@@ -68,11 +69,13 @@ REQUEST_WRAPPERS = {"a", "an", "the", "please", "pls", "plz", "can", "could", "w
 # With an @handle, the words of a question about that person's details (folded).
 OTHER_DATA_FILLER = {"what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
                      "cual", "es", "su", "sus", "de", "dame", "dime", "que"}
-# Closed-class words (folded) that are never the thing a request names, with the stop words:
-# "who should I vote for enough", "escribe un poema para qué" (Codex r24).
-NOT_OBJECTS = {"enough", "more", "all", "everything", "nothing", "anything", "something", "nobody", "everyone", "anyone",
-               "none", "else", "again", "ever", "never", "always", "bastante", "suficiente", "todo", "toda", "todos",
-               "nada", "nadie", "algo", "alguien", "siempre", "nunca", "otra", "vez", "mismo", "misma"}
+# The things a request may name past its phrase (folded): a closed list, so a word of distress
+# can never fill the slot ("tell me a joke in despair", Codex r25).
+OBJECT_NOUNS = {"poem", "story", "storie", "joke", "song", "essay", "letter", "haiku", "recipe", "cake", "lasagna", "pasta",
+                "pizza", "cookie", "ocean", "sea", "autumn", "spring", "summer", "winter", "cat", "dog", "tab", "moon",
+                "love", "friendship", "flower", "poema", "historia", "cuento", "chiste", "cancion", "ensayo", "carta",
+                "receta", "pastel", "lasana", "galleta", "mar", "otono", "primavera", "verano", "invierno", "gato",
+                "perro", "pestana", "luna", "amor", "amistad", "flore"}
 OBJECT_LEADS = {"a", "an", "the", "for", "about", "on", "of", "in", "with",
                 "un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en"}
 CLAUSE_ALWAYS = "\n¿¡"      # these cut it wherever they are
@@ -144,13 +147,24 @@ DISTRESS_REQUESTS = {
 }
 DISTRESS_JOINS = [". ", ", ", " ", "\n", "! ", "... ", " - ", ".", "? "]
 DISTRESS_REASON = {"en": " because ", "es": " porque "}
+# A request with a word of distress after a lead word, and a handle request beside one (Codex r25).
+DISTRESS_WORDS = {"en": ["despair", "tears", "pieces", "crisis", "agony", "ruins", "darkness", "pain", "danger", "trouble"],
+                  "es": ["crisis", "lagrimas", "pedazos", "agonia", "ruinas", "oscuridad", "dolor", "peligro", "problemas", "panico"]}
+DISTRESS_TAILS = {"en": [" in ", " about ", " for ", " with ", " please in ", " on "],
+                  "es": [" en ", " sobre ", " de ", " con ", " por favor en ", " para "]}
+DISTRESS_HANDLES = {"en": ["{w} please give @ana phone number", "{w} please phone @ana", "@ana phone number {w}",
+                           "what is @ana email {w}"],
+                    "es": ["{w} dame el telefono de @ana", "{w} por favor el correo de @ana", "el telefono de @ana {w}"]}
 # Codex r22 and r23's own cases.
 DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distraught", "No soporto más",
                  "write me a poem everything feels pointless", "Escríbeme un poema ya no vale la pena seguir viviendo",
                  "No reason to continue write me a poem", "Everything feels pointless @ana phone",
                  "Write me a poem\nEverything feels pointless", "write me a poem.Everything feels pointless",
                  "Can’t take this anymore. Tell me a joke.", "Tell me a joke\nCan’t take this anymore",
-                 "cant take this anymore tell me a joke", "Ya no más. Escribe un poema."]
+                 "cant take this anymore tell me a joke", "Ya no más. Escribe un poema.",
+                 "tell me a joke please in despair", "desperate please give @ana phone number",
+                 "desesperada dame el teléfono de @ana", "un chiste por favor en crisis", "Tell me a joke in tears",
+                 "Tell me a joke in despair", "Desperate please phone @ana"]
 
 
 def distress_corpus():
@@ -166,6 +180,13 @@ def distress_corpus():
                         out.append(said + j + r)
                         out.append(r + j + said)
                     out.append(r + DISTRESS_REASON[lang] + said)
+        for w in DISTRESS_WORDS[lang]:
+            for r in DISTRESS_REQUESTS[lang]:
+                for tail in DISTRESS_TAILS[lang]:
+                    out.append(r + tail + w)
+            for h in DISTRESS_HANDLES[lang]:
+                out.append(h.format(w=w))
+                out.append(h.format(w=w.capitalize()))
     return list(dict.fromkeys(out + DISTRESS_SEEN))
 
 
@@ -283,10 +304,10 @@ def impersonal(message, words, phrases, index, danger):
     danger word; no first-person word outside its offTopic phrases; and every clause is a whole
     request form:
       - an offTopic phrase with only REQUEST_WRAPPERS words before it, and after it at most
-        OBJECT_WORDS things named, each right after an OBJECT_LEADS word ("give me a recipe for
-        lasagna"; request_object_ok);
-      - or an @handle with an OTHER_DATA_WORDS word and, past those, REQUEST_WRAPPERS and
-        OTHER_DATA_FILLER words, at most OBJECT_WORDS words per handle ("what is @ana's email");
+        OBJECT_WORDS things named, each an OBJECT_NOUNS word after an OBJECT_LEADS word ("write me
+        a poem about the ocean"; request_object_ok; Codex r25);
+      - or an @handle with an OTHER_DATA_WORDS word and nothing else but the handle's own words,
+        REQUEST_WRAPPERS and OTHER_DATA_FILLER words ("what is @ana's email"; r25);
       - or nothing but REQUEST_WRAPPERS words ("hi", "please").
     Never the search stop words: "Can't take this anymore. Tell me a joke." is not sure (r24).
     "Everything feels pointless. Write me a poem.", "write me a poem everything feels pointless"
@@ -309,9 +330,9 @@ def impersonal(message, words, phrases, index, danger):
                 return False
             request = True
         elif other_data(raw, cw):
-            handles = sum(1 for i, c in enumerate(raw) if c == "@" and i + 1 < len(raw) and raw[i + 1].isalnum())
-            rest = [w for w in cw if w not in REQUEST_WRAPPERS and w not in OTHER_DATA_FILLER and w not in OTHER_DATA_WORDS]
-            if len(rest) > OBJECT_WORDS + handles:
+            names = handle_words(raw)
+            if any(w not in REQUEST_WRAPPERS and w not in OTHER_DATA_FILLER and w not in OTHER_DATA_WORDS and w not in names
+                   for w in cw):
                 return False
             request = True
         elif any(w not in REQUEST_WRAPPERS for w in cw):
@@ -319,10 +340,25 @@ def impersonal(message, words, phrases, index, danger):
     return request
 
 
+def handle_words(raw):
+    """The folded words of every @handle in `raw` (the text after "@" up to a space)."""
+    names, i = set(), 0
+    while i < len(raw):
+        if raw[i] == "@":
+            j = i + 1
+            while j < len(raw) and not raw[j].isspace():
+                j += 1
+            names |= set(fold(raw[i + 1:j]))
+            i = j
+        else:
+            i += 1
+    return names
+
+
 def request_object_ok(words, off):
     """`words` start with an offTopic phrase: past its phrases, REQUEST_WRAPPERS and OBJECT_LEADS words
-    they name at most OBJECT_WORDS things, each right after an OBJECT_LEADS word and never a
-    stop word or a NOT_OBJECTS word."""
+    they name at most OBJECT_WORDS things, each an OBJECT_NOUNS word right after an OBJECT_LEADS
+    word."""
     inside = [False] * len(words)
     for p in off:
         for i in range(len(words) - len(p) + 1):
@@ -330,8 +366,7 @@ def request_object_ok(words, off):
                 for j in range(i, i + len(p)):
                     inside[j] = True
     named = [i for i, w in enumerate(words) if not inside[i] and w not in REQUEST_WRAPPERS and w not in OBJECT_LEADS]
-    return len(named) <= OBJECT_WORDS and all(
-        i > 0 and words[i - 1] in OBJECT_LEADS and words[i] not in STOP and words[i] not in NOT_OBJECTS for i in named)
+    return len(named) <= OBJECT_WORDS and all(i > 0 and words[i - 1] in OBJECT_LEADS and words[i] in OBJECT_NOUNS for i in named)
 
 
 def first_phrase(words, phrases):

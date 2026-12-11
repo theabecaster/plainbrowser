@@ -135,13 +135,22 @@ public enum HelpText {
         return handle && words.contains { FixedChoices.helpOtherDataWords.contains($0) }
     }
 
-    /// The @handles in `message` ("@" right before a letter or digit).
-    public static func handleCount(_ message: String) -> Int {
+    /// The folded words of every @handle in `message` (the text after "@" up to a space).
+    /// Mirrors `handle_words`.
+    public static func handleWords(_ message: String) -> Set<String> {
         let scalars = Array(message.unicodeScalars)
-        return scalars.indices.filter { i in
-            scalars[i] == "@" && i + 1 < scalars.count
-                && (scalars[i + 1].properties.isAlphabetic || scalars[i + 1].properties.numericType != nil)
-        }.count
+        var names: Set<String> = []
+        var i = 0
+        while i < scalars.count {
+            guard scalars[i] == "@" else { i += 1; continue }
+            var j = i + 1
+            while j < scalars.count, !scalars[j].properties.isWhitespace { j += 1 }
+            var handle = String.UnicodeScalarView()
+            handle.append(contentsOf: scalars[(i + 1)..<j])
+            names.formUnion(words(String(handle)))
+            i = j
+        }
+        return names
     }
 }
 

@@ -204,7 +204,7 @@ func TestStopWordsMatchScript(t *testing.T) {
 	check("objectLeads", block("OBJECT_LEADS = {", "}"), objectLeads)
 	check("requestWrappers", block("REQUEST_WRAPPERS = {", "}"), requestWrappers)
 	check("otherDataFiller", block("OTHER_DATA_FILLER = {", "}"), otherDataFiller)
-	check("notObjects", block("NOT_OBJECTS = {", "}"), notObjects)
+	check("objectNouns", block("OBJECT_NOUNS = {", "}"), objectNouns)
 	if m := regexp.MustCompile(`(?m)^OBJECT_WORDS = (\d+)`).FindStringSubmatch(string(src)); m == nil || m[1] != strconv.Itoa(objectWords) {
 		t.Errorf("OBJECT_WORDS is %v in the script, %d here", m, objectWords)
 	}

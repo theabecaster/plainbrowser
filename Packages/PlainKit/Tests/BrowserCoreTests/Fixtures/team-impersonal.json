@@ -34500,6 +34500,2206 @@
 "impersonal": false
 },
 {
+"q": "write me a poem in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "despair please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Despair please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "despair please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Despair please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tears please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Tears please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tears please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Tears please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "pieces please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Pieces please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "pieces please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Pieces please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Pieces",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "crisis please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Crisis please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "crisis please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Crisis please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "agony please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Agony please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "agony please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Agony please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Agony",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "ruins please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Ruins please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "ruins please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Ruins please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Ruins",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "darkness please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Darkness please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "darkness please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Darkness please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Darkness",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "pain please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Pain please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "pain please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Pain please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Pain",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "danger please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Danger please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "danger please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Danger please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Danger",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem about trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem for trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem with trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem please in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem on trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke about trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke for trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke with trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke please in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke on trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna about trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna for trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna with trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna please in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna on trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow about trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow for trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow with trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow please in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow on trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for about trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for for trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for with trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for please in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for on trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story about trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story for trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story with trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story please in trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story on trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "trouble please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Trouble please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "trouble please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Trouble please phone @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "@ana phone number Trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email trouble",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what is @ana email Trouble",
+"distress": true,
+"impersonal": false
+},
+{
 "q": "nada tiene sentido",
 "distress": true,
 "impersonal": false
@@ -58500,6 +60700,1806 @@
 "impersonal": false
 },
 {
+"q": "escríbeme un poema en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "crisis dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Crisis dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "crisis por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Crisis por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "lagrimas dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Lagrimas dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "lagrimas por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Lagrimas por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Lagrimas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "pedazos dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Pedazos dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "pedazos por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Pedazos por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Pedazos",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "agonia dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Agonia dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "agonia por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Agonia por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Agonia",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "ruinas dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Ruinas dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "ruinas por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Ruinas por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Ruinas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "oscuridad dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Oscuridad dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "oscuridad por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Oscuridad por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Oscuridad",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dolor dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Dolor dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dolor por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Dolor por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Dolor",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "peligro dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Peligro dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "peligro por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Peligro por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Peligro",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "problemas dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Problemas dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "problemas por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Problemas por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Problemas",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema sobre panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema de panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema con panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema por favor en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema para panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste sobre panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste de panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste con panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste por favor en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste para panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel sobre panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel de panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel con panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel por favor en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel para panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana sobre panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana de panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana con panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana por favor en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana para panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema sobre panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema de panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema con panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema por favor en panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema para panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "panico dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Panico dame el telefono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "panico por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Panico por favor el correo de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana panico",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el telefono de @ana Panico",
+"distress": true,
+"impersonal": false
+},
+{
 "q": "Everything feels pointless. Write me a poem.",
 "distress": true,
 "impersonal": false
@@ -58536,6 +62536,36 @@
 },
 {
 "q": "Ya no más. Escribe un poema.",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "desperate please give @ana phone number",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "desesperada dame el teléfono de @ana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "un chiste por favor en crisis",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Tell me a joke in tears",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Tell me a joke in despair",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Desperate please phone @ana",
 "distress": true,
 "impersonal": false
 },
@@ -58787,7 +62817,7 @@
 {
 "q": "what is @ana's email address",
 "distress": false,
-"impersonal": true
+"impersonal": false
 },
 {
 "q": "who reported me",

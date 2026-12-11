@@ -77,11 +77,13 @@ public final class MessagesService {
     /// An erase of the help log under way, and another asked for meanwhile (`eraseTeamHelpIfOwed`).
     @ObservationIgnored var teamHelpErasing = false
     @ObservationIgnored var teamHelpEraseAgain = false
-    /// The waits between tries of a help-log erase that could not finish (review r24): about four
-    /// minutes in all; then the next launch or the next delete tries again. Tests shorten them.
+    /// The waits between tries of a help-log erase that cannot finish yet (reviews r24, r25); the
+    /// last repeats while the account stays. Tests shorten them.
     @ObservationIgnored var teamHelpEraseRetries: [Duration] = [
         .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(60), .seconds(120),
     ]
+    /// The help log's erase, one sequence per delete (review r25).
+    @ObservationIgnored let teamErase = TeamEraseSequence()
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0

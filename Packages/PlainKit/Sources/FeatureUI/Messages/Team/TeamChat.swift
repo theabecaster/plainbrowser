@@ -289,6 +289,7 @@ public final class TeamChat {
     /// on the file: a delete ends it, so a write of this chat never brings an erased log back.
     @ObservationIgnored private let logStore: TeamLogStore
     @ObservationIgnored private var lease = 0
+    @ObservationIgnored private var saveRevision = 0
     @ObservationIgnored private var decider: HelpDecider?
     @ObservationIgnored private let helpData: @Sendable () -> Data?
     @ObservationIgnored private var waiting: [String: CloudWait] = [:]
@@ -343,6 +344,8 @@ public final class TeamChat {
         var stored: Data?
         if let logURL {
             (stored, lease) = await logStore.open(logURL)
+            // Closed while the open waited (review r25): nothing more to load or save.
+            if Task.isCancelled { return }
         }
         let (log, decider) = await Task.detached(priority: .userInitiated) { [stored] () -> (TeamLogFile?, HelpDecider?) in
             let log = stored.flatMap { try? JSONDecoder().decode(TeamLogFile.self, from: $0) }
@@ -1156,7 +1159,10 @@ public final class TeamChat {
         guard let logURL, isLoaded, !isClosed else { return }
         let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved, notice: notice > 0 ? notice : nil,
                                noticeAt: noticeAt)
-        Task { [logStore, lease] in await logStore.write(file, to: logURL, lease: lease) }
+        // Saves run as tasks, which may reach the log's owner out of order: each carries its
+        // revision, so an older snapshot never lands after a newer one (review r25).
+        saveRevision += 1
+        Task { [logStore, lease, saveRevision] in await logStore.write(file, to: logURL, lease: lease, revision: saveRevision) }
     }
 
     /// Ends the chat for good (it was deleted, or the account left): waits are cancelled, and
@@ -1182,6 +1188,7 @@ public final class TeamChat {
         for client in Array(reportIntervals.keys) { endReportInterval(client, "closed") }
         entries = []
         transport.onAnswer = nil
+        loaded?.cancel()
         // The lease ends: nothing this chat still has on its way is written. A delete erases the
         // file through the engine's erase owed (`MessagesService.eraseTeamHelpIfOwed`).
         if let logURL { Task { [logStore, lease] in await logStore.release(logURL, lease: lease) } }

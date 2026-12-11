@@ -5450,6 +5450,17 @@ keyboard as they were.
   card's picture). A fade started outside a window never reports its stop, so the app never
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
+- A fourth, Plain's own again (2026-12-10, tfd-menu-fade): the search sheet hidden with a fade
+  still on it. `HelpPlaceTests.testReduceMotionDrawsTheTintAlone` waited 60 s before its tap,
+  twice in every run. The idle probe (`-PlainIdleProbe`) named the one state left open: the
+  list's Reduce Motion crossfade (`SearchSheet.apply`, a 0.2 s `UIView.transition`, 2 s at the
+  test's tenth speed), still on the card's content 136 s later. The close's end had set
+  `sheet.isHidden` under it, and a transition on a hidden layer never reports its stop. Now the
+  close ends the sheet's fades before it hides it (`SearchSheet.endFades`: every finite
+  animation in the sheet removed, once per close; the glass's endless matching animations
+  stay), and a list or a tile's icon that lands on a sheet not on screen changes without a
+  fade. At normal speed the same cut needs a list to land in the close's last 0.2 s. Rejected:
+  a longer allowance for the test (the wait stays).
 
 ## Top band polish: the smooth scroll's last step, the release spring a drag takes over, the handoff's exact match (2026-11-30, band lane)
 

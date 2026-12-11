@@ -14936,6 +14936,17 @@ rounds; §15 lists where the build differs).
 - **The person's push and email**: generic push text, 2 a day; email only to an email sign-in
   address, for a ban, unban and ban appeal answer, text only, no sign-in link, with an
   idempotency key; 10 minutes held so `--mistake` retracts.
+- **One rule for the deploy overlap** (2026-12-10). The previous build changes comments and bans
+  without decisions while the new one starts. Triggers count every change of a target
+  (`target_changes`: a comment's insert, delete, state and text; an account's ban), and a
+  decision notes the count at each revision (`changes_seen`). A decision is its target's while
+  the two agree, or while the only change since is its comment's deletion. Every command,
+  answer and send checks that in one place (`modevents.Lock`); anything else is refused or
+  cancelled until the backfill decides it again. Why: twenty review rounds added a check per
+  transition (lifted holds, the author, `banned_at` in the outbox) and each round found one
+  more; a count does not care which transition happened. Cost: `0031` takes a short share lock
+  on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
+  whose standing decision the previous build moved past waits for the backfill.
 
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 

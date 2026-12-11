@@ -218,27 +218,32 @@ text (§10, §12).
 **0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
 stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev` column
 (constant default, no rewrite) and a trigger on the three report tables, a column on
-`sanctions` (exclusive locks), and a trigger on `comments` (a share lock: reads go on, comment
-writes wait). It also adds an insert trigger on `comments`, `comment_reports` and `reports`, on
-the same locks: an id a decision, hold or keep still names is refused to a new row from either
-build, as the unique violation the old handlers already answer as a reused id (409), so the old
-build cannot give an expired comment's or a purged report's id to someone else's new row. It lets
-every insert through until 0032's tables exist, then guards from 0032's commit on, with no gap. Its locks last until it commits, a few statements. While it waits for a lock,
+`sanctions` (exclusive locks), and triggers on `comments` and `accounts` (a share lock each:
+reads and row locks go on, writes to that table wait). Those count every change of a target in
+`target_changes`, whichever build writes it: a comment's insert, delete, state and whether it
+has text; an account's ban. It also adds an insert trigger on `comments`, `comment_reports` and
+`reports`, on the same locks: an id a decision, hold or keep still names is refused to a new row
+from either build, as the unique violation the old handlers already answer as a reused id (409),
+so the old build cannot give an expired comment's or a purged report's id to someone else's new
+row. It lets every insert through until 0032's tables exist, then guards from 0032's commit on,
+with no gap. Its locks last until it commits, a few statements. While it waits for a lock,
 writes to that table queue behind it; it gives up any one wait after 3 seconds, rolls back and
-is tried again, like 0018, which lets them through. Accounts are never locked. 0032 (`mod_notices`) alters no
-existing table; its backfill takes row locks only (the held and removed comments' rows, then
-the reports'; the log is read once per kind, not once per comment). The old build knows nothing of decisions: a ban, unban, hold or removal it makes
-in the overlap has none. A comment the old build restores and then holds or removes again gets a
-decision of its own: the one before is reversed (0031's trigger counts every lifted hold or
-removal in the restoring transaction, before any decision exists; a decision notes the count
-when it is made), and an answer to it is refused until then. The daily `expire_mod_events` job runs the backfill, which gives each its decision or repairs it
-(and tells the person as the live command would) within a day; `plain-server notices backfill`
-does the same at once and is safe to run at any time, beside every live command (each target
-under the locks the live paths take). The old build's `expire_reports` cannot delete a report a
-decision rests on: the new build moves that report's `hold_released_at` to 7 days before the
-decision's 180-day cap, which the old query already honours, and puts it back once no decision
-needs the report. Its `reports close` moves the report's `rev` (the trigger), so a close typed
-on the new build against an older revision is refused.
+is tried again, like 0018, which lets them through. 0032 (`mod_notices`) alters no existing
+table; its backfill takes row locks only (the held and removed comments' rows, then the
+reports'; the log is read once per kind, not once per comment). The old build knows nothing of
+decisions: a ban, unban, hold, removal, deletion or expiry it makes in the overlap has none.
+Each decision notes its target's count when it is made and at each new revision, so one the old
+build changed since no longer agrees with its target: every command and answer on it is refused
+(`the target changed since this decision`), and its pending push or email is cancelled
+(`moved_on`), until the backfill decides it again from what the target is. The daily
+`expire_mod_events` job runs the backfill, which gives each its decision or repairs it (and tells
+the person as the live command would) within a day; `plain-server notices backfill` does the
+same at once and is safe to run at any time, beside every live command (each target under the
+locks the live paths take). The old build's `expire_reports` cannot delete a report a decision
+rests on: the new build moves that report's `hold_released_at` to 7 days before the decision's
+180-day cap, which the old query already honours, and puts it back once no decision needs the
+report. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
+build against an older revision is refused.
 
 ### Fix forward
 

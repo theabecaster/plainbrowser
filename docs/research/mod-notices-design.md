@@ -7,7 +7,7 @@ appeal".
 
 Related lanes, not repeated here: `report-alerts` (operator email alerts, auto-hold, rule 11,
 `--json`, `docs/moderation-cli.md`, migration `0030`) and `mod-tui` (`tools/plain-mod`). This
-lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions` and `0032_mod_notices` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the comments trigger come first, so every lifted restriction after a decision is counted; 0031 takes short table locks, each wait capped at 3 seconds and retried, 0031 also adds the insert triggers that refuse an id a decision still names, and 0032 alters no existing table and takes row locks only, docs/messages-prod-deploy.md).
+lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions` and `0032_mod_notices` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the change counts come first, so every change of a target after a decision is counted; 0031 takes short table locks, each wait capped at 3 seconds and retried, 0031 also adds the insert triggers that refuse an id a decision still names, and 0032 alters no existing table and takes row locks only, docs/messages-prod-deploy.md).
 
 ## 1. What exists (origin/dev ec890a58)
 
@@ -897,6 +897,21 @@ Where the build differs from the text above, and why:
   stays the operator's. Reports carry a revision (`rev`, migration `0031`, moved by a trigger on any build's
   change of state or outcome); `reports close --rev` refuses a stale close. `appeals reverse`
   needs the bucket only for a ban.
+- Rounds 39 to 60 kept finding one class: the previous build changes comments and bans without
+  decisions during the deploy overlap, and each fix guessed for one more transition whether a
+  decision still described its target (lifted holds, the author, `banned_at` in the outbox).
+  Replaced by one rule (2026-12-10). Triggers from `0031` count every change of a target in
+  `target_changes`, whichever build writes it: a comment's insert, delete, state and whether it
+  has text (`c:<id>`); an account's ban (`b:<id>`). A decision notes the count at each of its
+  revisions (`changes_seen`, a trigger from `0032`); this build changes the target first and
+  the decision after, in one transaction. A decision is its target's while the two agree, or
+  while the only change since is its comment's deletion (a thread that expired: the decision
+  stands alone; an id taken again never agrees). Every command and answer locks the decision
+  through one place that refuses any other (`the target changed since this decision … run
+  notices backfill`); the outbox cancels its notices (`moved_on`); the backfill decides it again
+  from what the target is, and takes a gone comment's decision as it stands. A model test
+  (`TestOverlapModel`) runs random schedules of both builds and checks four invariants after
+  every step.
 
 ## 16. Sources
 

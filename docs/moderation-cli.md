@@ -409,6 +409,11 @@ Nothing changed` on stderr with exit 1. Every change below:
 - Revisions never repeat on one target: a new decision on a comment (or a new ban of an
   account) starts one past the previous decision's last revision, so a command retried with an
   old `--rev` can never act on a newer decision.
+- During a deploy the previous build changes comments and bans without decisions. Every command
+  and answer on a decision whose target changed since is refused: `refused: the target changed
+  since this decision (a previous build changed it without a decision); run notices backfill,
+  then read it again. Nothing changed`. So is a `ban` of an account whose standing ban decision
+  that build moved past. Run `notices backfill` (the daily job runs it too), read it again, act.
 - `appeals reverse` answers a waiting appeal (refused without one: use `comments restore` or
   `unban`). On a comment it brings it back when it can; when it cannot (its thread expired,
   its author deleted it), the decision alone is reversed and the line says so. On a ban it is

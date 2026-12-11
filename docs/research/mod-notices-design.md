@@ -964,7 +964,10 @@ Where the build differs from the text above, and why:
   97 and 98: the comment token adds the floor (a decision made and deleted after the read never
   brings it back); the account token names the account and whether it exists; a keep waits for a
   comment's decision only when `comments_kept` made it (`waits_since`); a push goes to an
-  account's devices at once within its one limit.
+  account's devices at once within its one limit. Round 99: the account token names the whole
+  account id; both tokens add the number of the target's decisions (retention deleting an older
+  one makes them stale); a comment's wait is bounded by its own restriction's 180 days; 0032
+  locks the restricted comments' reports before their decisions.
 
 ## 16. Sources
 

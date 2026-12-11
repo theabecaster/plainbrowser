@@ -683,4 +683,23 @@ private struct ModelRandom {
         ledger.apply(.page(NoticesPage(notices: [Self.entry("b")], unseen: 0, next: nil), cursor: "c1", list: list), startedAt: page)
         #expect(ledger.entry("b") == nil)
     }
+
+    /// Of two answers about the same revision the later request's word stands, even when an
+    /// older revision's answer started between them (review 116-1).
+    @Test func anOlderRevisionsAnswerDoesNotReorderTheSameRevision() {
+        var ledger = NoticeLedger()
+        let first = ledger.start()
+        let second = ledger.start()
+        let stale = ledger.start()
+        var claimed = Self.entry("a", rev: 2)
+        claimed.seen = true
+        claimed.claimed = true
+        var unclaimed = claimed
+        unclaimed.claimed = false
+        ledger.apply(.entry(claimed), startedAt: first)
+        ledger.apply(.entry(Self.entry("a", rev: 1)), startedAt: stale)
+        ledger.apply(.entry(unclaimed), startedAt: second)
+        #expect(ledger.entry("a")?.rev == 2)
+        #expect(ledger.entry("a")?.claimed == false, "the later request's word on revision 2")
+    }
 }

@@ -37,6 +37,12 @@ extension FixedChoices {
     /// never spends the account's reads (review 113-1). Five pages is 250 entries, past any row
     /// a person scrolled to without the list's end already holding it.
     public static let noticesPlacePages = 5
+    /// The list's end stops at Try Again after this many pages in a row that placed nothing new:
+    /// a server whose pages are empty under a new cursor each time would otherwise have the end
+    /// ask forever, spending the account's 120 reads an hour that appeals need too (review
+    /// 117-1). Three is past any real list (each page holds 50 entries, the server's pages are
+    /// never empty before the end), and Try Again asks one page each tap.
+    public static let noticesBarrenPages = 3
     /// A limit's wait (429) is taken from the server only up to a day, its longest limit; a
     /// missing, broken or larger value waits a minute or a day, never a wait the app cannot
     /// count.

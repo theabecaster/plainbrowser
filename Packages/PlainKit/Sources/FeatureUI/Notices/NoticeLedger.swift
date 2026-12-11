@@ -36,6 +36,10 @@ struct NoticeLedger: Sendable {
         /// The latest start of a request that said the entry is there, and that it is gone.
         var presentAt = 0
         var absentAt = 0
+        /// The latest start of a request that said the held revision (`notice.rev`): of two
+        /// answers about the same revision the later request's word is the later one. An older
+        /// revision's answer starts later sometimes; it says nothing of this one (review 116-1).
+        var revisionAt = 0
         var isPresent: Bool { notice != nil && presentAt > absentAt }
     }
 
@@ -144,12 +148,15 @@ struct NoticeLedger: Sendable {
         if let held = record.notice {
             if incoming.rev > held.rev {
                 record.notice = incoming
+                record.revisionAt = started
             } else if incoming.rev == held.rev {
                 // The later request's word is the later one, whichever arrived last.
-                record.notice = started > record.presentAt ? Self.reconciled(held, incoming) : Self.reconciled(incoming, held)
+                record.notice = started > record.revisionAt ? Self.reconciled(held, incoming) : Self.reconciled(incoming, held)
+                record.revisionAt = max(record.revisionAt, started)
             }
         } else {
             record.notice = incoming
+            record.revisionAt = started
         }
         record.presentAt = max(record.presentAt, started)
         records[incoming.id] = record

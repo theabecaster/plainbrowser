@@ -19,11 +19,11 @@ enum NoticesWire {
         var restored: Bool?
         var outcome: String?
         var appeal: Appeal?
-        var can_appeal: Bool?
+        var can_appeal: Bool
         var appeal_until: Double?
-        // Always sent (api §12b): an answer without them is not used (review 110-3), so a
-        // missing `claimed` never lets a second phone show the toast, nor a missing `seen`
-        // make a row drawable.
+        // Always sent (api §12b): an answer without them is not used (reviews 110-3, 116-2), so
+        // a missing `claimed` never lets a second phone show the toast, a missing `seen` make a
+        // row drawable, nor a missing `can_appeal` close the field for good.
         var seen: Bool
         var toast: Bool
         var claimed: Bool
@@ -93,7 +93,7 @@ enum NoticesWire {
             id: wire.id.lowercased(), rev: wire.rev, kind: kind(wire.kind), phase: wire.phase.map(phase), rule: wire.rule,
             auto: wire.auto ?? false, basis: wire.basis.map(basis), at: date(wire.at), changedAt: wire.changed_at.map(date),
             host: wire.host, text: wire.text, state: state(wire.state), restored: wire.restored,
-            outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal ?? false,
+            outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal,
             appealUntil: wire.appeal_until.map(date), seen: wire.seen, toast: wire.toast,
             claimed: wire.claimed
         )

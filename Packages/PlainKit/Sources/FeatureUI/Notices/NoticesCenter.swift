@@ -184,6 +184,11 @@ public final class NoticesCenter {
     @ObservationIgnored private var asking: Task<Void, Never>?
     /// Counts calls: only the call under way clears `asking`.
     @ObservationIgnored private var askingID = 0
+    /// Pages in a row, of the list `barrenList`, that placed nothing new (`loadMore`).
+    @ObservationIgnored private var barrenPages = 0
+    @ObservationIgnored private var barrenList = 0
+    /// Revisions drawn while Plain was not in front: told when it comes back (`becameActive`).
+    @ObservationIgnored private var toldLater: Set<ModerationNotice.Key> = []
     /// Placeholders on screen now, by entry id.
     @ObservationIgnored private var onScreen: Set<String> = []
     /// Entries whose last view (row or placeholder) just left while they are still listed: the
@@ -275,6 +280,10 @@ public final class NoticesCenter {
     /// Plain became active with a session: read the list once (design §7: "each activation reads
     /// once") and allow one toast.
     public func becameActive() async {
+        // Rows drawn while Plain was away, still on screen at the revision drawn: told now.
+        let later = toldLater.filter { isShown($0.id) && ledger.entry($0.id)?.rev == $0.rev }
+        toldLater = []
+        if !later.isEmpty { told(later) }
         beginOpen()
         await refresh(force: true)
     }
@@ -486,7 +495,20 @@ public final class NoticesCenter {
             return
         }
         guard let cursor = next else { return }
+        let list = ledger.list
+        let before = ledger.listedCount
         await startPage(cursor)
+        // Pages that place nothing new under fresh cursors (a broken server) stop at Try Again
+        // after `noticesBarrenPages` in a row: the list's end never spends the account's reads
+        // on its own (review 117-1). Each Try Again then asks one page.
+        guard list == ledger.list else { return }
+        if ledger.listedCount > before || next == nil {
+            barrenPages = 0
+        } else {
+            barrenPages = barrenList == list ? barrenPages + 1 : 1
+            if barrenPages >= FixedChoices.noticesBarrenPages { pageFailed = true }
+        }
+        barrenList = list
     }
 
     /// The page after `cursor`, of the list read last, as the page under way.
@@ -564,6 +586,8 @@ public final class NoticesCenter {
         asked = []
         onScreen = []
         handing = []
+        toldLater = []
+        barrenPages = 0
         heldBack = false
         // Rows of the account that left: a late callback from one finds nothing to undo.
         rowsShown = [:]
@@ -581,15 +605,16 @@ public final class NoticesCenter {
 
     // MARK: Acknowledging
 
-    /// Acknowledges every entry not yet acknowledged, so the screen may draw it (design §4:
-    /// "Opening Notices acknowledges the entries on screen"). True when nothing is left waiting.
+    /// Tests only: acknowledges every entry not yet acknowledged, as if each were on screen. The
+    /// screen acknowledges only what it shows (`entryAppeared`); this is not public, so no caller
+    /// acknowledges unseen entries (review 116-4). True when nothing is left waiting.
     @discardableResult
-    public func acknowledgeAll() async -> Bool {
+    func acknowledgeAll() async -> Bool {
         let waiting = unacknowledged
         guard !waiting.isEmpty else { return true }
         if shown.isEmpty { isWorking = true }
         defer { isWorking = false }
-        return await acknowledge(waiting)
+        return await acknowledge(waiting, stillShown: { _ in true })
     }
 
     /// The screen drew a placeholder for this entry (it came on screen): acknowledge it, with the
@@ -704,7 +729,7 @@ public final class NoticesCenter {
     /// appeal window started.
     @discardableResult
     public func acknowledge(
-        _ entries: [ModerationNotice], stillShown: (@MainActor (String) -> Bool)? = nil, asking: (([ModerationNotice.Key]) -> Void)? = nil
+        _ entries: [ModerationNotice], stillShown: @escaping @MainActor (String) -> Bool, asking: (([ModerationNotice.Key]) -> Void)? = nil
     ) async -> Bool {
         await acknowledging(entries, stillShown: stillShown, asking: asking).agreed
     }
@@ -1036,6 +1061,13 @@ public final class NoticesCenter {
     /// Notices drew these entries' rows, or the ban notice drew the ban: a toast for one of them
     /// would tell it twice. Only an entry drawn counts: one never scrolled to keeps its toast.
     public func told(_ keys: Set<ModerationNotice.Key>) {
+        // Drawn while Plain is not in front (an answer arriving behind the app switcher, or the
+        // phone locked) is not seen: told when Plain comes back with the row still on screen,
+        // so a kill meanwhile keeps the toast owed (review 116-3).
+        guard inFront() else {
+            toldLater.formUnion(keys)
+            return
+        }
         toldTick += 1
         onTold?(keys)
         for key in keys { toldAt[key] = toldTick }

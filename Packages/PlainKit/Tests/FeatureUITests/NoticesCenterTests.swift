@@ -495,7 +495,7 @@ import Testing
         let removal = try #require(center.notice("h1"))
         #expect(removal.phase == .removed && !removal.seen && center.appeals["h1"] == .editing)
         #expect(!center.canSend("h1"))
-        await center.acknowledge([removal])
+        await center.acknowledge([removal], stillShown: { _ in true })
         #expect(center.notice("h1")?.canAppeal == true && center.appeals["h1"] == .editing && center.canSend("h1"))
         await center.sendAppeal("h1")
         #expect(center.notice("h1")?.appeal == nil && center.drafts["h1"] == "This was a fair point.")
@@ -624,7 +624,7 @@ import Testing
         let moved = try #require(center.notice("a"))
         #expect(moved.rev == 2 && !center.isDrawable(moved))
         // A ban's acknowledgment, or any caller's, is held back the same way.
-        #expect(await center.acknowledge([moved]) == false)
+        #expect(await center.acknowledge([moved], stillShown: { _ in true }) == false)
         #expect(await server.acknowledged.map(\.rev) == [1])
         box.armed = true
         await center.becameActive()
@@ -844,6 +844,31 @@ import Testing
         center.entryAppeared(entry)
         for _ in 0..<20 { await Task.yield() }
         #expect(center.notice("a") != nil, "the handoff dropped a standing entry")
+    }
+
+    /// A row drawn while Plain is not in front is not told: it is told when Plain comes back with
+    /// the row still on screen, and not at all if it left meanwhile (review 116-3).
+    @Test func aRowDrawnWhilePlainIsAwayIsToldWhenItComesBack() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "a"), seen: true)
+        await server.add(Self.removed(id: "b"), seen: true)
+        let front = Flag(true)
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.now }), inFront: { front.value }, now: { Self.now })
+        await center.refresh(force: true)
+        var told: [Set<ModerationNotice.Key>] = []
+        center.onTold = { told.append($0) }
+        let a = try #require(center.notice("a")).key
+        let b = try #require(center.notice("b")).key
+        front.value = false
+        center.rowAppeared("a")
+        center.told([a])
+        center.rowAppeared("b")
+        center.told([b])
+        #expect(told.isEmpty, "told while Plain was away")
+        center.rowDisappeared("b")
+        front.value = true
+        await center.becameActive()
+        #expect(told == [[a]], "the row still on screen is told when Plain comes back; the one that left is not")
     }
 
     /// A toast's acknowledgment answered, its answer late, while a newer answer at the same
@@ -1280,7 +1305,7 @@ import Testing
         #expect(center.typingIn == nil)
         // Shown, then its placeholder goes as the row replaces it: kept for the row.
         center.typingIn = typing
-        await center.acknowledge([try #require(center.notice("h1"))])
+        await center.acknowledge([try #require(center.notice("h1"))], stillShown: { _ in true })
         center.entryDisappeared("h1", on: mine)
         #expect(center.typingIn == typing)
         // Another screen closing keeps it; its own closing ends it.
@@ -1465,6 +1490,27 @@ import Testing
         #expect(center.notices.map(\.id) == ["x"])
     }
 
+    /// Pages that place nothing under a fresh cursor each time (a broken server): the list's end
+    /// stops at Try Again after `noticesBarrenPages` in a row, and each Try Again asks one page
+    /// (review 117-1).
+    @Test func emptyPagesUnderFreshCursorsStopAtTryAgain() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "a"), seen: true)
+        let endless = Endless(server: server)
+        let center = NoticesCenter(client: NoticesClient(transport: endless, now: { Self.now }), now: { Self.now })
+        await endless.start()
+        await center.refresh(force: true)
+        for _ in 0..<FixedChoices.noticesBarrenPages {
+            #expect(!center.pageFailed)
+            await center.loadMore()
+        }
+        #expect(center.pageFailed && center.next != nil, "Try Again, not another page")
+        #expect(await endless.pages == FixedChoices.noticesBarrenPages)
+        await center.loadMore()
+        #expect(center.pageFailed)
+        #expect(await endless.pages == FixedChoices.noticesBarrenPages + 1, "one page a Try Again")
+    }
+
     /// Pages that point at each other (A to B to A) with nothing new: Try Again, not a loop.
     @Test func pagesThatPointAtEachOtherOfferTryAgain() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
@@ -1508,7 +1554,7 @@ import Testing
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
         let box = CenterBox()
-        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false}]}"#.utf8)
+        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}]}"#.utf8)
         let transport = Stale(server: server, seen: stale, box: box)
         let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
@@ -1517,7 +1563,7 @@ import Testing
         let reversal = try #require(center.notice("r1"))
         #expect(reversal.rev == 2 && !center.isDrawable(reversal))
         box.armed = true
-        #expect(await center.acknowledge([reversal]))
+        #expect(await center.acknowledge([reversal], stillShown: { _ in true }))
         #expect(box.hooked, "the older answer came first")
         let now = try #require(center.notice("r1"))
         #expect(now.rev == 2 && center.isDrawable(now) && center.line == nil)
@@ -2401,7 +2447,7 @@ import Testing
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
         let entry = try #require(center.notice("r1"))
-        let task = Task { await center.acknowledge([entry]) }
+        let task = Task { await center.acknowledge([entry], stillShown: { _ in true }) }
         task.cancel()
         #expect(await task.value == false)
         #expect(box.ones == 0)

@@ -15351,12 +15351,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   jump to an older message ends it. Following, the view stands at the end, or at the newest
   message's top when what comes after it is taller than the view (the user's messages still
   waiting to be stored stay last, so a send or an arrival lands before them): that message is
-  never pushed above the header, through every later change. Under the finger nothing moves the
-  history to the end: a message that comes in during a drag waits below; a keyboard dragged down
-  or springing back carries the history as far under the composer as it was; a drag let go where
-  the view followed (the row that was last when it began, back within the follow distance of
-  where it was, whatever came in or left meanwhile) follows again and glides there, and so does
-  a drag during which the user sent. A send, and a Jump to Latest cut short by a change or a
+  never pushed above the header, through every later change. Under the finger (a drag and its
+  coast) the rows do not change: every change waits for the scroll to rest, but an earlier page,
+  which the scroll is going up into. So nothing moves under the finger, and a fling through a long
+  busy chat does no row work on the main thread. A keyboard dragged down or springing back
+  carries the history as far under the composer as it was. A drag let go where the view followed
+  (the row that was last when it began, back within the follow distance of where it was) follows
+  again, and so does a drag during which the user sent: what waited shows then, placed by that
+  follow, with the newest of it in sight. A send, and a Jump to Latest cut short by a change or a
   resize, are back at the newest message: the earlier pages go. Every change honours it: rows appended or changed any other
   way, the keyboard and the composer (the offset is set to the end, not moved by the change:
   UIKit may already have pulled it in as the room grew, and moving it again left 60 pt under the
@@ -15395,16 +15397,19 @@ and performant bad message scrolling shows bad quality right off the bat."
   read whole after an edit, a reaction or a receipt anywhere in it, and group-seen places faces by
   the window's own messages; dropping the pages at the newest message bounds the cost instead.
   Measuring every change off the main thread: the send would show a frame or more later.
-- **Not proven.** The main thread's 16 ms for rows shown at 3,000 rows is a Debug number on a Mac;
-  the device's Release number, and the long chat's hitch ratio at 120 Hz, come from
+- **Not proven.** With 3,000 rows loaded (read far up), a message that comes in while the history
+  rests still costs its main thread about 20 ms in Debug (the adapter's conversion, the rows'
+  index and layout grow with the window); during a scroll it waits, and back at the newest message
+  the window is one page again. These are Debug numbers on a Mac; the device's Release number,
+  and the long chat's hitch ratio at 120 Hz, come from
   `PerfTests.testLongChatScrollHitches` (budget `chatScrollHitchMsPerS`, device only) in the
   device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
-- **Tests.** `ConversationPinTests` (22: sends while reading above in every way the rows can
+- **Tests.** `ConversationPinTests` (23: sends while reading above in every way the rows can
   change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
-  springs back or drags near the end, an arrival under the finger, a message that comes and goes
-  under it, a send under it, arrivals counted, the earlier pages dropped back at the newest by a
+  springs back or drags near the end, an arrival, a burst, a send and a message that comes and
+  goes, all under the finger, arrivals counted, the earlier pages dropped back at the newest by a
   scroll, a send, and a Jump to Latest cut short by an arrival or the keyboard, the store
   reordering a send before tall waiting messages), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
   change, and measures again only the rows a change touched),

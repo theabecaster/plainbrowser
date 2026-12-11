@@ -74,9 +74,9 @@ extension ConversationViewController {
                 changed.append(index)
             }
         }
-        // Rows waiting under a message's menu cover as well: shown later, they never bring back
-        // what was just covered.
-        if var held = rowsAfterMenu {
+        // Rows waiting (a message's menu, a scroll) cover as well: shown later, they never bring
+        // back what was just covered.
+        if var held = heldRows {
             for index in held.indices {
                 guard case .bubble(_, let bubble) = held[index].row else { continue }
                 if ids.contains(bubble.message.id), held[index].cover == nil {
@@ -86,7 +86,7 @@ extension ConversationViewController {
                     held[index] = held[index].quoteCoveredInPlace()
                 }
             }
-            rowsAfterMenu = held
+            heldRows = held
         }
         if !changed.isEmpty {
             reconfigureVisible()

@@ -819,7 +819,14 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }
             // The page asked for, loaded (at most 30 s: a loaded test Mac's first load can take 20).
             if arguments.contains("-PlainOpen") {
-                await self?.waitForTests(seconds: 30, step: "page") { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
+                // Its web view shows it: a tab carries its address from the moment it is asked
+                // to load, before its web view starts (the tab then reads as loaded, then as
+                // empty, then as loading), so the address alone says nothing.
+                await self?.waitForTests(seconds: 30, step: "page") { controller in
+                    guard let tab = controller.currentTab, !tab.isLoading, controller.pageAddress != nil,
+                          let page = controller.session.pool.webView(for: tab), !page.isLoading else { return false }
+                    return page.url?.scheme?.hasPrefix("http") == true
+                }
             }
             // `-PlainSeedSitePermissions`: the seeded answers reach the page's site from the
             // database after launch; Site Settings lists the permission only once they have.
@@ -856,12 +863,15 @@ extension BrowserViewController: HelpPlaceOpening {
                     return Self.isOnScreen(control)
                 }
             }
-            // The bar at rest: the launch's search closed (a capture's set-up ends it, and its
-            // fade runs long on a loaded test Mac), no sheet on its way, the pill not moving. A
-            // menu opened under that fade was closed by it as it ended (2026-12-10 recordings).
+            // The bar at rest: the search sheet still, open or closed (a capture's set-up closes
+            // the launch's search; with no page asked for it stays open), no sheet on its way,
+            // the pill not moving. The sheet's motion is a `SpringDriver`, not a layer
+            // animation, so `isStill` alone can't see it: until the close's last frame the pill
+            // is still laid out open.
             await self?.waitForTests(seconds: 10, step: "bar") { controller in
                 guard let window = controller.view.window else { return false }
-                return !controller.isEditingAddress && controller.tabsUI.start.isHidden
+                let sheet = controller.sheetUI
+                return !sheet.driver.isRunning && sheet.isLaidOutOpen == controller.isEditingAddress
                     && controller.presentedViewController?.isBeingDismissed != true
                     && Self.isStill(controller.pill, in: window)
             }

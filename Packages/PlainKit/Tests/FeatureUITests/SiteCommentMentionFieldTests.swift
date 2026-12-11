@@ -285,6 +285,41 @@ import UIKit
         #expect(model.stripHeight == before)
     }
 
+    /// The 2026-12-11 matrix (row 48's UI test): a closed strip's rows stayed in the accessibility
+    /// tree under SwiftUI's host though hidden. Closed: the container lists no element at once,
+    /// and the strip leaves it once the close has played; an open puts it back with its rows.
+    @Test func row48_aClosedStripsRowsLeaveTheAccessibilityTree() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(field.strip.superview === field.stripContainer)
+        #expect(field.stripContainer.accessibilityElements == nil, "open: the container's own subviews")
+        backspace(field)
+        #expect(!field.mentions.isListShown)
+        #expect(field.stripContainer.accessibilityElements?.isEmpty == true, "closed: no element, at once")
+        await until { field.strip.superview == nil }
+        #expect(field.strip.superview == nil, "the close has played: the strip is out of the container")
+        type("@", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(field.strip.superview === field.stripContainer, "an open puts it back")
+        #expect(!field.strip.isHidden && !field.stripContainer.accessibilityElementsHidden)
+        #expect(model.stripHeight == field.stripHeight() && model.stripHeight > 0, "measured in place")
+    }
+
+    /// A close then an open before the close has played: the strip stays in its container.
+    @Test func row48_anOpenDuringTheCloseKeepsTheStrip() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @", in: field)
+        backspace(field)
+        type("@", in: field)
+        // Past the earlier close's removal (the strip's settling, well under `until`'s 2 s).
+        await until { field.strip.superview == nil }
+        #expect(field.mentions.isListShown)
+        #expect(field.strip.superview === field.stripContainer, "the earlier close's removal did nothing")
+    }
+
     /// The same review item, the room the strip has: the sheet's height changing with the strip
     /// open gives the strip its share of the new height, the container with it.
     @Test func c5_2_theSheetsHeightChangingWithTheStripOpenResizesIt() async {

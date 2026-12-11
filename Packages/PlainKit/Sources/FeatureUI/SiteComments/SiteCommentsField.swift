@@ -16,7 +16,9 @@ import UIKit
     let strip = ComposerMentionList()
     /// The strip in a view of its own, so SwiftUI sizes the container and the strip keeps its
     /// own height inside it.
-    let stripContainer = UIView()
+    let stripContainer = MentionStripContainer()
+    /// Counts the strip's opens and closes, so only the latest close takes the strip out.
+    private var stripCloses = 0
     private(set) lazy var mentions: MentionFieldController = makeController()
 
     /// The friends a name may still stand for (eligible: an active DM, not blocked), by the
@@ -84,6 +86,11 @@ import UIKit
         stripContainer.clipsToBounds = true
         stripContainer.accessibilityElementsHidden = true
         strip.isHidden = true
+    }
+
+    /// Puts the strip in its container, for an open: a closed strip is out of it (`onListShown`).
+    private func attachStrip() {
+        guard strip.superview !== stripContainer else { return }
         stripContainer.addSubview(strip)
         NSLayoutConstraint.activate([
             strip.topAnchor.constraint(equalTo: stripContainer.topAnchor),
@@ -117,10 +124,23 @@ import UIKit
         controller.onListShown = { [weak self] shown in
             guard let self else { return }
             // A closed strip keeps its rows at no height; VoiceOver must not reach them. The rows
-            // hide at once, as the chat's strip does (its `isHidden` goes with the close).
+            // hide at once, as the chat's strip does (its `isHidden` goes with the close), and
+            // the container lists no element. SwiftUI's host still read the rows of a hidden
+            // strip in its container (the 2026-12-11 matrix's accessibility tree), so once the
+            // close has played the strip leaves the container, and an open puts it back first.
+            self.stripCloses += 1
+            if shown { self.attachStrip() }
+            self.stripContainer.isOpen = shown
             self.stripContainer.accessibilityElementsHidden = !shown
             self.strip.isHidden = !shown
             self.reportStrip(shown: shown)
+            if !shown {
+                let close = self.stripCloses
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.contentSpring.settlingDuration) { [weak self] in
+                    guard let self, self.stripCloses == close, !self.mentions.isListShown else { return }
+                    self.strip.removeFromSuperview()
+                }
+            }
         }
         return controller
     }
@@ -313,6 +333,16 @@ struct SiteCommentsFieldView: UIViewRepresentable {
 }
 
 /// The strip above the field: the chat's rows, in the chat's card.
+/// The strip's container: no accessibility element while the strip is closed, whatever reads it.
+final class MentionStripContainer: UIView {
+    var isOpen = false
+
+    override var accessibilityElements: [Any]? {
+        get { isOpen ? super.accessibilityElements : [] }
+        set { super.accessibilityElements = newValue }
+    }
+}
+
 struct SiteCommentsMentionStrip: UIViewRepresentable {
     let field: SiteCommentsField
     let height: CGFloat

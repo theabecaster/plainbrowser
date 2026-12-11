@@ -9,8 +9,9 @@ public struct HelpBundle: Codable, Sendable, Equatable {
     public var articles: [HelpArticle]
     /// The catalog ids this build has (`HelpPlace`); an article's place outside it is dropped.
     public var places: [String]
-    /// Phrase lists by language, then by group (`safety`, `passOn`, `problem`, `everyday`, and
-    /// the small-talk groups `thanks`, `hello`, `who`, `person`, `rough`).
+    /// Phrase lists by language, then by group (`safety`, `passOn`, `problem`, `everyday`,
+    /// `dangerWords` (single words that keep a message from small talk and off topic), and
+    /// the small-talk groups `thanks`, `hello`, `who`, `person`, `bot`, `privacy`, `rough`).
     public var phrases: [String: [String: [String]]]
     /// The fixed lines by language, then by key (`HelpLine`).
     public var lines: [String: [String: String]]
@@ -143,6 +144,24 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
 public enum HelpLine: String, Sendable, CaseIterable {
     case safety, offTopic, notSure, mightBe, sorry, stillWrong, thanks, hello, who, person, bot, rough, passOn, sent, tooMany, tooManyAll
     case cantReach, welcome
+    /// The identity lines with AI answers off: the phone answers, so it never says it is the AI
+    /// (lead's ruling, 2026-12-10).
+    case whoAuto, personAuto, botAuto
+    /// "Which company gets my questions?": where the policy is, and nothing more (owner,
+    /// 2026-12-10).
+    case privacy
+
+    /// The line to show when AI answers are off for this person: the identity lines' auto-helper
+    /// form, every other line as it is.
+    public func withAIAnswers(_ on: Bool) -> HelpLine {
+        guard !on else { return self }
+        switch self {
+        case .who: return .whoAuto
+        case .person: return .personAuto
+        case .bot: return .botAuto
+        default: return self
+        }
+    }
 
     public var fallback: String {
         switch self {
@@ -164,6 +183,10 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .tooMany: "That's a lot for today. Try again tomorrow?"
         case .tooManyAll: "Abe's got a lot to read today. Try again tomorrow?"
         case .cantReach: "Can't reach Plain Team safely right now. Update Plain and try again."
+        case .whoAuto: "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you."
+        case .personAuto: "Nope, I'm Plain Team's auto-helper. Need a person? Just say so."
+        case .botAuto: "Yep, I'm Plain Team's auto-helper. Need a person? Just say so."
+        case .privacy: "That's in the Privacy Policy: Settings › About."
         case .welcome:
             "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in."
         }

@@ -84,13 +84,19 @@ nonisolated public struct TeamDeviceCard: Codable, Hashable, Sendable {
     /// Exactly what Share sends, fixed when the card is made.
     public var details: TeamDeviceDetails
     public var choice: Choice?
+    /// The person's entry that asked the question: the answer shown after the choice goes to
+    /// Abe's reading log with it (nil in logs from before it was kept).
+    public var asker: UUID?
 
-    public init(questionID: String, question: String, reason: TeamDeviceReason, details: TeamDeviceDetails, choice: Choice? = nil) {
+    public init(
+        questionID: String, question: String, reason: TeamDeviceReason, details: TeamDeviceDetails, choice: Choice? = nil, asker: UUID? = nil
+    ) {
         self.questionID = questionID
         self.question = question
         self.reason = reason
         self.details = details
         self.choice = choice
+        self.asker = asker
     }
 }
 
@@ -486,6 +492,14 @@ public final class TeamChat {
         return await Task.detached(priority: .userInitiated) { decider.decide(text) }.value
     }
 
+    /// AI answers run for this person now: the same test `ask` makes before a question goes to the
+    /// cloud (trusted, a provider, and a yes to this provider on this card). Read live, so Off in
+    /// Info, No Thanks or a provider the person has not agreed to count at once.
+    var aiAnswersOn: Bool {
+        guard isTrusted, let provider, let consent else { return false }
+        return consent.yes && consent.provider == provider && consent.cardVersion == FixedChoices.teamConsentCardVersion
+    }
+
     private func line(_ key: HelpLine, _ lang: String) -> String {
         decider?.bundle.line(key, lang: lang) ?? key.fallback
     }
@@ -512,7 +526,8 @@ public final class TeamChat {
         case .passOn:
             return TeamEntry(role: .assistant, text: line(.passOn, lang), report: report)
         case .smalltalk(let key):
-            return TeamEntry(role: .assistant, text: line(key, lang))
+            // With AI answers off the phone says it is Plain Team's auto-helper, never the AI.
+            return TeamEntry(role: .assistant, text: line(key.withAIAnswers(aiAnswersOn), lang))
         case .answer(let i):
             let a = article(i)
             return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(.notSure, lang), places: places(a))
@@ -539,11 +554,12 @@ public final class TeamChat {
         }
     }
 
-    private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?) {
+    /// - Parameter asked: the cloud question's id when the question went to Plain Team first.
+    private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?, asked: String? = nil) {
         settle(asker)
         let answer = localEntry(for: text, decision: decision, lang: lang)
         append(answer)
-        logShown(answer, for: asker, asked: nil)
+        logShown(answer, for: asker, asked: asked)
     }
 
     /// The question of entry `asker` has its answer (it is appended next, and saved with it).
@@ -623,7 +639,9 @@ public final class TeamChat {
             // The card's words are the app's own fixed line for the reason, never the server's
             // text; its rows are fixed now, and are exactly what Share sends.
             let lang = HelpText.language(of: wait.question)
-            let card = TeamDeviceCard(questionID: answer.inReplyTo, question: wait.question, reason: reason, details: deviceDetails(lang: lang))
+            let card = TeamDeviceCard(
+                questionID: answer.inReplyTo, question: wait.question, reason: reason, details: deviceDetails(lang: lang), asker: wait.asker
+            )
             settle(wait.asker)
             append(TeamEntry(role: .assistant, text: TeamWording.deviceAsk(reason, lang: lang), layer: 2, device: card))
             Signposts.signposter.endInterval(wait.signpost, wait.interval, "device")
@@ -659,7 +677,8 @@ public final class TeamChat {
             save()
             Task {
                 let decision = await decide(card.question)
-                answerLocally(card.question, decision: decision, lang: card.details.lang, asker: nil)
+                // The answer shown joins what Plain Team kept of the question (its cloud id).
+                answerLocally(card.question, decision: decision, lang: card.details.lang, asker: card.asker, asked: card.questionID)
                 Signposts.signposter.endInterval(Signposts.teamDevice, interval, "1")
             }
             return
@@ -685,7 +704,7 @@ public final class TeamChat {
                 self.giveUp(qid)
             }
             waiting[qid] = CloudWait(
-                question: card.question, asker: nil, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval,
+                question: card.question, asker: card.asker, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval,
                 signpost: Signposts.teamDevice, afterDevice: true
             )
             let body = share ? TeamBodies.device(card.details, inReplyTo: qid) : TeamBodies.deviceDeclined(inReplyTo: qid)

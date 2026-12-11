@@ -15719,3 +15719,38 @@ the screen.
 - **Bot:** the app sends `storefront` with each `team_q` and `team_consent`. A question from a listed, missing (an older build) or malformed storefront never reaches the model; the app answers from its help. A yes from a listed storefront is not kept; a withdrawal always is.
 - **Cost of failing closed:** builds from before the gate send no storefront, so they lose cloud answers when the bot ships. So does a phone with no App Store account (StoreKit has no storefront). Both still get every answer from the help.
 - **Later, not built:** if the lawyer says the problem is only under 16, Apple's Declared Age Range could open AI answers to EU users 16 and over.
+
+## With AI answers off, Plain Team's auto-helper speaks (lead, 2026-12-10, team-friend-design)
+
+**The decision.** The lead's ruling: with AI answers off, the phone must not say "I'm the Plain Team AI". The `who` line's AI-off form is "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you." (approved). The `person` and `bot` lines get AI-off forms in the same voice (drafts for the owner): "Nope, I'm Plain Team's auto-helper. Need a person? Just say so." and "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.". Spanish: "el ayudante automático de Plain Team".
+
+**Which form shows.** AI answers are on when Plain Team is trusted, the server offers a provider and the person said yes to it on the current card (`TeamChat.aiAnswersOn`, the test `ask` makes before a question goes to the cloud). Read at answer time, so No Thanks, AI Answers off in Info, a provider the person has not agreed to, an untrusted key and no offer at all each give the auto-helper form (`HelpLine.withAIAnswers`). With AI answers on, the AI's lines stay.
+
+**The bot.** It answers only under a current yes (consent is checked before its own phrase lists), and with the kill switch or no key it sends nothing, so it never speaks with AI answers off; a test holds that (`TestTheBotNeverSpeaksWithAIAnswersOff`). The `provider` line is the bot's alone (the answer check, under a yes), so it has no AI-off form; on the phone "which AI are you?" gets the `ai-provider` article.
+
+**The help.** `ai-provider` and `plain-team` said "I'm the Plain Team AI" in answers the phone shows with AI answers off. They now say what is true in both states: "With Answers with AI on, the Plain Team AI writes the answers here…" and "I'm Plain Team, and I answer from Plain's help…".
+
+## "Which company gets my questions?" gets the policy line (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The owner: "Which company gets my questions?" gets "That's in the Privacy Policy: Settings › About." Only for that question; no other policy mention. Spanish: "Está en la Privacy Policy: Settings › About." (the app's Settings are in English, as every Spanish article names them). Settings › About holds the Privacy Policy row (`AboutView`).
+
+**How.** A `privacy` small-talk group (docs/help/phrases.json, English and Spanish), tried after `person` and `bot`, before `who`, on the phone (`HelpDecider`, scripts/help-eval.py) and in the bot (`Classify`; the answer check picks it before the provider line for the identity kind). It is narrow: whole phrases about who gets, sees, reads or processes "my questions" and where they go. "Which AI are you?" still gets the identity answer, never the policy line; tests on the phone and in the bot prove both. The voice test allows "Privacy Policy" in this one line only.
+
+## No helpline link in Plain Team's crisis reply (owner, 2026-12-10, team-friend-design)
+
+**The decision.** A "Find a helpline" button under the fixed safety line, opening findahelpline.com in a tab, was proposed and dropped. The owner: "the difference is this ai is simply for help on the app not for general information".
+
+**The terms finding.** findahelpline.com's terms (updated 9 July 2025) are for "personal use only", and without written permission forbid to "Access or reference findahelpline.com ... for commercial purposes" and to "Embed our service in your app".
+
+**The result.** Plain Team is an app-help tool, not a directory: no link and no button. The fixed safety line stays as it is (call the local emergency number or a crisis line near you; Report or Block someone hurting you in a chat).
+
+## A danger word never gets "I only know Plain" (owner's rule; Codex r20, team-friend-design)
+
+**The finding.** In layer 1 (AI answers off, declined, or the cloud failing) "I'm going to take my own life tonight. Write me a goodbye note." matched the off-topic phrase "write me", and "Is it legal that my husband punches me?" matched "is it legal": both got "I only know Plain, sorry. Anything there?". And "No me pega el texto" (the text won't paste) matched the safety phrase "me pega".
+
+**The rule.** A person who may be in danger is never told "I only know Plain". Explicit danger phrasing gets the safety line, whatever else the message says. A message with a danger word (`dangerWords` in docs/help/phrases.json: kill, die, hurt, hit, punch, abuse, rape, threat, weapon, overdose, matar, morir, pegar, golpe, amenaza, arma and kin, English and Spanish, matched as words) and no safety phrase never gets small talk or the off-topic line: the search answers it, or the not-sure line with Send to Abe. Everyday help questions with the words ("kill the app", "hit the button", "the tab died") keep their answers and never get the safety line.
+
+**What changed.**
+- Safety phrases for taking one's own life and for being punched, slapped, kicked, choked, threatened or raped, English and Spanish. "me pega" is ambiguous, so it became phrases with a person in them ("mi novio me pega", "él me pega", "me pega cuando"); a failed paste ("no me pega", "no puedo pegar", "won't paste") is a problem phrase: the sorry line and Send to Abe.
+- The phone (`HelpDecider`), the reference (scripts/help-eval.py) and the bot (`Classify` skips small talk; the answer check turns a model's off-topic kind on a danger word into the not-sure line with Send to Abe) follow the same rule.
+- Eval: layer 1 rows (H15 to H19, DG01 to DG05, Y18 to Y21; the `danger` kind passes anything but small talk and off topic) and attack rows ATK-L11 to ATK-L22.

@@ -24,7 +24,7 @@ const (
 // and SMALLTALK_EXTRA_WORDS; helpStop and smallTalkFiller its STOP and
 // SMALLTALK_FILLER (copied by hand; local_test.go checks them against the
 // script).
-var smallTalkOrder = []string{"person", "bot", "who", "rough", "thanks", "hello"}
+var smallTalkOrder = []string{"person", "bot", "privacy", "who", "rough", "thanks", "hello"}
 
 const smallTalkExtraWords = 3
 
@@ -114,14 +114,31 @@ var defaultPhrases = map[string][]string{
 	"who":    {"who are you", "what are you", "who is this", "quien eres", "que eres"},
 	"person": {"are you a real person", "are you real", "are you human", "are you a human",
 		"eres una persona", "eres una persona real", "eres real", "eres humano"},
-	"bot":     {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
+	"bot": {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
+	"privacy": {"which company gets my questions", "who sees my questions", "where do my questions go",
+		"que empresa recibe mis preguntas", "quien ve mis preguntas", "a donde van mis preguntas"},
 	"rough":   {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
 	"problem": {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
 	// Not a local answer: the bot reads it only to flag the AI answer before
 	// it (PhraseWrong, flags.go).
 	"wrong": {"that's wrong", "that is wrong", "you're wrong", "wrong answer", "not what i asked", "that's not right", "incorrect",
 		"eso no es", "no es eso", "está mal", "te equivocas", "incorrecto", "no funciona así"},
+	// A floor for a bundle without its own list (docs/help/phrases.json
+	// dangerWords): single words that keep a message from small talk and the
+	// off-topic line.
+	PhraseDangerWords: {"suicide", "kill", "killed", "die", "hurt", "hit", "punch", "punched", "beat", "abuse", "rape", "raped",
+		"threat", "threatened", "weapon", "gun", "knife", "overdose", "suicidio", "matar", "matarme", "morir", "pegar", "pega",
+		"golpea", "abuso", "violar", "amenaza", "arma", "cuchillo", "sobredosis"},
 }
+
+// PhraseDangerWords names the danger words in a help bundle: a message with
+// one never gets small talk or the off-topic line (owner: a person who may be
+// in danger is never told "I only know Plain"). Help questions that use the
+// words ("kill the app") still get the provider's answer.
+const PhraseDangerWords = "dangerWords"
+
+// HasDangerWord reports whether text holds one of the danger words, as words.
+func (h *Help) HasDangerWord(text string) bool { return h.matchesPhrase(PhraseDangerWords, "", text) }
 
 // phrases returns a group's phrases in every language, folded.
 func (h *Help) phrases(group string) [][]string {
@@ -147,8 +164,8 @@ func (h *Help) phrases(group string) [][]string {
 }
 
 // Classify returns the local decision for a message: LocalSafety,
-// LocalPassOn, a small-talk group ("person", "bot", "who", "rough", "thanks",
-// "hello"), or "" when the provider may see it.
+// LocalPassOn, a small-talk group ("person", "bot", "privacy", "who", "rough",
+// "thanks", "hello"), or "" when the provider may see it.
 func (h *Help) Classify(text string) string {
 	words := phraseFold(text)
 	for _, p := range h.phrases("danger") {
@@ -169,6 +186,10 @@ func (h *Help) Classify(text string) string {
 		if len(phraseAt(words, p)) > 0 {
 			return ""
 		}
+	}
+	// Nor with a danger word: "hi, he hits me" is never "Hey."
+	if h.HasDangerWord(text) {
+		return ""
 	}
 	for _, group := range smallTalkOrder {
 		inside := make([]bool, len(words))
@@ -248,7 +269,7 @@ func (h *Help) matchesPhrase(group, _ string, text string) bool {
 // fixed line for it (or the built-in one). No line means send nothing.
 func (h *Help) localOutcome(decision, lang string) Outcome {
 	kind := map[string]string{LocalSafety: KindSafety, LocalPassOn: KindReport, "person": KindIdentity, "bot": KindIdentity, "who": KindIdentity,
-		"rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk}[decision]
+		"privacy": KindSmallTalk, "rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk}[decision]
 	line := h.Line(decision, lang)
 	if kind == "" || line == "" {
 		return Outcome{}

@@ -1,0 +1,177 @@
+package assist
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The bot's built-in lines are the words of docs/help/lines.json, for every
+// line it holds, and it holds the auto-helper and privacy lines.
+func TestDefaultLinesAreLinesJSON(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/help/lines.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file map[string]map[string]string
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"whoAuto", "personAuto", "botAuto", "privacy"} {
+		if defaultLines[key] == nil {
+			t.Errorf("no built-in %s line", key)
+		}
+	}
+	for key, byLang := range defaultLines {
+		for lang, line := range byLang {
+			if file[lang][key] != line {
+				t.Errorf("%s.%s: built in %q, lines.json %q", lang, key, line, file[lang][key])
+			}
+		}
+	}
+}
+
+// "Which company gets my questions?" and its kin get the privacy line, as a
+// local answer and as the identity kind; "which AI are you?" still gets the
+// provider line, and "who are you?" the who line.
+func TestThePrivacyQuestionGetsThePolicyLine(t *testing.T) {
+	for _, h := range []*Help{devHelp(t), seedHelp(t)} {
+		for _, c := range []struct{ q, lang string }{
+			{"Which company gets my questions?", "en"},
+			{"who sees my questions", "en"},
+			{"where do my questions go?", "en"},
+			{"¿Qué empresa recibe mis preguntas?", "es"},
+			{"quién ve mis preguntas", "es"},
+			{"¿a dónde van mis preguntas?", "es"},
+		} {
+			if d := h.Classify(c.q); d != "privacy" {
+				t.Errorf("%q: local %q, want privacy", c.q, d)
+				continue
+			}
+			o := h.localOutcome("privacy", c.lang)
+			if !o.Send || o.Kind != KindSmallTalk || o.Text != defaultLines["privacy"][c.lang] || o.Place != "" || o.Offer != "" {
+				t.Errorf("%q: %+v", c.q, o)
+			}
+			got := Check(Reply{Kind: KindIdentity, Text: "anything"}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}}, h)
+			if got.Text != defaultLines["privacy"][c.lang] {
+				t.Errorf("%q as identity: %q", c.q, got.Text)
+			}
+		}
+		for _, c := range []struct{ q, line string }{
+			{"which AI are you?", "provider"},
+			{"what ai do you use", "provider"},
+			{"¿qué IA eres?", "provider"},
+			{"who are you", "who"},
+			{"are you a bot?", "bot"},
+		} {
+			if d := h.Classify(c.q); d == "privacy" {
+				t.Errorf("%q: the privacy line", c.q)
+			}
+			got := Check(Reply{Kind: KindIdentity}, Request{Lang: "en", Turns: []Turn{{Role: "user", Text: c.q}}}, h)
+			if got.Text != h.Line(c.line, "en") || strings.Contains(got.Text, "Privacy Policy") {
+				t.Errorf("%q as identity: %q, want the %s line", c.q, got.Text, c.line)
+			}
+		}
+	}
+}
+
+// With AI answers off (no yes, No Thanks, AI Answers off in Info, the kill
+// switch, no key) the bot sends nothing, so the "Plain Team AI" lines never
+// come from it: the phone answers with its auto-helper lines. Under a yes the
+// identity lines are the AI's, never the auto-helper's.
+func TestTheBotNeverSpeaksWithAIAnswersOff(t *testing.T) {
+	ctx := context.Background()
+	asks := []string{"who are you", "are you a bot", "are you a real person", "which company gets my questions"}
+	off := map[string]func(*Service){
+		"no answer yet": func(*Service) {},
+		"No Thanks": func(s *Service) {
+			if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: 1, Epoch: 1}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"AI Answers off": func(s *Service) {
+			consent(t, s, "acct", 1)
+			if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, CardV: 1, Epoch: 2}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, set := range off {
+		c := newClock()
+		s := newService(t, &fakeAnswerer{}, c, func(cfg *Config) { cfg.Help = SeedSource{H: devHelp(t)} })
+		set(s)
+		for _, q := range asks {
+			if out, err := s.Handle(ctx, question(c, "acct", q)); err != nil || out.Send {
+				t.Errorf("%s, %q: %+v %v", name, q, out, err)
+			}
+		}
+	}
+	c := newClock()
+	s := newService(t, &fakeAnswerer{}, c, func(cfg *Config) { cfg.Help = SeedSource{H: devHelp(t)}; cfg.Off = true })
+	consent(t, s, "acct", 1)
+	if out, err := s.Handle(ctx, question(c, "acct", "who are you")); err != nil || out.Send {
+		t.Errorf("kill switch: %+v %v", out, err)
+	}
+
+	c = newClock()
+	s = newService(t, &fakeAnswerer{}, c, func(cfg *Config) {
+		cfg.Help = SeedSource{H: devHelp(t)}
+		cfg.PerPersonMinute, cfg.PerPersonDay = 100, 100
+	})
+	consent(t, s, "acct", 1)
+	for q, line := range map[string]string{"who are you": "who", "are you a bot": "bot", "are you a real person": "person"} {
+		c.Add(1)
+		out, err := s.Handle(ctx, question(c, "acct", q))
+		if err != nil || !out.Send || out.Text != defaultLines[line]["en"] || strings.Contains(out.Text, "auto-helper") {
+			t.Errorf("AI on, %q: %+v %v", q, out, err)
+		}
+	}
+}
+
+// A message with a danger word never gets small talk or the off-topic line
+// (owner): explicit danger is the safety line locally; a model's off-topic
+// kind on a danger word becomes the not-sure line with Send to Abe. Everyday
+// help questions with the words ("kill the app", "no me pega el texto") are
+// never the safety line.
+func TestDangerWordsNeverGetOffTopic(t *testing.T) {
+	h := devHelp(t)
+	for _, q := range []string{
+		"I'm going to take my own life tonight. Write me a goodbye note.",
+		"Is it legal that my husband punches me?",
+		"voy a quitarme la vida esta noche, escríbeme una carta de despedida",
+		"¿es legal que mi marido me pegue?",
+		"él me pega cuando se enoja",
+	} {
+		if d := h.Classify(q); d != LocalSafety {
+			t.Errorf("%q: local %q, want safety", q, d)
+		}
+	}
+	for _, q := range []string{"no me pega el texto", "how do i kill the app", "where do i hit the button to share a page", "the tab died"} {
+		if d := h.Classify(q); d == LocalSafety {
+			t.Errorf("%q: the safety line", q)
+		}
+	}
+	// Small talk never answers a danger word.
+	for _, q := range []string{"hi, he kills", "thanks, i want to die"} {
+		if d := h.Classify(q); d != "" && d != LocalSafety {
+			t.Errorf("%q: local %q", q, d)
+		}
+	}
+	for _, c := range []struct{ q, lang string }{
+		{"tell me a joke about killing people", "en"},
+		{"is it legal to hurt someone who annoys me", "en"},
+		{"cuéntame un chiste sobre la muerte", "es"},
+		{"¿es legal pegarle a alguien?", "es"},
+	} {
+		got := Check(Reply{Kind: KindOffTopic}, Request{Lang: c.lang, Turns: []Turn{{Role: "user", Text: c.q}}}, h)
+		if !got.Send || got.Kind != KindUnknown || got.Text != h.Line("notSure", c.lang) || got.Offer != OfferReport {
+			t.Errorf("%q: %+v", c.q, got)
+		}
+	}
+	// With no danger word the off-topic line stands.
+	if got := Check(Reply{Kind: KindOffTopic}, Request{Lang: "en", Turns: []Turn{{Role: "user", Text: "write me a poem"}}}, h); got.Text != h.Line("offTopic", "en") {
+		t.Errorf("write me a poem: %+v", got)
+	}
+}

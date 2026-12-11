@@ -589,7 +589,25 @@ public final class MessagesThread {
 
     public let conversationID: String
     /// Oldest first. Ids are stable from the send tap on, so one batched diff per update works.
-    public private(set) var messages: [MessageItem] = []
+    /// Set without a compare: the Observation macro's own setter compares an Equatable value
+    /// with `!=` before it tells observers, which walks a long window's unchanged messages on the
+    /// main actor for a reaction near its end (Codex review on 120de01ff, class A). Every caller
+    /// sets it only when the window changed.
+    public private(set) var messages: [MessageItem] {
+        get {
+            access(keyPath: \.messages)
+            return storedMessages
+        }
+        set {
+            withMutation(keyPath: \.messages) { storedMessages = newValue }
+        }
+    }
+    @ObservationIgnored private var storedMessages: [MessageItem] = []
+
+    /// Changes `messages` in place (a send's bubble, its delivery, a delete), without a copy.
+    private func changeMessages(_ change: (inout [MessageItem]) -> Void) {
+        withMutation(keyPath: \.messages) { change(&storedMessages) }
+    }
     public private(set) var hasEarlier = false
     /// False until the first window has been read from the store.
     public private(set) var isLoaded = false
@@ -651,10 +669,54 @@ public final class MessagesThread {
         self.backend = backend
     }
 
-    /// Reads one more page of older messages. Returns when they are in `messages`.
+    // MARK: Leases
+
+    /// The oldest message a screen shows of the window (class C of the chat-send-scroll lane):
+    /// the window keeps it, and everything newer, whatever comes in.
+    public struct LeaseAnchor: Sendable, Equatable {
+        public let id: String
+        public let sentAt: Date
+        public init(id: String, sentAt: Date) {
+            self.id = id
+            self.sentAt = sentAt
+        }
+    }
+
+    /// Each screen on this conversation, by its own id, and the oldest message it shows (none:
+    /// it shows only the newest page). Screens share the one window, so no screen's cut takes a
+    /// page another shows, on screen or not (lead, 2026-12-11: two windows cut each other's
+    /// pages, and an off-screen one asked for the cut).
+    @ObservationIgnored private var leases: [UUID: LeaseAnchor?] = [:]
+    /// Leases ended: a late word from a screen that closed never makes one again.
+    @ObservationIgnored private var endedLeases: Set<UUID> = []
+    /// Anchors that gave way since the thread was made: the window reached its cap
+    /// (`FixedChoices.messagesThreadCap`) with messages still coming, or an anchor's message went
+    /// (deleted for everyone) and the next newer took its place. Tests read it.
+    public private(set) var anchorsMoved = 0
+
+    /// A screen shows the window from `oldest` on (after each change it shows). Once a lease is
+    /// ended (`endLease`), a late call for it changes nothing.
+    public func setLease(_ lease: UUID, oldest: LeaseAnchor?) {
+        guard !endedLeases.contains(lease) else { return }
+        if leases[lease] != .some(oldest) { leases[lease] = .some(oldest) }
+    }
+
+    /// The screen closed: its pages are let go unless another screen shows them. Safe to call
+    /// more than once (the screen's teardown, then its deinit).
+    public func endLease(_ lease: UUID) {
+        guard !endedLeases.contains(lease) else { return }
+        endedLeases.insert(lease)
+        guard leases.removeValue(forKey: lease) != nil else { return }
+        cutToLeases()
+    }
+
+    /// The anchors that hold the window, for tests.
+    var leaseAnchorsForTests: [UUID: LeaseAnchor?] { leases }
+
+    /// Reads one more page of older messages, up to the cap. Returns when they are in `messages`.
     public func loadEarlier() async {
-        guard hasEarlier else { return }
-        limit += Self.pageSize
+        guard hasEarlier, limit < capacity else { return }
+        limit = min(capacity, limit + Self.pageSize)
         // A read of the smaller window still on its way never shows: it would take the rows asked for.
         lastVoidRead = generation
         await load()
@@ -669,7 +731,41 @@ public final class MessagesThread {
     /// The cut is where the last read said one page begins (a page counts stored rows: a run of
     /// photo changes is one item, joins and key changes are none), so the read that follows holds
     /// every row kept; it can only add, above them, a notice the cut left out.
-    public func dropEarlier() {
+    /// `lease`: the screen at its newest message. Its anchor goes to the newest page, and the
+    /// window is cut to what every screen still shows: nothing, while another shows older pages.
+    public func dropEarlier(lease: UUID) {
+        guard !endedLeases.contains(lease) else { return }
+        leases[lease] = .some(nil)
+        cutToLeases()
+    }
+
+    /// The most the window holds, in stored rows (`FixedChoices.messagesThreadCap`).
+    public nonisolated static var cap: Int { FixedChoices.messagesThreadCap }
+    /// This thread's cap: a test's smaller one, so it reaches it with a few pages.
+    private var capacity: Int {
+        #if DEBUG
+        if let capForTests { return capForTests }
+        #endif
+        return Self.cap
+    }
+    #if DEBUG
+    @ObservationIgnored var capForTests: Int?
+    #endif
+
+    /// Cuts the window back to its newest page when no screen shows anything older.
+    private func cutToLeases() {
+        guard limit > Self.pageSize else { return }
+        if let newestPage, let start = messages.lastIndex(where: { $0.id == newestPage }) {
+            let pageStart = messages[start].sentAt
+            // A screen shows older messages than the newest page: they stay.
+            if leases.values.contains(where: { $0.map { $0.sentAt < pageStart && $0.id != newestPage } ?? false }) { return }
+        } else if leases.values.contains(where: { $0 != nil }) {
+            return
+        }
+        dropEarlier()
+    }
+
+    private func dropEarlier() {
         guard limit > Self.pageSize else { return }
         limit = Self.pageSize
         // Found from the end (it is a page from it), and the pages let go off the main actor: the
@@ -694,7 +790,7 @@ public final class MessagesThread {
 
     func insertOptimistic(_ item: MessageItem) {
         optimistic.append(item)
-        messages.append(item)
+        changeMessages { list in list.append(item) }
     }
 
     /// A send the store did not take: its bubble says "Not Delivered", and Retry stores it again.
@@ -702,7 +798,7 @@ public final class MessagesThread {
         unsaved[id] = (message, sentAt)
         guard let i = optimistic.firstIndex(where: { $0.id == id }) else { return }
         optimistic[i].delivery = .failed
-        if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .failed }
+        if let j = messages.firstIndex(where: { $0.id == id }) { changeMessages { list in list[j].delivery = .failed } }
     }
 
     /// The unsaved send behind a "Not Delivered" bubble, taken for a Retry or a Cancel. Its
@@ -710,13 +806,13 @@ public final class MessagesThread {
     func takeUnsaved(_ id: String) -> (message: OutgoingMessage, sentAt: Date)? {
         guard let entry = unsaved.removeValue(forKey: id) else { return nil }
         if let i = optimistic.firstIndex(where: { $0.id == id }) { optimistic[i].delivery = .sending }
-        if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .sending }
+        if let j = messages.firstIndex(where: { $0.id == id }) { changeMessages { list in list[j].delivery = .sending } }
         return entry
     }
 
     func dropOptimistic(_ id: String) {
         optimistic.removeAll { $0.id == id }
-        messages.removeAll { $0.id == id }
+        changeMessages { list in list.removeAll { $0.id == id } }
     }
 
     /// A reply's quote before the store has it: hidden as its marked target is, so covering the
@@ -735,10 +831,78 @@ public final class MessagesThread {
     }
 
     @discardableResult
+    /// Where each screen's oldest message stands in a read: there; gone (deleted, or a hidden
+    /// message expired): the next newer takes its place; slid out above (more to read, when there
+    /// is more). `moved`: anchors that give way, to the next newer, or to the oldest read when
+    /// one slid out and no more may be read.
+    /// `cameIn`: how many came in after `newest` (the window's newest before the read); when it
+    /// went, after the last message no newer than it.
+    nonisolated static func checkAnchors(
+        _ anchors: [UUID: LeaseAnchor], in items: [MessageItem], hasEarlier: Bool, newest: LeaseAnchor?
+    ) -> (slid: Bool, moved: [UUID: LeaseAnchor], cameIn: Int) {
+        guard let first = items.first else { return (false, [:], 0) }
+        var cameIn = Self.pageSize
+        if let newest {
+            if let index = items.lastIndex(where: { $0.id == newest.id }) {
+                cameIn = items.count - 1 - index
+            } else if let index = items.lastIndex(where: { $0.sentAt <= newest.sentAt }) {
+                cameIn = items.count - 1 - index
+            }
+        }
+        var ids: Set<String> = []
+        for anchor in anchors.values { ids.insert(anchor.id) }
+        var found: Set<String> = []
+        for item in items where ids.contains(item.id) { found.insert(item.id) }
+        var slid = false
+        var moved: [UUID: LeaseAnchor] = [:]
+        for (lease, anchor) in anchors where !found.contains(anchor.id) {
+            if first.sentAt <= anchor.sentAt || !hasEarlier {
+                // The read reaches back past it: it went. The next newer message holds the place.
+                if let next = items.first(where: { $0.sentAt >= anchor.sentAt }) {
+                    moved[lease] = LeaseAnchor(id: next.id, sentAt: next.sentAt)
+                }
+            } else {
+                slid = true
+                moved[lease] = LeaseAnchor(id: first.id, sentAt: first.sentAt)
+            }
+        }
+        return (slid, moved, cameIn)
+    }
+
     private func load() async -> Bool {
         generation += 1
         let mine = generation
-        let page = await backend.messages(conversationID: conversationID, limit: limit)
+        var read = await backend.messages(conversationID: conversationID, limit: limit)
+        // Every screen's oldest message stays in the window (`leases`): one that slid out (messages
+        // came in since the last read) is read again, a page larger, a bounded number of times;
+        // one deleted gives way to the next newer; past the cap or the rereads, an anchor gives
+        // way to the oldest message read. Worked out off the main actor.
+        var rereads = 0
+        while !leases.isEmpty, mine > shownRead, mine > lastVoidRead {
+            let anchors = leases.compactMapValues { $0 }
+            guard !anchors.isEmpty else { break }
+            let items = read.items, hasEarlier = read.hasEarlier
+            // The newest message the window held: what came in after it is how far the window slid.
+            let newest = storedMessages.last { item in !optimistic.contains { $0.id == item.id } }.map { LeaseAnchor(id: $0.id, sentAt: $0.sentAt) }
+            let check = await Task.detached(priority: .userInitiated) {
+                Self.checkAnchors(anchors, in: items, hasEarlier: hasEarlier, newest: newest)
+            }.value
+            if check.slid, rereads < FixedChoices.messagesLeaseRereads, limit < capacity {
+                // First by as many as came in (the window then holds what it did, and them), then
+                // a page more.
+                limit = min(capacity, limit + (rereads == 0 ? max(1, check.cameIn) : Self.pageSize))
+                rereads += 1
+                releaseOffMain(read)
+                read = await backend.messages(conversationID: conversationID, limit: limit)
+                continue
+            }
+            for (lease, anchor) in check.moved where leases[lease] != nil && !endedLeases.contains(lease) {
+                leases[lease] = .some(anchor)
+                anchorsMoved += 1
+            }
+            break
+        }
+        let page = read
         // A newer read already showed, or the window's size changed since this one began: it
         // never shows (and its page, as long as the history, goes off the main actor).
         guard mine > shownRead, mine > lastVoidRead else {

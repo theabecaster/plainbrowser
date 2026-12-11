@@ -389,7 +389,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         windows[conversation] = limit + Self.windowPage
     }
 
-    public func dropEarlier(in conversation: UUID) {
+    public func setLease(in conversation: UUID, screen: UUID, oldest: ChatMessage?) {}
+    public func endLease(in conversation: UUID, screen: UUID) {}
+
+    public func dropEarlier(in conversation: UUID, screen: UUID) {
         // `scrollDeep` stands for a person who read the whole history and reads on: the perf test
         // measures that window, so it is not let go at the open (the screen opens at the newest).
         guard !keepsWholeHistory else { return }

@@ -15564,6 +15564,35 @@ and performant bad message scrolling shows bad quality right off the bat."
   back). A finger that comes down stops any animation of the screen's own, the spring back of the
   last release included. The class test now also covers the room growing, the typing bubble
   leaving and a grid's reveal, and checks that no animation of the offset runs under the hold.
+- **Who owns the window's pages: leases (lead, 2026-12-11, class C: two windows cut each other's
+  pages, an off-screen one asked for the cut, a reconnect's whole new window counted nothing).**
+  The screens on a conversation share one `MessagesThread` window; each holds a lease on it, the
+  oldest message it shows (its rows and any rows waiting under a menu, set after each change it
+  shows), and the window keeps that message and everything newer. Back at the newest message a
+  screen's own anchor goes to the newest page and the window is cut only where no other screen
+  shows anything older; a screen that closes ends its lease from one place (its navigation let it
+  go, or it was dismissed) and from its deinit as the backstop, once, and a late word from it
+  makes no lease again. A screen kept off view (under a post's tab, another window in front)
+  keeps its pages for as long as it lives. Each read checks, off the main actor, that every
+  screen's oldest message is still in it: one that slid out (messages came in) is read again
+  larger, first by as many as came in, then a page, at most twice; one deleted (for everyone, an
+  expired hidden message) gives way to the next newer in that read; past the rereads or at the
+  cap an anchor gives way to the oldest message read (`anchorsMoved`), and the screen sees its top
+  rows leave as when any window slides. The window never holds more than
+  `FixedChoices.messagesThreadCap` (6,000 stored rows): N windows on one chat, each deep in its
+  history, cost one window, the deepest, so the worst case is about 10-25 MB per chat. The new
+  messages below are counted by id after the first row that stayed; the window always keeps a
+  screen's rows' first, so a row stays through any change but an anchor that gave way, and then
+  the whole new window counts; the guess by date is gone. `MessagesUIModel` gained
+  `setLease`/`endLease` and a screen id on `dropEarlier`; `loadEarlier` is as it was (callers: the
+  screen's top-of-history load and its quote search, which the gallery's Show in Chat uses;
+  the report sheet, the safety design screen and Send in Plain only read or hold a thread). The
+  thread's `messages` is set without the Observation macro's compare, which walked a long window
+  for a reaction near its end. Tested as a class: `ThreadLeaseTests` runs random steps of three
+  screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
+  on the engine's store, and checks after every step that each open screen's oldest message is
+  in the window, an anchor moves only for a reason, a closed lease never comes back and the cap
+  holds; and the delete, the cap and the close each alone.
 - **Main-thread work follows the change, everywhere (lead, 2026-12-11, class A: twelve findings,
   each a walk or a free of the history on the main thread in one more place).** Two rules now,
   each in one place. What may be measured and planned on the main thread: only when both what

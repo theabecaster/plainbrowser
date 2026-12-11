@@ -338,12 +338,19 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
-    /// The thread is shared by every screen showing the conversation: one at its newest message
-    /// never cuts the pages another is reading (Codex review on c18035c3d). With two showing it,
-    /// nothing is let go.
-    func dropEarlier(in conversation: UUID) {
-        guard (screensShowing[conversation] ?? 0) <= 1 else { return }
-        threads[conversation]?.dropEarlier()
+    /// The thread is shared by every screen on the conversation, on screen or not: one at its
+    /// newest message never cuts the pages another shows (`MessagesThread` leases; Codex reviews
+    /// on c18035c3d and 7e097947e).
+    func dropEarlier(in conversation: UUID, screen: UUID) {
+        threads[conversation]?.dropEarlier(lease: screen)
+    }
+
+    func setLease(in conversation: UUID, screen: UUID, oldest: ChatMessage?) {
+        threads[conversation]?.setLease(screen, oldest: oldest.map { .init(id: Self.string($0.id), sentAt: $0.date) })
+    }
+
+    func endLease(in conversation: UUID, screen: UUID) {
+        threads[conversation]?.endLease(screen)
     }
     func holdsHidden(in conversation: UUID) -> Bool? { hiddenHint[conversation] }
 

@@ -68,6 +68,41 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// messages whose earlier versions show.
     private let mediaPictures = ChatMediaPictures()
     private var stackTops: [UUID: Int] = [:]
+    /// This screen's hold on the conversation's window (`MessagesUIModel.setLease`): the oldest
+    /// message it shows stays loaded, whatever another screen on the chat cuts.
+    let leaseID = UUID()
+    private var leaseEnded = false
+
+    /// The oldest message this screen shows (its rows, and rows waiting under a menu).
+    private func updateLease() {
+        guard !leaseEnded else { return }
+        func oldest(_ rows: [ChatRowLayout]?) -> ChatMessage? {
+            guard let rows else { return nil }
+            for row in rows.prefix(8) { if case .bubble(_, let bubble) = row.row { return bubble.message } }
+            return nil
+        }
+        let shown = oldest(rows), held = oldest(rowsAfterMenu)
+        let first = [shown, held].compactMap { $0 }.min { $0.date < $1.date }
+        model.setLease(in: conversationID, screen: leaseID, oldest: first)
+    }
+
+    /// The screen closed (its navigation let it go, or it was dismissed): its pages go, unless
+    /// another screen shows them. Its deinit does it too, should it go another way.
+    private func endLease() {
+        guard !leaseEnded else { return }
+        leaseEnded = true
+        model.endLease(in: conversationID, screen: leaseID)
+    }
+
+    isolated deinit {
+        endLease()
+    }
+
+    /// Who a held message waits for ("Sends when Ana accepts"): an input of the rows, so a
+    /// rename voids a measure under way (Codex review on 120de01ff).
+    private var acceptName: String? {
+        didSet { if acceptName != oldValue { inputsVersion &+= 1 } }
+    }
     private var expandedStacks: Set<UUID> = [] {
         didSet { if expandedStacks != oldValue { inputsVersion &+= 1 } }
     }
@@ -205,7 +240,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The view follows the newest message (tests read it).
     var followsNewest: Bool { if case .newest = place { true } else { false } }
     /// The finger is on the history, or its throw still runs.
-    private var userScrolls: Bool { hold != nil }
+    var userScrolls: Bool { hold != nil }
     /// This screen is stopping or restarting a move of its own: UIKit reports the stopped
     /// animation's end from inside the call, and that end is not the move's (package tests showed
     /// it: a quote's jump that rows came above ended there, and the view followed the end).
@@ -566,6 +601,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         isInNavigation = false
         updateVisibility()
         saveDraftNow()
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { endLease() }
     }
 
     /// Whether Messages itself is on screen: the shell hides it under a post's tab or a page
@@ -711,11 +747,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         typingChanged(summary.isReadOnly ? [] : summary.typing)
         let messages = hiddenModelChanged()
         updateMentionPeople(messages)
+        // Who a held message waits for: a DM's other person, by first name (the header has the
+        // whole one), as the notifications line names them. A rename is an input of the rows.
+        let name = summary.isGroup ? nil : summary.title.split(separator: " ").first.map(String.init) ?? summary.title
+        let renamed = name != acceptName
+        acceptName = name
         // Sends under way and Retries settle when the rows of this change show (`settleWatched`):
         // the measure finds them, so no arrival walks the history for them here.
         // By storage: the model hands the same array while nothing changed, and a compare of a long
         // history that changed near its end would walk all of it.
-        guard isViewLoaded, collectionView.bounds.width > 0, !sameStorage(messages, measuredMessages) else { return }
+        guard isViewLoaded, collectionView.bounds.width > 0, renamed || !sameStorage(messages, measuredMessages) else { return }
         measure(messages, width: columnWidth)
     }
 
@@ -875,9 +916,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let now = Date()
         let retrying = Set(self.retrying.keys), failedAgain = self.failedAgain
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
-        // Who a held message waits for: a DM's other person, by first name (the header has the
-        // whole one), as the notifications line names them.
-        let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
+        let acceptName = acceptName
         let window = measureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || worksHere(messages.count) {
@@ -1013,6 +1052,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let started = ContinuousClock.now
         #endif
         defer {
+            updateLease()
             Signposts.signposter.endInterval(Signposts.messagesApply, interval)
             #if DEBUG
             lastApply = ContinuousClock.now - started
@@ -1642,8 +1682,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A Jump to Latest caught on its way, still away from the end, did not follow yet.
         let followed = glide == nil ? followsNewest : followsNewest && isNearEnd
         // Whatever of this screen's own animates the offset stops where it is: a glide, the
-        // spring back of the last release.
+        // spring back of the last release; and rows still gliding to their places.
         stopScrollAnimation()
+        freezeRowMotion()
         if let glide {
             self.glide = nil
             if case .message = glide { place = isNearEnd ? .newest(shown: nil) : .reading }
@@ -1666,6 +1707,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         tapback?.dismiss(animated: true)
+        // The finger moves the history now: rows a still finger stopped glide on to their places
+        // (all together, with the history the finger carries).
+        thawRowMotion()
         if var held = hold {
             // The finger catches its own throw (UIKit's drag without the watch's touch first, as
             // the status bar's or a test's): that throw is over, and where it was caught decides
@@ -1715,6 +1759,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         guard scrollView.contentOffset.y > -scrollView.adjustedContentInset.top + 1 else { return false }
         scrollViewWillBeginDragging(scrollView)
+        // UIKit's own glide to the top, asked for by the person: a throw, not a drag. A finger
+        // that stops it catches it as any throw, and the lift releases it (Codex review on
+        // 120de01ff: held as a drag, a touch that stopped it left the hold for good).
+        if var held = hold {
+            held.dragging = false
+            held.coasting = true
+            hold = held
+        }
         return true
     }
 
@@ -1724,6 +1776,32 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         held.coasting = false
         hold = held
         releaseIfOver()
+    }
+
+    /// Rows (and the typing bubble) still gliding to their places when the person takes the
+    /// history (an arrival's rise, the room the typing bubble takes or gives back) stop where the
+    /// eye sees them, and glide the rest of the way when the hold ends: the screen moves nothing
+    /// under a finger, the rows' own motion included (Codex review on 120de01ff: they went on
+    /// under a still finger). Only a still finger stops them: once it moves (UIKit's drag), they
+    /// go on, so no row is left out of line through a drag.
+    private var frozenUnderHold: [UIView] = []
+
+    private func freezeRowMotion() {
+        for view in collectionView.visibleCells + [typingView] where view.layer.animation(forKey: "transform") != nil {
+            let seen = view.layer.presentation()?.affineTransform() ?? view.transform
+            view.layer.removeAnimation(forKey: "transform")
+            view.transform = seen
+            if !seen.isIdentity { frozenUnderHold.append(view) }
+        }
+    }
+
+    private func thawRowMotion() {
+        let views = frozenUnderHold
+        frozenUnderHold = []
+        guard !views.isEmpty else { return }
+        Motion.animate(Motion.content) {
+            for view in views { view.transform = .identity }
+        }
     }
 
     /// The hold is over once no finger is on the history, UIKit's drag ended and no throw coasts,
@@ -1739,6 +1817,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// over the composer); then what waited runs (`runWaiting`).
     private func release(_ held: Hold) {
         hold = nil
+        thawRowMotion()
         endScrollInterval()
         decidePlace(after: held.drag)
         if followsNewest { newBelow = 0 }
@@ -1790,6 +1869,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func dropHold() {
         guard hold != nil else { return }
         hold = nil
+        thawRowMotion()
         stopScrollAnimation()
         endScrollInterval()
     }
@@ -1827,7 +1907,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func arrived(_ count: Int, newest: UUID, own: UUID?) {
         if var held = hold {
             if let own {
+                // The user's own message (from another device): the release follows it, as it
+                // would with nothing held (Codex review on 120de01ff).
                 held.drag.newest = own
+                held.drag.sent = own
             } else if held.drag.sent == nil || held.drag.newest != held.drag.sent {
                 held.drag.newest = newest
             }
@@ -1858,7 +1941,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Not off screen (under a tab, another window in front): the thread is shared with any
         // other screen on this chat, which may be reading those pages (Codex review on 7e097947e).
         guard isVisible, followsNewest, hasShownFirstRows, mayMove, pending == nil, searching == 0, isNearEnd else { return }
-        model.dropEarlier(in: conversationID)
+        model.dropEarlier(in: conversationID, screen: leaseID)
     }
 
     /// A move this screen animated has ended (Jump to Latest, a quote's original).

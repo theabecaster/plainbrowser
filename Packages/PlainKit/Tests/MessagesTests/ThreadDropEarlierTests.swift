@@ -10,6 +10,8 @@ import Testing
 /// take away rows the person has scrolled back into.
 @MainActor
 @Suite(.serialized) struct ThreadDropEarlierTests {
+    /// The one screen these tests stand for.
+    private static let screen = UUID()
     private struct Missing: Error {}
 
     /// `count` text messages from Ben in the pair's conversation, oldest first.
@@ -74,7 +76,7 @@ import Testing
         #expect(await thread.refresh())
         await thread.loadEarlier()
         await thread.loadEarlier()
-        thread.dropEarlier()
+        thread.dropEarlier(lease: Self.screen)
         let cut = thread.messages.map(\.id)
         // The drop's own read is on its way and wins over one started before it answers: read
         // until a read is the last one.
@@ -213,7 +215,7 @@ import Testing
         #expect(thread.messages.count == page * 3)
         let newest = thread.messages.suffix(page).map(\.id)
 
-        thread.dropEarlier()
+        thread.dropEarlier(lease: Self.screen)
         // Now, before any read answers.
         #expect(thread.messages.map(\.id) == newest, "the newest page, at once")
         #expect(thread.hasEarlier)
@@ -237,7 +239,7 @@ import Testing
         await thread.loadEarlier()
         let twoPages = thread.messages.suffix(page * 2).map(\.id)
 
-        thread.dropEarlier()
+        thread.dropEarlier(lease: Self.screen)
         await thread.loadEarlier()
         // The drop's read, scheduled first, may answer after: give it every chance.
         for _ in 0..<20 { await Task.yield() }

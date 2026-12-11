@@ -98,6 +98,17 @@ extension FixedChoices {
     public static let messagesReorderRecheck: TimeInterval = 0.33
     /// How many conversations may be pinned (`messages.md` §5).
     public static let messagesMaxPinned = 9
+    /// The most a conversation's window holds, in stored rows, however far up its screens read
+    /// (lead, 2026-12-11, class C of chat-send-scroll). Screens on one chat share one window, so
+    /// this bounds the chat whatever the number of windows: 6,000 messages are about 10-25 MB with
+    /// their bubbles' rows, and 100 pages of scrolling back, past which search finds a message
+    /// faster. At the cap with messages still coming, the oldest goes and a screen reading there
+    /// sees its top rows leave, as when any window slides.
+    public static let messagesThreadCap = 6000
+    /// How many times a read is made again, a page larger each time, when a message a screen
+    /// shows slid out of it (messages came in meanwhile): past that, the screen's anchor gives
+    /// way to the oldest message read, so a burst never keeps the window reading.
+    public static let messagesLeaseRereads = 2
     /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows
     /// of about 200 messages").
     public static let messagesMeasureWindow = 200

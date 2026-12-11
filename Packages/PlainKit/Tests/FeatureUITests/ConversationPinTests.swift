@@ -704,6 +704,9 @@ import UIKit
         case coastingThrow
         /// A finger that came down during Jump to Latest's glide.
         case fingerOnAGlide
+        /// A finger that stopped the status bar's glide to the top (Codex review on 120de01ff:
+        /// held as a drag, its lift never ended the hold).
+        case fingerOnAStatusBarScroll
         var testDescription: String { rawValue }
     }
 
@@ -776,19 +779,21 @@ import UIKit
         case .fingerOnAGlide:
             controller.jumpButton.sendActions(for: .touchUpInside)
             controller.fingerDown()
+        case .fingerOnAStatusBarScroll:
+            _ = controller.scrollViewShouldScrollToTop(list)
+            controller.fingerDown()
         }
         let eye = try rowUnderTheEye(screen)
         let window = screen.model.messages(in: conversation)
         let target = window[20].id
+        let mineID = MessagesFixtureModel.id(71_200)
         switch move {
         case .arrival:
             let theirs = incoming(33)
             screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
             try await settle(screen, until: lastRowIs(theirs.id))
         case .ownArrival:
-            let mine = ChatMessage(
-                id: MessagesFixtureModel.id(71_200), sender: me, isOwn: true, text: "From my other phone", date: Date(), delivery: .sent
-            )
+            let mine = ChatMessage(id: mineID, sender: me, isOwn: true, text: "From my other phone", date: Date(), delivery: .sent)
             screen.model.replaceHistory(Array(window.dropFirst()) + [mine], in: conversation)
             try await settle(screen, until: lastRowIs(mine.id))
         case .jump:
@@ -815,18 +820,44 @@ import UIKit
         }
         // The release.
         switch held {
-        case .stillFinger, .fingerOnAGlide:
+        case .stillFinger, .fingerOnAGlide, .fingerOnAStatusBarScroll:
             controller.fingerUp()
         case .drag:
             controller.scrollViewDidEndDragging(list, willDecelerate: false)
         case .coastingThrow:
             controller.scrollViewDidEndDecelerating(list)
         }
+        #expect(!controller.userScrolls, "the hold never ended")
         if move == .jump {
             // The jump waited for the release (or took the throw over): it runs.
             landGlide(screen)
             #expect(shows(screen, target), "the jump asked for under the hold never ran: \(describe(screen))")
         }
+        if move == .ownArrival {
+            // The user's own message, from another device: the release follows it, as it would
+            // with nothing held (Codex review on 120de01ff).
+            landGlide(screen)
+            #expect(shows(screen, mineID), "the user's own message stayed out of sight after the release: \(describe(screen))")
+        }
+    }
+
+    /// A message comes in at the newest message and rises into its place; a finger comes down on
+    /// the history before it is there: the rows stop where the eye sees them, and glide on after
+    /// the lift (Codex review on 120de01ff: they went on under the still finger).
+    @Test func aStillFingerStopsTheRowsRise() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        let window = screen.model.messages(in: conversation)
+        let theirs = incoming(34)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let rising = controller.collectionView.visibleCells.filter { $0.layer.animation(forKey: "transform") != nil }
+        try #require(!rising.isEmpty, "no row rose (the arrival's motion did not start)")
+        controller.fingerDown()
+        let still = controller.collectionView.visibleCells.allSatisfy { $0.layer.animation(forKey: "transform") == nil }
+        #expect(still, "rows went on moving under the still finger")
+        controller.fingerUp()
+        #expect(controller.collectionView.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
     }
 
     /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,

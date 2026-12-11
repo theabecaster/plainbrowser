@@ -524,9 +524,15 @@ public protocol MessagesUIModel: AnyObject {
     func hasEarlier(in conversation: UUID) -> Bool
     /// Reads one more page of older messages; returns when they are in `messages(in:)`.
     func loadEarlier(in conversation: UUID) async
-    /// The person is back at the newest message: the earlier pages read on the way up may go, so
-    /// a long conversation's every change costs one page again.
-    func dropEarlier(in conversation: UUID)
+    /// The person is back at the newest message on screen `screen`: the earlier pages read on the
+    /// way up may go, so a long conversation's every change costs one page again. Only what no
+    /// other screen on the conversation shows goes (`setLease`).
+    func dropEarlier(in conversation: UUID, screen: UUID)
+    /// Screen `screen` shows the history from `oldest` on (after each change it shows): the
+    /// window keeps that message, and everything newer, whatever comes in.
+    func setLease(in conversation: UUID, screen: UUID, oldest: ChatMessage?)
+    /// Screen `screen` closed: its pages go unless another screen shows them. Safe to call twice.
+    func endLease(in conversation: UUID, screen: UUID)
     /// Whether the history `messages(in:)` returned last holds a hidden message or a hidden
     /// quote, when the model worked it out with its read (off the main thread); nil when it did
     /// not, and the screen looks itself.

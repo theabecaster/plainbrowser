@@ -128,6 +128,12 @@ type BanResult struct {
 	// Event is the ban's decision (design §6), nil for a deleted account
 	// or a ban that existed before.
 	Event *modevents.Event
+	// Rewrote: an "already banned" whose missing banned/ object was
+	// written again (a change, though the database's ban stood).
+	Rewrote bool
+	// BucketChanged: the banned/ object was written, set even when the ban
+	// then failed (the database rolled back; the object may stay).
+	BucketChanged bool
 }
 
 // Ban bans an account (moderation 7.1) in one transaction, with its
@@ -142,14 +148,36 @@ type BanResult struct {
 // refused when stale under the account's lock; by is who decided. Only the ban command calls it (the source test in
 // ops/invariant_test.go).
 // log, when set, writes the command's audit row in the ban's own
-// transaction, only when it bans (never for "already banned").
-func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, gen *string, basis, by string, log func(context.Context, pgx.Tx) error) (BanResult, error) {
+// transaction, only when it bans (never for "already banned"). after, when
+// set, runs last in the transaction on every path that succeeds, with the
+// result so far.
+func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, gen *string, basis, by string,
+	log func(context.Context, pgx.Tx) error, after func(context.Context, pgx.Tx, BanResult) error) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
 		return BanResult{}, errors.New("the rule is 1 to 11")
 	}
 	var res BanResult
+	touched := false
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := s.ban(ctx, tx, &res, &touched, id, rule, report, rev, gen, basis, by, log); err != nil {
+			return err
+		}
+		if after != nil {
+			return after(ctx, tx, res)
+		}
+		return nil
+	})
+	res.BucketChanged = touched
+	return res, err
+}
+
+// ban is Ban's transaction.
+func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *bool, id ids.ID, rule int, report *Evidence, rev *int, gen *string,
+	basis, by string, log func(context.Context, pgx.Tx) error) error {
+	var res BanResult
+	defer func() { *resp = res }()
+	{
 		now := s.now()
 		res = BanResult{Result: "banned", Rule: rule}
 		a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, err := lockForSanction(ctx, tx, id)
@@ -178,7 +206,11 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 				if a.BanRule != rule {
 					return fmt.Errorf("refused: already banned under rule %d; unban first to change the rule. Nothing changed", a.BanRule)
 				}
-				return s.rewriteBanObject(ctx, tx, a, handle)
+				wrote, err := s.rewriteBanObject(ctx, tx, a, handle)
+				if wrote {
+					res.Rewrote, *touched = true, true
+				}
+				return err
 			}
 			// An account banned before names its last ban decision's
 			// revision (account history's ban_rev): a delayed ban never
@@ -289,6 +321,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 		for _, t := range tags {
 			obj.Tags = append(obj.Tags, t)
 		}
+		*touched = true // a failed put may have landed too
 		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
 			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
 		}
@@ -313,40 +346,40 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 			return log(ctx, tx)
 		}
 		return nil
-	})
-	return res, err
+	}
 }
 
 // rewriteBanObject writes a standing ban's banned/ object again when it is
 // missing (a crash between the object and the commit, or a bucket that
 // lost it), from the database's record. An object that exists is left as
 // it is.
-func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string) error {
+// wrote: the object was written (or its write tried: it may have landed).
+func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string) (wrote bool, err error) {
 	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 	defer cancel()
-	_, err := s.Bucket.Get(gctx, bannedKey(a.ID))
+	_, err = s.Bucket.Get(gctx, bannedKey(a.ID))
 	if err == nil {
-		return nil
+		return false, nil
 	}
 	if !errors.Is(err, bucket.ErrNotFound) {
-		return fmt.Errorf("the bucket did not answer; run status: %w", err)
+		return false, fmt.Errorf("the bucket did not answer; run status: %w", err)
 	}
 	var at time.Time
 	if err := tx.QueryRow(ctx, `SELECT banned_at FROM accounts WHERE id = $1`, a.ID).Scan(&at); err != nil {
-		return err
+		return false, err
 	}
 	tags, _, err := s.methodTags(ctx, tx, a.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	obj := BannedObject{V: 1, AccountID: a.ID, At: at.UnixMilli(), Rule: a.BanRule, Handle: handle, Tags: []B64{}}
 	for _, t := range tags {
 		obj.Tags = append(obj.Tags, t)
 	}
 	if err := s.putObject(ctx, bannedKey(a.ID), obj); err != nil {
-		return errors.New("the bucket did not confirm the write; run status")
+		return true, errors.New("the bucket did not confirm the write; run status")
 	}
-	return nil
+	return true, nil
 }
 
 // Unbanning is what the operator believes and asks (design §5).
@@ -371,6 +404,9 @@ type Unbanning struct {
 	// Log, when set, writes the command's audit rows in the unban's own
 	// transaction, whenever it unbans; note is the result's Note.
 	Log func(ctx context.Context, tx pgx.Tx, note string) error
+	// After, when set, runs last in the transaction on every path that
+	// succeeds, with the result so far.
+	After func(ctx context.Context, tx pgx.Tx, res UnbanResult) error
 }
 
 // UnbanResult is what Unban did.
@@ -382,6 +418,9 @@ type UnbanResult struct {
 	Event  *modevents.Event
 	// Note: "retracted: the person was never told" and the like.
 	Note string
+	// BucketChanged: the banned/ object was deleted, set even when the
+	// unban then failed (the database rolled back; the object stays gone).
+	BucketChanged bool
 }
 
 // Unban lifts a ban (moderation 7.6): the object goes first, then the
@@ -392,7 +431,25 @@ type UnbanResult struct {
 // inviter's hold is not cleared.
 func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResult, error) {
 	var res UnbanResult
+	touched := false
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := s.unban(ctx, tx, &res, &touched, id, u); err != nil {
+			return err
+		}
+		if u.After != nil {
+			return u.After(ctx, tx, res)
+		}
+		return nil
+	})
+	res.BucketChanged = touched
+	return res, err
+}
+
+// unban is Unban's transaction.
+func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touched *bool, id ids.ID, u Unbanning) error {
+	var res UnbanResult
+	defer func() { *resp = res }()
+	{
 		now := s.now()
 		res = UnbanResult{Result: "unbanned"}
 		a, _, _, _, _, _, err := lockForSanction(ctx, tx, id)
@@ -432,6 +489,7 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 			defer cancel()
 			if _, err := s.Bucket.Get(gctx, bannedKey(id)); err == nil {
+				*touched = true // a failed delete may have landed too
 				if err := s.Bucket.Delete(gctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
 					return errors.New("the bucket did not confirm; nothing changed")
 				}
@@ -482,6 +540,7 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		}
 		dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 		defer cancel()
+		*touched = true // a failed delete may have landed too
 		if err := s.Bucket.Delete(dctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
 			return errors.New("the bucket did not confirm; nothing changed")
 		}
@@ -513,8 +572,7 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			return u.Log(ctx, tx, res.Note)
 		}
 		return nil
-	})
-	return res, err
+	}
 }
 
 // UpholdBan is A2 for a ban's appeal: the ban stands; the appeal is

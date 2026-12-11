@@ -1110,13 +1110,20 @@ var AccountRateBuckets = []string{BucketNoticesRead, BucketNoticesSeen, BucketAp
 // kind is the report's (ReportMessage or ReportComment): a Messages report
 // and a comment report can share an id, and each has its own entry.
 func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) error {
+	_, err := ReportOutcomeWrote(ctx, tx, kind, reporter, report, received, host, acted, now)
+	return err
+}
+
+// ReportOutcomeWrote is ReportOutcome, and says whether it wrote the entry
+// (false: it was there as it should be, or none is due).
+func ReportOutcomeWrote(ctx context.Context, tx pgx.Tx, kind string, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) (bool, error) {
 	if reportTable(kind) == nil {
-		return fmt.Errorf("modevents: no report kind %q", kind)
+		return false, fmt.Errorf("modevents: no report kind %q", kind)
 	}
 	// An entry lives 90 days from its report's arrival (Expire): a report
 	// closed later than that (one held longer) gets none.
 	if !received.After(now.Add(-ReportEntryKeep)) {
-		return nil
+		return false, nil
 	}
 	outcome := "no_action"
 	if acted {
@@ -1126,21 +1133,24 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 	// commits (which deletes the account's decisions after the row).
 	var one int
 	if err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, reporter).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	// The entry is the reporter's own (the key holds the account): an id
 	// another reporter used before its report was purged never reaches
 	// their entry. The same reporter reusing an id gets the new report's
 	// site and date.
-	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
+	tag, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
 		VALUES ($1, $2, 'report', $3, $4, 'closed', 1, 0, $5, $6, $8, $7)
 		ON CONFLICT (report_kind, report_id, account_id) WHERE kind = 'report'
 		DO UPDATE SET outcome = $7, at = $3, host = $4, rev = mod_events.rev + 1, changed_at = $5
 		WHERE mod_events.outcome IS DISTINCT FROM $7 OR mod_events.at IS DISTINCT FROM $3 OR mod_events.host IS DISTINCT FROM $4`,
 		ids.NewV7(now), reporter, received, host, now, report, outcome, kind)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // Counts is what a backfill did.

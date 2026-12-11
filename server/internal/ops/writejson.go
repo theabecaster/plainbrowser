@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
@@ -21,13 +22,15 @@ import (
 
 // The moderation writes' machine-readable mode (docs/moderation-cli.md,
 // "Writes with --json"). A caller names each write with an op token
-// (--op): the write records it on its own log row (the primary row: the
-// one whose command is the command run) in its own transaction, or, when
-// it changes nothing, on a row of its own with changed = false. The unique
-// index on ops_log.op_id alone decides whether a token was used (0033):
-// a second write with it rolls back whole. `log --op` says later whether
-// an op happened; `ops cancel` takes a token so that a write lost on its
-// way can never run after the caller gave up on it.
+// (--op). One owner, withOp, handles every path that uses a token: the
+// eight writes and ops cancel. Before anything is read or changed it takes
+// the token's advisory lock (session-level, on a connection of its own,
+// held until the command ends), then refuses a token used already. Under
+// the lock the write records the token on a log row in its own transaction:
+// on the command's own row (the primary row: the one whose command is the
+// command run), or, when the command wrote no row of its own, on a row of
+// its own with changed true or false. The unique index on ops_log.op_id
+// (0034) stays the backstop that decides.
 
 // ErrReported is Run's error once it printed the command's error as a
 // JSON object (--json): the caller exits non-zero and prints nothing more.
@@ -40,22 +43,92 @@ func (e *codedError) Error() string { return e.msg }
 
 func coded(code, msg string) error { return &codedError{code: code, msg: msg} }
 
+const (
+	opUsedMsg   = "refused: that op was used already (log --op says how). Nothing changed"
+	internalMsg = "internal error; nothing more is known"
+)
+
 // errOpUsed: the token is on a log row already (an earlier run of the op,
 // or an ops cancel).
-var errOpUsed = coded("op_used", "refused: that op was used already (log --op says how). Nothing changed")
+var errOpUsed = coded("op_used", opUsedMsg)
 
-// opIndex is 0033's unique index on ops_log.op_id.
+// opIndex is 0034's unique index on ops_log.op_id.
 const opIndex = "ops_log_op_id"
 
-// opLock is the advisory lock class of an op's token: a write that touches
-// the bucket before its log row (ban, unban, appeals reverse of a ban)
-// claims the token under it before any change, and ops cancel takes it
-// too, so a cancel never lands between that claim and the write's commit.
+// opLock is the advisory lock class of an op's token (withOp).
 const opLock = 31034
 
-var opTokenRE = regexp.MustCompile(`^[a-z0-9-]{16,64}$`)
+// An op token is YYYYMMDD-<16 to 48 of a-z and 0-9>. ops_log rows go after
+// a year (devices' retention), and with them the record that a token was
+// used or cancelled: a token is taken only within a window much shorter
+// than that, so it never outlives its row. The window is 30 days back to
+// one day ahead of the server's date (UTC), whole days, ends included: the
+// day ahead allows for an operator's clock ahead of the server's.
+var opTokenRE = regexp.MustCompile(`^([0-9]{8})-[a-z0-9]{16,48}$`)
 
-func validToken(s string) bool { return opTokenRE.MatchString(s) }
+const (
+	opDaysBack  = 30
+	opDaysAhead = 1
+)
+
+// tokenSyntax reports whether s has the token's form (its date unchecked).
+func tokenSyntax(s string) bool { return opTokenRE.MatchString(s) }
+
+const tokenForm = "--op is YYYYMMDD-<16 to 48 of a-z and 0-9>"
+
+// checkToken refuses a token not of the form, or dated outside the window.
+func (e *Env) checkToken(s string) error {
+	m := opTokenRE.FindStringSubmatch(s)
+	if m == nil {
+		return coded("invalid", tokenForm)
+	}
+	day, err := time.Parse("20060102", m[1])
+	if err != nil {
+		return coded("invalid", tokenForm+": its date is not a date")
+	}
+	now := e.Clock.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if day.Before(today.AddDate(0, 0, -opDaysBack)) || day.After(today.AddDate(0, 0, opDaysAhead)) {
+		return coded("invalid", fmt.Sprintf("refused: the op's date is outside %d days back to %d day ahead of the server's date (%s). Nothing changed",
+			opDaysBack, opDaysAhead, today.Format("20060102")))
+	}
+	return nil
+}
+
+// scan reads args as parse does, without refusing anything: the words,
+// and every value each flag was given. A command with --json answers in
+// JSON whatever else is wrong with its arguments.
+func scan(args []string) (pos []string, flags map[string][]string) {
+	flags = map[string][]string{}
+	for i := 0; i < len(args); i++ {
+		name, ok := strings.CutPrefix(args[i], "--")
+		switch {
+		case !ok:
+			pos = append(pos, args[i])
+		case switches[name]:
+			flags[name] = append(flags[name], "1")
+		case i+1 < len(args):
+			flags[name] = append(flags[name], args[i+1])
+			i++
+		}
+	}
+	return pos, flags
+}
+
+// scannedToken is the one --op value of the token's form, or "".
+func scannedToken(args []string) string {
+	_, flags := scan(args)
+	var found []string
+	for _, v := range flags["op"] {
+		if tokenSyntax(v) {
+			found = append(found, v)
+		}
+	}
+	if len(found) == 1 && len(flags["op"]) == 1 {
+		return found[0]
+	}
+	return ""
+}
 
 // writeCommand names the write that pos (the command's words) runs, when it
 // is one that takes --json --op, or "".
@@ -90,27 +163,17 @@ func writeCommand(pos []string) string {
 }
 
 // JSONWrite reports whether args run a write with --json: every outcome,
-// an error included, is then one JSON object on stdout.
+// an error included, is then one JSON object on stdout. It reads args
+// whatever else is wrong with them.
 func JSONWrite(args []string) bool {
-	pos, flags, err := parse(args)
-	if err != nil {
-		// The words come first; an args list that does not parse still
-		// asked for JSON when it says so.
-		return writeCommand(args) != "" && slices.Contains(args, "--json")
-	}
-	return writeCommand(pos) != "" && flags["json"] == "1"
+	pos, flags := scan(args)
+	return writeCommand(pos) != "" && len(flags["json"]) > 0
 }
 
 // PrintJSONError writes err as the contract's error object, for a failure
-// before Run (configuration, database, bucket).
+// before Run (configuration, database, bucket): nothing ran.
 func PrintJSONError(w io.Writer, args []string, err error) {
-	token := ""
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "--op" && validToken(args[i+1]) {
-			token = args[i+1]
-		}
-	}
-	b, _ := json.Marshal(errorObject(token, err))
+	b, _ := json.Marshal(errorObject(scannedToken(args), err))
 	fmt.Fprintf(w, "%s\n", b)
 }
 
@@ -127,19 +190,21 @@ func tellsOf(notices string) []string {
 }
 
 // opRun is one write run with --json: its token, the command, and what the
-// command says it did.
+// write's own transaction recorded and captured.
 type opRun struct {
 	token   string
 	command string
-	// noop, set by a command that changed nothing: the row that records the op.
-	noop *noopRow
-	// fields are the command's own members of the success object.
+	// fields are the command's own members of the success object, captured
+	// in the write's transaction.
 	fields map[string]any
-}
-
-type noopRow struct {
-	command         string
-	account, report *ids.ID
+	// logID and changed are the op's row, written in that transaction;
+	// recorded says one was.
+	logID    int64
+	changed  bool
+	recorded bool
+	// bucket: the bucket was changed (or a change of it tried): when the
+	// database then failed, whether anything stands is not known.
+	bucket bool
 }
 
 // primary reports whether a log row of command is the op's own row: the
@@ -150,37 +215,37 @@ func (r *opRun) primary(command string) bool {
 
 // opOf is the token a log row of command carries, or nil.
 func (e *Env) opOf(command string) *string {
-	if e.op == nil || !e.op.primary(command) {
+	if e.op == nil || e.op.token == "" || !e.op.primary(command) {
 		return nil
 	}
 	return &e.op.token
 }
 
-// claimOp takes the token's lock in tx and refuses a token used already:
-// called by a write before it changes the bucket, so a refused op leaves
-// no object behind. The unique index still decides at the log row.
-func (e *Env) claimOp(ctx context.Context, tx pgx.Tx) error {
+// opWritten notes the op's row, written in the transaction under way.
+func (e *Env) opWritten(id int64, changed bool) {
+	e.op.logID, e.op.changed, e.op.recorded = id, changed, true
+}
+
+// recordOp writes the op's row for a write that wrote no row of its own
+// (it changed nothing, or only what its row cannot say), in that write's
+// transaction. It names no comment and carries no note: the readers of
+// comment rows (the repeat counts, the backfill, the last hold) never take
+// it for a hold or a removal.
+func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, account, report *ids.ID, changed bool) error {
 	if e.op == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, opLock, e.op.token); err != nil {
+	if e.kindTag != "" && strings.HasPrefix(command, "reports ") {
+		command += e.kindTag
+	}
+	var id int64
+	if err := q.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, op_id, changed)
+		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::text, $6::boolean FROM own RETURNING id`,
+		e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id); err != nil {
 		return err
 	}
-	var used bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE op_id = $1)`, e.op.token).Scan(&used); err != nil {
-		return err
-	}
-	if used {
-		return errOpUsed
-	}
+	e.opWritten(id, changed)
 	return nil
-}
-
-// noop records that the op ran and changed nothing.
-func (e *Env) noop(command string, account, report *ids.ID) {
-	if e.op != nil {
-		e.op.noop = &noopRow{command: command, account: account, report: report}
-	}
 }
 
 // set adds members to the success object.
@@ -190,18 +255,35 @@ func (e *Env) set(fields map[string]any) {
 	}
 }
 
-// recordNoop writes the op's row for a write that changed nothing. It
-// names no comment and no note: the readers of comment rows (the repeat
-// counts, the backfill, the last hold) never take it for a change.
-func (e *Env) recordNoop(ctx context.Context) error {
-	n := e.op.noop
-	command := n.command
-	if e.kindTag != "" && strings.HasPrefix(command, "reports ") {
-		command += e.kindTag
+// withOp is the one owner of a token: it takes the token's advisory lock
+// on a connection of its own and holds it until fn returns, so every
+// command that uses the token runs one at a time, in the same lock order
+// (this lock first, before any other). Under it, used says whether a row
+// has the token already.
+func (e *Env) withOp(ctx context.Context, token string, fn func(used bool) error) error {
+	conn, err := e.Pool.Acquire(ctx)
+	if err != nil {
+		return err
 	}
-	_, err := e.Pool.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, op_id, changed)
-		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::text, false FROM own`, e.Clock.Now(), command, n.account, n.report, e.op.token)
-	return err
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1, hashtext($2::text))`, opLock, token); err != nil {
+		conn.Release()
+		return err
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock($1, hashtext($2::text))`, opLock, token); err != nil {
+			// A connection that may still hold the lock never goes back to
+			// the pool: closing it ends the session, and the lock with it.
+			_ = conn.Conn().Close(uctx)
+		}
+		conn.Release()
+	}()
+	var used bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE op_id = $1)`, token).Scan(&used); err != nil {
+		return err
+	}
+	return fn(used)
 }
 
 // logEntry is one row of `log`.
@@ -262,15 +344,21 @@ func (x *logEntry) line() string {
 }
 
 // opRow reads the op's log row, or nil.
-func (e *Env) opRow(ctx context.Context, token string) (*opEntry, error) {
-	x, err := scanLogEntry(e.Pool.QueryRow(ctx, `SELECT `+logColumns+` FROM ops_log WHERE op_id = $1`, token))
+func (e *Env) opRow(ctx context.Context, q db.Querier, token string) (*opEntry, error) {
+	x, err := scanLogEntry(q.QueryRow(ctx, `SELECT `+logColumns+` FROM ops_log WHERE op_id = $1`, token))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	x.Account = e.acctp(ctx, x.account)
+	if x.account != nil {
+		a, err := acctIn(ctx, q, *x.account)
+		if err != nil {
+			return nil, err
+		}
+		x.Account = &a
+	}
 	return &opEntry{logEntry: *x, OpID: token, Changed: x.changed}, nil
 }
 
@@ -285,16 +373,17 @@ func opStatus(row *opEntry) string {
 	return "done"
 }
 
-// logOp is `log --op <token> [--json]`.
+// logOp is `log --op <token> [--json]` (read only: the token's form is
+// checked, not its date).
 func (e *Env) logOp(ctx context.Context, flags map[string]string) error {
 	token := flags["op"]
 	if flags["limit"] != "" || flags["before"] != "" {
 		return errors.New("--op is not combinable with --limit or --before")
 	}
-	if !validToken(token) {
-		return errors.New("--op is 16 to 64 characters of a-z, 0-9 and -")
+	if !tokenSyntax(token) {
+		return errors.New(tokenForm)
 	}
-	row, err := e.opRow(ctx, token)
+	row, err := e.opRow(ctx, e.Pool, token)
 	if err != nil {
 		return err
 	}
@@ -314,33 +403,36 @@ func (e *Env) logOp(ctx context.Context, flags map[string]string) error {
 	return nil
 }
 
-// opsCancel is `ops cancel --op <token> [--json]`: a row that takes the
-// token, unless an op has it already; then nothing is written and the op's
-// state is said.
-func (e *Env) opsCancel(ctx context.Context, flags map[string]string) (map[string]any, error) {
-	token := flags["op"]
-	if !validToken(token) {
-		return nil, errors.New("ops cancel --op <token>: 16 to 64 characters of a-z, 0-9 and -")
-	}
+// opsCancel is `ops cancel --op <token> [--json]`: under the token's lock,
+// a row that takes the token, unless an op has it already; then nothing is
+// written and the op's state is said.
+func (e *Env) opsCancel(ctx context.Context, token string) (map[string]any, error) {
 	if e.ReadOnly {
-		return nil, errors.New("--database is for the commands that only read")
+		return nil, coded("invalid", "--database is for the commands that only read")
 	}
-	err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, opLock, token); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, op_id, changed) VALUES ($1, 'ops cancel', $2, false)`, e.Clock.Now(), token)
-		return err
-	})
-	if err != nil && !db.IsUnique(err, opIndex) {
+	if err := e.checkToken(token); err != nil {
 		return nil, err
 	}
-	row, err := e.opRow(ctx, token)
+	var row *opEntry
+	err := e.withOp(ctx, token, func(used bool) error {
+		if !used {
+			err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, op_id, changed) VALUES ($1, 'ops cancel', $2, false)`, e.Clock.Now(), token)
+				return err
+			})
+			if err != nil && !db.IsUnique(err, opIndex) {
+				return err
+			}
+		}
+		var err error
+		row, err = e.opRow(ctx, e.Pool, token)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	if row == nil {
-		return nil, errors.New("the op's log row is missing")
+		return nil, coded("internal", "the op's log row is missing")
 	}
 	return map[string]any{"ok": true, "op": token, "status": opStatus(row), "row": row}, nil
 }
@@ -357,21 +449,41 @@ func (e *Env) runJSON(ctx context.Context, args []string) error {
 	if err == nil {
 		return e.printJSON(res)
 	}
-	m := errorObject(r.token, err)
-	if r.token != "" {
-		// An error after the commit (or a repeat of an op that ran): the
-		// caller must never conclude that nothing happened.
-		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if row, lerr := e.opRow(lctx, r.token); lerr == nil && row != nil {
-			m["log_id"] = row.ID
-			m["changed"] = row.Changed
-		}
+	token := r.token
+	if token == "" {
+		token = scannedToken(args)
 	}
-	if perr := e.printJSON(m); perr != nil {
+	if perr := e.printJSON(e.reconcile(ctx, token, err, r)); perr != nil {
 		return perr
 	}
 	return ErrReported
+}
+
+// reconcile is the error object, after a look at the token's row: a row
+// that has it (an earlier run of the op, or a failure after the commit)
+// says what stands, so a caller never concludes that nothing happened when
+// something did. With no row, a bucket changed meanwhile, or a look that
+// failed, leaves it unknown: "changed": null.
+func (e *Env) reconcile(ctx context.Context, token string, err error, r *opRun) map[string]any {
+	m := errorObject(token, err)
+	if token == "" {
+		if r.bucket {
+			m["changed"] = nil
+		}
+		return m
+	}
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	row, lerr := e.opRow(lctx, e.Pool, token)
+	switch {
+	case lerr != nil:
+		m["changed"] = nil
+	case row != nil:
+		m["log_id"], m["changed"] = row.ID, row.Changed
+	case r.bucket:
+		m["changed"] = nil
+	}
+	return m
 }
 
 func errorObject(token string, err error) map[string]any {
@@ -379,11 +491,12 @@ func errorObject(token string, err error) map[string]any {
 	if token != "" {
 		op = token
 	}
-	return map[string]any{"v": jsonVersion, "ok": false, "op": op, "code": errorCode(err), "message": err.Error(), "changed": false}
+	code, msg := classify(err)
+	return map[string]any{"v": jsonVersion, "ok": false, "op": op, "code": code, "message": msg, "changed": false}
 }
 
-// jsonWrite checks the --json flags, runs the write and builds its success
-// object.
+// jsonWrite checks the --json flags, runs the write under withOp and
+// builds its success object from what the write's transaction captured.
 func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[string]any, error) {
 	pos, flags, err := parse(args)
 	if err != nil {
@@ -394,21 +507,23 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	if !given {
 		return nil, coded("invalid", "--op <token> is needed with --json")
 	}
-	if !validToken(token) {
-		return nil, coded("invalid", "--op is 16 to 64 characters of a-z, 0-9 and -")
+	if !tokenSyntax(token) {
+		return nil, coded("invalid", tokenForm)
 	}
 	r.token = token
 	if r.command == "ops cancel" {
-		if _, ok := flags["expect-env"]; ok {
-			return nil, coded("invalid", "--expect-env is for the writes, not ops cancel")
-		}
-		if _, ok := flags["expect-tells"]; ok {
-			return nil, coded("invalid", "--expect-tells is for the writes, not ops cancel")
+		for _, f := range []string{"expect-env", "expect-tells"} {
+			if _, ok := flags[f]; ok {
+				return nil, coded("invalid", "--"+f+" is for the writes, not ops cancel")
+			}
 		}
 		if len(pos) != 2 {
 			return nil, coded("invalid", "ops cancel --op <token> [--json]")
 		}
-		return e.opsCancel(ctx, flags)
+		return e.opsCancel(ctx, token)
+	}
+	if err := e.checkToken(token); err != nil {
+		return nil, err
 	}
 	// Before anything is read or changed.
 	if want, ok := flags["expect-env"]; ok && want != e.ServerEnv {
@@ -431,22 +546,24 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	if e.ReadOnly {
 		return nil, coded("invalid", "--database is for the commands that only read")
 	}
-	if err := e.dispatch(ctx, pos, flags); err != nil {
-		return nil, err
-	}
-	if r.noop != nil {
-		if err := e.recordNoop(ctx); err != nil {
-			return nil, err
+	if err := e.withOp(ctx, token, func(used bool) error {
+		if used {
+			return errOpUsed
 		}
-	}
-	row, err := e.opRow(ctx, token)
-	if err != nil {
+		if err := e.dispatch(ctx, pos, flags); err != nil {
+			return err
+		}
+		if !r.recorded {
+			return coded("internal", "the op was not recorded")
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if row == nil || row.Command == "ops cancel" {
-		return nil, coded("internal", "the change went through but its op was not recorded")
+	if e.AfterWrite != nil {
+		e.AfterWrite()
 	}
-	m := map[string]any{"ok": true, "op": token, "command": r.command, "env": e.ServerEnv, "changed": row.Changed, "log_id": row.ID, "tells": tells}
+	m := map[string]any{"ok": true, "op": token, "command": r.command, "env": e.ServerEnv, "changed": r.changed, "log_id": r.logID, "tells": tells}
 	for k, v := range r.fields {
 		m[k] = v
 	}
@@ -476,23 +593,32 @@ func sameSet(a, b []string) bool {
 	return slices.Equal(slices.Compact(x), slices.Compact(y))
 }
 
-// errorCode classifies an error for the contract: the typed ones by type,
-// the others by the forms their texts take.
-func errorCode(err error) string {
+// classify is an error's contract code and the message shown with it. The
+// server's own messages (refusals, "no such", revisions, flags) pass
+// through; a database, bucket or any other error is "internal" with a
+// fixed message: no driver's text ever reaches the caller.
+func classify(err error) (code, msg string) {
 	var c *codedError
-	if errors.As(err, &c) {
-		return c.code
+	var pg *pgconn.PgError
+	switch {
+	case errors.As(err, &c):
+		switch c.code {
+		case "internal":
+			return c.code, internalMsg
+		case "op_used":
+			return c.code, opUsedMsg
+		}
+		return c.code, c.msg
+	case db.IsUnique(err, opIndex):
+		return "op_used", opUsedMsg
+	case errors.As(err, &pg), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "internal", internalMsg
+	case errors.Is(err, comments.ErrNoComment):
+		return "not_found", err.Error()
+	case errors.Is(err, modevents.ErrMoved):
+		return "refused", err.Error()
 	}
-	if db.IsUnique(err, opIndex) {
-		return "op_used"
-	}
-	if errors.Is(err, comments.ErrNoComment) {
-		return "not_found"
-	}
-	if errors.Is(err, modevents.ErrMoved) {
-		return "refused"
-	}
-	msg := err.Error()
+	msg = err.Error()
 	has := func(parts ...string) bool {
 		for _, p := range parts {
 			if strings.Contains(msg, p) {
@@ -502,53 +628,82 @@ func errorCode(err error) string {
 		return false
 	}
 	switch {
+	case has("did not answer", "did not confirm"):
+		return "internal", internalMsg
 	case has("at revision", "pass --rev", "(read it again)", "not as you read it", "not the one you read", "changed since you read it"):
-		return "stale_rev"
+		return "stale_rev", msg
 	case strings.HasPrefix(msg, "no such "), strings.HasPrefix(msg, "no account has the handle"), has("is gone (purged"):
-		return "not_found"
+		return "not_found", msg
 	case strings.HasPrefix(msg, "refused:"), has("the bucket (PLAIN_BUCKET_*)"):
-		return "refused"
+		return "refused", msg
 	case strings.HasPrefix(msg, "--"), strings.HasPrefix(msg, "unknown command"), msg == "no command",
 		has(" is needed", " is only for ", " are not for ", "is not a flag", "were both given", "was given twice", "needs a value", "is not base64url"):
-		return "invalid"
+		return "invalid", msg
 	}
-	return "internal"
+	return "internal", internalMsg
 }
 
-// decisionOf is a decision as a write's object shows it, read again after
-// the write (its revision and state as they stand); ev when it is gone.
-func (e *Env) decisionOf(ctx context.Context, ev *modevents.Event, phase bool) map[string]any {
-	if ev == nil {
-		return nil
+// acctIn is acct read with q (a write's transaction).
+func acctIn(ctx context.Context, q db.Querier, id ids.ID) (acct, error) {
+	var h *string
+	err := q.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, id).Scan(&h)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return acct{}, err
 	}
-	if now, err := modevents.Get(ctx, e.Pool, ev.ID); err == nil && now != nil {
+	return acct{ID: id, Handle: h}, nil
+}
+
+// decisionIn is a decision as a write's object shows it, read in the
+// write's transaction after its change; nil for none.
+func decisionIn(ctx context.Context, q db.Querier, ev *modevents.Event, phase bool) (map[string]any, error) {
+	if ev == nil {
+		return nil, nil
+	}
+	now, err := modevents.Get(ctx, q, ev.ID)
+	if err != nil {
+		return nil, err
+	}
+	if now != nil {
 		ev = now
 	}
 	m := map[string]any{"id": ev.ID, "rev": ev.Rev, "state": ev.State}
 	if phase {
 		m["phase"] = ev.Phase
 	}
-	return m
+	return m, nil
 }
 
-// standingBan is the account's active ban decision, or nil.
-func (e *Env) standingBan(ctx context.Context, account ids.ID) *modevents.Event {
-	ev, err := modevents.Scan(e.Pool.QueryRow(ctx, `SELECT `+modevents.Columns+` FROM mod_events
+// standingBanIn is the account's active ban decision, or nil.
+func standingBanIn(ctx context.Context, q db.Querier, account ids.ID) (*modevents.Event, error) {
+	return modevents.Scan(q.QueryRow(ctx, `SELECT `+modevents.Columns+` FROM mod_events
 		WHERE account_id = $1 AND kind = 'ban' AND state = 'active' ORDER BY at DESC LIMIT 1`, account))
-	if err != nil {
-		return nil
-	}
-	return ev
 }
 
-// generationOf is the account's generation now (account history's), or nil
-// when it cannot be read.
-func (e *Env) generationOf(ctx context.Context, account ids.ID) *string {
+// generationIn is the account's generation (account history's) as the
+// write's transaction leaves it.
+func generationIn(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
 	var deleted bool
 	var stamp string
-	if err := e.Pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1), `+modevents.GenerationSQL, account).Scan(&deleted, &stamp); err != nil {
-		return nil
+	if err := q.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1), `+modevents.GenerationSQL, account).Scan(&deleted, &stamp); err != nil {
+		return "", err
 	}
-	g := modevents.FormatGeneration(account, !deleted, stamp)
-	return &g
+	return modevents.FormatGeneration(account, !deleted, stamp), nil
+}
+
+// accountFields are ban's and unban's account members, read in their
+// transaction.
+func accountFields(ctx context.Context, q db.Querier, account ids.ID, ev *modevents.Event) (map[string]any, error) {
+	a, err := acctIn(ctx, q, account)
+	if err != nil {
+		return nil, err
+	}
+	dec, err := decisionIn(ctx, q, ev, false)
+	if err != nil {
+		return nil, err
+	}
+	gen, err := generationIn(ctx, q, account)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"account": a, "decision": dec, "generation": gen}, nil
 }

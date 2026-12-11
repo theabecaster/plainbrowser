@@ -78,6 +78,10 @@ type Env struct {
 	// op is the write run with --json --op (writejson.go), on the copy of
 	// Env that command runs on; nil otherwise.
 	op *opRun
+	// AfterWrite, when set, is called once a write run with --json returned,
+	// before its object is built: a test seam for a change that lands right
+	// after the write's commit.
+	AfterWrite func()
 }
 
 // NeedsBucket reports whether a command always changes a banned/ object
@@ -306,7 +310,7 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 		return e.modLog(ctx, flags)
 	case "ops":
 		if arg(1) == "cancel" && len(pos) == 2 {
-			res, err := e.opsCancel(ctx, flags)
+			res, err := e.opsCancel(ctx, flags["op"])
 			if err != nil {
 				return err
 			}
@@ -659,15 +663,29 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 		if err := modevents.LockLogShared(ctx, q, *account); err != nil {
 			return err
 		}
-		_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
+		return e.insertLog(ctx, q, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
 			SELECT $1::timestamptz, $2::text, (SELECT a.id FROM accounts a WHERE a.id = $3::uuid), $4::uuid, $5::integer, $6::text, $7::text FROM own`,
-			e.Clock.Now(), command, account, report, rule, n, e.opOf(command))
+			command, account, report, rule, n)
+	}
+	return e.insertLog(ctx, q, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
+		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text, $7::text FROM own`,
+		command, account, report, rule, n)
+}
+
+// insertLog runs one of logRowIn's inserts; the op's own row returns its id
+// (opWritten).
+func (e *Env) insertLog(ctx context.Context, q db.Querier, insert, command string, account, report *ids.ID, rule *int, note *string) error {
+	op := e.opOf(command)
+	if op == nil {
+		_, err := q.Exec(ctx, ownLog+insert, e.Clock.Now(), command, account, report, rule, note, op)
 		return err
 	}
-	_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
-		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text, $7::text FROM own`,
-		e.Clock.Now(), command, account, report, rule, n, e.opOf(command))
-	return err
+	var id int64
+	if err := q.QueryRow(ctx, ownLog+insert+` RETURNING id`, e.Clock.Now(), command, account, report, rule, note, op).Scan(&id); err != nil {
+		return err
+	}
+	e.opWritten(id, true)
+	return nil
 }
 
 // ownLog marks the statement's transaction as this build's (plain.own_log):
@@ -801,10 +819,15 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 			// entry a previous build's close (during the deploy) never
 			// wrote: a no-op when it is there. A stale --rev writes nothing
 			// at all (review 101-2); the daily backfill writes that entry.
+			wrote := false
 			if c.reporter != nil && after == *rev {
-				return modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now)
+				var err error
+				if wrote, err = modevents.ReportOutcomeWrote(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now); err != nil {
+					return err
+				}
 			}
-			return nil
+			// The op's row: changed when the reporter's entry was written.
+			return e.recordOp(ctx, tx, "reports close "+outcome, nil, &c.id, wrote)
 		}
 		if after != *rev {
 			return fmt.Errorf("refused: the report is at revision %d, not %d (read it again). Nothing changed", after, *rev)
@@ -827,12 +850,8 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 	}); err != nil {
 		return err
 	}
-	if e.op != nil {
-		e.set(map[string]any{"report": map[string]any{"id": c.id, "kind": c.reportKind(), "state": "closed", "outcome": outcome, "rev": after}})
-		if same {
-			e.noop("reports close "+outcome, nil, &c.id)
-		}
-	}
+	// after is the revision the transaction read or set.
+	e.set(map[string]any{"report": map[string]any{"id": c.id, "kind": c.reportKind(), "state": "closed", "outcome": outcome, "rev": after}})
 	if same {
 		e.printf("closed: %s  rev %d (already; nothing changed)\n", outcome, after)
 		return nil
@@ -1021,25 +1040,45 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	audit := func(ctx context.Context, tx pgx.Tx) error {
 		return e.logRowIn(ctx, tx, "ban", &id, logged, &rule, reason)
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), e.claimOp, audit)
-	if err != nil {
-		return err
-	}
+	var after func(context.Context, pgx.Tx, auth.BanResult) error
 	if e.op != nil {
-		result, ev := "banned", res.Event
-		if res.Result == "already banned" {
-			result, ev = "already_banned", e.standingBan(ctx, id)
-			e.noop("ban", &id, nil)
+		// Last in the ban's transaction, on every path: the op's row when the
+		// ban wrote none, and the object's members as the transaction left them.
+		after = func(ctx context.Context, tx pgx.Tx, res auth.BanResult) error {
+			result, ev := "banned", res.Event
+			if res.Result == "already banned" {
+				result = "already_banned"
+				var err error
+				if ev, err = standingBanIn(ctx, tx, id); err != nil {
+					return err
+				}
+				// Changed when the missing banned/ object was written again.
+				if err := e.recordOp(ctx, tx, "ban", &id, nil, res.Rewrote); err != nil {
+					return err
+				}
+			}
+			m, err := accountFields(ctx, tx, id, ev)
+			if err != nil {
+				return err
+			}
+			var rep any
+			switch {
+			case report != "":
+				rep = map[string]any{"id": reportID.ID, "kind": "message"}
+			case commentReport != "":
+				rep = map[string]any{"id": reportID.ID, "kind": "comment"}
+			}
+			m["result"], m["rule"], m["report"] = result, res.Rule, rep
+			e.set(m)
+			return nil
 		}
-		var rep any
-		switch {
-		case report != "":
-			rep = map[string]any{"id": reportID.ID, "kind": "message"}
-		case commentReport != "":
-			rep = map[string]any{"id": reportID.ID, "kind": "comment"}
+	}
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), audit, after)
+	if err != nil {
+		if e.op != nil {
+			e.op.bucket = res.BucketChanged
 		}
-		e.set(map[string]any{"account": e.acct(ctx, id), "result": result, "rule": res.Rule, "report": rep,
-			"decision": e.decisionOf(ctx, ev, false), "generation": e.generationOf(ctx, id)})
+		return err
 	}
 	line := fmt.Sprintf("%s: %s (rule %d)  %s", id, res.Result, res.Rule, e.handleOf(ctx, id))
 	if res.Event != nil {
@@ -1072,21 +1111,38 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
 		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
 	}
-	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Claim: e.claimOp, Log: audit})
-	if err != nil {
-		return err
-	}
+	u := auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit}
 	if e.op != nil {
-		result := unbanResult(res.Result)
-		if result != "unbanned" {
-			e.noop("unban", &id, nil)
+		// Last in the unban's transaction, on every path: the op's row when
+		// the unban wrote none, and the object's members as the transaction
+		// left them.
+		u.After = func(ctx context.Context, tx pgx.Tx, res auth.UnbanResult) error {
+			result := unbanResult(res.Result)
+			if result != "unbanned" {
+				// Changed when a leftover banned/ object was removed.
+				if err := e.recordOp(ctx, tx, "unban", &id, nil, result == "not_banned_leftover_removed"); err != nil {
+					return err
+				}
+			}
+			m, err := accountFields(ctx, tx, id, res.Event)
+			if err != nil {
+				return err
+			}
+			var note any
+			if res.Note != "" {
+				note = res.Note
+			}
+			m["result"], m["note"] = result, note
+			e.set(m)
+			return nil
 		}
-		var note any
-		if res.Note != "" {
-			note = res.Note
+	}
+	res, err := e.Auth.Unban(ctx, id, u)
+	if err != nil {
+		if e.op != nil {
+			e.op.bucket = res.BucketChanged
 		}
-		e.set(map[string]any{"account": e.acct(ctx, id), "result": result, "decision": e.decisionOf(ctx, res.Event, false),
-			"note": note, "generation": e.generationOf(ctx, id)})
+		return err
 	}
 	line := fmt.Sprintf("%s: %s  %s", id, res.Result, e.handleOf(ctx, id))
 	if res.Event != nil {

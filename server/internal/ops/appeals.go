@@ -573,6 +573,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if code != "" {
 		logNote += ": " + code
 	}
+	var answered map[string]any
+	var answer *string
 	audit := func(ctx context.Context, tx pgx.Tx) error {
 		switch {
 		case verb == "uphold" && ev.Kind == modevents.KindComment && ev.Phase != nil && *ev.Phase == modevents.PhaseHidden && ev.Comment != nil:
@@ -586,7 +588,24 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 				return err
 			}
 		}
-		return e.logRowIn(ctx, tx, "appeals "+verb, account, nil, logRule, logNote)
+		if err := e.logRowIn(ctx, tx, "appeals "+verb, account, nil, logRule, logNote); err != nil {
+			return err
+		}
+		if e.op == nil {
+			return nil
+		}
+		// The --json object's decision and answer, as this transaction
+		// leaves them (last in it).
+		var err error
+		if answered, err = decisionIn(ctx, tx, ev, true); err != nil {
+			return err
+		}
+		answer = nil
+		ap, err := modevents.AppealOf(ctx, tx, ev.ID, ev.AppealPhase(), false)
+		if err == nil && ap != nil {
+			answer = ap.Code
+		}
+		return err
 	}
 	// The note's warning and the note as the person will read it, on
 	// stderr before the answer is sent (review 90-1): seen while it can still
@@ -643,8 +662,11 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 			return errors.New("appeals reverse of a ban lifts it, which needs the bucket (PLAIN_BUCKET_*). Nothing changed")
 		}
 		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true,
-			Claim: e.claimOp, Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
+			Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
 		if err != nil {
+			if e.op != nil {
+				e.op.bucket = res.BucketChanged
+			}
 			return err
 		}
 		r := unbanResult(res.Result)
@@ -655,7 +677,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		}
 	}
 	if e.op != nil {
-		e.set(e.answerFields(ctx, ev, verb, logRule, commentState, banResult))
+		e.set(answerFields(ev, verb, answered, answer, logRule, commentState, banResult))
 	}
 	// Printed only once the answer went through: a refused command leaves
 	// stdout empty (docs/moderation-cli.md).
@@ -670,15 +692,11 @@ func statep(s string) *string {
 	return &s
 }
 
-// answerFields are an appeal answer's members of its --json object: the
-// decision as it stands after, the answer's code as stored, the rule, the
+// answerFields are an appeal answer's members of its --json object, from
+// its transaction: the decision as it left it, the answer's code as stored, the rule, the
 // comment and a ban's result. An answer always changes its decision: there
 // is no answer that changes nothing (a repeat is refused at the revision).
-func (e *Env) answerFields(ctx context.Context, ev *modevents.Event, verb string, rule *int, commentState, banResult *string) map[string]any {
-	var answer *string
-	if ap, err := modevents.AppealOf(ctx, e.Pool, ev.ID, ev.AppealPhase(), false); err == nil && ap != nil {
-		answer = ap.Code
-	}
+func answerFields(ev *modevents.Event, verb string, decision map[string]any, answer *string, rule *int, commentState, banResult *string) map[string]any {
 	var comment, ban any
 	if ev.Comment != nil {
 		comment = map[string]any{"id": *ev.Comment, "state": commentState}
@@ -686,7 +704,7 @@ func (e *Env) answerFields(ctx context.Context, ev *modevents.Event, verb string
 	if banResult != nil {
 		ban = map[string]any{"result": *banResult}
 	}
-	return map[string]any{"decision": e.decisionOf(ctx, ev, true), "verb": map[string]string{"uphold": "upheld", "reverse": "reversed"}[verb],
+	return map[string]any{"decision": decision, "verb": map[string]string{"uphold": "upheld", "reverse": "reversed"}[verb],
 		"answer": answer, "rule": rule, "comment": comment, "ban": ban}
 }
 

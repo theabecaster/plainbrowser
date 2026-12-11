@@ -145,10 +145,26 @@ import Testing
         var visit = HiddenVisit()
         Self.showAll(&visit, loaded, marked: [older.id], hidesMedia: true)
         #expect(visit.apply([photo, older] + loaded, hidesMedia: true).map(\.isCovered) == [false, false, false])
-        // The store's marks lose `older`, Hide Media goes off; then both come back.
-        visit.noteHiding(marks: [], in: loaded, hidesMedia: false)
-        visit.noteHiding(marks: [older.id], in: loaded, hidesMedia: true)
+        // The store's marks lose `older` (the loaded copy may still say hidden), Hide Media goes
+        // off; then both come back.
+        visit.noteHiding(marks: [loaded[0].id], hidesMedia: false)
+        visit.noteHiding(marks: [loaded[0].id, older.id], hidesMedia: true)
         #expect(visit.apply([photo, older] + loaded, hidesMedia: true).map(\.isCovered) == [true, true, false])
+    }
+
+    /// A Show All whose ask is still open: its reach, taken at the tap, follows the marks until
+    /// the answer (Codex round 33).
+    @Test func aReachWaitingForItsAskFollowsTheMarks() {
+        let loaded = [Self.text("b", at: 100)]
+        let older = Self.text("a", at: 50)
+        var visit = HiddenVisit()
+        var asking = visit.reachAtTap(loaded, marked: [older.id], hidesMedia: false)
+        // Unhidden and hidden again elsewhere during the ask.
+        asking = asking.map { visit.noting($0, marks: [loaded[0].id], hidesMedia: false) }
+        asking = asking.map { visit.noting($0, marks: [loaded[0].id, older.id], hidesMedia: false) }
+        visit.confirm()
+        visit.showAll([loaded[0].id], in: loaded, hidesMedia: false, reach: asking)
+        #expect(visit.apply([older] + loaded, hidesMedia: false).map(\.isCovered) == [true, false])
     }
 
     /// A second Show All shows again what an earlier cover took out of the first one's reach.

@@ -205,17 +205,27 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
-    /// The chat's marks now, loaded or not (`marks`: the store's, `messages`: the loaded history),
+    /// The chat's marks now, loaded or not (`stored`: the store's whole set, the chat summary's),
     /// and its Hide Media: a message that lost its mark since the tap, or media once Hide Media
     /// went off, leaves the reach for good, so a Hide of it afterwards (here or on another device,
-    /// read here or in the gallery) is new and covers (Codex round 32).
-    mutating func noteHiding(marks stored: Set<UUID>, in messages: [ChatMessage], hidesMedia: Bool) {
-        guard var reach else { return }
-        var marked = stored.union(messages.lazy.filter(\.isHidden).map(\.id))
+    /// read here or in the gallery) is new and covers (Codex rounds 32 and 33). The loaded
+    /// history's own marks are not asked: they can lag the store's. This visit's own Hide and
+    /// Unhide count before the store has them.
+    mutating func noteHiding(marks stored: Set<UUID>, hidesMedia: Bool) {
+        guard let reach else { return }
+        let noted = noting(reach, marks: stored, hidesMedia: hidesMedia)
+        if noted != reach { self.reach = noted }
+    }
+
+    /// `reach` (one taken at a tap whose ask is still open, or the visit's own) after the chat's
+    /// marks and Hide Media now (`noteHiding`).
+    func noting(_ reach: Reach, marks stored: Set<UUID>, hidesMedia: Bool) -> Reach {
+        var reach = reach
+        var marked = stored
         for (id, mark) in marks { if mark { marked.insert(id) } else { marked.remove(id) } }
         reach.hiddenAtTap.formIntersection(marked)
         if !hidesMedia { reach.hidesMediaAtTap = false }
-        if reach != self.reach { self.reach = reach }
+        return reach
     }
 
     /// The user's own messages sent in this visit stay shown here: they just chose them.

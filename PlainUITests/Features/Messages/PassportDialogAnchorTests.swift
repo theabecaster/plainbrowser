@@ -276,12 +276,14 @@ extension XCTestCase {
         assertUsable(app, source, file: file, line: line)
     }
 
-    /// After Cancel the control is there, enabled, and can be tapped again (scrolled to where the
-    /// list moved it).
+    /// After Cancel the control is there, enabled, and can be tapped again (scrolled to only when
+    /// it cannot: at the largest text on the Duo's inner screen the plain Start Fresh sits whole
+    /// in sight at the list's foot, its tap area past the window's edge, and scrolling for a wholly
+    /// visible frame swiped the Passport away; matrix-t4).
     @MainActor
     func assertUsable(_ app: XCUIApplication, _ source: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)
-        scrollUntilHittable(app, source)
+        if !source.isHittable { scrollUntilHittable(app, source) }
         XCTAssertTrue(source.isHittable, "the control can't be tapped after Cancel: \(source.frame)", file: file, line: line)
     }
 

@@ -29,6 +29,8 @@ import Testing
     private func phones() async throws -> Phones {
         let server = FakeServer()
         let clock = TestClock()
+        // The engine's own waits pass on the test clock, so the outbox's retry ladder runs in
+        // milliseconds. The short real pause only yields, as in EngineSupport; no check follows it.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))

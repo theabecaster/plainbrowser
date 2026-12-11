@@ -263,22 +263,76 @@ func objectOK(words []string, off [][]string) bool {
 	return named <= objectWords
 }
 
-// requestMarks and requestSpaces are help-eval.py's REQUEST_MARKS and
-// REQUEST_SPACES: the punctuation and spaces an off-topic request may carry;
-// any other symbol (an emoji, "🆘") is unclassified, so not sure (Codex r27).
+// requestSpaces, requestOpeners, requestClosers and requestJoiners are
+// help-eval.py's REQUEST_SPACES, REQUEST_OPENERS, REQUEST_CLOSERS and
+// REQUEST_JOINERS (Codex r27, r28).
 const (
-	requestMarks  = ".,!?;:…-–—'’\"“”()¿¡@_"
-	requestSpaces = " \t\n\r\u00a0"
+	requestSpaces  = " \t\n\r\u00a0"
+	requestOpeners = "¿¡\"“("
+	requestClosers = ".,!?;:…\"”)"
+	requestJoiners = "'’-._"
 )
 
-// onlyRequestText is help-eval.py's plain_text(): text (NFC) holds only letters,
-// digits, requestSpaces and requestMarks. It reads the text as written, before
-// Normalize drops zero-width characters.
-func onlyRequestText(text string) bool {
-	for _, r := range norm.NFC.String(text) {
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune(requestSpaces, r) && !strings.ContainsRune(requestMarks, r) {
+func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+
+func isHandleChar(r rune) bool {
+	return r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
+}
+
+// requestToken is help-eval.py's request_token(): up to two openers, then a
+// word (runs of letters or digits joined by single joiners) or an @handle,
+// then up to three closers. Punctuation alone (":'(", ";_;") is never a token.
+func requestToken(t []rune) bool {
+	i, n := 0, len(t)
+	for i < n && i < 2 && strings.ContainsRune(requestOpeners, t[i]) {
+		i++
+	}
+	if i < n && t[i] == '@' {
+		i++
+		if i >= n || !isHandleChar(t[i]) {
 			return false
 		}
+		for i < n && (isHandleChar(t[i]) || (t[i] == '.' && i+1 < n && isHandleChar(t[i+1]))) {
+			i++
+		}
+		if i+1 < n && (t[i] == '\'' || t[i] == '’') && (t[i+1] == 's' || t[i+1] == 'S') {
+			i += 2
+		}
+	} else {
+		if i >= n || !isAlnum(t[i]) {
+			return false
+		}
+		for i < n {
+			for i < n && isAlnum(t[i]) {
+				i++
+			}
+			if i+1 < n && strings.ContainsRune(requestJoiners, t[i]) && isAlnum(t[i+1]) {
+				i++
+			} else {
+				break
+			}
+		}
+	}
+	for closers := 0; i < n && closers < 3 && strings.ContainsRune(requestClosers, t[i]); closers++ {
+		i++
+	}
+	return i == n
+}
+
+// onlyRequestText is help-eval.py's plain_text(): the text (NFC), split at
+// requestSpaces, is nothing but request tokens. It reads the text as written,
+// before Normalize drops zero-width characters.
+func onlyRequestText(text string) bool {
+	var tok []rune
+	for _, r := range norm.NFC.String(text) + " " {
+		if strings.ContainsRune(requestSpaces, r) {
+			if len(tok) > 0 && !requestToken(tok) {
+				return false
+			}
+			tok = tok[:0]
+			continue
+		}
+		tok = append(tok, r)
 	}
 	return true
 }

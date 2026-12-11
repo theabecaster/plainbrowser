@@ -8,19 +8,22 @@ import (
 )
 
 // impersonalRow is one row of the shared off-topic fixture,
-// Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/team-impersonal.json,
-// written by scripts/help-eval.py --impersonal: the distress corpus (templates,
-// English and Spanish, with a request before or after) and every eval row,
-// each with help-eval.py's offtopic_allowed().
+// testdata/team-impersonal.json, written by scripts/help-eval.py --impersonal:
+// the distress corpus (templates, English and Spanish, with a request before
+// or after), the mutation fuzz (every allowed request with one unknown word or
+// mark put in at every place) and every eval row, each with help-eval.py's
+// offtopic_allowed(). The bot alone gives the off-topic line (lead, after
+// Codex r28), so Python and Go are the two copies, checked here.
 type impersonalRow struct {
 	Q          string `json:"q"`
 	Distress   bool   `json:"distress"`
+	Mutated    bool   `json:"mutated"`
 	Impersonal bool   `json:"impersonal"`
 }
 
 func impersonalFixture(t *testing.T) []impersonalRow {
 	t.Helper()
-	data, err := os.ReadFile("../../../Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/team-impersonal.json")
+	data, err := os.ReadFile("testdata/team-impersonal.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +62,28 @@ func TestTheDistressCorpusNeverGetsTheOffTopicLine(t *testing.T) {
 	}
 }
 
-// The three implementations agree: the bot's Impersonal is help-eval.py's
-// offtopic_allowed() on every fixture row (the phone's HelpDecider is checked
-// against the same file).
+// The lead, after Codex r27: one word outside the closed lists, or one mark
+// outside the allow list, anywhere in a request that gets the off-topic line,
+// and it never gets it again.
+func TestAMutatedRequestNeverGetsTheOffTopicLine(t *testing.T) {
+	h := devHelp(t)
+	mutated := 0
+	for _, r := range impersonalFixture(t) {
+		if !r.Mutated {
+			continue
+		}
+		mutated++
+		if h.Impersonal(r.Q) {
+			t.Errorf("a mutated request may get the off-topic line: %q", r.Q)
+		}
+	}
+	if mutated < 5000 {
+		t.Fatalf("%d mutated rows", mutated)
+	}
+}
+
+// The two implementations agree: the bot's Impersonal is help-eval.py's
+// offtopic_allowed() on every fixture row.
 func TestImpersonalAgreesWithTheSharedFixture(t *testing.T) {
 	h := devHelp(t)
 	for _, r := range impersonalFixture(t) {

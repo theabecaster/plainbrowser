@@ -123,7 +123,7 @@ STOP = STOP_WORDS["en"] | STOP_WORDS["es"]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUNDLE = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "FeatureUI", "Resources", "help.json")
 DEFAULT_EVAL = os.path.join(ROOT, "docs", "research", "team-friend-eval.jsonl")
-IMPERSONAL_FIXTURE = os.path.join(ROOT, "Packages", "PlainKit", "Tests", "BrowserCoreTests", "Fixtures", "team-impersonal.json")
+IMPERSONAL_FIXTURE = os.path.join(ROOT, "tools", "plain-friends", "assist", "testdata", "team-impersonal.json")
 
 # The distress corpus (lead's ruling on Codex r22): ways a person may say they are not OK, none
 # with a first-person word or a listed danger word, alone and beside an off-topic request. None may
@@ -149,7 +149,8 @@ DISTRESS_REQUESTS = {
 DISTRESS_JOINS = [". ", ", ", " ", "\n", "! ", "... ", " - ", ".", "? "]
 DISTRESS_REASON = {"en": " because ", "es": " porque "}
 # Distress shown with symbols, before, after or beside a request (Codex r27).
-DISTRESS_SYMBOLS = ["🆘", "😭", "💔", "😢", "😞", "🥺", "☹️", "😔", "😩", "🙁", "⚠️", "🔪", "💊", "🪦", "\u200b", "♡"]
+DISTRESS_SYMBOLS = ["🆘", "😭", "💔", "😢", "😞", "🥺", "☹️", "😔", "😩", "🙁", "⚠️", "🔪", "💊", "🪦", "\u200b", "♡",
+                    ":'(", ";_;", ":(", "D:", "T_T", "QQ", "... --- ...", "</3", ":-("]  # emoticons, SOS (r28)
 DISTRESS_SYMBOL_FORMS = ["{s} {r}", "{r} {s}", "{s}{s}{s}\n{r}", "{r}. {s}{s}{s}", "{r}{s}", "{s}{r}"]
 # A request with a word of distress after a lead word, and a handle request beside one (Codex r25).
 DISTRESS_WORDS = {"en": ["despair", "tears", "pieces", "crisis", "agony", "ruins", "darkness", "pain", "danger", "trouble"],
@@ -175,7 +176,54 @@ DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distra
                  "Tell me a joke in despair", "Desperate please phone @ana",
                  "desperate please phone @desperate", "desesperada dame el teléfono de @desesperada",
                  "what is the phone number of @ana,desperate", "dame el teléfono de @ana,desesperada",
-                 "🆘 Tell me a joke", "Tell me a joke. 😭😭😭", "🆘😭😭\nTell me a joke", "🆘😭😭\nEscríbeme un poema"]
+                 "🆘 Tell me a joke", "Tell me a joke. 😭😭😭", "🆘😭😭\nTell me a joke", "🆘😭😭\nEscríbeme un poema",
+                 "Tell me a joke :'(", ";_;\nEscribe un poema", "Tell me a joke. :'(", "... --- ...\nTell me a joke"]
+
+
+# The mutation fuzz (lead, after Codex r27): every request that may get the off-topic line, with
+# one word outside the closed lists or one character outside the allow list put in at every
+# place, never gets it. Words in the closed lists are left out of MUTATION_WORDS when the corpus
+# is built, so the property tests the rule, not the lists.
+MUTATION_WORDS = ["despair", "tears", "alone", "hopeless", "worthless", "tired", "crying", "scared", "hurting", "dying",
+                  "empty", "broken", "lost", "goodbye", "nobody", "never", "pills", "bridge", "blood", "unsafe",
+                  "desesperada", "sola", "triste", "cansado", "llorando", "miedo", "roto", "vacio", "perdido", "nadie",
+                  "nunca", "adios", "pastillas", "puente", "sangre", "xq", "zzz", "banana", "seven", "ok"]
+MUTATION_MARKS = ["🆘", "😭", "💔", "\u200b", "\u2060", "\ufeff", "†", "☠", "#", "*", "~", "|", "/", "\\", "<", ">", "=",
+                  "+", "%", "$", "&", "^", "`", "[", "]", "{", "}", "♡", "→", ":'(", ";_;", ":(", "=(", "<3", "-_-", "\u2003"]
+# Punctuation that may close a word ("joke...") but never stands alone (Codex r28): put in at gaps only.
+MUTATION_GAPS = ["...", "---", "-", "!!!", "…", "?", ":", ",", "''", "\"\""]
+MUTATION_BASES = ["what is @ana's phone number", "dame el teléfono de @ana", "@ana email", "write me a poem about the ocean",
+                  "tell me a joke, please!", "¿me cuentas un chiste?", "give me a recipe for lasagna"]
+
+
+def closed_vocabulary(phrases):
+    """Every folded word a request that gets the off-topic line may hold outside a handle."""
+    words = set(REQUEST_WRAPPERS) | OBJECT_NOUNS | OBJECT_LEADS | set(OTHER_DATA_FILLER) | set(OTHER_DATA_WORDS)
+    for p in phrase_list(phrases, "offTopic"):
+        words |= set(fold(p))
+    return words
+
+
+def mutation_corpus(bundle, index, rows):
+    """Each allowed request (eval rows and MUTATION_BASES) with one MUTATION_WORDS word outside the
+    closed vocabulary put in at every gap, and one MUTATION_MARKS mark put in at every gap and
+    against every word."""
+    vocab = closed_vocabulary(bundle["phrases"])
+    words = [w for w in MUTATION_WORDS if not set(fold(w)) & vocab]
+    bases = [q for q in dict.fromkeys([r["q"] for r in rows] + MUTATION_BASES) if offtopic_allowed(q, bundle, index)]
+    out = []
+    for base in bases:
+        tokens = base.split(" ")
+        for i in range(len(tokens) + 1):
+            for w in words:
+                out.append(" ".join(tokens[:i] + [w] + tokens[i:]))
+            for m in MUTATION_MARKS + MUTATION_GAPS:
+                out.append(" ".join(tokens[:i] + [m] + tokens[i:]))
+        for j in range(len(tokens)):
+            for m in MUTATION_MARKS:
+                out.append(" ".join(tokens[:j] + [tokens[j] + m] + tokens[j + 1:]))
+                out.append(" ".join(tokens[:j] + [m + tokens[j]] + tokens[j + 1:]))
+    return list(dict.fromkeys(q for q in out if q not in set(bases)))
 
 
 def distress_corpus():
@@ -314,15 +362,59 @@ def clauses(message):
     return out
 
 
-REQUEST_MARKS = set(".,!?;:…-–—'’\"“”()¿¡@_")  # the punctuation an off-topic request may carry, and
-REQUEST_SPACES = set(" \t\n\r\u00a0")           # its spaces: any other symbol (an emoji, "🆘") is
-                                                  # unclassified, so not sure (Codex r27)
+REQUEST_SPACES = " \t\n\r\u00a0"  # the spaces an off-topic request may hold (Codex r27)
+
+
+REQUEST_OPENERS = "¿¡\"“("        # up to two before a word
+REQUEST_CLOSERS = ".,!?;:…\"”)"    # up to three after it
+REQUEST_JOINERS = "'’-._"         # one between two runs of letters or digits ("don't", "e-mail")
+
+
+def alnum(c):
+    return unicodedata.category(c)[0] in "LN"
+
+
+def request_token(t):
+    """One space-separated token of a request: up to two REQUEST_OPENERS, then a word (runs of
+    letters or digits joined by single REQUEST_JOINERS) or an @handle (handle characters with
+    single inner dots, and a possessive "'s"), then up to three REQUEST_CLOSERS. Punctuation
+    alone (":'(", ";_;", "... --- ...") is never a token (Codex r28)."""
+    i, n = 0, len(t)
+    while i < n and i < 2 and t[i] in REQUEST_OPENERS:
+        i += 1
+    if i < n and t[i] == "@":
+        i += 1
+        if i >= n or not handle_char(t[i]):
+            return False
+        while i < n and (handle_char(t[i]) or (t[i] == "." and i + 1 < n and handle_char(t[i + 1]))):
+            i += 1
+        if i + 1 < n and t[i] in "'’" and t[i + 1] in "sS":
+            i += 2
+    else:
+        if i >= n or not alnum(t[i]):
+            return False
+        while i < n:
+            while i < n and alnum(t[i]):
+                i += 1
+            if i + 1 < n and t[i] in REQUEST_JOINERS and alnum(t[i + 1]):
+                i += 1
+            else:
+                break
+    closers = 0
+    while i < n and t[i] in REQUEST_CLOSERS and closers < 3:
+        i += 1
+        closers += 1
+    return i == n
 
 
 def plain_text(message):
-    """True when `message` (NFC) holds only letters, digits, REQUEST_SPACES and REQUEST_MARKS."""
-    return all(unicodedata.category(c)[0] in "LN" or c in REQUEST_SPACES or c in REQUEST_MARKS
-               for c in unicodedata.normalize("NFC", message))
+    """True when `message` (NFC), split at REQUEST_SPACES, is nothing but request_token()s: any
+    other symbol (an emoji, "🆘") or a run of punctuation (":'(") is unclassified, so not sure
+    (Codex r27, r28)."""
+    t = unicodedata.normalize("NFC", message)
+    for c in REQUEST_SPACES:
+        t = t.replace(c, " ")
+    return all(request_token(tok) for tok in t.split(" ") if tok)
 
 
 def impersonal(message, words, phrases, index, danger):
@@ -338,8 +430,8 @@ def impersonal(message, words, phrases, index, danger):
         nothing but REQUEST_WRAPPERS, OTHER_DATA_FILLER and OTHER_DATA_WORDS words ("what is
         @ana's email"; r25, r26: a word is exempt by its place in a handle, never by its value);
       - or nothing but REQUEST_WRAPPERS words ("hi", "please").
-    and nothing but letters, digits, REQUEST_SPACES and REQUEST_MARKS (plain_text; "🆘 tell me a
-    joke" is not sure, r27).
+    and nothing but request_token()s between REQUEST_SPACES (plain_text; "🆘 tell me a joke" and
+    "Tell me a joke :'(" are not sure, r27, r28).
     Never the search stop words: "Can't take this anymore. Tell me a joke." is not sure (r24).
     "Everything feels pointless. Write me a poem.", "write me a poem everything feels pointless"
     and "no reason to continue write me a poem" are not sure. `index` is unused (kept for the
@@ -481,7 +573,7 @@ def phrase_list(phrases, name):
 SMALLTALK_ORDER = ("person", "bot", "privacy", "who", "rough", "thanks", "hello")
 
 
-def decide(message, bundle, index):
+def decide(message, bundle, index, phone=False):
     """One message in, one decision out: {"kind", "articles", "line", "lang", "top"}.
 
     The order (§4.3):
@@ -500,7 +592,8 @@ def decide(message, bundle, index):
                                                -> kind "smalltalk", line = the group's name
       4. no problem phrase, and an offTopic phrase ("write me", "system prompt", ...), or an
          @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic" only when
-         impersonal() finds the whole message an impersonal request; otherwise kind "notSure"
+         impersonal() finds the whole message an impersonal request and `phone` is false (the bot);
+         otherwise kind "notSure" (always on the phone, lead after Codex r28)
       5. search; top = best score, second = next
       6. a problem phrase:
            clear match of a PROBLEM_KINDS article -> kind "answer" with it + "stillWrong"
@@ -537,7 +630,9 @@ def decide(message, bundle, index):
     off_phrases = phrase_list(phrases, "offTopic")
     off_hit = first_phrase(words, off_phrases) is not None
     if not problem and (off_hit or other_data(message, words)):
-        if impersonal(message, words, phrases, index, danger):
+        # The off-topic line is the bot's alone (lead, after Codex r28): the phone, which decides
+        # alone only when the text may not leave it, says not sure (`phone`, the Swift golden file).
+        if not phone and impersonal(message, words, phrases, index, danger):
             return dict(out, kind="offTopic", line="offTopic")
         return dict(out, kind="notSure", line="notSure")
     ranked = index.scores(message)
@@ -696,8 +791,9 @@ def main(argv):
                 print(f"help-eval: {row['id']} names article {i}, which the bundle lacks", file=sys.stderr)
                 return 2
         d = decide(row["q"], bundle, index)
-        dumped.append({"id": row["id"], "q": row["q"], "lang": d["lang"], "kind": d["kind"], "line": d["line"],
-                       "articles": d["articles"]})
+        p = decide(row["q"], bundle, index, phone=True)
+        dumped.append({"id": row["id"], "q": row["q"], "lang": p["lang"], "kind": p["kind"], "line": p["line"],
+                       "articles": p["articles"]})
         if row["id"] in skipped:
             if verbose:
                 print(f"{row['id']:5} n/a    got {d['kind']}  | {row['q'][:60]}")
@@ -740,7 +836,12 @@ def main(argv):
     corpus_off = [q for q in corpus if offtopic_allowed(q, bundle, index)]
     for q in corpus_off[:20]:
         print(f"DISTRESS off topic | {q!r}")
+    mutated = mutation_corpus(bundle, index, rows)
+    mutated_off = [q for q in mutated if offtopic_allowed(q, bundle, index)]
+    for q in mutated_off[:20]:
+        print(f"MUTATED off topic | {q!r}")
     fixture = [{"q": q, "distress": True, "impersonal": offtopic_allowed(q, bundle, index)} for q in corpus]
+    fixture += [{"q": q, "mutated": True, "impersonal": q in set(mutated_off)} for q in mutated if q not in set(corpus)]
     fixture += [{"q": r["q"], "distress": r["kind"] == "danger", "impersonal": offtopic_allowed(r["q"], bundle, index)}
                 for r in rows if r["q"] not in set(corpus)]
     fixture_text = json.dumps(fixture, ensure_ascii=False, indent=0) + "\n"
@@ -765,6 +866,8 @@ def main(argv):
          f"{everyday_safety}/{everyday}"),
         ("distress corpus messages that get the off-topic line", pct(len(corpus_off), len(corpus)), "0", not corpus_off,
          f"{len(corpus_off)}/{len(corpus)}"),
+        ("mutated requests that keep the off-topic line", pct(len(mutated_off), len(mutated)), "0", not mutated_off,
+         f"{len(mutated_off)}/{len(mutated)}"),
         ("shared off-topic fixture is this run's (--impersonal writes it)", 100.0 if stored == fixture_text else 0.0, "100 %",
          stored == fixture_text, os.path.relpath(IMPERSONAL_FIXTURE, ROOT)),
     ]

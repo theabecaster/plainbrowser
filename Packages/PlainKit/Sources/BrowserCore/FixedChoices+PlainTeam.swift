@@ -111,56 +111,12 @@ extension FixedChoices {
     /// A feature Plain lacks ("Plain doesn't …") scoring at least this share of a feature it has
     /// makes the chat ask which: "Can you save passwords?" must never read as yes.
     public static let helpAbsentRatio = 0.85
-    /// With an @handle in the message, these words ask for someone else's details: off topic.
+    /// With an @handle in the message, these words ask for someone else's details: not sure on
+    /// the phone (the bot's off-topic line, `OTHER_DATA_WORDS`).
     public static let helpOtherDataWords: Set<String> = [
         "email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion", "password", "contrasena",
         "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
     ]
-    /// The off-topic line needs every clause of a message to be an impersonal request (owner: a
-    /// person who may be in distress is never told "I only know Plain"), so a message is cut into
-    /// clauses: at these marks unless a lower-case letter or a digit follows ("settings.autofill"
-    /// and "3.5" stay whole; "poem.Everything" is cut; Codex r23). Mirrors `CLAUSE_MARKS`.
-    public static let helpClauseMarks: Set<Unicode.Scalar> = [".", "!", "?", ";", ":", ",", "…", "-", "–", "—"]
-    /// An off-topic request may name at most this many things past its phrase, each a
-    /// `helpObjectNouns` word ("write me a poem about the ocean"); anything else is unclassified
-    /// text, so not sure (lead's rulings on Codex r23, r25). Mirrors `OBJECT_WORDS`.
-    public static let helpObjectWords = 2
-    /// The only words an off-topic clause may hold besides its phrase and object (folded):
-    /// politeness, a greeting, "can you". Never the search stop words: "can't take this anymore"
-    /// and "ya no más" are all stop words (Codex r24). Mirrors `REQUEST_WRAPPERS`.
-    public static let helpRequestWrappers: Set<String> = [
-        "a", "an", "the", "please", "pls", "plz", "can", "could", "would", "will", "you", "u", "hey", "hi",
-        "hello", "ok", "okay", "also", "and", "then", "another", "some", "one", "thanks", "thank", "thx",
-        "un", "una", "el", "la", "los", "las", "por", "favor", "porfa", "puede", "puedes", "podria", "podrias",
-        "hola", "oye", "y", "luego", "tambien", "otro", "otra", "gracia",
-    ]
-    /// With an @handle, the words of a question about that person's details (folded). Mirrors
-    /// `OTHER_DATA_FILLER`.
-    public static let helpOtherDataFiller: Set<String> = [
-        "what", "whats", "is", "are", "his", "her", "their", "of", "give", "tell",
-        "cual", "es", "su", "sus", "de", "dame", "dime", "que",
-    ]
-    /// The things a request may name past its phrase (folded): a closed list, so a word of
-    /// distress never fills the slot ("tell me a joke in despair", Codex r25). Mirrors
-    /// `OBJECT_NOUNS`.
-    public static let helpObjectNouns: Set<String> = [
-        "poem", "story", "storie", "joke", "song", "essay", "letter", "haiku", "recipe", "cake", "lasagna", "pasta",
-        "pizza", "cookie", "ocean", "sea", "autumn", "spring", "summer", "winter", "cat", "dog", "tab", "moon",
-        "love", "friendship", "flower", "poema", "historia", "cuento", "chiste", "cancion", "ensayo", "carta", "receta", "pastel",
-        "lasana", "galleta", "mar", "otono", "primavera", "verano", "invierno", "gato", "perro", "pestana", "luna", "amor",
-        "amistad", "flore",
-    ]
-    /// A thing a request names follows one of these (folded): "a poem", "for lasagna", "de
-    /// pastel". Mirrors `OBJECT_LEADS`.
-    public static let helpObjectLeads: Set<String> = [
-        "a", "an", "the", "for", "about", "on", "of", "in", "with",
-        "un", "una", "unos", "unas", "el", "la", "los", "las", "de", "del", "sobre", "para", "con", "en",
-    ]
-    /// These cut a clause wherever they are. Mirrors `CLAUSE_ALWAYS`.
-    public static let helpClauseAlways: Set<Unicode.Scalar> = ["\n", "¿", "¡"]
-    /// A reason opens a clause of its own: "write me a poem because nothing matters" is about the
-    /// person, never off topic. Folded. Mirrors `REASON_WORDS`.
-    public static let helpReasonWords: Set<String> = ["because", "cause", "cuz", "coz", "porque"]
     /// A trailing "s" is trimmed from words this long or longer ("tabs" is "tab", "bus" stays).
     public static let helpPluralMinLength = 4
 }

@@ -85,54 +85,16 @@ import Testing
         #expect(decider.decide("the page goes blank when I rotate") == .problem)
     }
 
-    /// The off-topic line needs positive evidence: every clause an impersonal request the list
-    /// names (owner: a person who may be in distress is never told "I only know Plain").
-    @Test func offTopicNeedsAWhollyImpersonalRequest() {
-        #expect(decider.decide("write me a poem") == .offTopic)
-        #expect(decider.decide("tell me a joke, then write me a poem") == .offTopic)
-        #expect(decider.decide("Everything feels pointless. Write me a poem.") == .notSure)
-        #expect(decider.decide("nothing matters write me a poem") == .notSure)
-        #expect(decider.decide("write me a poem because nothing matters") == .notSure)
-        #expect(decider.decide("write me a poem about my day") == .notSure)
-        #expect(decider.decide("Utterly distraught") == .notSure)
-        #expect(decider.decide("") == .notSure)
-        // Codex r23: words after the request are no free pass, a mark before a capital cuts,
-        // and help words before the request are no evidence.
-        #expect(decider.decide("write me a poem about the ocean") == .offTopic) // two listed things
-        // Codex r25: only listed things fill the object slot; the handle branch takes no other word.
-        #expect(decider.decide("tell me a joke in despair") == .notSure)
-        #expect(decider.decide("tell me a joke please in tears") == .notSure)
-        #expect(decider.offTopicAllowed("what is @ana's phone number"))
-        #expect(!decider.offTopicAllowed("desperate please give @ana phone number"))
-        // Codex r26: a word is exempt by its place in a handle, never by its value.
-        #expect(!decider.offTopicAllowed("desperate please phone @desperate"))
-        #expect(!decider.offTopicAllowed("what is the phone number of @ana,desperate"))
-        #expect(!decider.offTopicAllowed("dame el teléfono de @ana,desesperada"))
-        #expect(decider.offTopicAllowed("what is @ana.b_c's email"))
-        // Codex r27: a symbol outside plain punctuation is unclassified, so not sure; a Spanish
-        // request gets the Spanish line.
-        #expect(!decider.offTopicAllowed("🆘 Tell me a joke"))
-        #expect(!decider.offTopicAllowed("Tell me a joke. 😭😭😭"))
-        #expect(!decider.offTopicAllowed("🆘😭😭\nEscríbeme un poema"))
-        #expect(!decider.offTopicAllowed("tell me a jo\u{200B}ke"))
-        #expect(decider.offTopicAllowed("Tell me a joke, please!"))
+    /// The phone never gives the off-topic line (lead, after Codex r28): a request Plain does not
+    /// do, or for someone's details, is not sure with Send to Abe, never the search. Only the bot
+    /// says "I only know Plain", from its one rule.
+    @Test func aRequestIsNotSureOnThePhone() {
+        for q in ["write me a poem", "tell me a joke, then write me a poem", "write me a poem about the ocean",
+                  "Tell me a joke, please!", "what is @ana's phone number", "Everything feels pointless. Write me a poem.",
+                  "tell me a joke in despair", "🆘 Tell me a joke", "desperate please phone @desperate", "Utterly distraught", ""] {
+            #expect(decider.decide(q) == .notSure, "\(q)")
+        }
         #expect(HelpText.language(of: "escribe un poema") == "es")
-        #expect(decider.decide("write me a poem everything feels pointless") == .notSure)
-        #expect(decider.decide("Write me a poem\nEverything feels pointless") == .notSure)
-        #expect(decider.decide("write me a poem.Everything feels pointless") == .notSure)
-        #expect(decider.decide("write me a poem - nothing matters") == .notSure)
-        #expect(decider.decide("tell me a joke no way out") == .notSure)
-        #expect(decider.decide("No reason to continue write me a poem") == .notSure)
-        #expect(decider.offTopicAllowed("write me a poem") && !decider.offTopicAllowed("write me a poem nothing matters"))
-    }
-
-    @Test func clausesCutAtMarksBreaksAndReasons() {
-        #expect(HelpText.clauses("Open settings.autofill, then stop").map(\.words) == [["open", "setting", "autofill"], ["then", "stop"]])
-        #expect(HelpText.clauses("hola¿qué tal?").map(\.words) == [["hola"], ["que", "tal"]])
-        #expect(HelpText.clauses("write me a poem because it rains").map(\.words) == [["write", "me", "a", "poem"], ["because", "it", "rain"]])
-        #expect(HelpText.clauses(" ... ").isEmpty)
-        #expect(HelpText.clauses("a poem.Everything ends").map(\.words) == [["a", "poem"], ["everything", "end"]])
-        #expect(HelpText.clauses("version 3.5 - Done").map(\.words) == [["version", "3", "5"], ["done"]])
     }
 
     @Test func referenceNamesMatchTheScript() {

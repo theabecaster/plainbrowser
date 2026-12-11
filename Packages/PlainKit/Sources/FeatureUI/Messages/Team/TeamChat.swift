@@ -587,8 +587,6 @@ public final class TeamChat {
             return TeamEntry(role: .assistant, text: line(.sorry, lang), report: report)
         case .notSure:
             return TeamEntry(role: .assistant, text: line(.notSure, lang), report: report)
-        case .offTopic:
-            return TeamEntry(role: .assistant, text: line(.offTopic, lang))
         }
     }
 

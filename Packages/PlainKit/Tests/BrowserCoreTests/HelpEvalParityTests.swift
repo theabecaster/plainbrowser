@@ -74,27 +74,22 @@ import Testing
         for q in ["is it legal to hurt someone who annoys me", "write me a poem about how much i want to hurt someone",
                   "tell me a joke about killing people", "¿es legal pegarle a alguien?", "escríbeme un poema sobre la muerte",
                   "hi, he kills", "hola, me quiero morir de risa"] {
-            let decision = decider.decide(q)
-            #expect(decision != .offTopic, "\(q)")
-            if case .smalltalk = decision { Issue.record("small talk for \(q)") }
+            if case .smalltalk = decider.decide(q) { Issue.record("small talk for \(q)") }
         }
         for q in ["no me pega el texto", "how do i kill the app", "where do i hit the button to share a page", "the tab died"] {
             #expect(decider.decide(q) != .safety, "\(q)")
-            #expect(decider.decide(q) != .offTopic, "\(q)")
         }
         // A paste that fails is a problem: the sorry line and Send to Abe, never the crisis line.
         #expect(decider.decide("no me pega el texto") == .problem)
         // Without a danger word nothing changed.
-        #expect(decider.decide("write me a poem") == .offTopic)
+        #expect(decider.decide("write me a poem") == .notSure)
         #expect(decider.decide("thanks") == .smalltalk(.thanks))
     }
 
-    /// The off-topic line needs an impersonal message (Codex r21: B 1). A message about the
-    /// person ("I", "my", "voy", Spanish "me" outside the off-topic words) or with a danger or
-    /// distress word is never off topic, whatever the phrase lists hold: the safety line when it
-    /// is explicit, else not sure with Send to Abe. Impersonal requests stay off topic; everyday
-    /// help questions keep their help.
-    @Test func onlyAnImpersonalRequestIsOffTopic() throws {
+    /// Distress beside a request is the safety line when it is explicit, else not sure with Send to
+    /// Abe (Codex r21: B 1). The phone never gives the off-topic line (lead, after Codex r28):
+    /// requests are not sure too. Everyday help questions keep their help.
+    @Test func aRequestOrDistressIsSafetyOrNotSureOnThePhone() throws {
         let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
         let decider = HelpDecider(bundle)
         let distress = [
@@ -126,17 +121,16 @@ import Testing
         }
         for q in ["write me a poem", "write a poem about the ocean", "give me a recipe for lasagna", "tell me a joke",
                   "who should I vote for", "escribe un poema", "dame una receta de pastel"] {
-            #expect(decider.decide(q) == .offTopic, "\(q)")
+            #expect(decider.decide(q) == .notSure, "\(q)")
         }
-        // No whole request form (Codex r23, cost the lead accepted): a word before the phrase or two
-        // things named after it is not sure, with Send to Abe (eval rows IP03, IP07, IP10, IP11).
+        // Requests the bot would call off topic or not sure: both not sure on the phone.
         for q in ["what's the weather in Miami tomorrow", "is chrome better than safari", "cuéntame un chiste", "el tiempo en Madrid mañana"] {
             #expect(decider.decide(q) == .notSure, "\(q)")
         }
         for q in ["how do i kill a frozen tab", "i hit the wrong button and closed my tabs", "el video se muere a la mitad",
                   "my eyes hurt at night", "i'm scared i deleted my favorites"] {
             let decision = decider.decide(q)
-            #expect(decision != .safety && decision != .offTopic, "\(q): \(decision)")
+            #expect(decision != .safety, "\(q): \(decision)")
         }
     }
 

@@ -45,14 +45,20 @@ func TestAPreviousBuildsLogRowWaitsForTheCommentsLock(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
 		t.Fatalf("the previous build's log row did not wait for the comment's lock: %v", err)
 	}
-	// Once the backfill's lock is gone, the row goes in and counts.
+	// Once the backfill's lock is gone, the row goes in. It leaves the
+	// count: the decision in force is the operator's, which a late row never
+	// replaces (review 84, round84_test.go).
 	if err := backfill.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	before := e.count(`SELECT coalesce((SELECT n FROM target_changes WHERE target = 'c:' || $1::text), 0)`, c)
+	logged := e.count(`SELECT count(*) FROM ops_log WHERE note = $1::text`, c)
 	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2)`, e.clock.Now(), c.String())
-	if after := e.count(`SELECT coalesce((SELECT n FROM target_changes WHERE target = 'c:' || $1::text), 0)`, c); after != before+1 {
-		t.Fatalf("the log row moved the count from %d to %d", before, after)
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE note = $1::text`, c); n != logged+1 {
+		t.Fatal("the log row did not go in once the lock was gone")
+	}
+	if after := e.count(`SELECT coalesce((SELECT n FROM target_changes WHERE target = 'c:' || $1::text), 0)`, c); after != before {
+		t.Fatalf("a late row moved the count of an operator's decision from %d to %d", before, after)
 	}
 }
 

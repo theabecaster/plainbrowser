@@ -156,7 +156,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .thanks: "Any time."
         case .hello: "Hi. What can I help with in Plain?"
         case .who: "I'm Plain's automatic help. I answer from Plain's help and can open things for you. Abe reads what you send him."
-        case .person: "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe, and his replies show his name."
+        case .person: "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe."
         case .rough: "Sorry it's been rough. What were you trying to do?"
         case .passOn: "Sure. Check this and tap Send to Abe."
         case .sent: "Sent. Abe reads these himself."

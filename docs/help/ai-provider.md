@@ -9,8 +9,8 @@ kind: privacy
 since: 2612091530
 changed: {}
 ---
-With Answers with AI on, an AI provider writes the answers from Plain's help. The Privacy Policy names it and says what it keeps: Settings › About › Privacy Policy.
+With Answers with AI on, Plain's AI writes the answers from Plain's help. Your question goes to Plain Team, and the Privacy Policy says who processes it and what is kept: Settings › About › Privacy Policy.
 
-Plain names the provider only in the policy, because it may change. If it changes, the policy says so, and this chat asks you again.
+If who processes it changes, the policy says so, and this chat asks you again.
 <!-- es -->
-Con Answers with AI activado, un proveedor de IA escribe las respuestas con la ayuda de Plain. La Privacy Policy dice cuál es y qué guarda: Settings › About › Privacy Policy.
+Con Answers with AI activado, la IA de Plain escribe las respuestas con la ayuda de Plain. Tu pregunta va a Plain Team, y la Privacy Policy dice quién la procesa y qué se guarda: Settings › About › Privacy Policy.

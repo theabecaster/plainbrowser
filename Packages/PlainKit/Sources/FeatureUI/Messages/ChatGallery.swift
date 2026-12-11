@@ -51,8 +51,6 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     public var sender: ChatPerson
     public var isOwn: Bool
     public var date: Date
-    /// The message's row in this phone's store: the visit's Show All reach is judged by it.
-    public var storeOrder: Int64
     public var content: Content
     /// The item's message carries a photo, a video, a file or a card (`HiddenMessages.carriesMedia`):
     /// Hide Media covers every item of it, a link in a caption too.
@@ -64,10 +62,9 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
 
     public init(
-        id: String, message: UUID, index: Int = 0, sender: ChatPerson, isOwn: Bool, date: Date, storeOrder: Int64 = 0, content: Content,
+        id: String, message: UUID, index: Int = 0, sender: ChatPerson, isOwn: Bool, date: Date, content: Content,
         messageCarriesMedia: Bool? = nil, isPinned: Bool = false, isHidden: Bool = false, canUnsend: Bool = false
     ) {
-        self.storeOrder = storeOrder
         switch content {
         case .media, .file: self.messageCarriesMedia = true
         case .link(let link): self.messageCarriesMedia = messageCarriesMedia ?? link.isCard
@@ -99,17 +96,14 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
 }
 
 /// What the chat's visit is asked about one item of the gallery (design §6.2): whose message,
-/// its row in this phone's store, whether it is marked hidden, and whether Hide Media covers it.
+/// whether it is marked hidden, and whether Hide Media covers it.
 nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     public var message: UUID
-    /// `message.id` in the store: Show All's reach is judged by it.
-    public var storeOrder: Int64
     public var isMarked: Bool
     public var carriesMedia: Bool
 
-    public init(message: UUID, storeOrder: Int64, isMarked: Bool, carriesMedia: Bool) {
+    public init(message: UUID, isMarked: Bool, carriesMedia: Bool) {
         self.message = message
-        self.storeOrder = storeOrder
         self.isMarked = isMarked
         self.carriesMedia = carriesMedia
     }
@@ -222,7 +216,7 @@ nonisolated enum ChatGalleryRules {
 
     /// What the visit is asked about an item.
     static func query(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
-        ChatGalleryCoverQuery(message: item.message, storeOrder: item.storeOrder, isMarked: item.isHidden, carriesMedia: carriesMedia(item))
+        ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item))
     }
 
     /// What a tab shows (design §6; lead, 2026-12-10, from the hidden-rework lane): the items the
@@ -231,7 +225,7 @@ nonisolated enum ChatGalleryRules {
         var pinned: [ChatGalleryItem]
         var items: [ChatGalleryItem]
         /// Show All goes above what shows (or fills the tab when nothing does): something loaded is
-        /// covered, or the chat hides its media and its Show All has not run.
+        /// covered, or the chat hides its media (pages read later come covered; lead, 2026-12-10).
         var coverRow: Bool
 
         var count: Int { pinned.count + items.count }
@@ -239,12 +233,12 @@ nonisolated enum ChatGalleryRules {
     }
 
     static func shown(
-        pinned: [ChatGalleryItem], items: [ChatGalleryItem], hidesMedia: Bool, showsAll: Bool, isCovered: (ChatGalleryItem) -> Bool
+        pinned: [ChatGalleryItem], items: [ChatGalleryItem], hidesMedia: Bool, isCovered: (ChatGalleryItem) -> Bool
     ) -> Shown {
         let p = pinned.filter { !isCovered($0) }
         let i = items.filter { !isCovered($0) }
         let coveredAny = p.count != pinned.count || i.count != items.count
-        return Shown(pinned: p, items: i, coverRow: coveredAny || (hidesMedia && !showsAll))
+        return Shown(pinned: p, items: i, coverRow: coveredAny || hidesMedia)
     }
 
     /// An item's menu, in order (design §6; the lead's review, point 5): Pin or Unpin, Show in

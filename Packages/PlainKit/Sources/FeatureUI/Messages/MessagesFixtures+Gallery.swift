@@ -81,7 +81,7 @@ extension MessagesFixtureModel {
             let base = { (id: String, index: Int, content: ChatGalleryItem.Content) in
                 ChatGalleryItem(
                     id: id, message: message.id, index: index, sender: message.sender, isOwn: message.isOwn, date: message.date,
-                    storeOrder: message.storeOrder, content: content,
+                    content: content,
                     messageCarriesMedia: HiddenMessages.carriesMedia(message),
                     isPinned: pins.contains(id), isHidden: message.isHidden, canUnsend: message.canUnsend
                 )
@@ -176,8 +176,6 @@ extension MessagesFixtureModel {
             ))
         }
         only.sort { $0.date > $1.date }
-        // Rows in a made-up store, oldest first, after the chat's own.
-        for i in only.indices { only[i].storeOrder = Int64(10_000 + only.count - i) }
         galleryOnly[crew] = only
         let mediaIDs = only.filter { $0.media != nil }.map(\.id)
         let linkIDs = only.filter { $0.link != nil }.map(\.id)

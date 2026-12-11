@@ -26,9 +26,6 @@ public struct GalleryItem: Hashable, Sendable {
     public let conversationID: String
     public var sender: MessageItem.Sender
     public var sentAt: Date
-    /// The message's row in this phone's store (`message.id`): what the visit's Show All reach
-    /// is judged by (`HiddenVisitState.isCovered(id:storeOrder:isHidden:carriesMedia:)`).
-    public var storeOrder: Int64
     public var content: Content
     /// The item's message carries a photo, a video, a file or a card: Hide Media covers every
     /// item of it, a link in its caption too.
@@ -304,7 +301,7 @@ extension MessagesEngine {
                     guard isFile == (tab == .files) else { return nil }
                     let key = galleryKey(message: client, attachment: Int64(attachment.index))
                     return GalleryItem(
-                        key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt), storeOrder: r["id"],
+                        key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
                         content: isFile ? .file(attachment) : .media(attachment), messageCarriesMedia: true, isPinned: pins.contains(key),
                         isMarkedHidden: marks.contains(client.uuidString), canUnsend: canUnsend
                     )
@@ -330,7 +327,7 @@ extension MessagesEngine {
                 let sentAt = UInt64(r["sent_at"] as Int64)
                 let key = galleryKey(message: client, link: address)
                 units.append([GalleryItem(
-                    key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt), storeOrder: r["message_id"],
+                    key: key, messageID: client.uuidString, conversationID: chat, sender: sender, sentAt: date(sentAt),
                     content: .link(GalleryLink(
                         url: url, title: isCard ? (r["card_title"] as String?) ?? (r["card_caption"] as String?) : nil, isCard: isCard,
                         thumb: extras?.thumb, imageFile: isCard ? (r["card_file"] as String?).flatMap { directory?.appending(path: $0) } : nil

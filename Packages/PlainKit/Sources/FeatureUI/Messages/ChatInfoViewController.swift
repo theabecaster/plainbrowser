@@ -15,11 +15,10 @@ protocol ChatGalleryHost: AnyObject {
     /// The visit covers this item now: hidden (its message's mark, or the chat's Hide Media for
     /// what carries media) and not shown in this visit.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool
-    /// The visit's Show All has run here: everything hidden at its tap shows, loaded or not.
-    var galleryShowsAll: Bool { get }
-    /// The visit's Show All, for every hidden message of this chat that exists at the tap
-    /// (pages read later show too); the owner is asked once per visit, as in the chat.
-    func galleryShowAll()
+    /// The visit's Show All: the chat's hidden messages loaded at the tap and `loaded`, the
+    /// gallery's covered items then; the owner is asked once per visit, as in the chat. Pages
+    /// read later come covered.
+    func galleryShowAll(_ loaded: Set<UUID>)
     /// Runs `changed` at the visit's one change signal: shown messages changed, Hide Again, the
     /// last shown one hidden again, the background, the chat leaving.
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
@@ -195,7 +194,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             query.isMarked = query.isMarked || marks.contains(item.message)
             return host?.galleryIsCovered(query) ?? (query.isMarked || (hidesMedia && query.carriesMedia))
         }.map(\.id))
-        return ChatGalleryRules.shown(pinned: data.pinned, items: data.items, hidesMedia: hidesMedia, showsAll: host?.galleryShowsAll ?? false) {
+        return ChatGalleryRules.shown(pinned: data.pinned, items: data.items, hidesMedia: hidesMedia) {
             covered.contains($0.id)
         }
     }
@@ -1008,7 +1007,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private func showAll() {
         Signposts.signposter.emitEvent(Signposts.messagesGalleryShowAll)
-        host?.galleryShowAll()
+        // Every tab's items covered now (hidden-rework: Show All covers what is loaded).
+        let summary = model.summary(conversation)
+        let marks = summary?.hiddenMessageIDs ?? []
+        let hidesMedia = summary?.hidesMedia ?? false
+        var loaded = Set<UUID>()
+        for data in tabs.values {
+            for item in data.pinned + data.items {
+                var query = ChatGalleryRules.query(item)
+                query.isMarked = query.isMarked || marks.contains(item.message)
+                if host?.galleryIsCovered(query) ?? (query.isMarked || (hidesMedia && query.carriesMedia)) { loaded.insert(item.message) }
+            }
+        }
+        host?.galleryShowAll(loaded)
     }
 
     // MARK: The menu
@@ -1189,6 +1200,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var decodesStarted: Int { pictures.decodesStarted }
     /// Show All is in the list now.
     var coverListed: Bool { dataSource.snapshot().itemIdentifiers.contains { if case .cover = $0 { true } else { false } } }
+    /// The Show All row's button.
+    func showAllForTest() { showAll() }
     /// Photos and videos in the list now.
     var listedMedia: Int { byID.values.filter { $0.media != nil }.count }
     #endif

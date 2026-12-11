@@ -325,13 +325,11 @@ visit, opening a link in a tab does), and the visit answers per message, never w
    that shows, it fills the tab. A covered item is absent, never a blurred tile: never drawn,
    decoded or prefetched. A page that brings only covered items is followed at once by the next,
    up to `FixedChoices.messagesGalleryCoveredReads` in a row.
-3. Show All in the gallery is the chat's own (`ConversationViewController.showAllHidden(at:)`): its
-   ask (once per visit), scope and motion. Its reach is taken at the tap from the loaded
-   history's store rows: every message up to the newest row loaded then (`message.id` in this
-   phone's store, `storeOrder`), loaded or read later (the gallery's pages too), that was hidden
-   then. A row that comes in after the tap, a history import included, and a message hidden
-   after it stay covered. Gallery items carry their message's `storeOrder` for this; the gallery
-   only asks `isCovered`, which applies the reach.
+3. Show All in the gallery is the chat's own (`ConversationViewController.showAllHidden(at:
+   alsoLoaded:)`): its ask (once per visit) and motion. It shows what is loaded at the tap: the
+   history's hidden messages and the gallery's covered items then (lead, 2026-12-10, option A).
+   Pages read later come covered, and the Show All row stays for them; with Hide Media on it
+   stays above what shows.
 4. The gallery follows the visit's one change signal (`HiddenVisitState.revision`; shown
    messages changed, covered again, the last shown one covered, Hide Again, the background, the
    chat leaving): covered items leave in that frame, and a viewer, Quick Look or share sheet open
@@ -339,8 +337,8 @@ visit, opening a link in a tab does), and the visit answers per message, never w
    nothing.
 
 The visit is lane hidden-rework's (docs/state-rules.md, "Who else reads the visit"): the gallery
-reads `ConversationViewController.hiddenState` (`isCovered(id:storeOrder:isHidden:carriesMedia:)`,
-`showsAllReach`, `revision`) through `ChatGalleryBridge`, and never changes it. Hide Media with some
+reads `ConversationViewController.hiddenState` (`isCovered(id:isHidden:carriesMedia:)`,
+`revision`) through `ChatGalleryBridge`, and never changes it. Hide Media with some
 media shown (lead, 2026-12-10): the shown items are listed and the Show All row stays above them.
 
 ### 6.3 Pins and gone items

@@ -232,9 +232,7 @@ import Testing
         #expect(links.filter { $0.messageID == words.client.uuidString }.count == 2)
         // Hide Media covers every link of a card's message, the one in its words too; a text
         // message's links it does not (review round 4).
-        // Each item names its message's row in the store: Show All's reach is judged by it.
         let cardLinks = links.filter { $0.messageID == card.client.uuidString }
-        #expect(cardLinks.allSatisfy { $0.storeOrder == card.row })
         #expect(cardLinks.allSatisfy { $0.messageCarriesMedia })
         #expect(links.filter { $0.messageID == words.client.uuidString }.allSatisfy { !$0.messageCarriesMedia })
     }

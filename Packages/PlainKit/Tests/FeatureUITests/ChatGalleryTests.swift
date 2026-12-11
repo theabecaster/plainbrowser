@@ -81,17 +81,18 @@ import UIKit
         let words = Self.item("words", .link(ChatGalleryLink(url: url)))
         let card = Self.item("card", .link(ChatGalleryLink(url: url, isCard: true)))
         let covered: Set<String> = ["covered", "pin"]
-        let mixed = ChatGalleryRules.shown(pinned: [pinnedCovered], items: [shownPhoto, coveredPhoto], hidesMedia: false, showsAll: false) {
+        let mixed = ChatGalleryRules.shown(pinned: [pinnedCovered], items: [shownPhoto, coveredPhoto], hidesMedia: false) {
             covered.contains($0.id)
         }
         #expect(mixed.pinned.isEmpty && mixed.items.map(\.id) == ["shown"] && mixed.coverRow)
-        let open = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: false, showsAll: false) { _ in false }
+        let open = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: false) { _ in false }
         #expect(open.items.count == 1 && !open.coverRow)
         // Hide Media: Show All stays until it ran, even over an empty tab (an empty one would tell).
-        let none = ChatGalleryRules.shown(pinned: [], items: [], hidesMedia: true, showsAll: false) { _ in false }
+        let none = ChatGalleryRules.shown(pinned: [], items: [], hidesMedia: true) { _ in false }
         #expect(none.isEmpty && none.coverRow)
-        let ran = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: true, showsAll: true) { _ in false }
-        #expect(!ran.coverRow)
+        // Hide Media on with media shown: the row stays above it (lead, 2026-12-10).
+        let some = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: true) { _ in false }
+        #expect(some.coverRow && some.items.count == 1)
         // What Hide Media covers: photos, videos, files and cards; an address in words is not.
         #expect(ChatGalleryRules.carriesMedia(shownPhoto) && ChatGalleryRules.carriesMedia(card))
         #expect(!ChatGalleryRules.carriesMedia(words))
@@ -99,10 +100,6 @@ import UIKit
         let caption = ChatGalleryItem(id: "c", message: UUID(), sender: Self.ana, isOwn: false, date: Date(), content: .link(ChatGalleryLink(url: url)), messageCarriesMedia: true)
         #expect(ChatGalleryRules.carriesMedia(caption))
         #expect(ChatGalleryRules.query(card).message == card.message)
-        // The visit is asked with the item's store row (Show All's reach).
-        var placed = card
-        placed.storeOrder = 42
-        #expect(ChatGalleryRules.query(placed).storeOrder == 42)
     }
 
     // MARK: The menu
@@ -189,55 +186,28 @@ import UIKit
         host.changed?()
         #expect(controller.listedMedia == itsItems)
         #expect(controller.coverListed, "Show All stays above for the rest")
-        // Show All: the photos and videos are listed (waited for, bounded).
-        host.galleryShowAll()
+        // Show All (the row's button): every photo and video loaded is listed; with Hide Media on
+        // the row stays, for pages read later (lead, 2026-12-10).
+        controller.showAllForTest()
         let deadline = Date().addingTimeInterval(30)
-        while controller.listedMedia == 0, Date() < deadline { await Task.yield() }
-        #expect(controller.listedMedia > itsItems)
-        #expect(!controller.coverListed, "nothing left to show")
+        while controller.listedMedia <= itsItems, Date() < deadline { await Task.yield() }
+        #expect(controller.listedMedia == page.items.count)
+        #expect(controller.coverListed, "the row stays while Hide Media is on")
         window.isHidden = true
     }
 
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
-    /// Show All reaches only what was in the store at its tap (by store row): an item past the
-    /// reach stays covered, with Show All above what shows (hidden-rework's reach).
-    @MainActor @Test func showAllReachesOnlyWhatWasThereAtItsTap() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        controller.view.layoutIfNeeded()
-        let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
-        let orders = Set(page.items.map(\.storeOrder)).sorted()
-        try #require(orders.count >= 2, "two messages with media")
-        let reach = orders[0]
-        let inReach = page.items.filter { $0.storeOrder <= reach }.count
-        host.reachUpTo = reach
-        host.galleryShowAll()
-        let deadline = Date().addingTimeInterval(30)
-        while controller.listedMedia == 0, Date() < deadline { await Task.yield() }
-        #expect(controller.listedMedia == inReach, "only what the reach holds")
-        #expect(controller.coverListed, "Show All stays above for what came after")
-        window.isHidden = true
-    }
-
     @MainActor final class StubHost: ChatGalleryHost {
-        var showsAll = false
         var hidesMedia = true
         var shown: Set<UUID> = []
-        /// Show All's reach, by store row: nil reaches everything.
-        var reachUpTo: Int64?
+        /// What Show All was given (the gallery's covered items at the tap).
+        var shownByShowAll: Set<UUID> = []
         var changed: (@MainActor () -> Void)?
-        var galleryShowsAll: Bool { showsAll }
         func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-            let reached = showsAll && (reachUpTo.map { item.storeOrder <= $0 } ?? true)
-            return !reached && !shown.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
+            !shown.contains(item.message) && !shownByShowAll.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
         }
-        func galleryShowAll() {
-            showsAll = true
+        func galleryShowAll(_ loaded: Set<UUID>) {
+            shownByShowAll.formUnion(loaded)
             changed?()
         }
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }

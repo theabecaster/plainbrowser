@@ -662,7 +662,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 			return errors.New("appeals reverse of a ban lifts it, which needs the bucket (PLAIN_BUCKET_*). Nothing changed")
 		}
 		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true,
-			Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
+			Claim: e.claimHold, Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
 		if err != nil {
 			if e.op != nil {
 				e.op.bucket = res.BucketChanged

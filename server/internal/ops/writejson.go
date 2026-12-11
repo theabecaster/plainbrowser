@@ -2,12 +2,15 @@ package ops
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,6 +34,15 @@ import (
 // command run), or, when the command wrote no row of its own, on a row of
 // its own with changed true or false. The unique index on ops_log.op_id
 // (0034) stays the backstop that decides.
+//
+// A write that changes the bucket (ban, unban, appeals reverse) first
+// commits a claim: the token's row, pending (changed NULL), with a digest
+// of its arguments. Its transaction then makes that row final, under FOR
+// UPDATE, and only while it is still pending. A failure after the bucket
+// changed leaves the row pending: what stands is not known, and the row
+// says so for good, whatever becomes of the process or its lock. The same
+// command with the same token and arguments resumes it: the bucket effect
+// is repeated (it is idempotent) and the row made final.
 
 // ErrReported is Run's error once it printed the command's error as a
 // JSON object (--json): the caller exits non-zero and prints nothing more.
@@ -57,6 +69,9 @@ const opIndex = "ops_log_op_id"
 
 // opLock is the advisory lock class of an op's token (withOp).
 const opLock = 31034
+
+// claims are the writes that change the bucket: their op is claimed first.
+var claims = map[string]bool{"ban": true, "unban": true, "appeals reverse": true}
 
 // An op token is YYYYMMDD-<16 to 48 of a-z and 0-9>. ops_log rows go after
 // a year (devices' retention), and with them the record that a token was
@@ -107,7 +122,7 @@ func scan(args []string) (pos []string, flags map[string][]string) {
 			pos = append(pos, args[i])
 		case switches[name]:
 			flags[name] = append(flags[name], "1")
-		case i+1 < len(args):
+		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "--"):
 			flags[name] = append(flags[name], args[i+1])
 			i++
 		}
@@ -166,15 +181,48 @@ func writeCommand(pos []string) string {
 // an error included, is then one JSON object on stdout. It reads args
 // whatever else is wrong with them.
 func JSONWrite(args []string) bool {
-	pos, flags := scan(args)
-	return writeCommand(pos) != "" && len(flags["json"]) > 0
+	pos, _ := scan(args)
+	return writeCommand(pos) != "" && slices.Contains(args, "--json")
 }
 
 // PrintJSONError writes err as the contract's error object, for a failure
-// before Run (configuration, database, bucket): nothing ran.
-func PrintJSONError(w io.Writer, args []string, err error) {
-	b, _ := json.Marshal(errorObject(scannedToken(args), err))
+// before Run (configuration, database, bucket). With a token, q (nil when
+// the database could not be opened) looks its row up, as after any error:
+// with none to look in, what stands is not known ("changed": null).
+func PrintJSONError(ctx context.Context, w io.Writer, args []string, err error, q db.Querier) {
+	token := scannedToken(args)
+	m := errorObject(token, err)
+	if token != "" {
+		if q == nil {
+			m["changed"] = nil
+		} else {
+			lookUp(ctx, q, token, m, false)
+		}
+	}
+	b, _ := json.Marshal(m)
 	fmt.Fprintf(w, "%s\n", b)
+}
+
+// lookUp sets the error object's log_id and changed from the token's row:
+// a pending row, a failed look, or no row after a bucket change (bucket)
+// leave what stands unknown.
+func lookUp(ctx context.Context, q db.Querier, token string, m map[string]any, bucket bool) {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	row, err := opRowIn(lctx, q, token)
+	switch {
+	case err != nil:
+		m["changed"] = nil
+	case row != nil:
+		m["log_id"] = row.ID
+		if row.Changed == nil {
+			m["changed"] = nil
+		} else {
+			m["changed"] = *row.Changed
+		}
+	case bucket:
+		m["changed"] = nil
+	}
 }
 
 // tellsOf is the notice channels in use where the command runs
@@ -205,6 +253,11 @@ type opRun struct {
 	// bucket: the bucket was changed (or a change of it tried): when the
 	// database then failed, whether anything stands is not known.
 	bucket bool
+	// claim: the op's row is a pending claim, made final by the write's
+	// transaction (claims); created: this run made it; args: the digest of
+	// the arguments.
+	claim, created bool
+	args           string
 }
 
 // primary reports whether a log row of command is the op's own row: the
@@ -239,13 +292,61 @@ func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, accoun
 		command += e.kindTag
 	}
 	var id int64
-	if err := q.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, op_id, changed)
-		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::text, $6::boolean FROM own RETURNING id`,
-		e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id); err != nil {
+	var err error
+	if e.op.claim {
+		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $1::timestamptz, command = $2::text, account_id = $3::uuid, report_id = $4::uuid,
+			changed = $6::boolean FROM own WHERE op_id = $5::text AND changed IS NULL RETURNING ops_log.id`,
+			e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id)
+	} else {
+		err = q.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, op_id, changed)
+			SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::text, $6::boolean FROM own RETURNING id`,
+			e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errOpUsed
+	}
+	if err != nil {
 		return err
 	}
 	e.opWritten(id, changed)
 	return nil
+}
+
+// claimHold is the bucket writes' check in their transaction, under the
+// account's lock and before the bucket changes: the op's claim is still
+// pending, and stays so (FOR UPDATE) until the transaction makes it final.
+func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
+	if e.op == nil || !e.op.claim {
+		return nil
+	}
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT changed IS NULL FROM ops_log WHERE op_id = $1 FOR UPDATE`, e.op.token).Scan(&pending)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !pending) {
+		return errOpUsed
+	}
+	return err
+}
+
+// argsDigest is a digest of what decides a write's effect: its words and
+// flags, but the --json ones.
+func argsDigest(pos []string, flags map[string]string) string {
+	var keys []string
+	for k := range flags {
+		switch k {
+		case "json", "op", "expect-env", "expect-tells":
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, p := range pos {
+		fmt.Fprintf(h, "%q ", p)
+	}
+	for _, k := range keys {
+		fmt.Fprintf(h, "--%q %q ", k, flags[k])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // set adds members to the success object.
@@ -297,7 +398,7 @@ type logEntry struct {
 	Note     *string `json:"note"`
 	account  *ids.ID
 	at       time.Time
-	changed  bool
+	changed  *bool
 }
 
 // opEntry is an op's log row: log's shape, its token and whether it changed
@@ -305,7 +406,8 @@ type logEntry struct {
 type opEntry struct {
 	logEntry
 	OpID    string `json:"op_id"`
-	Changed bool   `json:"changed"`
+	Changed *bool  `json:"changed"` // null: pending
+	args    *string
 }
 
 const logColumns = `id, at, command, account_id, report_id, rule, note, changed`
@@ -337,7 +439,10 @@ func (x *logEntry) line() string {
 	if x.Note != nil {
 		line += "  " + *x.Note
 	}
-	if !x.changed {
+	switch {
+	case x.changed == nil:
+		line += "  (pending)"
+	case !*x.changed:
 		line += "  (no change)"
 	}
 	return line
@@ -345,7 +450,16 @@ func (x *logEntry) line() string {
 
 // opRow reads the op's log row, or nil.
 func (e *Env) opRow(ctx context.Context, q db.Querier, token string) (*opEntry, error) {
-	x, err := scanLogEntry(q.QueryRow(ctx, `SELECT `+logColumns+` FROM ops_log WHERE op_id = $1`, token))
+	return opRowIn(ctx, q, token)
+}
+
+func opRowIn(ctx context.Context, q db.Querier, token string) (*opEntry, error) {
+	var args *string
+	var x logEntry
+	var note *string
+	err := q.QueryRow(ctx, `SELECT `+logColumns+`, op_args FROM ops_log WHERE op_id = $1`, token).
+		Scan(&x.ID, &x.at, &x.Command, &x.account, &x.ReportID, &x.Rule, &note, &x.changed, &args)
+	x.At, x.Note = jt(x.at), safep(note)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -359,14 +473,17 @@ func (e *Env) opRow(ctx context.Context, q db.Querier, token string) (*opEntry, 
 		}
 		x.Account = &a
 	}
-	return &opEntry{logEntry: *x, OpID: token, Changed: x.changed}, nil
+	return &opEntry{logEntry: x, OpID: token, Changed: x.changed, args: args}, nil
 }
 
-// opStatus is an op's state from its row: "done", "cancelled" or "unknown".
+// opStatus is an op's state from its row: "done", "cancelled", "pending"
+// (in flight, or uncertain: check the account itself) or "unknown".
 func opStatus(row *opEntry) string {
 	switch {
 	case row == nil:
 		return "unknown"
+	case row.Changed == nil:
+		return "pending"
 	case row.Command == "ops cancel":
 		return "cancelled"
 	}
@@ -405,7 +522,8 @@ func (e *Env) logOp(ctx context.Context, flags map[string]string) error {
 
 // opsCancel is `ops cancel --op <token> [--json]`: under the token's lock,
 // a row that takes the token, unless an op has it already; then nothing is
-// written and the op's state is said.
+// written and the op's state is said. A pending op stays pending: a cancel
+// never hides a bucket change that may stand.
 func (e *Env) opsCancel(ctx context.Context, token string) (map[string]any, error) {
 	if e.ReadOnly {
 		return nil, coded("invalid", "--database is for the commands that only read")
@@ -472,17 +590,7 @@ func (e *Env) reconcile(ctx context.Context, token string, err error, r *opRun) 
 		}
 		return m
 	}
-	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	row, lerr := e.opRow(lctx, e.Pool, token)
-	switch {
-	case lerr != nil:
-		m["changed"] = nil
-	case row != nil:
-		m["log_id"], m["changed"] = row.ID, row.Changed
-	case r.bucket:
-		m["changed"] = nil
-	}
+	lookUp(ctx, e.Pool, token, m, r.bucket)
 	return m
 }
 
@@ -501,6 +609,9 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	pos, flags, err := parse(args)
 	if err != nil {
 		return nil, coded("invalid", err.Error())
+	}
+	if flags["json"] != "1" {
+		return nil, coded("invalid", "--json is a switch: it takes no value and is no flag's value")
 	}
 	r.command = writeCommand(pos)
 	token, given := flags["op"]
@@ -546,11 +657,40 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	if e.ReadOnly {
 		return nil, coded("invalid", "--database is for the commands that only read")
 	}
+	r.args = argsDigest(pos, flags)
 	if err := e.withOp(ctx, token, func(used bool) error {
 		if used {
-			return errOpUsed
+			row, err := e.opRow(ctx, e.Pool, token)
+			if err != nil {
+				return err
+			}
+			// Only the same command's pending claim resumes, and only with
+			// the same arguments: never another effect under the op.
+			if row == nil || row.Changed != nil || !claims[r.command] || row.Command != r.command {
+				return errOpUsed
+			}
+			if row.args == nil || *row.args != r.args {
+				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
+			}
+			r.claim = true
+		} else if claims[r.command] {
+			if _, err := e.Pool.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args)
+				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text FROM own`, e.Clock.Now(), r.command, token, r.args); err != nil {
+				return err
+			}
+			r.claim, r.created = true, true
+		}
+		if e.AfterClaim != nil {
+			e.AfterClaim()
 		}
 		if err := e.dispatch(ctx, pos, flags); err != nil {
+			if r.created && !r.bucket {
+				// Nothing outside the database changed: the claim goes, as
+				// if the write never ran (a failure here leaves it pending).
+				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_, _ = e.Pool.Exec(dctx, `DELETE FROM ops_log WHERE op_id = $1 AND changed IS NULL`, token)
+			}
 			return err
 		}
 		if !r.recorded {

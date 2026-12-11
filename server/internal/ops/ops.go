@@ -82,6 +82,9 @@ type Env struct {
 	// before its object is built: a test seam for a change that lands right
 	// after the write's commit.
 	AfterWrite func()
+	// AfterClaim, when set, is called once a bucket write's op is claimed
+	// (or resumed), before the write runs: a test seam.
+	AfterClaim func()
 }
 
 // NeedsBucket reports whether a command always changes a banned/ object
@@ -130,14 +133,16 @@ plain-server appeals reverse <event_id> --account <a> --rev <n> [--note <text>]
     (--note: shown to the person; at most 280 characters, no links, no other handles)
 plain-server notices backfill   (gives standing holds, removals and bans their decision; safe to repeat)
 plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
-plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: done, cancelled or unknown)
-plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran is said, not changed)
+plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: done, cancelled, pending or unknown)
+plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran or is pending is said, not changed)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
-Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8>.
+No flag's value starts with "--". Free text (any that does) may be given as --note-b64 or --reason-b64 <base64url of UTF-8>.
 reports close, comments hold|remove|restore, ban, unban and appeals uphold|reverse take
     --json --op <token> [--expect-env <env>] [--expect-tells <app,push,email|none>]: one JSON object on stdout,
-    errors included; the token (16-64 of a-z, 0-9, -) is recorded with the write, and used once.
+    errors included. The token is YYYYMMDD-<16 to 48 of a-z, 0-9>, dated 30 days before to 1 day after the
+    server's date (UTC); it is recorded with the write and used once. ban, unban and appeals reverse sent
+    again with a pending op's token and the same arguments resume it.
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -191,7 +196,9 @@ func parse(args []string) (pos []string, flags map[string]string, err error) {
 			}
 			continue
 		}
-		if i+1 >= len(args) {
+		// A value is never a flag: free text that starts with "--" goes as
+		// --note-b64 or --reason-b64.
+		if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
 			return nil, nil, fmt.Errorf("--%s needs a value", name)
 		}
 		if err := set(name, args[i+1]); err != nil {
@@ -663,25 +670,36 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 		if err := modevents.LockLogShared(ctx, q, *account); err != nil {
 			return err
 		}
-		return e.insertLog(ctx, q, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
-			SELECT $1::timestamptz, $2::text, (SELECT a.id FROM accounts a WHERE a.id = $3::uuid), $4::uuid, $5::integer, $6::text, $7::text FROM own`,
-			command, account, report, rule, n)
+		return e.insertLog(ctx, q, `(SELECT a.id FROM accounts a WHERE a.id = $3::uuid)`, command, account, report, rule, n)
 	}
-	return e.insertLog(ctx, q, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
-		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text, $7::text FROM own`,
-		command, account, report, rule, n)
+	return e.insertLog(ctx, q, `$3::uuid`, command, account, report, rule, n)
 }
 
-// insertLog runs one of logRowIn's inserts; the op's own row returns its id
-// (opWritten).
-func (e *Env) insertLog(ctx context.Context, q db.Querier, insert, command string, account, report *ids.ID, rule *int, note *string) error {
+// insertLog writes one of logRowIn's rows, its account_id from accountSQL.
+// The op's own row returns its id (opWritten); when the op was claimed
+// (claims) it is the claim, made final while still pending.
+func (e *Env) insertLog(ctx context.Context, q db.Querier, accountSQL, command string, account, report *ids.ID, rule *int, note *string) error {
+	insert := `INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
+		SELECT $1::timestamptz, $2::text, ` + accountSQL + `, $4::uuid, $5::integer, $6::text, $7::text FROM own`
 	op := e.opOf(command)
 	if op == nil {
 		_, err := q.Exec(ctx, ownLog+insert, e.Clock.Now(), command, account, report, rule, note, op)
 		return err
 	}
 	var id int64
-	if err := q.QueryRow(ctx, ownLog+insert+` RETURNING id`, e.Clock.Now(), command, account, report, rule, note, op).Scan(&id); err != nil {
+	var err error
+	if e.op.claim {
+		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $1::timestamptz, command = $2::text, account_id = `+accountSQL+`,
+			report_id = $4::uuid, rule = $5::integer, note = $6::text, changed = true FROM own
+			WHERE op_id = $7::text AND changed IS NULL RETURNING ops_log.id`,
+			e.Clock.Now(), command, account, report, rule, note, op).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errOpUsed
+		}
+	} else {
+		err = q.QueryRow(ctx, ownLog+insert+` RETURNING id`, e.Clock.Now(), command, account, report, rule, note, op).Scan(&id)
+	}
+	if err != nil {
 		return err
 	}
 	e.opWritten(id, true)
@@ -1073,7 +1091,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 			return nil
 		}
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), audit, after)
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), e.claimHold, audit, after)
 	if err != nil {
 		if e.op != nil {
 			e.op.bucket = res.BucketChanged
@@ -1111,7 +1129,7 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
 		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
 	}
-	u := auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit}
+	u := auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Claim: e.claimHold, Log: audit}
 	if e.op != nil {
 		// Last in the unban's transaction, on every path: the op's row when
 		// the unban wrote none, and the object's members as the transaction

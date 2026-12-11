@@ -147,12 +147,15 @@ type BanResult struct {
 // account's generation as read (account history; nil when not given),
 // refused when stale under the account's lock; by is who decided. Only the ban command calls it (the source test in
 // ops/invariant_test.go).
+// claim, when set, runs in the ban's transaction once the account is locked
+// and checked, before anything changes (the bucket included): an error from
+// it changes nothing.
 // log, when set, writes the command's audit row in the ban's own
 // transaction, only when it bans (never for "already banned"). after, when
 // set, runs last in the transaction on every path that succeeds, with the
 // result so far.
 func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, gen *string, basis, by string,
-	log func(context.Context, pgx.Tx) error, after func(context.Context, pgx.Tx, BanResult) error) (BanResult, error) {
+	claim, log func(context.Context, pgx.Tx) error, after func(context.Context, pgx.Tx, BanResult) error) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
 		return BanResult{}, errors.New("the rule is 1 to 11")
@@ -160,7 +163,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 	var res BanResult
 	touched := false
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if err := s.ban(ctx, tx, &res, &touched, id, rule, report, rev, gen, basis, by, log); err != nil {
+		if err := s.ban(ctx, tx, &res, &touched, id, rule, report, rev, gen, basis, by, claim, log); err != nil {
 			return err
 		}
 		if after != nil {
@@ -174,7 +177,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 
 // ban is Ban's transaction.
 func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *bool, id ids.ID, rule int, report *Evidence, rev *int, gen *string,
-	basis, by string, log func(context.Context, pgx.Tx) error) error {
+	basis, by string, claim, log func(context.Context, pgx.Tx) error) error {
 	var res BanResult
 	defer func() { *resp = res }()
 	{
@@ -188,6 +191,11 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 		// its lock before any path, a repeat included (review 91-4).
 		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
 			return err
+		}
+		if claim != nil {
+			if err := claim(ctx, tx); err != nil {
+				return err
+			}
 		}
 		// 2. The tombstone tags, under those locks.
 		var tags [][]byte
@@ -401,6 +409,10 @@ type Unbanning struct {
 	// nil when not given: a stale one is refused under the account's lock.
 	Generation *string
 	By         string
+	// Claim, when set, runs in the unban's transaction once the account is
+	// locked and checked, before anything changes (the bucket included): an
+	// error from it changes nothing.
+	Claim func(ctx context.Context, tx pgx.Tx) error
 	// Log, when set, writes the command's audit rows in the unban's own
 	// transaction, whenever it unbans; note is the result's Note.
 	Log func(ctx context.Context, tx pgx.Tx, note string) error
@@ -460,6 +472,11 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 		// 88-2, 91-4).
 		if err := modevents.CheckGeneration(ctx, tx, id, u.Generation); err != nil {
 			return err
+		}
+		if u.Claim != nil {
+			if err := u.Claim(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if a != nil && a.Handle != nil {
 			res.Handle = *a.Handle

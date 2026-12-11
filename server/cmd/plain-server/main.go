@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
@@ -137,9 +139,16 @@ func command(args []string) int {
 	}
 	// A write with --json: every failure is one JSON object on stdout.
 	jsonWrite := ops.JSONWrite(rest)
+	// pool is the database once it is open: a failure after that looks the
+	// op's token up; before it, what stands is not known.
+	var pool *pgxpool.Pool
 	fail := func(err error) int {
 		if jsonWrite {
-			ops.PrintJSONError(os.Stdout, rest, err)
+			var q db.Querier
+			if pool != nil {
+				q = pool
+			}
+			ops.PrintJSONError(context.Background(), os.Stdout, rest, err, q)
 			return 1
 		}
 		fmt.Fprintln(os.Stderr, "plain-server:", err)
@@ -154,10 +163,11 @@ func command(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	pool, err := db.Open(ctx, url, 4)
+	opened, err := db.Open(ctx, url, 4)
 	if err != nil {
 		return fail(err)
 	}
+	pool = opened
 	defer pool.Close()
 	var store bucket.Store = bucket.NewMemory(nil)
 	if cfg.Bucket.Endpoint != "" {

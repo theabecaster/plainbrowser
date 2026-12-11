@@ -13,9 +13,15 @@ SET LOCAL lock_timeout = '3s';
 -- The caller's op token; NULL on every row not written for one.
 ALTER TABLE ops_log ADD COLUMN op_id text;
 -- false: the op ran and changed nothing (already held, already banned, the
--- same close again), or an `ops cancel` row. Metadata only: the constant
--- default fills no row.
-ALTER TABLE ops_log ADD COLUMN changed boolean NOT NULL DEFAULT true;
+-- same close again), or an `ops cancel` row. NULL: pending, an op whose
+-- effect outside the database (the bucket) may have happened while no
+-- transaction recorded it: in flight, or uncertain until it is run again
+-- with its token (it resumes) or the account is checked. Metadata only: the
+-- constant default fills no row, and the previous build's rows are true.
+ALTER TABLE ops_log ADD COLUMN changed boolean DEFAULT true;
+-- A pending op's arguments (a digest), so a run of it again with its token
+-- resumes only the same effect.
+ALTER TABLE ops_log ADD COLUMN op_args text;
 
 -- The token's unique index is 0034, a migration of its own: this one holds
--- the table's lock only for the two column adds.
+-- the table's lock only for the column adds.

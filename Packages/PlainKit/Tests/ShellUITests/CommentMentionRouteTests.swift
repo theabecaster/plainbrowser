@@ -35,7 +35,12 @@ import UIKit
     @MainActor final class Window: CommentMentionWindow {
         var isReadyForCommentMention = false
         var mark = "tab 1"
-        var commentMentionMark: AnyHashable { mark }
+        /// How many times the route read what the person is doing (each mark it takes).
+        private(set) var marksRead = 0
+        var commentMentionMark: AnyHashable {
+            marksRead += 1
+            return mark
+        }
         /// What the person started in the window (a tap, a key, Back, a link they followed).
         var actions = 0
         var commentMentionActions: Int { actions }
@@ -74,6 +79,10 @@ import UIKit
         /// What the catch-up answers; nil holds it at `gate`.
         var caughtUp: Bool? = true
         let gate = Gate()
+        /// What a catch-up held at `gate` answers once it opens.
+        var heldAnswer = false
+        /// When set before `environment()`, the catch-up's wait runs out only once this opens.
+        var deadline: Gate?
         /// The card is stored only once a catch-up ran (a tap before the message arrived).
         var storedAfterCatchUp = false
         var stored = true
@@ -88,7 +97,7 @@ import UIKit
         var onCatchUp: (() -> Void)?
 
         func environment(accountWait: Duration = .seconds(5), catchUpWait: Duration = .seconds(5)) -> CommentMentionRoute.Environment {
-            CommentMentionRoute.Environment(
+            var environment = CommentMentionRoute.Environment(
                 account: { [unowned self] in account },
                 catchUp: { [unowned self] in
                     log.append("catchUp")
@@ -96,7 +105,7 @@ import UIKit
                     if storedAfterCatchUp { stored = true }
                     if let caughtUp { return caughtUp }
                     await gate.wait()
-                    return false
+                    return heldAnswer
                 },
                 target: { [unowned self] tap in
                     log.append("target")
@@ -113,6 +122,9 @@ import UIKit
                     try? await Task.sleep(for: .milliseconds(5))
                 }
             )
+            // The catch-up's wait runs out when the test says, not on a clock.
+            if let deadline { environment.wait = { _ in await deadline.wait() } }
+            return environment
         }
     }
 
@@ -424,6 +436,82 @@ import UIKit
             route.take(tap())
             try await settled(route)
             #expect(script.chats.count == 1, "\(outcome)")
+        }
+    }
+
+    /// Codex code round 5, item 3: a cold tap took its mark only once the window was ready after
+    /// the catch-up, so something the person started in the restored window during the catch-up
+    /// became the route's baseline: a catch-up that succeeded opened the comment over it, one that
+    /// failed or ran past its wait took the chat path. The mark is the window's first ready turn.
+    @Test func test31e_c5_3_aColdTapMarksTheWindowsFirstReadyTurnDuringTheCatchUp() async throws {
+        let cases: [(outcome: String, change: String)] = [
+            ("caught up", "a link"), ("caught up", "another tab"), ("failed", "a link"), ("past the wait", "a link"),
+        ]
+        for (outcome, change) in cases {
+            let script = Script()
+            // A cold start: the saved tabs are not in yet.
+            let window = try #require(script.window)
+            script.caughtUp = nil
+            script.heldAnswer = outcome == "caught up"
+            if outcome == "past the wait" { script.deadline = Gate() }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(outcome): catching up") { script.log == ["catchUp"] }
+            window.isReadyForCommentMention = true
+            try await eventually("\(outcome): the window's first ready turn is marked") { window.marksRead > 0 }
+            if change == "another tab" { window.mark = "tab 2" } else { window.actions += 1 }
+            if let deadline = script.deadline { deadline.open() } else { script.gate.open() }
+            try await settled(route)
+            #expect(window.opened.isEmpty, "\(outcome), \(change): theirs wins")
+            #expect(script.chats.isEmpty, "\(outcome), \(change): cancelled, not the chat path")
+            script.gate.open()
+        }
+    }
+
+    /// The same for a window that came up while the account was still loading, then a catch-up
+    /// that ran past its wait.
+    @Test func test31e_c5_3_aColdTapMarksTheWindowsFirstReadyTurnWhileTheAccountLoads() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        script.account = .loading
+        script.caughtUp = nil
+        script.deadline = Gate()
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        window.isReadyForCommentMention = true
+        try await eventually("the window's first ready turn is marked") { window.marksRead > 0 }
+        window.actions += 1
+        script.account = .ready(Self.account)
+        try await eventually("catching up") { script.log == ["catchUp"] }
+        script.deadline?.open()
+        try await settled(route)
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.isEmpty, "cancelled, not the chat path")
+        script.gate.open()
+    }
+
+    /// With nothing started after the window came up, a cold tap opens the comment, or takes the
+    /// chat path on a failed catch-up, as before.
+    @Test func test31e_c5_3_aColdTapWithNothingStartedStillOpensOrTakesTheChatPath() async throws {
+        for outcome in ["caught up", "failed"] {
+            let script = Script()
+            let window = try #require(script.window)
+            script.caughtUp = nil
+            script.heldAnswer = outcome == "caught up"
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(outcome): catching up") { script.log == ["catchUp"] }
+            window.isReadyForCommentMention = true
+            try await eventually("\(outcome): the window's first ready turn is marked") { window.marksRead > 0 }
+            script.gate.open()
+            try await settled(route)
+            if outcome == "caught up" {
+                #expect(window.opened.count == 1)
+                #expect(script.chats.isEmpty)
+            } else {
+                #expect(window.opened.isEmpty)
+                #expect(script.chats.count == 1)
+            }
         }
     }
 

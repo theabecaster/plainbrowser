@@ -651,6 +651,10 @@ extension BrowserViewController {
             // (the state says so, and the button with it), as a tap there would be refused.
             let sheetUp = presentedViewController != nil && !(presentedViewController is PageSheetController)
             if isShowingGallery || sheetUp {
+                // A post beside the chat is Messages', and goes with it: the layout pass before
+                // this one may already have moved it over Messages for the narrow window, where
+                // it would stay with Messages closed (independent round 27).
+                dismissPostViewer()
                 sidePaneUI.set(requested: false)
                 return saveSidePaneState()
             }

@@ -236,7 +236,7 @@ for.
 | Event | Rule |
 |---|---|
 | Unfold with Messages open | It moves into the side pane's Messages section. The draft, reply target, scroll position and focus are kept; the keyboard returns if the field had focus. A post open over the chat stays open, in the page area beside the pane (where one opened there shows); during the card's zoom it moves there as the zoom lands |
-| Fold with Messages in the pane | The pane hides (`state-rules.md:376`), and Messages comes up full screen with the same state. Only if Messages was the pane's section |
+| Fold with Messages in the pane | The pane hides (`state-rules.md:376`), and Messages comes up full screen with the same state. Only if Messages was the pane's section. Under a sheet or the switcher Messages cannot come up over the window, so it closes, and a post open beside the chat closes with it |
 | iPad compact ↔ regular | Same as fold and unfold |
 | Private lock | Messages is not private; the lock covers private tabs only. Posts opened in a private window are private tabs and lock with them |
 | Notification tap, several windows | Opens in the most recently active foreground window (`targetContentIdentifier`). A window already showing the conversation takes focus |

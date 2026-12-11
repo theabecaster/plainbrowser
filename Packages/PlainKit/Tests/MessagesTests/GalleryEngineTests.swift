@@ -186,9 +186,9 @@ import Testing
             // The newest 20 are marked hidden.
             if i >= MessagesEngine.galleryPageMessages - 10 { hidden.append(m.client) }
         }
-        let chat = world.chat
+        let chat = world.chat, marked = hidden
         try await world.store.write { db in
-            for id in hidden {
+            for id in marked {
                 try db.execute(sql: "INSERT INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [chat.uuidString, id.uuidString])
             }
         }

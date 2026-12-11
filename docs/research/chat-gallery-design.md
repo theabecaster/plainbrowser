@@ -337,9 +337,8 @@ visit, opening a link in a tab does), and the visit answers per message, never w
 
 The visit is lane hidden-rework's (docs/state-rules.md, "Who else reads the visit"): the gallery
 reads `ConversationViewController.hiddenState` (`isCovered(id:date:isHidden:carriesMedia:)`,
-`showAllBefore`, `revision`) through `ChatGalleryBridge`, and never changes it. Open for the lead:
-Hide Media with some media shown has no rule of its own yet; today the Show All row stays above
-what shows while anything loaded is covered.
+`showAllBefore`, `revision`) through `ChatGalleryBridge`, and never changes it. Hide Media with some
+media shown (lead, 2026-12-10): the shown items are listed and the Show All row stays above them.
 
 ### 6.3 Pins and gone items
 

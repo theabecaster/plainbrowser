@@ -406,7 +406,9 @@ final class PhoneBarGrabberTests: XCTestCase {
             link.press(forDuration: 1.2)
             if item.waitFor(timeout: 6) { break }
         }
-        XCTAssertTrue(item.exists, "the link menu offers Open in Background")
+        // The bar's log since launch says what the page was doing when the hold missed (a taught
+        // swipe up running over it, for one).
+        XCTAssertTrue(item.exists, "the link menu offers Open in Background; the bar's log since launch: \(events(log(app), since: 0))")
         item.tap()
     }
 }

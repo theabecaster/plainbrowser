@@ -338,13 +338,14 @@ public struct ControlRules: Sendable, Equatable {
         state.sideTabs || galleryHasCards ? .tabs : .hidden
     }
 
-    /// The phone bar draws the tabs slot as the grabber on the bar's top edge, above the pill, not
-    /// as a button in the trailing capsule (owner, 2026-12-11: "the bottom bar seems too
+    /// The phone bar draws the tabs slot as the grabber inside the pill (lead, variant B), not as
+    /// a button in the trailing capsule (owner, 2026-12-11: "the bottom bar seems too
     /// overloaded ... maybe the tab switcher toggle since you can already go by swiping up the
     /// bar, but that also needs to somehow be designed to be intuitive"). On a page the row is
     /// Back, the pill, Messages and More; on Start the pill with Messages and More beside it (one
-    /// bar language on a phone; lead, 2026-12-11). The grabber says the bar pulls up: a tap on it
-    /// or a swipe up from it opens the switcher. The Duo's bars and the top bar keep their Tabs.
+    /// bar language on a phone; lead, 2026-12-11). The grabber says the bar pulls up and takes no
+    /// touch: the bar's swipe up opens the switcher, More's hold the tabs menu. The Duo's bars and
+    /// the top bar keep their Tabs.
     public var tabsSlotIsGrabber: Bool { usesPhoneBar && !state.sideTabs }
 
     /// The Tabs button in the bar: wherever the slot shows, except where the grabber is its face.

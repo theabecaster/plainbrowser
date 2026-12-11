@@ -118,11 +118,7 @@ public struct PassportView: View {
         }
         // The window's width, not the sheet's: on an iPad the scanner belongs to the Passport's
         // form sheet, never over the whole screen.
-        .modifier(ScannerPresentation(
-            coordinator: coordinator, isCompact: ScannerPresentation.coversScreen(windowIsRegular: windowIsRegular == true),
-            ready: windowIsRegular != nil
-        ))
-        .background { WindowWidthClassReader { windowIsRegular = $0 } }
+        .modifier(ScannerByWindowWidth(coordinator: coordinator, windowIsRegular: $windowIsRegular))
         .onAppear {
             coordinator.flow.opened()
             coordinator.home.opened()
@@ -155,6 +151,22 @@ public struct PassportView: View {
             .transition(.opacity.combined(with: .offset(y: 8)))
             .accessibilityIdentifier("passportToast")
         }
+    }
+}
+
+/// The scanner by the window's width, and the reader that learns it: the Passport's wiring, one
+/// piece, so a test holds the very one the Passport uses (ScannerPresentationWidthTests).
+struct ScannerByWindowWidth: ViewModifier {
+    @Bindable var coordinator: PassportCoordinator
+    @Binding var windowIsRegular: Bool?
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(ScannerPresentation(
+                coordinator: coordinator, isCompact: ScannerPresentation.coversScreen(windowIsRegular: windowIsRegular == true),
+                ready: windowIsRegular != nil
+            ))
+            .background { WindowWidthClassReader { windowIsRegular = $0 } }
     }
 }
 
@@ -193,7 +205,7 @@ struct ScannerPresentation: ViewModifier {
 /// iPad). Not before: a sheet asked for while the Passport was still sliding in (a join question
 /// opened with it) came up a whole form sheet tall on the iPad mini, even with the width known
 /// (matrix-n), so the first report also says the Passport has settled.
-private struct WindowWidthClassReader: UIViewRepresentable {
+struct WindowWidthClassReader: UIViewRepresentable {
     let onChange: (Bool) -> Void
 
     func makeUIView(context: Context) -> ReaderView { ReaderView(onChange: onChange) }

@@ -41,7 +41,10 @@ public struct ResetProofVault: Sendable {
             break
         case .proof(let account):
             if !names.contains(where: { $0.kind == .proof && $0.account == account && $0.id == id }) {
-                try add(token, ResetProofName(.proof, account: account, keptAtMs: Self.next(after: names, nowMs: nowMs), id: id), among: names)
+                // A token asked about keeps its place in the order: promoting it never makes it
+                // newer than tokens kept after it (review rx-code10).
+                let place = names.first(where: { $0.kind == .toAsk && $0.id == id })?.keptAtMs ?? Self.next(after: names, nowMs: nowMs)
+                try add(token, ResetProofName(.proof, account: account, keptAtMs: place, id: id), among: names)
             }
         case .unknown(let account):
             // A token the server already named a proof needs no asking.
@@ -128,9 +131,24 @@ public struct ResetProofVault: Sendable {
         max(nowMs, (names.map(\.keptAtMs).max() ?? 0) + 1)
     }
 
-    /// Every name kept. Age is never read here: the time a name was kept only orders the room.
+    /// Whether the vault still holds `token`, of either kind.
+    public func holds(_ token: Data) throws -> Bool {
+        guard let id = ResetProofName.id(of: token) else { return false }
+        return try secrets.resetProofNames().contains { $0.id == id }
+    }
+
+    /// Every name kept, past an interrupted eviction too: the oldest of a kind beyond the room go
+    /// again here, best effort (review rx-adv10). Age is never read: the time a name was kept only
+    /// orders the room.
     private func live(nowMs: UInt64) throws -> [ResetProofName] {
-        try secrets.resetProofNames()
+        var names = try secrets.resetProofNames()
+        for kind in [ResetProofName.Kind.proof, .toAsk] {
+            let same = names.filter { $0.kind == kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
+            for old in same.prefix(max(0, same.count - ResetProofName.limit)) where (try? secrets.delete(.resetProof(old))) != nil {
+                names.removeAll { $0 == old }
+            }
+        }
+        return names
     }
 
     /// Writes a name's token, the oldest of its kind going first when the room is full. The

@@ -6,10 +6,13 @@ import Testing
 
 /// The vault's rule as a property (auth §7.8): whatever happens to the phone after the first
 /// Start Fresh of a run ended its session, the token the server would take as a proof is never
-/// lost. Seeded random runs mix every path that ends, replaces or clears a session (hearing the
-/// answer, a bare answer, the start, signing in again, Sign Out, a reinstall), the Keychain
-/// refusing reads, writes and deletes of each item involved, races between an answer and a local
-/// action launched together (their order is the scheduler's, not forced), and the clock moving both ways. After each step the token must still be somewhere the
+/// lost. Seeded random runs mix these paths for one account and its one proof: hearing the
+/// answer, a bare answer, the start, a restart, signing in again, Sign Out, a reinstall, the
+/// network going and coming back, the Keychain refusing reads, writes and deletes of each item
+/// involved, an answer and a local action launched together (their order is the scheduler's;
+/// the held orders are in `ResetProofTests`), and the clock moving both ways. Delete Account,
+/// another account and several proofs competing for the room are covered in `ResetProofTests`,
+/// not here. After each step the token must still be somewhere the
 /// phone will look (the session's item, the vault, a pending sign-out); after the faults stop
 /// and the phone starts twice, it must be a proof in the vault.
 @Suite(.serialized)

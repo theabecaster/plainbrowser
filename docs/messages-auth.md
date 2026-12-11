@@ -972,9 +972,12 @@ account's before the first of them, and someone who has only the email inbox mus
     every token to ask about with `GET /v1/account/status`.
   - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
     read before anything changes: a Keychain that cannot read them fails the Start Fresh.
-  - `ResetProofModelTests` checks the rule as a property: seeded random runs over every path,
-    Keychain refusals of each item, races between an answer and Sign Out or a sign-in, and the
-    clock both ways; the token is always held, and is a proof once the faults stop.
+  - `ResetProofModelTests` checks the rule as a property for one account and its one proof:
+    seeded random runs over hearing, the start, a restart, signing in again, Sign Out, a reinstall,
+    the network, Keychain refusals of each item, an answer launched beside Sign Out or a sign-in
+    (in the scheduler's order), and the clock both ways; the token is always held, and is a proof
+    once the faults stop. Held races, Delete Account, another account and a full room are
+    `ResetProofTests`.
 - **The server.** At the limit only, under the account lock: one more is allowed when no
   Start Fresh in the last 24 hours was itself the one more (`retired_account_keys.extra`) and
   one of the first 8 `ended` tokens hashes to a proof of this account's current run. Every

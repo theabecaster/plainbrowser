@@ -1846,9 +1846,16 @@ extension MessagesEngine {
             // Emptied meanwhile (Delete Account, another account signed in): a late answer never
             // brings a token back into it (review rx-code6).
             guard vaultGeneration == generation else { break }
-            // Its answer, whatever the session did meanwhile: the vault keeps what it says.
-            do { try vault.record(raw, verdictHere(error, account: nil), nowMs: now) } catch {
+            // Its answer, whatever the session did meanwhile: the vault keeps what it says, for a
+            // token it still holds (one that went from the room meanwhile never comes back: review
+            // rx-code10) or the check. A vault that cannot write stops here: the check stays too
+            // (review rx-adv10).
+            do {
+                guard raw == check || (try vault.holds(raw)) else { continue }
+                try vault.record(raw, verdictHere(error, account: nil), nowMs: now)
+            } catch {
                 Self.logFailure("messages.resetProof", error)
+                continue
             }
             // The check is about the session it came from, if that is still this one.
             guard raw == check, sessionEpoch == epoch, self.session?.accountID == account, self.session?.invalid == true,

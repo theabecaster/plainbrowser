@@ -576,6 +576,43 @@ struct ResetProofTests {
         #expect(kept)
     }
 
+    /// A full room of older runs' proofs and as many newer tokens that the check finds are proofs
+    /// too (review rx-code10): promoting the newer ones never brings an older one back, and the
+    /// newest eight are what a Start Fresh sends.
+    @Test func aCheckPassKeepsTheNewestProofs() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let older = (0..<8).map { _ in Crypto.random32() }
+        let newer = (0..<8).map { _ in Crypto.random32() }
+        for (i, t) in older.enumerated() { try vault.record(t, .proof(account), nowMs: 1_000 + UInt64(i)) }
+        for (i, t) in newer.enumerated() { try vault.record(t, .unknown(account), nowMs: 2_000 + UInt64(i)) }
+        // The check pass, as checkEndedAccount runs it: every token kept, each answered "proof".
+        for t in try vault.toCheck(nowMs: 3_000) where try vault.holds(t) {
+            try vault.record(t, .proof(account), nowMs: 3_000)
+        }
+        let sent = try vault.startFreshTokens(account, nowMs: 3_000)
+        #expect(Set(sent) == Set(newer), "an older proof came back over a newer one")
+    }
+
+    /// An older build's check is a token's only copy; the server says "proof" without a reason
+    /// and the vault cannot write (review rx-adv10): the check stays.
+    @Test func aCheckIsKeptWhenTheVaultCannotTakeItsAnswer() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        await server.setDropsReasonOnProof(true)
+        try await new.engine.replaceAccountKey()
+        // The old phone heard the end and kept the token as its check, as an older build did.
+        try old.secrets.write(.endedSession, oldToken)
+        for name in try old.secrets.resetProofNames() { try old.secrets.delete(.resetProof(name)) }
+        old.secrets.refusesWrite = Self.refusing(["vault"])
+        await old.engine.checkEndedAccount()
+        old.secrets.refusesWrite = nil
+        #expect(try old.secrets.read(.endedSession) == oldToken, "the check went though the vault never took its answer")
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

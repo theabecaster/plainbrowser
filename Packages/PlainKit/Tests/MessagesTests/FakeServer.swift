@@ -151,6 +151,8 @@ actor FakeServer: MessagesTransport {
     /// would: the sign-out right after it meets a session already gone.
     private(set) var endsOnPushUnregister = false
     func setEndsOnPushUnregister(_ on: Bool) { endsOnPushUnregister = on }
+    private(set) var dropsReasonOnProof = false
+    func setDropsReasonOnProof(_ on: Bool) { dropsReasonOnProof = on }
     /// The server no longer knows why a token's session ended (its row went after 90 days): it
     /// answers a bare session_invalid.
     func forgetEnded(_ token: String) {
@@ -815,6 +817,8 @@ actor FakeServer: MessagesTransport {
         }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
             if proofTokens.contains(auth), let name = endedAccount[auth], let id = accounts[name]?.id {
+                // A server that leaves the reason out of a proof (review rx-adv10).
+                if dropsReasonOnProof { return (401, ["error": "session_invalid", "message": "", "proof": true, "account": id.uuidString]) }
                 return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString])
             }
             return (401, ["error": "session_invalid", "message": "", "reason": reason])

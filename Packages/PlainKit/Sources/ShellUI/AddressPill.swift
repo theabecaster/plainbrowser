@@ -2822,26 +2822,12 @@ final class HostLabel: UILabel {
     }
 
     #if DEBUG
-    /// Its last drawings' mappings from points to pixels, for the tests.
-    var headMappingsForTest: [String] = []
     var headUnwindDrawCountForTest: Int { (headUnwindViews?.rest.drawCountForTest ?? 0) + (headUnwindViews?.own.drawCountForTest ?? 0) }
     var headUnwindScalesForTest: [CGFloat] { [headUnwindViews?.rest, headUnwindViews?.own].compactMap { $0?.contentScaleFactor } }
     /// Draws the line plain: its host from the end, whole, with no cut or fade (the tests'
     /// reference for a head).
     var plainLineForTest = false {
         didSet { if plainLineForTest != oldValue { setNeedsDisplay() } }
-    }
-    /// Draws the head as one layer, `t` of the way from the resting look to its own, pixel by
-    /// pixel, with the unwinding drawings hidden: what a single drawing of the mix gives, to tell
-    /// the two drawings' resampling apart from the rest of a miss (the tests only; it draws again
-    /// for every `t`).
-    var oneLayerMixForTest: CGFloat? {
-        didSet {
-            guard oneLayerMixForTest != oldValue else { return }
-            headUnwindViews?.rest.isHidden = oneLayerMixForTest != nil
-            headUnwindViews?.own.isHidden = oneLayerMixForTest != nil
-            setNeedsDisplay()
-        }
     }
     #endif
 
@@ -3082,28 +3068,10 @@ final class HostLabel: UILabel {
         drawCountForTest += 1
         #endif
         guard let fit = drawing, let context = UIGraphicsGetCurrentContext() else { return super.drawText(in: rect) }
-        #if DEBUG
-        // Measurement only (the stock comparison's settings): "direct" 1 draws the line straight
-        // into the target, no canvas; 2 draws it as a stock label does.
-        switch Canvas.settingsForTest["direct"] {
-        case 1: return drawLine(fit, in: context, look: .own)
-        case 2: return super.drawText(in: rect)
-        default: break
-        }
-        #endif
         guard let canvas = Canvas(label: self, target: context) else { return }
         #if DEBUG
         if plainLineForTest {
             if let plain = canvas.render({ drawLine(fit, in: $0, look: .plain) }) { canvas.put(plain, in: context) }
-            return
-        }
-        if let t = oneLayerMixForTest, let looks = headLooks(on: canvas) {
-            var mix = looks.own
-            for at in mix.indices where (at / 4) % looks.width < looks.head {
-                let rest = Double(looks.resting[at]), own = Double(looks.own[at])
-                mix[at] = UInt8(min(255, max(0, (rest + (own - rest) * Double(t)).rounded())))
-            }
-            canvas.put(mix, in: context)
             return
         }
         #endif
@@ -3134,11 +3102,6 @@ final class HostLabel: UILabel {
         /// How the target resamples images (an emoji's glyphs are images): the same here.
         let interpolation: CGInterpolationQuality
 
-        #if DEBUG
-        /// Text settings the tests try on a canvas, to find which of them the target holds:
-        /// "position", "quantize", "smooth" (on or off); "interpolation" (a raw value).
-        nonisolated(unsafe) static var settingsForTest: [String: Int] = [:]
-        #endif
 
         init?(label: HostLabel, target: CGContext) {
             interpolation = target.interpolationQuality
@@ -3160,11 +3123,6 @@ final class HostLabel: UILabel {
             }
             guard width > 0, height > 0, let space = own ?? CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
             self.space = space
-            #if DEBUG
-            label.headMappingsForTest = Array(label.headMappingsForTest.suffix(11))
-                + ["ctm \(target.ctm) device \(device) box \(box) bounds \(label.bounds) scale \(label.contentScaleFactor) "
-                    + "interpolation \(target.interpolationQuality.rawValue) space \(String(describing: target.colorSpace?.name))"]
-            #endif
         }
 
         /// What `draw` draws, in the label's points, on these pixels: premultiplied RGBA rows,
@@ -3181,24 +3139,6 @@ final class HostLabel: UILabel {
                 context.translateBy(x: -box.minX, y: -box.minY)
                 context.concatenate(device)
                 context.interpolationQuality = interpolation
-                #if DEBUG
-                let settings = Self.settingsForTest
-                if let on = settings["position"] {
-                    context.setAllowsFontSubpixelPositioning(on != 0)
-                    context.setShouldSubpixelPositionFonts(on != 0)
-                }
-                if let on = settings["quantize"] {
-                    context.setAllowsFontSubpixelQuantization(on != 0)
-                    context.setShouldSubpixelQuantizeFonts(on != 0)
-                }
-                if let on = settings["smooth"] {
-                    context.setAllowsFontSmoothing(on != 0)
-                    context.setShouldSmoothFonts(on != 0)
-                }
-                if let raw = settings["interpolation"], let quality = CGInterpolationQuality(rawValue: Int32(raw)) {
-                    context.interpolationQuality = quality
-                }
-                #endif
                 UIGraphicsPushContext(context)
                 draw(context)
                 UIGraphicsPopContext()
@@ -3260,24 +3200,6 @@ final class HostLabel: UILabel {
             context.saveGState()
             context.translateBy(x: x, y: y)
             context.scaleBy(x: fit.scale, y: fit.scale)
-            #if DEBUG
-            // Measurement only (the stock comparison's settings): "text" 1 draws as a stock
-            // label's string drawing does (a line fragment's rect), 2 through Core Text's line.
-            switch Canvas.settingsForTest["text"] {
-            case 1:
-                text.draw(with: CGRect(x: 0, y: 0, width: 100_000, height: 1_000), options: [.usesLineFragmentOrigin], context: nil)
-                context.restoreGState()
-                return
-            case 2:
-                let line = CTLineCreateWithAttributedString(text)
-                context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-                context.textPosition = CGPoint(x: 0, y: fit.baseline / max(fit.scale, 0.01))
-                CTLineDraw(line, context)
-                context.restoreGState()
-                return
-            default: break
-            }
-            #endif
             text.draw(at: .zero)
             context.restoreGState()
         }

@@ -362,22 +362,6 @@ struct AddressPillCollapseTests {
         return miss <= same ? nil : "crossover \(crossover): \(miss) from the \(crossover >= 1 ? "small pill's" : "resting") label alone"
     }
 
-    /// The same frame with the head drawn as one layer (`HostLabel.oneLayerMixForTest`): its miss
-    /// beside the check's tells how much of a miss the two unwinding drawings' resampling makes.
-    @MainActor
-    private static func oneLayerSplit(
-        _ pill: AddressPill, _ renderer: Renderer, _ check: HostCheck, widening e: CGFloat, wideWidth: CGFloat = 560, scale: CGFloat
-    ) -> String {
-        guard let tail = pill.wideHostTailView as? HostLabel, tail.headFade != nil else { return "" }
-        tail.oneLayerMixForTest = tail.headUnwound
-        defer { tail.oneLayerMixForTest = nil }
-        let frame = renderer.render(scale: scale)
-        guard let one = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, wideWidth: wideWidth, scale: scale) else {
-            return "; one layer: not shared"
-        }
-        return String(format: "; one layer: most %.4f at %.2f (unwound %.3f)", one.most, one.mostAt, tail.headUnwound)
-    }
-
     @MainActor
     private struct HostCheck {
         /// Where the shared host starts in the glass's content, and the first shared character.
@@ -612,7 +596,7 @@ struct AddressPillCollapseTests {
         // Where a fade may lie off what was asked, by this measure: at 3x within 0.05 pt. At 2x
         // the measure reads both fades (the own and the shared) 0.65 to 0.84 pt early in run 16
         // (e6e38eefd), with a pure Core Graphics gradient in the same context within 0.015 pt
-        // (`FadeGradientTests`) and the on-glass places equal (below): the text's 2x
+        // (measured in run 16) and the on-glass places equal (below): the text's 2x
         // rasterization under the ink ratio, under a pixel and a half on an 18 pt fade (at most
         // 5% of its opacity at a column). Bounded at 1 pt per the lead's ruling of 2026-12-11;
         // the strips beside dev's go to the lead.
@@ -735,7 +719,7 @@ struct AddressPillCollapseTests {
                     if let miss { failing.append("e \(e): \(miss)") }
                     continue
                 }
-                checks.append("e \(e): \(check.description)\(Self.oneLayerSplit(pill, renderer, check, widening: e, scale: scale))")
+                checks.append("e \(e): \(check.description)")
                 // Run 16's worst: 0.169 (3x, long host, e 0.9).
                 if !check.holds(residual: 0.20) {
                     if failing.count < 2 || e == 0.5 { check.record(frame, named: String(format: "%@-miss-%dx-e%03d", name, Int(scale), Int((e * 100).rounded()))) }
@@ -946,7 +930,7 @@ struct AddressPillCollapseTests {
                     // Run 16's worst: 0.125.
                     if !check.holds(residual: 0.15) {
                         if failing.count < 3 { check.record(frame, named: String(format: "faded-head-%d-in-%d-e%03d", Int(width), Int(wideWidth), Int((e * 100).rounded()))) }
-                        failing.append("\(width) in \(wideWidth) at \(e): \(check.description)\(Self.oneLayerSplit(pill, renderer, check, widening: e, wideWidth: wideWidth, scale: 3))")
+                        failing.append("\(width) in \(wideWidth) at \(e): \(check.description)")
                     }
                 }
                 pill.setCollapseOutset(1, widening: 0, wideWidth: wideWidth)

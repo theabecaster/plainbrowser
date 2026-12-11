@@ -78,19 +78,7 @@ struct HostLabelDrawingTests {
                 Attachment.record(try #require(theirs.pngData()), named: "\(name)-\(Int(scale))x-stock-label.png")
                 let measures = "frame \(frame) line height \(drawing.height) baseline \(drawing.baseline) size \(text.size()) "
                     + "stock text rect \(stock.textRect(forBounds: frame, limitedToNumberOfLines: 1)) line origin \(label.lineOrigin)"
-                Attachment.record(([measures] + label.headMappingsForTest).joined(separator: "\n"), named: "\(name)-\(Int(scale))x-mappings.txt")
-                // Which of the canvas's text settings the stock label's context holds: each tried
-                // alone, the miss it leaves (measurement only).
-                var tried: [String] = []
-                for (key, values) in [("direct", [1, 2]), ("text", [1, 2]), ("interpolation", [0, 1, 2, 3, 4]), ("position", [0, 1]), ("quantize", [0, 1]), ("smooth", [0, 1])] {
-                    for value in values {
-                        HostLabel.Canvas.settingsForTest = [key: value]
-                        let (miss, _) = Self.compare(Self.render(label, scale: scale), theirs)
-                        tried.append(String(format: "%@ %d: %.4f", key, value, miss))
-                    }
-                }
-                HostLabel.Canvas.settingsForTest = [:]
-                Attachment.record(tried.joined(separator: "\n"), named: "\(name)-\(Int(scale))x-settings.txt")
+                Attachment.record(measures, named: "\(name)-\(Int(scale))x-measures.txt")
             }
             #expect(ink > 0.3, "\(name) at \(scale)x: a render holds only \(ink) ink (both labels must draw)")
             #expect(most <= Self.allowed(name), "\(name) at \(scale)x: \(most) from a stock label's pixels")

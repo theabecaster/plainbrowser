@@ -311,6 +311,14 @@ import Testing
         return (folder, file)
     }
 
+    /// Plain Team's and Ben's phones closed: a receipt from either takes a newer seq in the chat,
+    /// which could reach Ana's first phone after her second phone's delete point and keep the chat
+    /// there. These tests are about the help log, not the peers.
+    private func quietPeers(_ p: Phones) async throws {
+        try await p.team.engine.closeForTest()
+        try await p.ben.engine.closeForTest()
+    }
+
     /// The newest seq a delete on `d` covers in `chat`, as `deleteConversation` reckons it.
     private func deleteThrough(_ d: TestDevice, _ chat: String) async -> Int64 {
         guard let store = await d.engine.store else { return 0 }
@@ -336,6 +344,7 @@ import Testing
     @MainActor @Test func aDeleteOnAnotherPhoneErasesThisPhonesHelpLog() async throws {
         let p = try await phones()
         let ana2 = try await secondPhone(p)
+        try await quietPeers(p)
         let (folder, file) = try await helpLog(p)
         var service: MessagesService? = MessagesService(backend: p.ana.engine)
         service?.teamHelpDirectory = folder
@@ -363,6 +372,7 @@ import Testing
     @MainActor @Test func aDeleteOnAnotherPhoneErasesTheHelpLogAfterARelaunch() async throws {
         let p = try await phones()
         let ana2 = try await secondPhone(p)
+        try await quietPeers(p)
         let (folder, file) = try await helpLog(p)
         _ = await p.ana.send("hello", in: p.teamChat)
         try await eventually("the second phone knows the chat's message") { await covers(ana2, p.teamChat, p.ana) }
@@ -386,6 +396,7 @@ import Testing
     @MainActor @Test func aFailedHelpLogRemovalStaysOwed() async throws {
         let p = try await phones()
         let ana2 = try await secondPhone(p)
+        try await quietPeers(p)
         let (folder, file) = try await helpLog(p)
         let service = MessagesService(backend: p.ana.engine)
         service.teamHelpDirectory = folder

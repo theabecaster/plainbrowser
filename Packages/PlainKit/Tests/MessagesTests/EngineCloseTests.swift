@@ -10,11 +10,11 @@ import Testing
 /// listing tasks by name missed; these tests hold one task of every kind at once and check that
 /// close returns only after the last of them ended.
 ///
-/// Sign Out leaves its session's engine (docs/decisions.md, "Messages Sign Out: one engine per
-/// session"): a fresh engine takes its place at the tap, and the old one lets its store go only
-/// once its last task ended. A task it let go reaches nothing of the next session, the disk
-/// holds at most one left session's folder, and nothing of a signed-out account outlives a
-/// launch.
+/// Sign Out leaves its session's engine (docs/decisions.md, "Messages engine: one owner for every
+/// task; Sign Out: one engine per session"): a fresh engine takes its place at the tap, and the
+/// old one lets its store go only once its last task ended. A task it let go reaches nothing of
+/// the next session, the disk holds at most one left session's folder, and nothing of a
+/// signed-out account outlives a launch.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct EngineCloseTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!

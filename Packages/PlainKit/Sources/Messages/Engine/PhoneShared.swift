@@ -5,7 +5,8 @@ import MessagesCore
 /// What one phone's engines share across sessions (`OwnedMessagesEngine` makes one per phone):
 /// the app's listeners, which hear one engine at a time; the root files' stand-ins when there is
 /// no folder (tests); and the sessions that were left and whose engine is still letting its work
-/// go (docs/decisions.md, "Messages Sign Out: one engine per session").
+/// go (docs/decisions.md, "Messages engine: one owner for every task; Sign Out: one engine per
+/// session").
 final class PhoneShared: @unchecked Sendable {
     let events = SessionOutlet<MessagesBackendEvent>()
     let scans = SessionOutlet<CodeScan>()

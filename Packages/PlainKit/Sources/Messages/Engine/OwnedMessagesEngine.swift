@@ -1,9 +1,10 @@
 import Foundation
 
 /// The engine as the app reaches it (`MessagesService.live`), one engine per signed-in session
-/// (docs/decisions.md, "Messages Sign Out: one engine per session"). Every request a caller makes
-/// runs as one of the current engine's tasks (`MessagesEngine.call`), so a close cancels it and
-/// waits for it. The streams are the phone's (`PhoneShared`): they hear the current engine only.
+/// (docs/decisions.md, "Messages engine: one owner for every task; Sign Out: one engine per
+/// session"). Every request a caller makes runs as one of the current engine's tasks
+/// (`MessagesEngine.call`), so a close cancels it and waits for it. The streams are the phone's
+/// (`PhoneShared`): they hear the current engine only.
 ///
 /// Sign Out, Delete Account and the confirmed switch to another account leave the session: the
 /// engine that held it shuts its fence at the tap (`MessagesEngine.leave`), and a fresh engine

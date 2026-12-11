@@ -96,18 +96,18 @@ plain-server status [--database <url>]
 plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports; show, close and hold take --kind message|comment|ai when an id names two kinds)
 plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
-plain-server reports hold <id> on|off --reason <text>
-plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>) [--rev <n>]   (--report: rules 1-9; a banned account: no change; --rev: an account banned before, its ban_rev)
-plain-server unban <account_id|@handle> [--rev <n>] [--mistake]   (not banned: no change)
-plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
+plain-server reports hold <id> on|off --reason <text> [--rev <n>]   (--rev: the report's revision as read)
+plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason account|comments) [--rev <n>] [--generation <token>]   (--report: rules 1-9; a banned account: no change; --rev: an account banned before, its ban_rev)
+plain-server unban <account_id|@handle> [--rev <n>] [--generation <token>] [--mistake]   (not banned: no change)
+plain-server invite mint [--count n] | invite hold|release <@handle> [--generation <token>]
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server accounts cap [<n>]   (no number: show max_accounts and the active accounts; n is 1 to 1,000,000 and not below the active count)
 plain-server account history <account_id|@handle> [--json] [--database <url>]   (holds, removals, bans and appeals of one account)
-plain-server moderators add|remove <@handle>
+plain-server moderators add|remove <@handle> [--generation <token>]
 plain-server comments show <id> | comments held | comments sites [--json] [--database <url>]
-plain-server comments hold <id> --account <a> [--rev <n>] | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]
-plain-server comments restore <id> --account <a> [--rev <n>] [--mistake] | comments unsilence <id> --account <a> --rev <n>
+plain-server comments hold <id> --account <a> [--rev <n>] [--incarnation <token>] | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]
+plain-server comments restore <id> --account <a> [--rev <n>] [--incarnation <token>] [--mistake] | comments unsilence <id> --account <a> --rev <n>
     (<a>: the comment's author as read, @handle, account id or none; --rev: the decision's revision when it has one, or for a
     hold or removal with none active, the comment's last decision's (comments show --json: target_rev) when it had one)
 plain-server comments host <host> open|slow|off [--reason <text>]
@@ -261,7 +261,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 			case "close":
 				return e.reportsClose(ctx, arg(2), kind, flags)
 			default:
-				return e.reportsHold(ctx, arg(2), arg(3), flags["reason"], kind)
+				return e.reportsHold(ctx, arg(2), arg(3), flags, kind)
 			}
 		}
 	case "comments":
@@ -769,45 +769,74 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 	return nil
 }
 
-// reportsHold sets or lifts the flag the retention job skips.
-func (e *Env) reportsHold(ctx context.Context, id, onOff, reason, kind string) error {
+// reportsHold sets or lifts the flag the retention job skips. --rev is
+// the report's revision as read (the sweep, 2026-12-11): a report purged
+// and sent again under its id (a client picks it) has another, so a hold
+// typed for the one read never acts on it. Without it the command acts and
+// warns on stderr.
+func (e *Env) reportsHold(ctx context.Context, id, onOff string, flags map[string]string, kind string) error {
+	reason := flags["reason"]
 	if (onOff != "on" && onOff != "off") || reason == "" {
-		return errors.New("reports hold <id> on|off --reason <text>")
+		return errors.New("reports hold <id> on|off --reason <text> [--rev <n>]")
 	}
 	if kind == "ai" {
 		return errors.New("refused: an AI summary report has no hold. Nothing changed")
 	}
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	if rev == nil {
+		e.warnf("warning: no --rev: the report is not checked to be the one you read (reports show prints its rev)\n")
+	}
 	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
-		return e.commentReportHold(ctx, cr, onOff, reason)
+		return e.holdReport(ctx, "comment_reports", "id", cr.ID, onOff, reason, rev)
 	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
 	}
-	now := e.Clock.Now()
-	if onOff == "on" {
-		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = true, hold_reason = $2 WHERE report_id = $1`, r.ID, reason)
-	} else {
-		err = releaseHold(ctx, e.Pool, "reports", "report_id", r.ID, now)
-	}
-	if err != nil {
-		return err
-	}
-	e.printf("hold %s\n", onOff)
-	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
+	return e.holdReport(ctx, "reports", "report_id", r.ID, onOff, reason, rev)
 }
 
-// releaseHold lifts a report's hold: retention may delete it 7 days after
+// holdReport is reports hold's one transaction: the report's row locked,
+// its revision checked against rev when given, the flag set or lifted, and
+// the log row. Lifting it lets retention delete the report 7 days after
 // the release. A report a moderation decision still rests on stays kept
 // until that hold's own date: the database keeps its release time at the
 // keep's (0031's report_kept trigger, for either build's write) and
 // remembers this release as the one to put back when the decision no
 // longer needs the report.
-func releaseHold(ctx context.Context, pool *pgxpool.Pool, table, idColumn string, id ids.ID, now time.Time) error {
-	_, err := pool.Exec(ctx, `UPDATE `+table+` SET hold = false, hold_released_at = $2 WHERE `+idColumn+` = $1 AND hold`, id, now)
-	return err
+func (e *Env) holdReport(ctx context.Context, table, idColumn string, id ids.ID, onOff, reason string, rev *int) error {
+	now := e.Clock.Now()
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var at int
+		if err := tx.QueryRow(ctx, `SELECT rev FROM `+table+` WHERE `+idColumn+` = $1 FOR UPDATE`, id).Scan(&at); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errors.New("refused: the report is gone (purged since you read it). Nothing changed")
+			}
+			return err
+		}
+		if rev != nil && *rev != at {
+			return fmt.Errorf("refused: the report is at revision %d, not %d (read it again). Nothing changed", at, *rev)
+		}
+		var err error
+		if onOff == "on" {
+			_, err = tx.Exec(ctx, `UPDATE `+table+` SET hold = true, hold_reason = $2 WHERE `+idColumn+` = $1`, id, reason)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE `+table+` SET hold = false, hold_released_at = $2 WHERE `+idColumn+` = $1 AND hold`, id, now)
+		}
+		if err != nil {
+			return err
+		}
+		return e.logRowIn(ctx, tx, "reports hold "+onOff, nil, &id, nil, reason)
+	}); err != nil {
+		return err
+	}
+	e.printf("hold %s\n", onOff)
+	return nil
 }
 
 // The rules of docs/terms.md: 1 to 9 everywhere, 10 and 11 in Site

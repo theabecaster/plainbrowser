@@ -32,8 +32,8 @@ type Target struct {
 	Rev *int
 	// Incarnation is the comment as the operator read it (comments show's
 	// incarnation); nil when not given. An author can delete a comment and
-	// post again under the same id: a hold or removal given the token never
-	// acts on another comment than the one read (lead, 2026-12-11).
+	// post again under the same id: a hold, removal or restore given the token
+	// never acts on another comment than the one read (lead, 2026-12-11).
 	Incarnation *string
 	// By is who decides (PLAIN_OPERATOR), recorded on the event.
 	By  string

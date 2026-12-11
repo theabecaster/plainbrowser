@@ -148,20 +148,23 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 	if mistake && verb != "restore" {
 		return errors.New("--mistake is only for comments restore and unban")
 	}
-	// The comment as read (comments show's incarnation): a hold or removal
-	// never acts on a comment posted again under the id since (lead,
-	// 2026-12-11). Optional for now, with a warning, until the moderation
-	// tool passes it.
+	// The comment as read (comments show's incarnation): a hold, removal
+	// or restore never acts on a comment posted again under the id since
+	// (lead, 2026-12-11; restore by the sweep: a comment the previous build
+	// held or removed has no decision, so no --rev names it). unsilence
+	// needs --rev, of a decision that keeps its id from being used again.
+	// Optional for now, with a warning, until the moderation tool passes it.
 	var incarnation *string
+	named := verb == "hold" || verb == "remove" || verb == "restore"
 	if v, ok := flags["incarnation"]; ok {
 		if v == "" {
 			return errors.New("--incarnation <token> (comments show) is needed with the flag")
 		}
-		if verb != "hold" && verb != "remove" {
-			return errors.New("--incarnation is only for comments hold and remove")
+		if !named {
+			return errors.New("--incarnation is only for comments hold, remove and restore")
 		}
 		incarnation = &v
-	} else if verb == "hold" || verb == "remove" {
+	} else if named {
 		e.warnf("warning: no --incarnation: the comment is not checked to be the one you read (comments show prints it)\n")
 	}
 	var rule *int
@@ -443,21 +446,6 @@ func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome,
 	host := r.Host
 	return e.closeReport(ctx, closing{table: "comment_reports", idColumn: "id", id: r.ID, reporter: &r.Reporter, received: r.Created, host: &host},
 		outcome, text, rev)
-}
-
-// commentReportHold is `reports hold` for a comment report.
-func (e *Env) commentReportHold(ctx context.Context, r *commentReport, onOff, reason string) error {
-	var err error
-	if onOff == "on" {
-		_, err = e.Pool.Exec(ctx, `UPDATE comment_reports SET hold = true, hold_reason = $2 WHERE id = $1`, r.ID, reason)
-	} else {
-		err = releaseHold(ctx, e.Pool, "comment_reports", "id", r.ID, e.Clock.Now())
-	}
-	if err != nil {
-		return err
-	}
-	e.printf("hold %s\n", onOff)
-	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
 }
 
 // commentReportForBan checks `ban --comment-report`: the reported

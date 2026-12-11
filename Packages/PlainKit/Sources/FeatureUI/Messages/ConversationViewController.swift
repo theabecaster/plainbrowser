@@ -287,6 +287,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var keyAccepts = KeyChangeAccepts<UUID>()
     private var replyLatch = ThresholdLatch(threshold: CGFloat(FixedChoices.messagesReplySwipeArm), hysteresis: FixedChoices.hapticThresholdHysteresis)
     private let pan = UIPanGestureRecognizer()
+    /// The finger on the history before UIKit calls it a drag (`fingerDown`).
+    private let touchWatch = ChatTouchWatch()
+    /// The finger's touch took the history (`fingerDown`), not a drag: its lift lets it go.
+    private var heldByTouch = false
 
     init(conversation: UUID, model: any MessagesUIModel, host: any ConversationHost, showsBack: Bool = true) {
         conversationID = conversation
@@ -461,6 +465,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         collectionView.addGestureRecognizer(pan)
+        touchWatch.onDown = { [weak self] in self?.fingerDown() }
+        touchWatch.onUp = { [weak self] in self?.fingerUp() }
+        collectionView.addGestureRecognizer(touchWatch)
 
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ConversationViewController, _) in
             controller.fonts = ChatFonts(category: controller.traitCollection.preferredContentSizeCategory)
@@ -961,7 +968,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 guard let index = plan.indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
                 let kept = frame.minY + anchor.offset
                 let limit = max(0, layout.contentHeight - collectionView.bounds.height)
-                setOffset(userScrolls ? kept : min(limit, max(0, kept)))
+                // A still finger (no drag yet) never leaves the view past its ends: UIKit springs back
+                // only from a drag.
+                setOffset(userScrolls && !heldByTouch ? kept : min(limit, max(0, kept)))
                 return
             }
         }
@@ -1493,7 +1502,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool { false }
 
+    /// A finger came down on the history, still: from the touch on, nothing moves the history
+    /// under it, as through a drag (UIKit's drag begins only some way into the move; Codex review
+    /// on 32adceb57: a message coming in meanwhile moved the history under the finger). A drag
+    /// that follows takes over (`scrollViewWillBeginDragging`); a lift without one decides the
+    /// place as a drag's end does. A glide on its way keeps going.
+    func fingerDown() {
+        guard hasShownFirstRows, case .none = mover else { return }
+        var drag = Drag(followed: followsNewest, lastRow: rows.last?.id, under: 0)
+        drag.under = lastRowUnder(drag) ?? 0
+        mover = .person(drag)
+        heldByTouch = true
+    }
+
+    /// The last finger lifted (or UIKit took the touch for a menu): a touch that never became a
+    /// drag lets the history go.
+    func fingerUp() {
+        guard heldByTouch else { return }
+        heldByTouch = false
+        endUserScroll()
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // The still finger's hold becomes this drag (decided below as a throw caught is).
+        heldByTouch = false
         tapback?.dismiss(animated: true)
         // The finger catches its own throw: that throw is over, and where it was caught decides
         // the place (a send during it included) before this drag begins afresh.

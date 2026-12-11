@@ -47,6 +47,10 @@ New items go under "Open" or "New".
   rectangles; nested media geometry, attributed text and footer state are not compared, and
   hidden covers, open edit history and text-size changes are not among the cases. Compare whole
   `ChatRowLayout` values (make it Equatable) and add those cases.
+- **The keyboard-drag UI test checks only the send after the hold (2026-12-11, chat-send-scroll,
+  Codex review on 32adceb57):** `ChatSendScrollTests` holds 1.8 s, then checks the next send; it
+  never checks that a row under the finger stayed put during the hold while messages came in.
+  Record an anchored row's frame during the hold and assert it.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

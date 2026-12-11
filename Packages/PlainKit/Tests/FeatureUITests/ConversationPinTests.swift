@@ -602,6 +602,32 @@ import UIKit
         return (screen, oldest)
     }
 
+    /// A finger resting on the history at the newest message, not yet a drag (UIKit's drag begins
+    /// some way into the move): a message coming in leaves what is under the finger where it is;
+    /// lifting it, the view settles on the newest message (Codex review on 32adceb57).
+    @Test func aStillFingerKeepsTheHistoryUnderIt() async throws {
+        let screen = try await open(history(60))
+        #expect(screen.controller.followsNewest)
+        let window = screen.model.messages(in: conversation)
+        let under = try #require(window.last?.id)
+        func onScreen() -> CGFloat? {
+            guard let index = screen.controller.indexByMessage[under], let frame = screen.controller.layout.frame(at: index) else { return nil }
+            return frame.minY - screen.list.contentOffset.y
+        }
+        let top = try #require(onScreen())
+        screen.controller.fingerDown()
+        let theirs = incoming(30)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let moved = try #require(onScreen()) - top
+        #expect(abs(moved) < 0.5, "the history moved \(moved) pt under a still finger: \(describe(screen))")
+        screen.controller.fingerUp()
+        landGlide(screen)
+        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
+        #expect(shows(screen, theirs.id), "after the lift, the newest message is not in sight: \(describe(screen))")
+        #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
+    }
+
     /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,
     /// none of the old rows staying, the user's own (from their other phone) last: the view comes
     /// back to it, as for any own message that comes in (Codex review on 7e097947e: a window with

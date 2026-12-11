@@ -15525,7 +15525,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   conversation (two windows share its thread), and a Hide still on its way in one chat never
   sends another chat's read through a copy of its history (Codex review on c18035c3d). A screen
   off view never lets the earlier pages go, and a window that a reconnect replaced whole with
-  newer messages counts them all as come in (Codex review on 7e097947e). What
+  newer messages counts them all as come in (Codex review on 7e097947e). A finger resting on the
+  history owns it from the touch, before UIKit calls it a drag (`ChatTouchWatch`: sees the touch
+  and the lift, never recognizes or delays anything); a lift without a drag decides the place as
+  a drag's end does (Codex review on 32adceb57). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

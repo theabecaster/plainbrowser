@@ -23,14 +23,4 @@ nonisolated public struct TeamAssistOffer: Hashable, Sendable {
         self.provider = provider
         self.processor = name
     }
-
-    /// An App Store storefront code as it goes to the server and Plain Team (the EU gate, §10.7):
-    /// three letters A to Z, upper-cased (ISO 3166-1 alpha-3, StoreKit's `countryCode`); nil
-    /// otherwise, which the server and the bot read as a storefront with no cloud answers.
-    public static func storefrontCode(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let code = raw.uppercased()
-        guard code.unicodeScalars.count == 3, code.unicodeScalars.allSatisfy({ ("A"..."Z").contains($0) }) else { return nil }
-        return code
-    }
 }

@@ -28,7 +28,7 @@ import (
 //   - the bot's sign-in, POST /v1/auth/team, with a 256-bit secret the
 //     server keeps only hashed;
 //   - the kill switch team_assist in GET /v1/account/status, with the
-//     processor's name and the storefront gate (TeamAssistFor).
+//     processor's name (TeamAssistFor).
 
 // Team is Plain Team's account id; ids.Nil when there is none.
 func (s *Service) Team() ids.ID { return s.Cfg.TeamAccount }
@@ -98,33 +98,21 @@ func TeamAssist(ctx context.Context, q db.Querier) (assist, provider string) {
 // (the build contract's PLAIN_TEAM_AI_PROVIDER values, §18).
 var TeamProviders = config.TeamProviders
 
-// TeamAssistFor is what GET /v1/account/status says to one app: the kill
-// switch, closed further by two rules that fail closed (§10.7):
-//
-//   - the provider has no processor name: the consent card could not say
-//     who processes the questions (App Review 5.1.2(i)), so no card and no
-//     cloud answers;
-//   - the app's App Store storefront is on the list (the EU and EEA by
-//     default), or the app sent none (an older build) or a malformed one.
-//
-// Either way it is "articles", with no provider and no processor.
-func (s *Service) TeamAssistFor(ctx context.Context, storefront string) (assist, provider, processor string) {
+// TeamAssistFor is what GET /v1/account/status says to the app: the kill
+// switch, closed further when the provider has no processor name. The
+// consent card could not say who processes the questions (App Review
+// 5.1.2(i)), so there is no card and no cloud answers: "articles", with no
+// provider and no processor (fail closed).
+func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider, processor string) {
 	assist, provider = TeamAssist(ctx, s.Pool)
 	if assist != "on" {
 		return "articles", "", ""
 	}
 	processor = s.Cfg.TeamProcessors[provider]
-	if processor == "" || !TeamStorefrontOpen(s.Cfg.TeamOffStorefronts, storefront) {
+	if processor == "" {
 		return "articles", "", ""
 	}
 	return assist, provider, processor
-}
-
-// TeamStorefrontOpen reports whether cloud answers may run for an app in
-// this storefront: a well-formed code (three letters) that is not listed.
-func TeamStorefrontOpen(off map[string]bool, storefront string) bool {
-	code := config.StorefrontCode(storefront)
-	return code != "" && !off[code]
 }
 
 var errTeamSecretWrong = httpx.E(http.StatusUnauthorized, "team_secret_wrong", "the team sign-in was refused")

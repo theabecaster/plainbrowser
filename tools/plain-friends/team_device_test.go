@@ -60,7 +60,7 @@ func deviceFixture(t *testing.T, on bool) (*teamFixture, *evalAnswerer, *assist.
 func deviceAsk(t *testing.T, fx *teamFixture, p *testPerson, text string) string {
 	t.Helper()
 	id := proto.NewV4().String()
-	body := fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
+	body := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
 		id, text, fx.clock.now().Add(5*time.Second).Unix())
 	if err := fx.deliver(p, body); err != nil {
 		t.Fatal(err)

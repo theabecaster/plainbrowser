@@ -60,9 +60,6 @@ type Config struct {
 	// TeamProcessors is the processor's name per cloud provider (config
 	// Team.Processors). A provider with none never gets cloud answers.
 	TeamProcessors map[string]string
-	// TeamOffStorefronts are the storefronts with no cloud answers (config
-	// Team.OffStorefronts). A request that names none gets none too.
-	TeamOffStorefronts map[string]bool
 }
 
 // TeamSecretHash is the form of PLAIN_TEAM_SECRET the server keeps. Nil

@@ -118,9 +118,6 @@ func (e *Env) teamStatus(ctx context.Context) error {
 		}
 	}
 	e.printf("assist    %s\n", assist)
-	if e.Auth != nil {
-		e.printf("ai off    %d storefronts, and wherever the app sends none\n", len(e.Auth.Cfg.TeamOffStorefronts))
-	}
 	now := e.Clock.Now()
 	if team != ids.Nil {
 		var devs int

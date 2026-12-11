@@ -61,7 +61,7 @@ struct MessagesAdapterTests {
 private final class StubTeamTransport: TeamChatTransport {
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
     func isTrusted() async -> Bool { false }
-    func assistOffer(storefront: String?) async -> TeamAssistOffer? { nil }
+    func assistOffer() async -> TeamAssistOffer? { nil }
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String { "" }
     func states(_ ids: [String]) async -> [String: TeamSendState] { [:] }
 }

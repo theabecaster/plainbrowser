@@ -400,7 +400,7 @@ func TestTeamAssist(t *testing.T) {
 	})
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
-	status := func() resp { return e.want(e.call("GET", "/v1/account/status?storefront=USA", atok, nil), 200, "") }
+	status := func() resp { return e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "") }
 	if r := status(); r.str("team_assist") != "articles" || r.Body["team_ai_provider"] != nil || r.Body["team_ai_processor"] != nil {
 		t.Fatalf("%v", r.Body)
 	}
@@ -438,41 +438,12 @@ func TestTeamAssistNeedsAProcessorName(t *testing.T) {
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
 	e.exec(`UPDATE team_state SET assist = 'on', provider = 'anthropic'`)
-	r := e.want(e.call("GET", "/v1/account/status?storefront=USA", atok, nil), 200, "")
+	r := e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "")
 	if r.str("team_assist") != "articles" || r.Body["team_ai_provider"] != nil || r.Body["team_ai_processor"] != nil {
 		t.Fatalf("no processor name: %v", r.Body)
 	}
 	if out := e.mustOps("team", "status"); !strings.Contains(out, "PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC is unset") {
 		t.Fatalf("status does not flag it:\n%s", out)
-	}
-}
-
-// The EU gate: the storefront the app sends decides. A listed storefront,
-// none at all (an older build) or a malformed one gets articles; an unlisted
-// one gets the cloud. The list is the server's variable.
-func TestTeamAssistStorefronts(t *testing.T) {
-	e, _, _ := teamEnv(t, true, func(c *config.Config) {
-		c.Team.Processors = map[string]string{"anthropic": "Example Co."}
-		c.Team.OffStorefronts = map[string]bool{"FRA": true, "DEU": true}
-	})
-	ana, _, atok := e.signUp("ana")
-	ana.first(atok)
-	e.mustOps("team", "assist", "on", "--provider", "anthropic")
-	for query, want := range map[string]string{
-		"?storefront=USA": "on", "?storefront=usa": "on", "?storefront=JPN": "on",
-		"?storefront=FRA": "articles", "?storefront=deu": "articles",
-		"": "articles", "?storefront=": "articles", "?storefront=US": "articles", "?storefront=U%20A": "articles", "?storefront=USAX": "articles",
-	} {
-		r := e.want(e.call("GET", "/v1/account/status"+query, atok, nil), 200, "")
-		if r.str("team_assist") != want {
-			t.Errorf("%q: %v", query, r.Body)
-		}
-		if want == "articles" && (r.Body["team_ai_provider"] != nil || r.Body["team_ai_processor"] != nil) {
-			t.Errorf("%q names a provider in articles: %v", query, r.Body)
-		}
-	}
-	if out := e.mustOps("team", "status"); !strings.Contains(out, "2 storefronts") {
-		t.Fatalf("status:\n%s", out)
 	}
 }
 

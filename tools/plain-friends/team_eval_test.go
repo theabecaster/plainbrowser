@@ -48,7 +48,7 @@ func withAssistant(t *testing.T, fx *teamFixture, dev bool, accounts []string, a
 }
 
 func evalQuestion(id string, exp int64, text, eval string) string {
-	b := fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
+	b := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
 	if eval != "" {
 		b += `,"eval":` + eval
 	}

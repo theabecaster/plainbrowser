@@ -59,10 +59,6 @@ extension FixedChoices {
     /// name on one small line. The server refuses a longer one (config ProcessorNameMax); the app
     /// treats one as no name at all, so the card never shows.
     public static let teamProcessorNameMaxScalars = 64
-    /// How long the chat waits for the App Store storefront (the EU gate, design §10.7). StoreKit
-    /// answers from its cache at once; with no App Store account it may never answer, and then the
-    /// chat goes on without one, which the server and Plain Team read as no cloud answers.
-    public static let teamStorefrontReadTimeout: TimeInterval = 2
     /// A deletion notice the server took this long before Plain Team is blocked goes again, under
     /// a new id, after the unblock (docs/decisions.md, "Deleting the Plain Team chat deletes Plain
     /// Team's copy"). A block drops what is on its way and voids what still waits in Plain Team's

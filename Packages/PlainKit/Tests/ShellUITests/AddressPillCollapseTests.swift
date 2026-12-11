@@ -535,6 +535,110 @@ struct AddressPillCollapseTests {
         #expect(pill.shownHostLabelsForTest.map(ObjectIdentifier.init) == [ObjectIdentifier(host)], "after the widening")
     }
 
+    /// Where a drawn fade lies, measured in the label's own points (rendered untransformed, so no
+    /// placement or resampling enters): the resting label's own fade, from its cut, against its
+    /// line drawn plain; and mid-crossover the shared drawing's resting fade (its head turned
+    /// all the way to the resting look) against the small pill's line, which it draws alike past
+    /// its lead. Each must lie where it is asked for (`fit.leadWidth`, `headFade.rest`), within a
+    /// twentieth of a point. Records the offset and the fit for each.
+    @Test(arguments: [
+        ("https://www.registrable-domain-a-bit-long.com/page", false, 226),
+        ("http://registrable-domain-a-bit-long.com/", true, 226),
+        ("https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page", false, 226),
+    ] as [(String, Bool, CGFloat)])
+    func aFadeLiesWhereItIsAsked(url: String, notSecure: Bool, width: CGFloat) throws {
+        let pill = pill(width: width, url: URL(string: url), notSecure: notSecure)
+        pill.setCollapse(0.5)
+        let host = try #require(pill.hostLabelView as? HostLabel)
+        let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
+        func image(_ label: HostLabel, scale: CGFloat) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            return UIGraphicsImageRenderer(bounds: label.bounds, format: format).image { context in
+                UIColor.white.setFill()
+                context.fill(label.bounds)
+                label.layer.render(in: context.cgContext)
+            }
+        }
+        func prepare(_ labels: [HostLabel], scale: CGFloat) {
+            for label in labels where label.contentScaleFactor != scale {
+                label.contentScaleFactor = scale
+                label.setNeedsDisplay()
+            }
+            Renderer.display(labels)
+        }
+        /// The fade drawn (`faded`'s ink over `plain`'s, column by column where `plain` has ink)
+        /// against a ramp from `start` to `end`: the shift of the ramp that fits it best, and the
+        /// fit's largest miss there. Only past `from` (where a drawing that starts at a character
+        /// starts drawing).
+        func offset(_ faded: UIImage, _ plain: UIImage, start: CGFloat, end: CGFloat, from: CGFloat = 0, scale: CGFloat) -> (shift: CGFloat, most: Double, columns: Int) {
+            let a = Self.gray(faded), b = Self.gray(plain)
+            let w = faded.cgImage!.width, h = faded.cgImage!.height
+            var samples: [(x: CGFloat, ratio: Double)] = []
+            for px in 0..<w {
+                var inkA = 0.0, inkB = 0.0
+                for py in 0..<h {
+                    inkA += 1 - Double(a[py * w + px]) / 255
+                    inkB += 1 - Double(b[py * w + px]) / 255
+                }
+                guard inkB > 1 else { continue }
+                let x = (CGFloat(px) + 0.5) / scale
+                let f = (x - start) / (end - start)
+                if f > 0.05, f < 0.95, x > from + 0.5 { samples.append((x, inkA / inkB)) }
+            }
+            var best = (shift: CGFloat(0), error: Double.infinity, most: 0.0)
+            for step in -100...100 {
+                let d = CGFloat(step) / 100
+                var error = 0.0, most = 0.0
+                for s in samples {
+                    let miss = abs(s.ratio - Double(min(max((s.x - d - start) / (end - start), 0), 1)))
+                    error += miss * miss
+                    most = max(most, miss)
+                }
+                if error < best.error { best = (d, error, most) }
+            }
+            return (best.shift, best.most, samples.count)
+        }
+        var notes: [String] = []
+        for scale: CGFloat in [3, 2] {
+            // The resting label's own fade, before the widening.
+            pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
+            if let fit = host.drawing, fit.fades {
+                prepare([host], scale: scale)
+                let faded = image(host, scale: scale)
+                host.plainLineForTest = true
+                prepare([host], scale: scale)
+                let plain = image(host, scale: scale)
+                host.plainLineForTest = false
+                prepare([host], scale: scale)
+                let own = offset(faded, plain, start: fit.leadWidth, end: fit.leadWidth + fadeWidth, scale: scale)
+                notes.append(String(format: "%.0fx own fade: shift %+.3f pt, most %.4f over %d columns", scale, own.shift, own.most, own.columns))
+                #expect(abs(own.shift) <= 0.05, "the resting fade lies \(own.shift) pt off at \(scale)x")
+            }
+            // The shared drawing's resting fade, mid-crossover.
+            var e: CGFloat = 0.3
+            while e < 1 {
+                pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+                if let crossover = pill.hostCrossoverForTest, crossover > 0.2, crossover < 0.8, pill.wideHostTailView != nil { break }
+                e += 0.05
+            }
+            guard let tail = pill.wideHostTailView as? HostLabel, let wide = pill.wideHostView as? HostLabel,
+                  let rest = tail.headFade?.rest else { continue }
+            let (alpha, unwound) = (wide.alpha, tail.headUnwound)
+            wide.alpha = 1
+            tail.headUnwound = 0
+            prepare([tail, wide], scale: scale)
+            var from: CGFloat = 0
+            if case .from(let index) = tail.part, let caret = tail.caretX(index) { from = caret }
+            let shared = offset(image(tail, scale: scale), image(wide, scale: scale), start: rest.start, end: rest.end, from: from, scale: scale)
+            (wide.alpha, tail.headUnwound) = (alpha, unwound)
+            notes.append(String(format: "%.0fx shared drawing's resting fade at e %.2f: asked %.3f to %.3f, shift %+.3f pt, most %.4f over %d columns",
+                                scale, e, rest.start, rest.end, shared.shift, shared.most, shared.columns))
+            #expect(abs(shared.shift) <= 0.05, "the shared drawing's resting fade lies \(shared.shift) pt off at \(scale)x")
+        }
+        Attachment.record(notes.joined(separator: "\n"), named: "fade-offsets-\(notSecure ? "warning" : url.count > 60 ? "faded" : "long").txt")
+    }
+
     /// A host too long for the resting pill, mid-crossover (a long host, and one behind the
     /// warning's symbol that turns into its words): the resting drawing (smaller) and the small
     /// pill's (whole, scaled to the same size) lie on each other letter for letter, baselines

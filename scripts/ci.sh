@@ -28,6 +28,8 @@
 # included, plus .github/ci-request.json), by "Plain CI", pushed to ci/<lane> (PLAIN_LANE or the
 # folder name). Nothing else: no history, no local.env, no signing config, no machine names.
 # The repository is public, and so are the run's logs and artifacts while they exist.
+# The run is looked at once every PLAIN_CI_POLL seconds (default 600, at least 30): the GitHub API
+# limit is shared by every lane.
 # Exit status: 0 when every job passed.
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
@@ -285,16 +287,20 @@ git push -q -f origin "${commit}:refs/heads/${branch}"
 print "ci: pushed $branch (${commit:0:10}); waiting for the run"
 run=$(find_run 60) || { print -u2 "ci: no run started for $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
-# Watched until GitHub says it is completed: `gh run watch` also ends on a passing API error (a 503
-# ended run 48577243189's watch mid-run, and the cleanup would then have cancelled the run). The
-# verdict is the run's conclusion, not the watch's exit status.
+# Polled until GitHub says it is completed, one status call every PLAIN_CI_POLL seconds (default
+# 600). Every lane shares the account's 5,000 API calls an hour, and `gh run watch --interval 30`
+# spent them fast enough to run them out (2026-12-10, 20:55). A failed call (an API error, a 503)
+# is only a missed look: the next poll tries again, so the cleanup never cancels a live run.
+# The verdict is the run's conclusion. Bounded at 7 h, past the workflow's own job limits.
 # (`run_status`: zsh's own `status` is read-only.)
-run_status="" tries=0
-while (( ++tries <= 20 )); do
-  gh run watch $run -R $repo --interval 30 >/dev/null 2>&1 || true
+poll=${PLAIN_CI_POLL:-600}
+[[ $poll == <-> ]] && (( poll >= 30 )) || { print -u2 "ci: PLAIN_CI_POLL must be a whole number of seconds, 30 or more"; exit 2; }
+run_status="" waited=0
+while (( waited < 25200 )); do
+  sleep $poll
+  (( waited += poll ))
   run_status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || run_status=""
   [[ $run_status == completed ]] && break
-  sleep 30
 done
 [[ $run_status == completed ]] || print -u2 "ci: could not follow run $run to its end"
 conclusion=""

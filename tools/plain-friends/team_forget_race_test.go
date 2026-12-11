@@ -98,7 +98,7 @@ func forgetAsk(t *testing.T, fx *teamFixture, p *testPerson, text string) {
 }
 
 func deviceQuestion(id, text string, fx *teamFixture) string {
-	return fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
+	return fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
 		id, text, fx.clock.now().Add(5*time.Second).Unix())
 }
 
@@ -128,7 +128,11 @@ func TestTeamForgetDuringTheCallKeepsNothing(t *testing.T) {
 					t.Error(err)
 				}
 			}
+			calls := ans.calls()
 			forgetAsk(t, fx, p, "does picture in picture work on my version")
+			if ans.calls() != calls+1 {
+				t.Fatal("the provider was not called: the delete never landed during the call")
+			}
 			for name, q := range map[string]string{
 				"turns":   `SELECT count(*) FROM assist_turns WHERE account = ?`,
 				"asks":    `SELECT count(*) FROM assist_asks WHERE account = ?`,
@@ -161,6 +165,9 @@ func TestTeamForgetBeforeTheCallCallsNothing(t *testing.T) {
 	}
 	if err := fx.deliver(p, deviceQuestion(proto.NewV4().String(), "where are my passwords", fx)); err != nil {
 		t.Fatal(err)
+	}
+	if n := fx.count(`SELECT count(*) FROM questions WHERE account = ? AND state = 'pending'`, p.id.String()); n != 1 {
+		t.Fatalf("the setup's question is not waiting for the assistant: %d", n)
 	}
 	help.before = func() {
 		if err := fx.deliver(p, forgetBody); err != nil {
@@ -253,6 +260,9 @@ func TestTeamForgetStopsAReplyOnItsWay(t *testing.T) {
 func TestTeamForgetBeforeTheNoteFlagsNothing(t *testing.T) {
 	fx, _, p := flagBot(t, true)
 	first := flagAsk(t, fx, p, "where are my favorites")
+	if n := fx.count(`SELECT count(*) FROM outbox WHERE account = ? AND kind = 'answer'`, p.id.String()); n != 1 {
+		t.Fatalf("the setup's AI answer was not written: %d", n)
+	}
 	if err := fx.deliver(p, forgetBody); err != nil {
 		t.Fatal(err)
 	}

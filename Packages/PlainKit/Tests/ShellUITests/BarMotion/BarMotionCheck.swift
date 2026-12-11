@@ -80,7 +80,12 @@ struct BarMotionCheck {
             // (the drawn rect is a frame behind, and a commit held up by the stall can carry a
             // model the probe never sampled): the same rule over that span, its finger's or its
             // progress's travel across the span and the 2 pt once per tick elapsed, counted from
-            // the samples' times. A frame on time keeps the rule above.
+            // the samples' times. A frame on time keeps the rule above. So a catch-up after a
+            // stall passes: the frame after the stall draws the bar's true travel over the
+            // stall's span in one step. That is what a stalled main thread shows on screen, not a
+            // fault of the bar, and it is intended (the lead's ruling of 2026-12-11). It is bounded
+            // by the span's own progress and by the cap below (a tenth of the frames, with the
+            // curve allowance), and a step past the span fails (`aCatchUpPastTheSpanFails`).
             if index > 1, s.time - last.time > 1.5 * tick || last.time - before.time > 1.5 * tick {
                 let ticks = max(1, (s.time - before.time) / tick - 1)
                 let fingerSpan = max(finger, abs(s.offset - before.offset))

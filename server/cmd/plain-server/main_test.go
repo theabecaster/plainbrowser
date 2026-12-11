@@ -137,3 +137,23 @@ func TestWordsEncode(t *testing.T) {
 		}
 	}
 }
+
+// --database never takes a flag as its URL: with --json anywhere, the
+// refusal is the JSON error object; without, a line on stderr. Neither
+// reaches the configuration or a database.
+func TestDatabaseValueIsNeverAFlag(t *testing.T) {
+	token := time.Now().UTC().Format("20060102") + "-database00000000"
+	none := func(string) string { return "" }
+	var out, errOut bytes.Buffer
+	code := command([]string{"ban", "@ana", "--rule", "3", "--reason", "account", "--database", "--json", "--op", token}, none, &out, &errOut)
+	want := `{"changed":null,"code":"invalid","message":"--database needs a value","ok":false,"op":"` + token + `","v":1}` + "\n"
+	if code != 1 || out.String() != want || errOut.Len() != 0 {
+		t.Fatalf("JSON: %d %q %q", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	code = command([]string{"log", "--database", "--limit", "3"}, none, &out, &errOut)
+	if code != 1 || out.Len() != 0 || errOut.String() != "plain-server: --database needs a value\n" {
+		t.Fatalf("plain: %d %q %q", code, out.String(), errOut.String())
+	}
+}

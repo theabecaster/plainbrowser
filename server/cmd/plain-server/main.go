@@ -50,7 +50,7 @@ func run(args []string) int {
 		return words(args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	if cmd != "serve" {
-		return command(args)
+		return command(args, os.Getenv, os.Stdout, os.Stderr)
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -125,20 +125,26 @@ func words(args []string, in io.Reader, out, errOut io.Writer) int {
 // command runs one owner command (operations 9.5) against the service's
 // own database and bucket, or, for a read-only one, against the database
 // that --database names.
-func command(args []string) int {
-	// --database <url>: another database, read only.
+func command(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	// A write with --json: every failure is one JSON object on stdout. Read
+	// from the arguments as given, before --database takes its value.
+	jsonWrite := ops.JSONWrite(args)
+	// --database <url>: another database, read only. Its value is never a
+	// flag (as no flag's is).
 	url, readOnly := "", false
 	var rest []string
+	var badDatabase bool
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--database" && i+1 < len(args) {
+			if strings.HasPrefix(args[i+1], "--") {
+				badDatabase = true
+			}
 			url, readOnly = args[i+1], true
 			i++
 			continue
 		}
 		rest = append(rest, args[i])
 	}
-	// A write with --json: every failure is one JSON object on stdout.
-	jsonWrite := ops.JSONWrite(rest)
 	// pool is the database once it is open: a failure after that looks the
 	// op's token up; before it, what stands is not known.
 	var pool *pgxpool.Pool
@@ -148,13 +154,16 @@ func command(args []string) int {
 			if pool != nil {
 				q = pool
 			}
-			ops.PrintJSONError(context.Background(), os.Stdout, rest, err, q)
+			ops.PrintJSONError(context.Background(), stdout, args, err, q)
 			return 1
 		}
-		fmt.Fprintln(os.Stderr, "plain-server:", err)
+		fmt.Fprintln(stderr, "plain-server:", err)
 		return 1
 	}
-	cfg, err := config.Load(os.Getenv)
+	if badDatabase {
+		return fail(errors.New("--database needs a value"))
+	}
+	cfg, err := config.Load(getenv)
 	if err != nil {
 		return fail(err)
 	}
@@ -179,9 +188,9 @@ func command(args []string) int {
 		return fail(errors.New("ban and unban need the bucket (PLAIN_BUCKET_*)"))
 	}
 	c := clock.System{}
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: os.Stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
-		Operator: strings.TrimSpace(os.Getenv("PLAIN_OPERATOR")), Notices: cfg.ModNotices, ServerEnv: cfg.Env, Version: version(),
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
+		Operator: strings.TrimSpace(getenv("PLAIN_OPERATOR")), Notices: cfg.ModNotices, ServerEnv: cfg.Env, Version: version(),
 		NoBucket: cfg.Bucket.Endpoint == "",
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.

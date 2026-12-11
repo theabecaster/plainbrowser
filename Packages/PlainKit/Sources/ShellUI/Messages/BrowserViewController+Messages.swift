@@ -839,7 +839,9 @@ extension BrowserViewController {
         // The page beside (or under) Messages now, and how many pages had been asked of it.
         let page = currentTab
         let pageRequests = page?.pageRequests
-        // And the post viewer's page, which is its own tab (Codex r58).
+        // And the post viewer's page, which is its own tab (Codex r58): asked for nothing
+        // meanwhile. Only its requests: a viewer closing when the card was tapped ends on its
+        // own, and the card then opens as it would have (Codex r59).
         let viewerPage = messagesUI.viewer.tab
         let viewerRequests = viewerPage?.pageRequests
         let scene = view.window?.windowScene
@@ -853,7 +855,7 @@ extension BrowserViewController {
             // any page asked of that tab, by whatever door (Codex r55).
             guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen,
                   self.currentTab === page, self.currentTab?.pageRequests == pageRequests,
-                  self.messagesUI.viewer.tab === viewerPage, self.messagesUI.viewer.tab?.pageRequests == viewerRequests else { return }
+                  viewerPage?.pageRequests == viewerRequests else { return }
             self.messagesOpenPostInPlain(post, from: controller)
         }
     }

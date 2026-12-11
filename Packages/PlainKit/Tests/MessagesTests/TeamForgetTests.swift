@@ -319,6 +319,24 @@ import Testing
         try await p.ben.engine.closeForTest()
     }
 
+    /// A phone's record of `chat`, for a failure message: its row, its messages' seqs, its list entry.
+    private func chatRecord(_ d: TestDevice, _ chat: String) async -> String {
+        let listed = await d.probe.conversations.first { $0.id == chat }
+        let entry = listed.map { "listed (waiting \($0.isWaitingForAccept), preview \($0.preview ?? "nil"))" } ?? "not listed"
+        guard let store = await d.engine.store else { return "no store; \(entry)" }
+        let row = try? await store.read { db -> String in
+            guard let row = try Row.fetchOne(
+                db, sql: "SELECT id, state, last_seq, ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [chat]
+            ) else { return "no row" }
+            let seqs = try Row.fetchAll(
+                db, sql: "SELECT seq FROM message WHERE conversation_id = ? AND seq IS NOT NULL ORDER BY seq", arguments: [row["id"] as Int64]
+            ).map { $0["seq"] as Int64 }
+            return "state \(row["state"] as Int64), last \(row["last_seq"] as Int64), ingest \(row["ingest_seq"] as Int64), "
+                + "cleared \(row["cleared_seq"] as Int64), seqs \(seqs)"
+        }
+        return "\(row ?? "read failed"); \(entry)"
+    }
+
     /// The newest seq a delete on `d` covers in `chat`, as `deleteConversation` reckons it.
     private func deleteThrough(_ d: TestDevice, _ chat: String) async -> Int64 {
         guard let store = await d.engine.store else { return 0 }
@@ -357,7 +375,13 @@ import Testing
             return team && ben
         }
         try await ana2.engine.deleteConversation(conversationID: p.benChat)
-        try await eventually("Ben's chat is gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.benChat } == false }
+        do {
+            try await eventually("Ben's chat is gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.benChat } == false }
+        } catch {
+            let first = await chatRecord(p.ana, p.benChat), second = await chatRecord(ana2, p.benChat)
+            Issue.record("Ben's chat on the first phone: \(first); on the second: \(second)")
+            throw error
+        }
         #expect(FileManager.default.fileExists(atPath: file.path), "another chat's delete erased the help log")
 
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)

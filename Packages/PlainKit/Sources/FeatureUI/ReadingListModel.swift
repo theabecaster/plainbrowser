@@ -139,6 +139,13 @@ public final class ReadingListModel {
         scheduleReload(after: .zero)
     }
 
+    /// Returns once the search or load scheduled when it is called has ended; one scheduled
+    /// during the wait is not awaited (tests: a fixed wait for the search's pause raced a loaded
+    /// Mac, as History's did).
+    func searchSettled() async {
+        await loadTask?.value
+    }
+
     private func scheduleReload(after delay: Duration) {
         loadTask?.cancel()
         generation += 1

@@ -4,6 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The bottom bar on regular iPhones feels overloaded (owner, 2026-12-11):** "on regular non duo
+  devices the bottom bar seems to overloaded, needs a redesign to feel more plain, but i also don't
+  want to remove the messages as i think that a major feature that needs a way to go into it easy,
+  so i like it down there. maybe the tab switcher toggle since you can already go by swiping up the
+  bar, but that also needs to somehow be designed to be intuitive, i showed it to a friend and he
+  had no idea swiping the bar would open the tab switcher. do this and beware some work was done
+  recently to fix that animation transition for that bar on those phones so do not break it with
+  the redesign ensure it is smooth at all times, look at git if you want or the lane that takes
+  care of it to not make the same mistakes that caused the issue that was fixed, also don't regress
+  the experience on the duo outer and inner screens or ipad (any other screen type)." In progress
+  on branch `phone-bar-plain`: Tabs leaves the phone bar (Back, the pill, Messages, More); a
+  grabber on the bar's top edge is the visible way to the switcher (tap, swipe up, hold for the
+  tabs menu); the page answers the swipe up from its first point; a quiet taught motion shows
+  the swipe a few times. The Duo's screens, iPad-size windows, the sidebar layouts and Start
+  are unchanged.
+
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.

@@ -136,8 +136,25 @@ extension XCTestCase {
         if alert.exists, alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
             XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
             XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "an alert where the text is small enough for the popover", file: file, line: line)
-            if let name { attachScreens(name) }
             let answerButton = alert.buttons[confirm].firstMatch
+            let cancelButton = alert.buttons["Cancel"].firstMatch
+            // Settled: read and shot once the alert has stopped growing in (duo-inner-ax5 once
+            // caught it part way, its Cancel cut by its edge).
+            var last = CGRect.null
+            for _ in 0..<20 {
+                let now = alert.frame.union(answerButton.frame).union(cancelButton.frame)
+                if now == last { break }
+                last = now
+                pause(0.15)
+            }
+            if let name { attachScreens(name) }
+            // Both answers whole inside the alert, on the screen: the message may scroll, never them.
+            let window = app.windows.firstMatch.frame
+            for button in [answerButton, cancelButton] {
+                let report = "\(button.label) \(button.frame), alert \(alert.frame), window \(window)"
+                XCTAssertTrue(alert.frame.insetBy(dx: -1, dy: -1).contains(button.frame), "an answer cut by the alert's edge: \(report)", file: file, line: line)
+                XCTAssertTrue(window.contains(button.frame), "an answer off the screen: \(report)", file: file, line: line)
+            }
             XCTAssertTrue(answerButton.exists && answerButton.isEnabled && answerButton.isHittable, "the alert's \(confirm) is dead", file: file, line: line)
             alert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)

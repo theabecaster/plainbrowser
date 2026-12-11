@@ -82,17 +82,20 @@ final class HomeScreenTests: XCTestCase {
         // not asserted. A new icon lands on the last Home Screen page, and SpringBoard zooms home,
         // scrolls to that page and bounces the icon in. During that it gives the icon a zero frame,
         // or one growing half off the screen's edge, and `isHittable` then records "Activation
-        // point invalid" instead of answering (both failures of 2026-12-10). So the icon is asked
-        // only once its frame lies wholly on the screen, until it can be hit. Only when that never
-        // comes (SpringBoard stayed on an earlier page) does one swipe left move toward it. No
-        // swipe first: on the last page a swipe left opens the App Library.
+        // point invalid" instead of answering (both failures of 2026-12-10). So `isHittable` is
+        // never asked: the icon is waited for on the screen, and the tap itself waits for
+        // SpringBoard to idle (those animations end) and finds the icon again before it touches.
+        // Only when the icon never comes (SpringBoard stayed on an earlier page) does a swipe left
+        // move toward it; a swipe waits for SpringBoard to idle too, so the check after it reads
+        // the page it stopped on. No swipe first: on the last page a swipe left opens the App
+        // Library.
         let icon = icons.firstMatch
-        var hittable = false
-        for swipes in 0..<2 where !hittable {
-            if swipes > 0 { springboard.swipeLeft() }
-            hittable = waitUntil(timeout: 30) { isWholeOnScreen(icon) && icon.isHittable }
+        var onScreen = waitUntil(timeout: 30) { isWholeOnScreen(icon) }
+        for _ in 0..<3 where !onScreen {
+            springboard.swipeLeft()
+            onScreen = waitUntil(timeout: 5) { isWholeOnScreen(icon) }
         }
-        XCTAssertTrue(hittable, "the icon can be tapped on its Home Screen page")
+        XCTAssertTrue(onScreen, "the icon is on the screen, on its Home Screen page")
         attachMainScreen("icon")
         icon.tap()
         // The web app loads the page on its own (a capture's pacing).

@@ -37,7 +37,8 @@ final class KeyEvent: UIPressesEvent {
     var onAction: (() -> Void)?
 
     init() {
-        watcher.onAction = { [unowned self] in
+        watcher.onAction = { [weak self] in
+            guard let self else { return }
             count += 1
             onAction?()
         }

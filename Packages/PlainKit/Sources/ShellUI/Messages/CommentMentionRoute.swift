@@ -451,15 +451,23 @@ import UIKit
 
     static func same(_ a: String, _ b: String) -> Bool { a.lowercased() == b.lowercased() }
 
-    /// `work`'s answer, or false once `limit` has passed (the work goes on, unheard).
+    /// `work`'s answer, or false once `limit` has passed (the work goes on, unheard). A route
+    /// cancelled first starts no work, and neither does a race already over when the work's task
+    /// gets its first turn (a cancelled task still runs its body: the 2026-12-11 tier 1 saw a
+    /// catch-up start after its route had ended).
     static func within(
         _ limit: Duration, wait: @escaping @MainActor (Duration) async -> Void, _ work: @escaping @MainActor () async -> Bool
     ) async -> Bool {
+        guard !Task.isCancelled else { return false }
         let race = Race()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 race.start(continuation)
-                race.add(Task { @MainActor in race.finish(await work()) })
+                // `add` runs in this turn, before the task's first: an answer by then cancels it.
+                race.add(Task { @MainActor in
+                    guard !Task.isCancelled else { return }
+                    race.finish(await work())
+                })
                 race.add(Task { @MainActor in
                     await wait(limit)
                     race.finish(false)

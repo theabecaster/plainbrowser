@@ -70,7 +70,8 @@ import UIKit
             _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
             signpost: CommentMentionSignpost
         ) {
-            let turn: @MainActor () -> Void = { [unowned self] in
+            let turn: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
                 let valid = check()
                 checks.append(valid)
                 guard valid else { return otherwise() }
@@ -96,7 +97,8 @@ import UIKit
         private(set) var deferredChats: [@MainActor () -> Void] = []
 
         func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool) {
-            let turn: @MainActor () -> Void = { [unowned self] in
+            let turn: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
                 let valid = check()
                 chatChecks.append(valid)
                 if valid { onChat?(conversationID) }
@@ -143,15 +145,17 @@ import UIKit
         init() { wire() }
 
         private func wire() {
-            window?.onChat = { [unowned self] id in chats.append(id ?? "Messages") }
+            window?.onChat = { [weak self] id in self?.chats.append(id ?? "Messages") }
         }
 
         func environment(
             accountWait: Duration = .seconds(5), catchUpWait: Duration = .seconds(5), chatWait: Duration = .seconds(5)
         ) -> CommentMentionRoute.Environment {
+            // Strong: the route's work may go on past the route, unheard (`within`), and past
+            // the test; the script holds no route, so nothing keeps itself alive.
             var environment = CommentMentionRoute.Environment(
-                account: { [unowned self] in account },
-                catchUp: { [unowned self] in
+                account: { [self] in account },
+                catchUp: { [self] in
                     log.append("catchUp")
                     onCatchUp?()
                     if storedAfterCatchUp { stored = true }
@@ -159,16 +163,16 @@ import UIKit
                     await gate.wait()
                     return heldAnswer
                 },
-                target: { [unowned self] tap in
+                target: { [self] tap in
                     log.append("target")
                     return stored ? CommentMentionTarget(host: tap.host, comment: tap.comment, page: CommentMentionRouteTests.page) : nil
                 },
-                stillValid: { [unowned self] _ in valid },
-                window: { [unowned self] in window },
-                chatPlace: { [unowned self] _ in chatPlace },
-                changes: { [unowned self] _ in changes },
+                stillValid: { [self] _ in valid },
+                window: { [self] in window },
+                chatPlace: { [self] _ in chatPlace },
+                changes: { [self] _ in changes },
                 accountWait: accountWait, catchUpWait: catchUpWait, chatWait: chatWait,
-                poll: { [unowned self] in
+                poll: { [self] in
                     polls += 1
                     // A poll's interval inside the route's bounded waits.
                     try? await Task.sleep(for: .milliseconds(5))
@@ -323,11 +327,11 @@ import UIKit
         let route = CommentMentionRoute(script.environment())
         // The look-up passes; the opening turn's check does not (a block lands in between).
         script.valid = true
-        script.onCatchUp = { [unowned script] in script.valid = true }
+        script.onCatchUp = { [weak script] in script?.valid = true }
         route.take(tap())
         try await settled(route)
         #expect(window.opened.count == 1)
-        script.onCatchUp = { [unowned script] in script.valid = false }
+        script.onCatchUp = { [weak script] in script?.valid = false }
         route.take(tap())
         try await settled(route)
         #expect(window.opened.count == 1)
@@ -431,12 +435,36 @@ import UIKit
         let script = Script()
         let window = try #require(script.window)
         window.isReadyForCommentMention = true
-        script.onCatchUp = { [unowned window] in window.mark = "tab 2" }
+        script.onCatchUp = { [weak window] in window?.mark = "tab 2" }
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
         try await settled(route)
         #expect(window.opened.isEmpty)
         #expect(script.chats.isEmpty)
+    }
+
+    /// The 2026-12-11 tier 1: a catch-up's task got its first turn after its route had ended
+    /// (a cancelled task still runs its body) and started the catch-up anyway. A route cancelled
+    /// in the turn it was taken starts none, and a race already over starts no work.
+    @Test func test31e_aRouteCancelledBeforeItsCatchUpBeginsStartsNone() async throws {
+        let script = Script()
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        route.cancel()
+        #expect(!route.isPending)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!script.log.contains("catchUp"), "\(script.log)")
+        let started = Script()
+        let race = Task { @MainActor in
+            await CommentMentionRoute.within(.seconds(5), wait: { _ in }) {
+                started.log.append("work")
+                return true
+            }
+        }
+        race.cancel()
+        #expect(await race.value == false)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(started.log.isEmpty, "a cancelled wait starts no work")
     }
 
     /// Codex code round 3, item 2: following a link or going Back in the same tab during the
@@ -446,7 +474,7 @@ import UIKit
         let window = try #require(script.window)
         window.isReadyForCommentMention = true
         // Same tab, no switcher, no address field: only what the person started moves.
-        script.onCatchUp = { [unowned window] in window.actions += 1 }
+        script.onCatchUp = { [weak window] in window?.actions += 1 }
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
         try await settled(route)
@@ -461,7 +489,8 @@ import UIKit
             let script = Script()
             let window = try #require(script.window)
             window.isReadyForCommentMention = true
-            script.onCatchUp = { [unowned window] in
+            script.onCatchUp = { [weak window] in
+                guard let window else { return }
                 if outcome == "another tab" { window.mark = "tab 2" } else { window.actions += 1 }
             }
             switch outcome {
@@ -622,7 +651,7 @@ import UIKit
             let script = Script()
             let window = try #require(script.window)
             script.caughtUp = false
-            if started { script.onCatchUp = { [unowned window] in window.actions += 1 } }
+            if started { script.onCatchUp = { [weak window] in window?.actions += 1 } }
             let route = CommentMentionRoute(script.environment())
             route.take(tap())
             if started {
@@ -804,7 +833,7 @@ import UIKit
     @Test func test31f_aSignOutAfterTheAccountStepCancelsTheRoute() async throws {
         let script = Script()
         script.window?.isReadyForCommentMention = true
-        script.onCatchUp = { [unowned script] in script.account = .elsewhere }
+        script.onCatchUp = { [weak script] in script?.account = .elsewhere }
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
         try await settled(route)
@@ -852,7 +881,7 @@ import UIKit
             let window = try #require(script.window)
             window.isReadyForCommentMention = true
             // The browser's count (`notePersonAction`), fed only by the window's watcher.
-            live.onAction = { [unowned window] in window.actions += 1 }
+            live.onAction = { [weak window] in window?.actions += 1 }
             script.onCatchUp = {
                 if input == "a key" { live.press(.began) } else { live.field.insertText("a") }
             }
@@ -873,7 +902,7 @@ import UIKit
         let script = Script()
         let window = try #require(script.window)
         window.isReadyForCommentMention = true
-        live.onAction = { [unowned window] in window.actions += 1 }
+        live.onAction = { [weak window] in window?.actions += 1 }
         script.onCatchUp = { live.field.text = "nytimes.com" }
         let route = CommentMentionRoute(script.environment())
         route.take(tap())

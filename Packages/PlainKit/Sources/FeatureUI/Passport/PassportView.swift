@@ -596,7 +596,9 @@ struct PassportHomeView: View {
                 .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Style.accent)
+            // Under its alert, no color, as the main buttons (`passportQuiet`).
+            .foregroundStyle(startFreshAsAlert == true ? Style.inkSecondary : Style.accent)
+            .animation(Motion.crossfadeAnimation, value: startFreshAsAlert == true)
             .opacity(home.isSettingUpAgain || home.leaving != nil || stalled ? 0.4 : 1)
             .accessibilityIdentifier("passportStartFresh")
             .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)

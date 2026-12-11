@@ -73,6 +73,17 @@ final class PassportDialogAnchorTests: XCTestCase {
         XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
     }
 
+    /// The plain Start Fresh under Try Again asks the same way, and is answered the same way.
+    func testThePlainStartFreshAsksFromItsButton() {
+        let app = launch("setup-many", ready: "passportStartFresh")
+        let button = app.buttons["passportStartFresh"]
+        XCTAssertTrue(button.isHittable, "Start Fresh can't be reached")
+        button.tap()
+        assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
+                     shot: "passport-startfresh-plain-confirm", alertAtLargeText: true)
+        XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
+    }
+
     /// The banned Passport's two buttons, each with its own question; Sign Out's answer works.
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")

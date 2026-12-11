@@ -34,10 +34,17 @@ struct PassportSetupStatus: View {
     var problem: SetupProblem?
     /// Centered, for the intro's step; leading, for a list row.
     var centered = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The Start Fresh alert is up: the mark loses its color too (`passportQuiet`).
+    @Environment(\.passportQuiet) private var quiet
 
     var body: some View {
+        // At the accessibility sizes the mark goes above the words: beside them it left the title
+        // too narrow for one word, and "Messages" broke as "Mes-sages" (matrix-o, 17 at AX5).
         let layout = centered
             ? AnyLayout(VStackLayout(alignment: .center, spacing: Spacing.s))
+            : typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s))
             : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
         layout {
             Group {
@@ -46,7 +53,8 @@ struct PassportSetupStatus: View {
                 } else if setup.isBusy {
                     ProgressView()
                 } else {
-                    Image(systemName: "exclamationmark.icloud").foregroundStyle(Style.accent).font(.title3)
+                    Image(systemName: "exclamationmark.icloud").foregroundStyle(quiet ? Style.inkSecondary : Style.accent).font(.title3)
+                        .animation(Motion.crossfadeAnimation, value: quiet)
                 }
             }
             .frame(minWidth: 24, minHeight: 24)

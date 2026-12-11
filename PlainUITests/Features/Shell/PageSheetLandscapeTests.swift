@@ -25,7 +25,10 @@ final class PageSheetLandscapeTests: XCTestCase {
         XCTAssertTrue(app.waitForFirstScreen())
         XCUIDevice.shared.orientation = .landscapeLeft
         let window = app.windows.firstMatch
-        XCTAssertTrue(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "the window turned")
+        // A window held at a size (an iPad's narrow windows) or a screen XCUIDevice does not turn
+        // (the Duo) stays upright: skipped below, never failed.
+        let turned = waitUntil(timeout: 5) { window.frame.width > window.frame.height }
+        try XCTSkipUnless(turned, "the window did not turn")
         // Compact in both: a phone on its side. A Pro Max on its side is regular in width and
         // shows the page sheet as the popover under More, which this does not change.
         try XCTSkipUnless(

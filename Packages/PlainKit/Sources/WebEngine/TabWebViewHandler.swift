@@ -77,6 +77,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
+        // A form's result waiting for the user's reload (a restore answered Don't Send, a page
+        // whose process ended) never sends the form on its own: WebKit loads the history item when
+        // the page's process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40).
+        // Only the user's reload, which ends the wait (`WebViewPool.reload`), sends it.
+        if tab.isAwaitingResubmit, action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
+            tab.heldFormResends &+= 1
+            decisionHandler(.cancel, preferences)
+            return
+        }
 
         // A local or custom-port http:// address loads as asked: the HTTPS try can't succeed
         // there and only left a blank page until it timed out (`keepsHTTPAsRequested`).

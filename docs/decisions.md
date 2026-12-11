@@ -369,10 +369,15 @@ Each entry: what was chosen, and why. Newest last.
   fetch so it wakes no suspended process.
 - **Restore checks itself:** if `interactionState` does not decode (WebKit drops it silently), the
   saved URL loads instead. A page that was a form result (POST) asks the shell before sending the
-  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload.
+  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload. While it
+  waits, a load that would send the form (POST or a form resubmit) is cancelled in the navigation
+  policy: WebKit loads the restored history item on its own when the page's process comes up
+  (measured 2026-12-10: after a "no", 40 times in 40). Only the user's reload ends the wait.
 - **A killed process is not always a crash.** A hidden tab's process kill (iOS reclaims suspended
   processes) discards the tab, so it restores in place. A visible tab reloads at once, or when the
-  app is active again; only those reloads count toward the crash-loop limit.
+  app is active again; only those reloads count toward the crash-loop limit. A visible form result
+  does not reload (it would send the form again): it waits for the user's reload, as a restored
+  one does.
 - **`window.close()`** closes only tabs a page opened.
 - **Scroll restore lag (measured):** WebKit copies the scroll position into the history item a few
   hundred ms after scrolling stops (not at 200 ms, always by 350 ms on the simulator). A tab

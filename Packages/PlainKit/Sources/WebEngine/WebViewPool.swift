@@ -2012,7 +2012,8 @@ public final class WebViewPool {
     /// A WebContent process ended. iOS kills suspended ones under memory pressure all the time;
     /// those are not crashes. A hidden tab becomes discarded (its history and scroll are still in
     /// the UI process) and restores in place on attach. A visible tab reloads now, or when the app
-    /// is active again; only those reloads count toward the crash-loop limit.
+    /// is active again; only those reloads count toward the crash-loop limit. A visible form result
+    /// does not reload: it waits for the user's reload (`isAwaitingResubmit`).
     func webContentProcessDidTerminate(_ tab: Tab) {
         if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
@@ -2041,6 +2042,16 @@ public final class WebViewPool {
     private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // Under a post frame there is no page to bring back.
         guard !tab.showsPostFrame else { return }
+        // A form's result reloads by sending the form again: it waits for the user's reload, as a
+        // restored one does. Not a reload of the crash loop's.
+        if tab.isFormResult || tab.isAwaitingResubmit {
+            tab.set(\.isAwaitingResubmit, true)
+            if restoringSessionStorage, let session = slot.lastSessionStorage {
+                // Back before the user's reload, which then finds it, as the crash loop's reload does.
+                slot.webView.restoreData(session) { _ in }
+            }
+            return
+        }
         guard crashLimiter.allow(tab.id) else {
             host?.pool(self, tabKeepsCrashing: tab)
             return

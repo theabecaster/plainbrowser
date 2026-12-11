@@ -90,8 +90,9 @@ public final class Tab: Identifiable {
     public internal(set) var loadFailures = 0
     /// Bumped when a new thumbnail is stored; read it with `WebViewPool.thumbnail(for:)`.
     public internal(set) var thumbnailRevision = 0
-    /// A restored form result is waiting: history is back but the page is not loaded. The shell
-    /// shows "Reload to send the form again"; `reload()` sends it.
+    /// A form result is waiting (restored with Don't Send, or its page's process ended): history
+    /// is back but the page is not loaded, and nothing sends the form on its own. The shell shows
+    /// "Reload to send the form again"; `reload()` sends it.
     public internal(set) var isAwaitingResubmit = false
     /// The page's zoom (1 is 100%), remembered per site. Change it with `zoomIn()`, `zoomOut()`
     /// and `resetZoom()`.

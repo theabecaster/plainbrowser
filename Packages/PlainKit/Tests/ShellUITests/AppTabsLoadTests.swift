@@ -17,10 +17,10 @@ import WebKit
 /// read too. A save whose background time ran out stops waiting, for a read or a slow write.
 ///
 /// No test here sleeps or polls: each wait is on the event itself (a task's end, a gate, or a hook
-/// the code calls when its waiters change). A wait that the code under test could leave hanging
-/// (a save that ignores its cancellation, while the test still holds a gate) also ends at a
-/// 30 s guard (`hangGuard`), a timer that only bounds a hang: it records the failure and the test
-/// goes on to open its gates, so the run ends. The suite's time limit stays as a last guard, for
+/// the code calls when its waiters change, or the save's own wrapper when it returns). Every such
+/// wait also ends at a 30 s guard (`hangGuard`), a timer that only bounds a hang (a save that
+/// ignores its cancellation while the test still holds a gate): it records the failure and the
+/// test goes on to open its gates, so the run ends. The suite's time limit stays as a last guard, for
 /// a whole test: the longest makes six guarded waits in a row.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
@@ -92,8 +92,7 @@ import WebKit
         #expect(!again.isSet)
         #expect(!saved.isSet)
         await gate.open()
-        #expect(await ends(save), "the first save returns once the write is done")
-        #expect(await ends(second), "the second save returns once the write is done")
+        await changes.until { saved.isSet && again.isSet }
         #expect(saved.isSet && again.isSet)
         await load.value
         let session = try await database.loadTabSession()
@@ -128,7 +127,7 @@ import WebKit
         // save stops waiting while the read is still held (a save that kept waiting would hold
         // here until the suite's time limit, since the gate opens only below).
         save.cancel()
-        #expect(await ends(save), "the cancelled save returns")
+        await changes.until { ended.isSet }
         #expect(ended.isSet)
         #expect(app.flushWaiters == 0)
         // The write after the read still goes once it is in.
@@ -777,7 +776,7 @@ import WebKit
         // The system's background time runs out (`BrowserSession.saveTabs` cancels its save):
         // it ends while the write is held.
         save.cancel()
-        #expect(await ends(save), "the cancelled save returns")
+        await changes.until { ended.isSet }
         #expect(ended.isSet, "the save stops waiting")
         release.signal()
         // The write still goes, with nothing else asking for it.
@@ -803,15 +802,17 @@ import WebKit
         keeper.snapshot = { _ in [SavedPrivateWindow(id: UUID(), tabs: [opened])] }
         keeper.load()
         await keeper.reading?.value
+        let changes = Changes()
         let ended = Flag()
         let save = Task {
             await keeper.saveNow()
             ended.isSet = true
+            changes.fire()
         }
         await gate.waitForArrival()
         // The write is under way and held: the time runs out.
         save.cancel()
-        #expect(await ends(save), "the cancelled save returns")
+        await changes.until { ended.isSet }
         #expect(ended.isSet, "the save stops waiting for the write")
         await gate.open()
         await keeper.lastWrite?.value
@@ -849,7 +850,8 @@ import WebKit
         await changes.until { keeper.isSaveWaitingForRead || ended.isSet }
         #expect(keeper.isSaveWaitingForRead)
         await gate.open()
-        #expect(await ends(save), "the save returns once the read is in and its write done")
+        await changes.until { ended.isSet }
+        #expect(ended.isSet, "the save returns once the read is in and its write done")
         guard case .windows(let saved) = await database.privateTabs.read() else {
             Issue.record("the private tabs file was not read back")
             return
@@ -881,28 +883,12 @@ import WebKit
             await changes.until { keeper.isSaveWaitingForRead || ended.isSet }
             #expect(keeper.isSaveWaitingForRead)
             save.cancel()
-            #expect(await ends(save), "the cancelled save returns")
+            await changes.until { ended.isSet }
             #expect(ended.isSet)
             #expect(!keeper.isSaveWaitingForRead)
         }
         await gate.open()
         await keeper.reading?.value
-    }
-
-    /// Whether `task` ends within `hangGuard`. Returns as soon as it ends; the guard only bounds a
-    /// task left hanging by a bug, so the test fails and still opens what it holds.
-    private func ends(_ task: Task<Void, Never>) async -> Bool {
-        let first = FirstOf()
-        return await withCheckedContinuation { continuation in
-            first.set(continuation)
-            Task { @MainActor in
-                await task.value
-                first.finish(true)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + hangGuard) {
-                MainActor.assumeIsolated { first.finish(false) }
-            }
-        }
     }
 
     /// A row the session read can't decode: the read fails, the saved session is still there.
@@ -982,17 +968,20 @@ import WebKit
     func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
         wait += 1
         let this = wait
-        var isGuardArmed = false
+        var hangCheck: DispatchWorkItem?
+        // A wait that ends first takes its guard with it.
+        defer { hangCheck?.cancel() }
         while !condition(), timedOutWait != this {
-            if !isGuardArmed {
-                isGuardArmed = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + hangGuard) { [weak self] in
+            if hangCheck == nil {
+                let check = DispatchWorkItem { [weak self] in
                     MainActor.assumeIsolated {
                         guard let self, self.wait == this else { return }
                         self.timedOutWait = this
                         self.fire()
                     }
                 }
+                hangCheck = check
+                DispatchQueue.main.asyncAfter(deadline: .now() + hangGuard, execute: check)
             }
             await withCheckedContinuation { waiters.append($0) }
         }
@@ -1007,19 +996,6 @@ import WebKit
 /// 30 s for our own pipelines).
 private let hangGuard: DispatchTimeInterval = .seconds(30)
 
-/// Resumes its continuation once, with the first answer (`ends`).
-@MainActor private final class FirstOf {
-    private var continuation: CheckedContinuation<Bool, Never>?
-
-    func set(_ continuation: CheckedContinuation<Bool, Never>) {
-        self.continuation = continuation
-    }
-
-    func finish(_ value: Bool) {
-        continuation?.resume(returning: value)
-        continuation = nil
-    }
-}
 
 private actor Counter {
     private var count = 0

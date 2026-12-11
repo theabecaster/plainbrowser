@@ -387,10 +387,12 @@ off": that forgets the AI's turns (`assist_turns`), not the reading log.
 
 When the person deletes the chat, their phone sends `team_forget`, and the bot deletes at once,
 for that account only:
-- the kept chat: `chats show` then answers `no chat kept for <account>`, and `chats list` drops it;
+- the kept chat, its flags included: `chats show` then answers `no chat kept for <account>`, and `chats list` drops it;
 - the AI thread and the device details shared with it;
 - a reply of yours still waiting to go (`chats reply`): it is not sent;
-- answers and replies still held in the outbox.
+- answers and replies still held in the outbox;
+- the memory of the last AI answer, so no later "wrong" or Send to Abe flags it. A `flag_log`
+  row holds no account, so it stays for its 30 days.
 
 It keeps the person's AI choice, their reports and your replies to them (`feedback` commands work
 as before), and the audit rows of your reads. Nothing is said in the chat. It works with reading
@@ -417,7 +419,7 @@ account's deletion, "delete my copy too". Otherwise as a `flag_log` row with met
 time, the flag and reason, and `meta` (article ids, build, language, prompt hash, moderation
 categories). No words and no account, so nothing deletes it for an account: it goes after its own
 30 days. Eval questions are never flagged. The last AI answer to each account is held in memory
-for the 10 minutes only; a restart forgets it.
+for the 10 minutes only; a restart, the account's deletion or "delete my copy too" forgets it.
 
 #### `plain-team flags [--operator <name>] --json`
 

@@ -151,7 +151,7 @@ func TestDeletingAnOlderDecisionLeavesTheActedDecisionsRev(t *testing.T) {
 		old = append(old, e.commentEvent(x).ID)
 	}
 	e.clock.Advance(85 * day)
-	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", e.commentRev(c), "--silent", "--reason", "a wave of spam")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--rev", e.commentRev(c), "--silent", "--reason", "a wave of spam")
 	e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "3", "--rev", e.commentRev(d))
 	silent, removed := e.commentEvent(c), e.commentEvent(d)
 	e.seen(ana, removed.ID, removed.Rev)

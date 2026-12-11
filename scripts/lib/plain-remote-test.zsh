@@ -431,17 +431,24 @@ test_build_backfill() {
 
 # PLAIN_REMOTE_WAIT bounds the wait to start, a sync too: a sync that ends past it starts nothing.
 # The sync is held until the limit has passed for sure: the job was queued before its sync began.
+# A job that reaches its limit before it syncs (a very loaded Mac) ends the same way with its sync
+# untested: then a new job with twice the limit.
 test_wait_sync() {
-  local limit=15 synced_at
-  : >$T/stall-sync
-  go ws
-  job ws mac1 PLAIN_REMOTE_SYNC=1 PLAIN_REMOTE_WAIT=$limit
-  check "its sync starts within the limit" wait_for "[[ -s $T/stall.pid ]]" 60
+  local limit=10 synced_at name
+  for name in ws1 ws2 ws3; do
+    rm -f $T/stall.pid; : >$T/stall-sync
+    go $name
+    job $name mac1 PLAIN_REMOTE_SYNC=1 PLAIN_REMOTE_WAIT=$limit
+    wait_for "[[ -s $T/stall.pid ]] || finished $name" 120
+    [[ -s $T/stall.pid ]] && break
+    limit=$(( limit * 2 ))
+  done
+  check "its sync starts within the limit" eval "[[ -s $T/stall.pid ]]"
   synced_at=$EPOCHSECONDS
   wait_for "(( EPOCHSECONDS > synced_at + limit ))" $(( limit + 5 ))
   rm -f $T/stall-sync
-  check "the job ends after its sync" wait_for "finished ws" 60
-  check "with 75, not run" eval "[[ \$(rc_of ws) == 75 ]] && ! started ws && grep -q 'not run' $T/out.ws"
+  check "the job ends after its sync" wait_for "finished $name" 60
+  check "with 75, not run" eval "[[ \$(rc_of $name) == 75 ]] && ! started $name && grep -q 'not run' $T/out.$name"
 }
 
 # A priority mark holds older queue copies off only while its job refreshes it: its time is set

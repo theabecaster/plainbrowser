@@ -115,13 +115,20 @@ extension MessagesEngine {
 
     /// Plain closed, in one step: the loops and transfers stopped. Returns their tasks (the
     /// stream, the outbox, every upload and download), taken in the same step, since stopping
-    /// them also forgets them.
+    /// them also forgets them; and an enrollment or sign-out under way, which may hold a store
+    /// it opened and has not handed over yet.
     func stopForShutDown() -> [Task<Void, Never>] {
-        let running = [streamTask, outboxTask].compactMap { $0 } + Array(uploadTasks.values) + Array(loadTasks.values)
+        var running = [streamTask, outboxTask, signOutTask, leavingTask].compactMap { $0 }
+        running += Array(uploadTasks.values) + Array(loadTasks.values)
+        if let enrolling = enrollTask { running.append(Task { _ = try? await enrolling.value }) }
         active = false
         stopLoops()
         return running
     }
+
+    /// Shut down: no loop runs again (a `setActive(true)` that waited for the boot starts them
+    /// anew) and nothing started off a path is under way.
+    var shutDownEnded: Bool { streamTask == nil && outboxTask == nil && workEnded }
 }
 
 /// A thread-safe one-way switch.
@@ -211,15 +218,22 @@ struct TestDevice: Sendable {
         await probe.stop()
         let engine = engine
         do {
+            // The boot first: it opens the store before the engine holds it.
+            let booted = Flag()
+            Task {
+                await engine.boot()
+                booted.set()
+            }
+            try await eventually("the boot to end") { booted.isSet }
             let running = await engine.stopForShutDown()
-            // Bounded: a transfer the server holds must not hang the run.
+            // Bounded: a call the server holds must not hang the run.
             let joined = Flag()
             Task {
                 for task in running { await task.value }
                 joined.set()
             }
             try await eventually("the loops and transfers to end") { joined.isSet }
-            try await eventually("the work under way to end") { await engine.workEnded }
+            try await eventually("the work under way to end") { await engine.shutDownEnded }
         } catch {
             Issue.record(error)
         }

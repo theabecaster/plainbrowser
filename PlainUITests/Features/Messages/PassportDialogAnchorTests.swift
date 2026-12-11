@@ -238,7 +238,10 @@ extension XCTestCase {
                 XCTFail("no point to tap away from the popover: \(report)", file: file, line: line)
                 return
             }
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
+            // From the window itself: the app's own frame on a phone with two screens (the Duo held
+            // open lists both) need not start where the window does (matrix-t, duo-inner).
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: screen.width / 2, dy: y - screen.minY)).tap()
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)
         XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)

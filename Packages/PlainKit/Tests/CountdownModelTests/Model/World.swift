@@ -561,11 +561,13 @@ struct Card: Hashable, Sendable {
     var missedContent = false
     /// A pushed card for a countdown this phone never holds (another key, §13.4 row 8, L9).
     var stray = false
-    /// A queue read to the head that began after Plain first saw this card has finished (row 8).
-    var readSince = false
-    /// Round 9 ghost: the local sequence number current when Plain first saw this card (a read
-    /// whose start lc is at least this began after).
+    /// Plain's card record (§13.4): the local sequence number current when Plain first saw this
+    /// card. A queue read whose start lc is at least this began after it (row 8, round 10: order
+    /// by lc only).
     var seenLc: Int?
+    /// Ghost (round 10), the oracle's own: the lc current when Plain first saw this card, written
+    /// by the event that saw it, never read by the reducer.
+    var traceSeenLc: Int?
     /// Ghost: a running Plain has seen this card since ActivityKit applied its start. False is the
     /// witness of residual R5: a start that completed after Plain died or was suspended (§13.9).
     var checked = true
@@ -621,7 +623,6 @@ enum NSEStage: Hashable, Sendable { case received, marked, removed }
 struct ReadInFlight: Hashable, Sendable {
     var lc: Int
     var head: Int
-    var seenAtStart: [Int]
 }
 
 struct WaitingTap: Hashable, Sendable {
@@ -662,10 +663,10 @@ struct Op: Hashable, Sendable {
     }
     enum Kind: Hashable, Sendable {
         case remAdd(fire: Int, redacted: Bool)
-        /// `decidedConsumed`: the outcome is consumed whatever the read-back (the late grace).
-        /// `stop`: a local stop's removal. `nse`: an NSE mark's removal. `delivered`: also remove
-        /// the delivered row.
-        case remRemove(decidedConsumed: Bool, stop: Bool, nse: Bool, delivered: Bool, andThen: Then?)
+        /// How its read-back is recorded (`Readback`; `.consumed`: whatever the read-back, as the
+        /// late grace and an NSE mark decide). `stop`: a local stop's removal. `delivered`: also
+        /// remove the delivered row.
+        case remRemove(Readback, stop: Bool, delivered: Bool, andThen: Then?)
         case cardEnd(Int, stop: Bool)
         case cardStart(id: Int, w: Int)
         /// A redraw (§13.4): the content and stamp read at the start, sent by the call; the view
@@ -752,9 +753,6 @@ struct Phone: Hashable, Sendable {
     /// Round 9: a local card start the system refused (its limit, an error); no new start until
     /// Plain next comes to the foreground (lead 2026-12-11). Answers and reminders go on.
     var startRefused = false
-    /// Round 9 ghosts (never reset): the reminder was consumed once (G8), and an add was made after.
-    var consumedEver = false
-    var addAfterConsumed = false
     var cards: [Card] = []
     var nextCardId = 1
     // Processes.
@@ -787,26 +785,21 @@ struct Phone: Hashable, Sendable {
     var unknownChangeRings = 0
     /// Ghost: every answer tap, with the moment this phone recorded, for the answer oracle.
     var tapLog: [TapRecord] = []
-    /// A queue read to the head finished (or timed out at `replyWait`) since the last tap (§13.2:
-    /// a tap is validated after it).
-    var readSinceTap = true
     /// Ghost: the `lc` of every chat cut this phone journaled (a block, a leave), for the oracle.
     var cutLcs: [Int] = []
     /// Ghost: the outbox actions the server refused (the event, not the reducer's decision).
     var refused: [Int] = []
-    /// Ghost: Plain ended an unmatched pushed card before a qualifying read (row 8).
-    var unmatchedEndedEarly = false
-    /// Round 9: the queue read in flight: the lc it took at its start, the log's head then, and
-    /// the cards Plain had seen then. One at a time; a crash or a timeout ends it.
+    /// Round 9: the queue read in flight: the lc it took at its start and the log's head then.
+    /// One at a time; a crash or a timeout ends it.
     var readInFlight: ReadInFlight?
-    /// Round 9 ghosts, by the events: the highest start lc of a finished read or a read
-    /// timeout's marker (the next lc then): a tap with a lower lc may be validated. And the
-    /// highest start lc of a read that reached its head (row 8). Maxima, not lists, so equal
-    /// states dedup.
-    var lastReadLc = -1
-    var lastFullReadLc = -1
-    /// Round 9 ghost: a tap was validated before a read that began after it finished.
-    var drainedBeforeRead = false
+    /// Round 10, order by lc only (§13.2, §13.7): the highest start lc of a queue read that
+    /// finished, or a read timeout's marker (the next lc then). A journal tap is validated only
+    /// when this is above its lc. And the highest start lc of a read that reached its head: an
+    /// unmatched pushed card goes once this is at least its `seenLc` (§13.4 row 8).
+    var readLc = -1
+    var fullReadLc = -1
+    /// Round 10: the oracle's own trace (ghost), written only by ghost code at the events.
+    var trace = Trace()
     /// Ghost: a card of the countdown appeared while a Can't's stop held (how), for
     /// `noCardAfterCant`; and the cards live when the stop was taken.
     var cardAfterCant: String?
@@ -866,6 +859,40 @@ struct TapRecord: Hashable, Sendable {
     var lostAtSignOut = false
     /// Round 9 ghost: made on the delivered reminder's row (§13.7: if it answers nothing, the row goes).
     var fromRow = false
+    /// Round 10 ghost, written by its drain from the trace: when it was validated, a queue read
+    /// that began after it had finished (or timed out), or no read was owed (not signed in, the
+    /// countdown not accepted). False is a failure of `tapValidatedAfterItsRead`.
+    var readFirst = true
+}
+
+/// Round 10: the oracle's own trace of what happened on a phone, kept apart from the reducer's
+/// fields so a check never compares the reducer with itself. Written only by ghost code at the
+/// events (a read starts, finishes or times out; a card is first seen; a call is issued; the
+/// reminder's record is written), never read by the reducer. Maxima and flags, not lists, so
+/// states the reducer cannot tell apart stay equal for the search's dedup.
+struct Trace: Hashable, Sendable {
+    /// The lc the queue read in flight took at its start.
+    var readStart: Int?
+    /// The highest lc a finished read (its start lc) or a read timeout (the next lc then) covers:
+    /// a tap with a lower lc may be validated.
+    var readDone = -1
+    /// The highest start lc of a read that reached its head (row 8).
+    var fullReadDone = -1
+    /// The reminder's record was written consumed (G8), and later written as something else.
+    var consumed = false
+    var leftConsumed = false
+    /// An add was issued after the record was written consumed.
+    var addAfterConsumed = false
+    /// Plain issued the end of an unmatched pushed card before a qualifying read, other than by
+    /// row 8a, a stop or sign-out (§13.4 row 8).
+    var unmatchedEndedEarly = false
+}
+
+extension Phone {
+    /// Ghost: the trace's view of a record write (called by the three writers of `rem`).
+    mutating func traceRem(_ new: Rem) {
+        if new == .consumed { trace.consumed = true } else if trace.consumed { trace.leftConsumed = true }
+    }
 }
 
 /// S's sending phone (`Config.senderPhone`): skew 0, always sampled, no Hide or sign-out (those

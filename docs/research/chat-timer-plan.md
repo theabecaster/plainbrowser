@@ -1770,7 +1770,15 @@ disagree, the model says what Plain does, and the prose is fixed.
   (ghosts `readsDone`, `seenLc`; property `tapValidatedAfterItsRead`); a notification action that
   answers nothing takes its row (`notifTap`, property `rowGoesWhenActionAnswersNothing`); consumed
   stays consumed, checked on its own (`consumedStaysConsumed`, now §13.3 row 6's property); a
-  refused card start waits for the next foreground.
+  refused card start waits for the next foreground. Round 10 (lead 2026-12-11, a restructure with
+  no change to the rules above): the effects are one reconcile, a pure `desired` (the reminder
+  request, the row, the cards, the record, from durable facts and the clock) and one diff against
+  what the system holds, run by every trigger; a removal's lock-free path is a property of the
+  call, not a separate decision. The reminder's record has three writers (the intent, the call's
+  result, the read-back), S's too. Order is by `lc` only: a tap is validated once a read whose
+  start `lc` is above its own has finished, and an unmatched card qualifies once a read reached
+  the head from at least its `seenLc`. The properties read a ghost trace the events append to,
+  never the reducer's own fields.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million

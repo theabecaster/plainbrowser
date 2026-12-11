@@ -85,10 +85,11 @@ extension World {
             for c in ph.cards where c.drawn.buttons && c.drawnWall >= c.staleWall {
                 out.append(Failure(property: "staleHidesButtons", phone: p, detail: "card \(c.id) was drawn stale with buttons"))
             }
-            if ph.drainedBeforeRead {
-                out.append(Failure(property: "tapValidatedAfterItsRead", phone: p, detail: "a tap was validated before a read that began after it finished (§13.7)"))
+            // Round 10: from the trace, never the reducer's own order fields.
+            if let m = ph.tapLog.first(where: { $0.drained != nil && !$0.readFirst }) {
+                out.append(Failure(property: "tapValidatedAfterItsRead", phone: p, detail: "tap \(m.lc) was validated before a read that began after it finished (§13.7)"))
             }
-            if ph.unmatchedEndedEarly {
+            if ph.trace.unmatchedEndedEarly {
                 out.append(Failure(property: "unmatchedKeptUntilRead", phone: p, detail: "an unmatched pushed card was ended before a qualifying read (row 8)"))
             }
             // Each answer action reaches the server at most once, with the value tapped (round 6:
@@ -128,10 +129,11 @@ extension World {
             }
             // Round 9: consumed stays consumed (G8): no record leaves it, and no add is made after,
             // across crashes, extensions and sign-out (an add already made is R1's).
-            if ph.addAfterConsumed {
+            // Round 10: from the trace of the record's writes and the calls issued.
+            if ph.trace.addAfterConsumed {
                 out.append(Failure(property: "consumedStaysConsumed", phone: p, detail: "an add was made after the reminder was consumed"))
             }
-            if ph.consumedEver, ph.account == .r, [Rem.none, .armed].contains(ph.rem) || { if case .arming = ph.rem { true } else { false } }() {
+            if ph.trace.leftConsumed {
                 out.append(Failure(property: "consumedStaysConsumed", phone: p, detail: "the record left consumed: \(ph.rem)"))
             }
             // L8 (round 8): a pushed card shows only what the server's channel published; Plain
@@ -212,7 +214,7 @@ extension World {
         return runs(p) && ph.sampled && !ph.signOutOpen && !ph.removalInFlight && ph.waiting.isEmpty
             && ph.op == nil && ph.fastOp == nil && !ph.fastRedraw && ph.lock == nil && ph.nse == nil
             && ph.nCalls.isEmpty && ph.aCalls.isEmpty
-            && !stopWork(p) && ph.journal.isEmpty && queueWork(p, cfg) == nil
+            && !stopWork(p, cfg) && ph.journal.isEmpty && queueWork(p, cfg) == nil
     }
 
     func quiescentFailures(_ p: Int, _ cfg: Config) -> [Failure] {
@@ -233,8 +235,9 @@ extension World {
             return out
         }
         let f = fold(p, cfg)
-        // Row 8: an unmatched pushed card goes once a qualifying read has reached the head.
-        for c in ph.cards where c.pushed && c.readSince && (c.stray || !f.held) {
+        // Row 8: an unmatched pushed card goes once a qualifying read has reached the head (from
+        // the trace: a read that began at or after the lc Plain first saw it).
+        for c in ph.cards where c.pushed && (c.stray || !f.held) && ph.trace.fullReadDone >= (c.traceSeenLc ?? Int.max) {
             fail("unmatchedEndsAfterRead", "card \(c.id) is still live after a qualifying read (row 8)")
         }
         guard let n = now(p) else { return out }

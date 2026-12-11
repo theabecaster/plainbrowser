@@ -608,6 +608,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountNoConsent)
 		return Outcome{}, nil
 	}
+	// Every provider call made for this question (its moderation, its
+	// embedding, the answer, the reply's moderation) runs under pctx: it is
+	// registered before the first check, so a withdrawal or a delete of the
+	// chat that commits after that check cancels it (cancelCalls), and each
+	// call checks the consent and the chat generation again first (stillOn,
+	// or its reservation). The database's own work keeps ctx.
+	pctx, untrack := s.track(ctx, q.Account)
+	defer untrack()
 	ok, err := ChatCurrent(ctx, s.db, q)
 	if err != nil {
 		return Outcome{}, err
@@ -737,7 +745,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	var merr error
 	switch {
 	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget:
-		m, merr = s.moderate(ctx, ev, q.Text, deadline, tr)
+		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
+			return Outcome{}, err
+		}
+		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr)
 		moderated = merr == nil
 	case s.mod != nil:
 		noTime = true // too late to moderate: never to the model unmoderated
@@ -768,7 +779,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	// The configured retrieval (embed.go): an embedding only here, after
 	// consent and moderation. The eval's retrieval fault stops here.
-	if s.retrieve(ctx, q, ev, tr, h, &req, thread, moderated, start, deadline) {
+	if s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline) {
 		return Outcome{}, nil
 	}
 
@@ -779,12 +790,12 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			r = *ev.Reply
 		}
 		tr.raw(r)
-		return s.finish(ctx, q, ev, tr, h, req, r, start, deadline)
+		return s.finish(ctx, pctx, q, ev, tr, h, req, r, start, deadline)
 	}
 
 	// Everything from here, the wait for a call slot included, runs under the
 	// question's deadline.
-	dctx, cancel := context.WithDeadline(ctx, deadline)
+	dctx, cancel := context.WithDeadline(pctx, deadline)
 	defer cancel()
 	slotTimer := time.NewTimer(SlotWait)
 	select {
@@ -813,8 +824,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// Consent is checked again right before dispatch, in the reservation's
 	// own transaction, and the call can be cancelled by a revocation or a
 	// deletion while it runs.
-	cctx, done := s.track(dctx, q.Account)
-	defer done()
+	cctx := dctx // registered with the account's calls since the first check (pctx)
 	// The reservation runs under the question's deadline too.
 	callID, perAttempt, capped, err := s.reserve(dctx, q, ev, req, now)
 	if err != nil {
@@ -902,15 +912,20 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil // past the deadline: send nothing, store nothing
 	}
-	return s.finish(ctx, q, ev, tr, h, req, reply, start, deadline)
+	return s.finish(ctx, pctx, q, ev, tr, h, req, reply, start, deadline)
 }
 
 // finish runs the reply's moderation and the output checks, and keeps the
-// answered turn.
-func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
+// answered turn. pctx is the question's provider context (handle).
+func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
 	if s.mod != nil {
+		// The chat may have been deleted (or consent withdrawn) during the call:
+		// then its reply goes to no provider.
+		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
+			return Outcome{}, err
+		}
 		// Fail closed: a reply that could not be moderated is not sent.
-		m, merr := s.moderate(ctx, ev, reply.Text, deadline, tr)
+		m, merr := s.moderate(pctx, ev, reply.Text, deadline, tr)
 		switch {
 		case merr != nil:
 			s.count(ctx, start, CountModerationError)
@@ -963,6 +978,25 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 	}
 	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Reason: c.DeviceReason, Deadline: deadline, AI: c.Model,
 		Meta: s.flagMeta(q, req.Lang, req, nil)}, nil
+}
+
+// stillOn reports whether a provider call for q may go now: its provider
+// context not cancelled (a withdrawal or a delete since), and the consent
+// and the chat generation still q's (ChatCurrent). Not: counted and traced
+// as no consent.
+func (s *Service) stillOn(ctx, pctx context.Context, q Question, tr *Trace, start time.Time) (bool, error) {
+	ok := pctx.Err() == nil
+	if ok {
+		var err error
+		if ok, err = ChatCurrent(ctx, s.db, q); err != nil {
+			return false, err
+		}
+	}
+	if !ok {
+		tr.at(StageConsent, "withdrawn or deleted")
+		s.count(ctx, start, CountNoConsent)
+	}
+	return ok, nil
 }
 
 // questionDeadline is the earliest of the question's expiry (sent + 5 s, from

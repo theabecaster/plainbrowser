@@ -49,6 +49,8 @@ extension MessagesService {
     /// The chat with Plain Team was deleted on another phone (the engine's `teamHelpEraseOwed`):
     /// the help chats held here end, and this account's help log is erased, off the main thread;
     /// then it is owed no more. "Deleting it removes it from all your devices" (docs/privacy.md).
+    /// A removal that fails for any reason but a file already gone leaves it owed: the next
+    /// launch, or the next delete from another phone, tries again.
     func eraseTeamHelpIfOwed() {
         // One at a time; a request that comes meanwhile runs once more after it.
         if teamHelpErasing {
@@ -69,7 +71,23 @@ extension MessagesService {
         // Not ready (signing in): the account's next ready asks again.
         guard let token = await backend.teamHelpEraseOwed(), let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
         onTeamChatCleared?()
-        await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }.value
+        let removed = await Task.detached(priority: .utility) { MessagesService.removeHelpLog(url) }.value
+        guard removed else { return }
         await backend.teamHelpErased(token)
+    }
+
+    /// Removes the help log; true when it is gone, also when there was none. Any other failure
+    /// (permissions, an I/O error) is false.
+    nonisolated static func removeHelpLog(_ url: URL) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            return true
+        } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            return true
+        } catch {
+            return false
+        }
     }
 }

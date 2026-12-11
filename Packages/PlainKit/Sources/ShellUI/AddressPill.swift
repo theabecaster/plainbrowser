@@ -706,17 +706,21 @@ final class AddressPill: UIView {
         }
         guard shared > 0 else { return nil }
         // The heads, in the small pill's drawing's points: the resting fade mapped from the
-        // resting label's (both draw the same full-size line, scaled, their ends together), and
-        // the drawing's own cut and fade. Past both, the two show the line alike.
+        // resting label's, and the drawing's own cut and fade. Past both, the two show the line
+        // alike. The resting fade maps the way the widening places the two labels
+        // (`applyHostWidening`): their drawn ends together, the resting one scaled by the ratio of
+        // their letter sizes, the same in every frame. So the shared drawing fades the head where
+        // the resting drawing faded it on screen. (Mapped by the lines' advances instead, it lay
+        // a line's trailing bearing off, a third of a point: the fade a few percent too strong.)
         var head: HostLabel.HeadFade?
         if restDrawing.fades || wideDrawing.fades {
             let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
             var rest: HostLabel.HeadFade.Span?
             if restDrawing.fades {
-                func wideX(_ x: CGFloat) -> CGFloat {
-                    let fullSize = (x - hostLabel.lineOrigin) / restDrawing.scale - restDrawing.natural + wideDrawing.natural
-                    return wideHost.lineOrigin + fullSize * wideDrawing.scale
-                }
+                let restEnd = hostLabel.bounds.width - hostLabel.drawnTrailingInset
+                let wideEnd = wideHost.bounds.width - wideHost.drawnTrailingInset
+                let ratio = (wideHost.fit?.scale ?? 1) / (hostLabel.fit?.scale ?? 1)
+                func wideX(_ x: CGFloat) -> CGFloat { wideEnd + (x - restEnd) * ratio }
                 rest = .init(start: wideX(restDrawing.leadWidth), end: wideX(restDrawing.leadWidth + fadeWidth))
             }
             let own = wideDrawing.fades ? wideDrawing.leadWidth + fadeWidth : 0
@@ -3080,8 +3084,17 @@ final class HostLabel: UILabel {
         let width: Int
         let height: Int
         let space: CGColorSpace
+        /// How the target resamples images (an emoji's glyphs are images): the same here.
+        let interpolation: CGInterpolationQuality
+
+        #if DEBUG
+        /// Text settings the tests try on a canvas, to find which of them the target holds:
+        /// "position", "quantize", "smooth" (on or off); "interpolation" (a raw value).
+        nonisolated(unsafe) static var settingsForTest: [String: Int] = [:]
+        #endif
 
         init?(label: HostLabel, target: CGContext) {
+            interpolation = target.interpolationQuality
             // The context's CTM: a bitmap's own mapping, rows from the bottom, as a bitmap of our
             // own has. A layer's backing reports a device space flipped from it by a whole number
             // of rows (`userSpaceToDeviceSpaceTransform`), the same pixels the other way up; a
@@ -3102,7 +3115,8 @@ final class HostLabel: UILabel {
             self.space = space
             #if DEBUG
             label.headMappingsForTest = Array(label.headMappingsForTest.suffix(11))
-                + ["ctm \(target.ctm) device \(device) box \(box) bounds \(label.bounds) scale \(label.contentScaleFactor)"]
+                + ["ctm \(target.ctm) device \(device) box \(box) bounds \(label.bounds) scale \(label.contentScaleFactor) "
+                    + "interpolation \(target.interpolationQuality.rawValue) space \(String(describing: target.colorSpace?.name))"]
             #endif
         }
 
@@ -3119,6 +3133,25 @@ final class HostLabel: UILabel {
                 // number of pixels apart, so every edge falls where it falls in the target.
                 context.translateBy(x: -box.minX, y: -box.minY)
                 context.concatenate(device)
+                context.interpolationQuality = interpolation
+                #if DEBUG
+                let settings = Self.settingsForTest
+                if let on = settings["position"] {
+                    context.setAllowsFontSubpixelPositioning(on != 0)
+                    context.setShouldSubpixelPositionFonts(on != 0)
+                }
+                if let on = settings["quantize"] {
+                    context.setAllowsFontSubpixelQuantization(on != 0)
+                    context.setShouldSubpixelQuantizeFonts(on != 0)
+                }
+                if let on = settings["smooth"] {
+                    context.setAllowsFontSmoothing(on != 0)
+                    context.setShouldSmoothFonts(on != 0)
+                }
+                if let raw = settings["interpolation"], let quality = CGInterpolationQuality(rawValue: Int32(raw)) {
+                    context.interpolationQuality = quality
+                }
+                #endif
                 UIGraphicsPushContext(context)
                 draw(context)
                 UIGraphicsPopContext()

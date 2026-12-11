@@ -205,19 +205,78 @@ final class CommentMentionTapTests: XCTestCase {
     // MARK: Wide
 
     /// Row 40: a wide window (the Duo's inner screen, an iPad) opens the page in the focused pane,
-    /// the thread as the centered form sheet.
+    /// the thread as the centered form sheet; the other pane keeps its page. The split is Page A
+    /// beside Page B, B focused (Open in Other Pane); the card's page takes B's pane.
     func test40_aWideWindowOpensInTheFocusedPane() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = launch(thread: "shared", later: true)
-        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 600, "needs a wide window (Wide test plan)")
+        let window = app.windows.firstMatch
+        try XCTSkipUnless(window.frame.width >= 600, "needs a wide window (Wide test plan)")
         app.go(to: server.address("/a"), heading: "Page A")
+        app.pickInTabsMenu("menu.newTab")
+        app.go(to: server.address("/b"), heading: "Page B")
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 5))
+        pill.press(forDuration: 1.0)
+        let otherPane = app.buttons["menu.otherPane"].firstMatch
+        XCTAssertTrue(otherPane.waitFor(timeout: 5), "Open in Other Pane is in the page menu")
+        otherPane.tap()
+        let pageA = app.webViews.staticTexts["Page A"].firstMatch
+        let pageB = app.webViews.staticTexts["Page B"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 10) { pageA.exists && pageB.exists && pageA.frame.maxX <= pageB.frame.minX }, "Page A beside Page B")
+        XCTAssertTrue(waitUntil(timeout: 10) { (pill.value as? String)?.hasSuffix("/b") == true }, "B's pane has the focus")
+        let paneB = pageB.frame.minX
+
         tapRow()
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
         XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
-        let window = app.windows.firstMatch.frame
         let form = sheet(app).frame
-        XCTAssertLessThan(form.width, window.width, "a centered form sheet, not the whole window")
+        XCTAssertLessThan(form.width, window.frame.width, "a centered form sheet, not the whole window")
         attachEveryScreen("wide-found")
+        closeSheet(app)
+        let page = app.webViews.staticTexts["Long Read"].firstMatch
+        XCTAssertTrue(page.waitFor(timeout: 30), "the card's page loads")
+        XCTAssertGreaterThanOrEqual(page.frame.minX, paneB - 1, "in the focused pane, where Page B was")
+        XCTAssertTrue(pageA.exists && pageA.frame.maxX <= page.frame.minX, "the other pane keeps Page A")
+        XCTAssertFalse(pageB.exists, "the focused pane shows the card's page now")
+        attachEveryScreen("wide-page")
+    }
+
+    /// Row 40, several windows (iPad): the route opens in the window in front when it runs; the
+    /// other window keeps its page and gets no tab.
+    func test40_twoWindowsOpenInTheFrontWindow() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let app = launch(thread: "shared", later: true)
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        let open = app.buttons["menu.newWindow"].firstMatch
+        try XCTSkipUnless(open.waitFor(timeout: 3), "the system takes no new window here")
+        open.tap()
+        let field = app.textFields["searchField"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 10) { field.exists && field.hasKeyboardFocus && !app.webViews.staticTexts["Page A"].exists },
+                      "the new window opened on search, in front")
+        field.typeText(server.address("/b") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].firstMatch.waitFor(timeout: 10), "the front window's own page")
+
+        tapRow()
+        XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
+        XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        attachEveryScreen("windows-found")
+        closeSheet(app)
+        expectPage(app)
+        // The first window: still Page A, and no tab for the card's page.
+        app.buttons["more"].firstMatch.tap()
+        let others = app.buttons["menu.otherWindows"].firstMatch
+        XCTAssertTrue(others.waitFor(timeout: 3), "More lists the other windows")
+        others.tap()
+        let first = app.buttons["menu.window.0"].firstMatch
+        XCTAssertTrue(first.waitFor(timeout: 3), "the first window is in the list")
+        first.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 10), "the first window came forward with its page")
+        app.buttons["tabs"].firstMatch.tap()
+        let cards = app.descendants(matching: .any).matching(identifier: "tabCard")
+        XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 1 }, "the first window has its one tab, none for the card")
+        attachEveryScreen("windows-first")
     }
 }
 #endif

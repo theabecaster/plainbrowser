@@ -180,7 +180,8 @@ actor MessagesEngine: MessagesBackend {
     /// A forced write is owed: the write after the one under way writes whatever it holds.
     var snapshotForced = false
     /// The queue batch being processed; the next waits for it.
-    var processGate: Task<Void, Never>?
+    /// Waits for it to end (a wait on its task, which `spawn` registered).
+    var processGate: (@Sendable () async -> Void)?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
     /// Read receipts for messages that landed in the conversation on screen, flushed with the
@@ -226,9 +227,9 @@ actor MessagesEngine: MessagesBackend {
     /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
     /// (several people nearby may add the same phone).
     var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
-    var scanContinuations: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
+    let scanContinuations = Continuations<CodeScan>()
     /// Told the account id of each person who accepts this account's request, live.
-    var acceptContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
+    let acceptContinuations = Continuations<String>()
 
     // The profile's photo, read once from its file (`MessagesEngine+Profile`).
     var profilePhoto: Data?
@@ -236,14 +237,9 @@ actor MessagesEngine: MessagesBackend {
     var profileSyncing = false
     /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
     var accountDataSyncs = 0
-    /// One-shot work a connect, a row or an accept starts off its path (`startSideWork`), still
-    /// under way or waiting for its rest: a history read or a settings or profile sync, a request
-    /// recheck, owed statements, a DM's own accept, the name after an accept, a photo or group
-    /// photo upload pass, the transfers that are due. Tests wait for it to end before they check
-    /// that something did not happen, instead of waiting on the clock. Under a lock, so work a
-    /// database write starts (`saveChain`, nonisolated) counts too.
-    let sideWork = SideWorkCount()
-    var sideWorkRunning: Int { sideWork.value }
+    /// Every task this engine starts, registered as it starts (`spawn`): the one owner that
+    /// `close` and Sign Out end them through.
+    nonisolated let tasks = EngineTasks()
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.
@@ -274,7 +270,7 @@ actor MessagesEngine: MessagesBackend {
     var publishRequested: UInt64 = 0
     var publishCovered: UInt64 = 0
     var publishPump: Task<Void, Never>?
-    var publishWaiters: [(target: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var publishWaiters: [(target: UInt64, done: Waiter)] = []
     /// Tests only: called in each round of `publishAll` before its read (false: the read fails)
     /// and between its read and its lists going out.
     var publishHook: (@Sendable (PublishStage) async -> Bool)?
@@ -300,12 +296,12 @@ actor MessagesEngine: MessagesBackend {
     var historyFlushAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
     var historyFlushPasses: UInt64 = 0
-    var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var historyFlushWaiters: [(pass: UInt64, done: Waiter)] = []
     var historyReading = false
     var historyReadAgain = false
     /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
-    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var historyReadWaiters: [(pass: UInt64, done: Waiter)] = []
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).
@@ -408,7 +404,9 @@ actor MessagesEngine: MessagesBackend {
     /// batch is published, with the message.
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
-    private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
+    /// Whoever listens to `events()`: kept under a lock, so a listener comes and goes without a
+    /// task of its own.
+    private let continuations = Continuations<MessagesBackendEvent>()
 
     deinit { try? FileManager.default.removeItem(at: scratchFolder) }
 
@@ -425,14 +423,15 @@ actor MessagesEngine: MessagesBackend {
 
     nonisolated func events() -> AsyncStream<MessagesBackendEvent> {
         AsyncStream { continuation in
-            let key = UUID()
-            continuation.onTermination = { _ in Task { await self.removeContinuation(key) } }
-            Task { await self.addContinuation(key, continuation) }
+            let key = continuations.add(continuation)
+            continuation.onTermination = { [continuations] _ in continuations.remove(key) }
+            // The state as it is now. A closed engine sends none; a Sign Out's erase that
+            // closed it for a moment sends the state it leaves to every listener.
+            spawnOff { await $0.greet(continuation) }
         }
     }
 
-    private func addContinuation(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
-        continuations[key] = continuation
+    private func greet(_ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         await boot()
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
@@ -444,10 +443,8 @@ actor MessagesEngine: MessagesBackend {
         await publishAll()
     }
 
-    private func removeContinuation(_ key: UUID) { continuations[key] = nil }
-
     func emit(_ event: MessagesBackendEvent) {
-        for c in continuations.values { c.yield(event) }
+        for c in continuations.all { c.yield(event) }
     }
 
     var accountState: MessagesAccountState {
@@ -511,7 +508,7 @@ actor MessagesEngine: MessagesBackend {
     func boot() async {
         // A second caller waits for the boot in progress (its store opening), never returns
         // before it: a background launch's first call may be a notification's reply.
-        if bootTask == nil { bootTask = Task { await self.bootOnce() } }
+        if bootTask == nil { bootTask = spawn { await $0.bootOnce() } }
         await bootTask?.value
     }
 
@@ -573,8 +570,10 @@ actor MessagesEngine: MessagesBackend {
         return try MessagesStore.inMemory()
     }
 
-    func removeStoreFiles() {
-        guard let directory = config.directory else { return }
+    func removeStoreFiles() { Self.removeStoreFiles(in: config.directory) }
+
+    nonisolated static func removeStoreFiles(in directory: URL?) {
+        guard let directory else { return }
         for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
@@ -584,19 +583,22 @@ actor MessagesEngine: MessagesBackend {
 
     func setActive(_ value: Bool) async {
         await boot()
+        // An erase that waits for the last session's tasks (`eraseLocalNow`): this activation's
+        // work starts after it, not refused while it waits.
+        try? await tasks.whenReleased()
         active = value
         if value {
             // A sign-out the server never heard of, and a ban that may have been lifted: both
             // asked once per activation, beside everything else (review M15, account minors).
-            Task { await self.retryPendingSignOut() }
-            if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
+            spawn { await $0.retryPendingSignOut() }
+            if session?.banned == true, token != nil { spawn { _ = try? await $0.banRule() } }
             // "Sign in again": was the account deleted since (review N15)?
-            if session?.invalid == true { Task { await self.checkEndedAccount() } }
+            if session?.invalid == true { spawn { await $0.checkEndedAccount() } }
             // The Share extension heard the server refuse the session: Plain asks it too.
-            Task { await self.checkSessionEndMark() }
+            spawn { await $0.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
             // from it while Plain is in the background, so it is never older than this run.
-            startSideWork { await $0.writeTrustSnapshotIfNeeded(force: true) }
+            spawn { await $0.writeTrustSnapshotIfNeeded(force: true) }
             await resume()
             // Back from the background with a conversation still on screen: what came meanwhile
             // is read, and its signal runs again.
@@ -644,10 +646,10 @@ actor MessagesEngine: MessagesBackend {
               error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }
         let epoch = sessionEpoch, sleep = config.sleep
-        enrollRetry = Task { [weak self] in
+        enrollRetry = spawn(.wake) { engine in
             await sleep(delay)
             guard !Task.isCancelled else { return }
-            await self?.retryEnrollment(epoch: epoch)
+            await engine.retryEnrollment(epoch: epoch)
         }
     }
 
@@ -700,7 +702,7 @@ actor MessagesEngine: MessagesBackend {
             saveSession()
             stopLoops()
             emitAccount()
-            Task { _ = try? await self.banRule() }
+            spawn { _ = try? await $0.banRule() }
         case "upgrade_required":
             // Kept: later events must not flip the screen back (account minors).
             guard !updateRequired else { return }
@@ -741,6 +743,64 @@ actor MessagesEngine: MessagesBackend {
         visibleTask = nil
         setConnection(.offline)
     }
+
+    // MARK: Tasks
+
+    /// Starts `work` as a task of this engine, registered with `tasks` in this step, so a close
+    /// that comes later cancels it and waits for it. Nil when the engine is closed: nothing
+    /// starts. `work` runs on the engine, as a `Task {}` started here would.
+    @discardableResult
+    func spawn<T: Sendable>(_ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async -> T) -> Task<T, Never>? {
+        guard let id = tasks.register(kind) else { return nil }
+        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
+        let task = Task {
+            defer { self.tasks.end(id) }
+            return await EngineTasks.$current.withValue(mark) { await work(self) }
+        }
+        tasks.attach(id) { task.cancel() }
+        return task
+    }
+
+    /// `spawn` for work that throws.
+    func spawnThrowing<T: Sendable>(
+        _ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async throws -> T
+    ) -> Task<T, any Error>? {
+        guard let id = tasks.register(kind) else { return nil }
+        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
+        let task = Task {
+            defer { self.tasks.end(id) }
+            return try await EngineTasks.$current.withValue(mark) { try await work(self) }
+        }
+        tasks.attach(id) { task.cancel() }
+        return task
+    }
+
+    /// `spawn` for a caller off the engine (a database write, a transfer's progress, a new
+    /// listener): registered in the caller's step, the work hops onto the engine.
+    @discardableResult
+    nonisolated func spawnOff(_ kind: EngineTasks.Kind = .work, _ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) -> Task<Void, Never>? {
+        guard let id = tasks.register(kind) else { return nil }
+        let mark = EngineTasks.Mark(owner: ObjectIdentifier(tasks), id: id)
+        let task = Task {
+            defer { self.tasks.end(id) }
+            await EngineTasks.$current.withValue(mark) { await work(self) }
+        }
+        tasks.attach(id) { task.cancel() }
+        return task
+    }
+
+    /// Plain closed: every task this engine started cancelled and ended (`EngineTasks.close`),
+    /// and none starts until `reopen`. Then the loops' state is let go. The store stays open:
+    /// whoever closes it next (a test that removes its folder, or changes it) knows nothing
+    /// touches it now.
+    func close() async {
+        active = false
+        await tasks.close()
+        stopLoops()
+    }
+
+    /// Lifts `close`: tasks start again (`setActive(true)` starts the loops).
+    func reopen() { tasks.open() }
 
     /// The error a seam method throws, after the session-wide effects. `used`: the token the
     /// failed call carried, when the caller did not go through `authed` (which checks it).
@@ -791,10 +851,19 @@ enum PublishRound {
     @TaskLocal static var inside = false
 }
 
-/// `MessagesEngine.sideWork`: a count kept under a lock, read and changed from any context.
-final class SideWorkCount: @unchecked Sendable {
+/// The listeners of one of the engine's streams, kept under a lock: added and removed from any
+/// context, with no task.
+final class Continuations<Element: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
-    var value: Int { lock.withLock { count } }
-    func add(_ n: Int) { lock.withLock { count += n } }
+    private var listeners: [UUID: AsyncStream<Element>.Continuation] = [:]
+
+    func add(_ continuation: AsyncStream<Element>.Continuation) -> UUID {
+        let key = UUID()
+        lock.withLock { listeners[key] = continuation }
+        return key
+    }
+
+    func remove(_ key: UUID) { lock.withLock { listeners[key] = nil } }
+
+    var all: [AsyncStream<Element>.Continuation] { lock.withLock { Array(listeners.values) } }
 }

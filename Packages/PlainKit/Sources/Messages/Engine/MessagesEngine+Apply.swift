@@ -739,18 +739,18 @@ extension MessagesEngine {
             return result
         }
 
-        if !result.forget.isEmpty || result.forgot { startSideWork { await $0.flushHistory() } }
+        if !result.forget.isEmpty || result.forgot { spawn { await $0.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
             kickTransfers()
         }
-        if let name = result.ownName, Self.cleanName(name) != session?.profileName { startSideWork { await $0.syncProfile(force: true) } }
-        if let id = result.photoFetch { startSideWork { await $0.fetchProfilePhoto(id) } }
-        if let id = result.groupPhotoFetch { startSideWork { await $0.fetchProfilePhoto(id) } }
+        if let name = result.ownName, Self.cleanName(name) != session?.profileName { spawn { await $0.syncProfile(force: true) } }
+        if let id = result.photoFetch { spawn { await $0.fetchProfilePhoto(id) } }
+        if let id = result.groupPhotoFetch { spawn { await $0.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
         if let upload = result.ownPhotoLost { groupPhotoUploads[upload] = nil }
-        if result.photoRemoved || result.groupPhotoGone { startSideWork { await $0.sweepAttachmentFiles() } }
+        if result.photoRemoved || result.groupPhotoGone { spawn { await $0.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)

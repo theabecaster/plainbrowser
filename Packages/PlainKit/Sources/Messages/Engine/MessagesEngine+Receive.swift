@@ -14,22 +14,22 @@ extension MessagesEngine {
         guard active, session?.enrolled == true, store != nil else { return }
         if outboxTask == nil {
             let (signal, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            // Closed: no loop starts.
+            guard let task = spawn(.loop, { await $0.runOutbox(signal) }) else { return }
             outboxWake = wake
-            outboxTask = Task { [weak self] in
-                await self?.runOutbox(signal)
-            }
+            outboxTask = task
             wake.yield()
         }
         if streamTask == nil {
             streamRun += 1
             let run = streamRun
-            streamTask = Task { [weak self] in
-                await self?.resumeParked()
-                await self?.applyKeyPolicyToHeld()
-                await self?.resumeHeld(from: nil)
-                await self?.maintainPrekeys()
-                await self?.flushReports()
-                await self?.runStream(run: run)
+            streamTask = spawn(.loop) { engine in
+                await engine.resumeParked()
+                await engine.applyKeyPolicyToHeld()
+                await engine.resumeHeld(from: nil)
+                await engine.maintainPrekeys()
+                await engine.flushReports()
+                await engine.runStream(run: run)
             }
         }
     }
@@ -70,7 +70,7 @@ extension MessagesEngine {
             if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
             // Behind the queue, what the account's other devices accepted and this one missed
             // (the history log, docs/messages-account-data.md §4.4).
-            startSideWork { await $0.readHistory() }
+            spawn { await $0.readHistory() }
             let cursor = await committedQueue()
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -84,7 +84,7 @@ extension MessagesEngine {
                     wakeOutbox()
                     connects += 1
                     let reconnect = connects > 1
-                    startSideWork { await $0.didConnect(reconnect: reconnect) }
+                    spawn { await $0.didConnect(reconnect: reconnect) }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()
@@ -144,12 +144,12 @@ extension MessagesEngine {
                     case .read(let read):
                         await noteAccountRead(read.conversationID, seq: read.seq)
                     case .settings:
-                        startSideWork { await $0.syncSettings() }
+                        spawn { await $0.syncSettings() }
                     case .history:
-                        startSideWork { await $0.readHistory() }
+                        spawn { await $0.readHistory() }
                     case .profile:
                         // Renamed on another phone: this one shows and sends the new name (N9).
-                        startSideWork { await $0.syncProfile(force: true) }
+                        spawn { await $0.syncProfile(force: true) }
                     case .rollover: return .rollover
                     case .resync: return .resync
                     case .replaced: return .replaced
@@ -207,7 +207,7 @@ extension MessagesEngine {
         await store.attempt("messages.skipExpired") { db -> Void in
             try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
         }
-        if let token { startSideWork { await $0.syncBlocks(token: token) } }
+        if let token { spawn { await $0.syncBlocks(token: token) } }
     }
 
     private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
@@ -229,11 +229,12 @@ extension MessagesEngine {
     func process(_ rows: [Wire.QueueRow]) async -> Bool {
         // One batch at a time, in arrival order: the stream and a queue page never interleave.
         let previous = processGate
-        let task = Task { [weak self] () -> Bool in
-            _ = await previous?.value
-            return await self?.processNow(rows) ?? false
-        }
-        processGate = Task { _ = await task.value }
+        // Closed: the rows wait, the cursor stays before them.
+        guard let task = spawn(.work, { engine -> Bool in
+            await previous?()
+            return await engine.processNow(rows)
+        }) else { return false }
+        processGate = { _ = await task.value }
         return await task.value
     }
 
@@ -340,7 +341,7 @@ extension MessagesEngine {
             // This account's own new phone gets its groups' photos from this one (its history
             // may name a copy the server no longer has; a fresh copy may have to go up, so the queue
             // does not wait for it). A friend's new phone has them with the next fresh copy.
-            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { startSideWork { await $0.repeatGroupPhotosToOwnPhones() } }
+            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { spawn { await $0.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
@@ -396,13 +397,13 @@ extension MessagesEngine {
                 try self.commitQueue(r.q, in: db)
                 return forget
             }
-            if !forget.isEmpty { startSideWork { await $0.flushHistory() } }
+            if !forget.isEmpty { spawn { await $0.flushHistory() } }
             if state == .deleted {
                 // Deleted on another phone: its photo's file goes here now, not at some later sweep.
                 await sweepAttachmentFiles()
             } else if state == .active {
                 // Accepted on another phone: its photo is fetched from now on.
-                startSideWork { await $0.fetchPendingGroupPhotos() }
+                spawn { await $0.fetchPendingGroupPhotos() }
             }
             return r.conversationID
         case .requestAccepted(let r):
@@ -609,7 +610,7 @@ extension MessagesEngine {
                 // Not awaited here: a fresh copy may have to go up first, and the queue does
                 // not wait for an upload.
                 if added || changedIt {
-                    startSideWork { engine in
+                    spawn { engine in
                         await engine.repeatGroupPhoto(conversation)
                         // The name the same way, from the phone that added them.
                         if added, let now = await engine.chain(of: conversation) {
@@ -729,7 +730,7 @@ extension MessagesEngine {
         }
         // A DM someone made with this account, shown with no request: this device signs for it
         // only on its own group record (`autoAccept`, protocol §10A). Off this row.
-        if commit.commit.kind == .dm, !ownMade { startSideWork { await $0.autoAccept(conversation) } }
+        if commit.commit.kind == .dm, !ownMade { spawn { await $0.autoAccept(conversation) } }
         // A group someone else put this account in, as a member (not a request): the others
         // hear its name and photo now, not only at its first message, as it hears theirs. A group
         // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or
@@ -737,7 +738,7 @@ extension MessagesEngine {
         // never tells the one who asked.
         if commit.commit.kind == .group, adder != nil { await sendProfileIfNeeded(conversation) }
         // The account's pins, marks and deletions for it, and history records that waited for it.
-        startSideWork {
+        spawn {
             await $0.reapplySettings()
             await $0.readHistory()
         }
@@ -996,11 +997,11 @@ extension MessagesEngine {
     func resumeHeld(from account: ID16?) async {
         // In line with queue processing: the chains are not moved by two hands at once.
         let previous = processGate
-        let task = Task { [weak self] () -> Void in
-            _ = await previous?.value
-            await self?.resumeHeldNow(from: account)
-        }
-        processGate = Task { _ = await task.value }
+        guard let task = spawn(.work, { engine in
+            await previous?()
+            await engine.resumeHeldNow(from: account)
+        }) else { return }
+        processGate = { await task.value }
         await task.value
     }
 
@@ -1008,11 +1009,11 @@ extension MessagesEngine {
     /// queue's own, so no envelope is applied twice.
     func recheckHeldInLine(_ scope: HeldScope) async {
         let previous = processGate
-        let task = Task { [weak self] () -> Void in
-            _ = await previous?.value
-            await self?.recheckHeld(scope)
-        }
-        processGate = Task { _ = await task.value }
+        guard let task = spawn(.work, { engine in
+            await previous?()
+            await engine.recheckHeld(scope)
+        }) else { return }
+        processGate = { await task.value }
         await task.value
     }
 
@@ -1342,31 +1343,9 @@ extension MessagesEngine {
         // sent while the server keeps it. Off this row's processing: the queue does not wait
         // for an upload.
         // Never to someone this account blocked since it asked (`sendProfileIfNeeded`).
-        startSideWork { await $0.resendProfile(to: conversation) }
+        spawn { await $0.resendProfile(to: conversation) }
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()
-        for c in acceptContinuations.values { c.yield(accepted) }
+        for c in acceptContinuations.all { c.yield(accepted) }
     }
-
-    /// Runs `work` off the caller's path, counted in `sideWorkRunning` from this call until it
-    /// ends (counted here, in the caller's step, so whoever sees that step done sees it counted).
-    /// `work` runs on the engine, as a `Task {}` started here would: no extra hop.
-    func startSideWork(_ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) {
-        sideWork.add(1)
-        Task {
-            await work(self)
-            self.endSideWork()
-        }
-    }
-
-    /// `startSideWork` for a caller off the engine (a database write): the work hops onto it.
-    nonisolated func startSideWorkOffEngine(_ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) {
-        sideWork.add(1)
-        Task {
-            await work(self)
-            self.sideWork.add(-1)
-        }
-    }
-
-    nonisolated func endSideWork() { sideWork.add(-1) }
 }

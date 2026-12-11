@@ -80,9 +80,12 @@ extension MessagesEngine {
         // The pump runs if it does not: a task started during a round carries the round's mark
         // with it (`Task {}` inherits it) and may call this long after that round and the pump
         // ended. The mark only means "do not wait".
-        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
-        if PublishRound.inside { return }
-        await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
+        if publishPump == nil { publishPump = spawn(.pump) { await $0.pumpPublishes() } }
+        // Closed: no round runs, so none is waited for.
+        if PublishRound.inside || publishPump == nil { return }
+        let waiter = Waiter()
+        publishWaiters.append((target: mine, done: waiter))
+        await waiter.wait()
     }
 
     /// The pump of `publishAll`: rounds, one after another, until every call is covered.

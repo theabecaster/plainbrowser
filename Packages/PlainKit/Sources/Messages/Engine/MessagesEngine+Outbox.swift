@@ -64,14 +64,16 @@ extension MessagesEngine {
         let deadline = ContinuousClock.now + .seconds(seconds)
         // The drain runs beside the wait, so the deadline bounds the wait even when a send is
         // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
-        let drain = Task { [weak self] in
+        let drain = spawn { engine in
             while !Task.isCancelled {
                 // A drain already running (the active loop's) is asked to look again instead.
-                await self?.drainOutbox()
-                guard let self, await self.dueMessages() > 0 else { return }
+                await engine.drainOutbox()
+                guard await engine.dueMessages() > 0 else { return }
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
+        // Closed: nothing is sent now.
+        guard let drain else { return await dueMessages() == 0 }
         while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -145,9 +147,10 @@ extension MessagesEngine {
                 // Only the active loop is woken; a background send waits in `sendDueNow`.
                 if outboxWake != nil, let next = due?.next, UInt64(next) > now {
                     let wait = Double(UInt64(next) - now) / 1000
-                    Task { [weak self, sleep = config.sleep] in
+                    spawn(.wake) { [sleep = config.sleep] engine in
                         await sleep(wait)
-                        await self?.wakeOutbox()
+                        guard !Task.isCancelled else { return }
+                        engine.wakeOutbox()
                     }
                 }
                 await publishUnsent()
@@ -172,10 +175,12 @@ extension MessagesEngine {
     func retryOutboxAfterWriteFailure() {
         guard !outboxResting else { return }
         outboxResting = true
-        Task { [weak self, sleep = config.sleep] in
+        // Cancelled or closed, the rest ends too: the next drain looks again.
+        let started = spawn(.wake) { [sleep = config.sleep] engine in
             await sleep(FixedChoices.messagesWriteRetryDelay)
-            await self?.endOutboxRest()
+            engine.endOutboxRest()
         }
+        if started == nil { outboxResting = false }
     }
 
     private func endOutboxRest() {
@@ -736,7 +741,7 @@ extension MessagesEngine {
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
         // Then the statements this device owes for accepts made on it (protocol §10A).
-        startSideWork {
+        spawn {
             await $0.recheckRequests()
             await $0.sendOwedAccepts()
         }
@@ -860,9 +865,10 @@ extension MessagesEngine {
             }
         }
         if done == nil {
-            Task { [weak self, sleep = config.sleep] in
+            spawn(.wake) { [sleep = config.sleep] engine in
                 await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.resendExcluded(to: account)
+                guard !Task.isCancelled else { return }
+                await engine.resendExcluded(to: account)
             }
         }
         wakeOutbox()

@@ -372,14 +372,14 @@ extension MessagesEngine {
         guard typingExpiry == nil else { return }
         typingExpiryRun += 1
         let run = typingExpiryRun
-        typingExpiry = Task { [weak self] in
+        typingExpiry = spawn(.loop) { engine in
             while !Task.isCancelled {
-                guard let wait = await self?.nextTypingExpiry() else { break }
-                if wait > 0 { await self?.config.typingWait(wait) }
+                guard let wait = engine.nextTypingExpiry() else { break }
+                if wait > 0 { await engine.config.typingWait(wait) }
                 guard !Task.isCancelled else { break }
-                await self?.expireTyping()
+                await engine.expireTyping()
             }
-            await self?.typingExpiryEnded(run)
+            engine.typingExpiryEnded(run)
         }
     }
 

@@ -197,7 +197,7 @@ extension MessagesEngine {
     /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
     func kickTransfers() {
         guard store != nil, token != nil, session?.enrolled == true else { return }
-        startSideWork { await $0.startDueTransfers() }
+        spawn { await $0.startDueTransfers() }
     }
 
     private func startDueTransfers() async {
@@ -220,13 +220,16 @@ extension MessagesEngine {
         if uploadTasks.isEmpty, loadTasks.isEmpty {
             // A sealed object a crash left behind (S13.1's rule for `.tmp` files).
             let folder = transfersFolder()
-            Task.detached(priority: .background) {
-                let fm = FileManager.default
-                for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
-                    let url = folder.appending(path: name)
-                    let date = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-                    if Date().timeIntervalSince(date) > 3600 { try? fm.removeItem(at: url) }
-                }
+            // Off the engine, and still one of its tasks: a close waits for it to leave the folder.
+            spawn { _ in
+                await Task.detached(priority: .background) {
+                    let fm = FileManager.default
+                    for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                        let url = folder.appending(path: name)
+                        let date = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+                        if Date().timeIntervalSince(date) > 3600 { try? fm.removeItem(at: url) }
+                    }
+                }.value
             }
         }
         // Past the cut-over no photo or file goes up in a DM without proof, however its item
@@ -282,7 +285,7 @@ extension MessagesEngine {
         }
         guard let due else { return }
         for message in due.uploads where uploadTasks[message] == nil && !copyingMessages.contains(message) {
-            uploadTasks[message] = Task { await self.upload(message: message) }
+            uploadTasks[message] = spawn(.transfer) { await $0.upload(message: message) }
         }
         for row in due.loads where loadTasks[row] == nil && !loadQueue.contains(row) { loadQueue.append(row) }
         startQueuedLoads()
@@ -294,11 +297,12 @@ extension MessagesEngine {
         transferWake?.cancel()
         transferWakeAt = time
         let wait = Double(time - min(time, nowMs)) / 1000
-        transferWake = Task {
-            await self.config.sleep(wait)
+        transferWake = spawn(.wake) { engine in
+            await engine.config.sleep(wait)
             guard !Task.isCancelled else { return }
-            await self.transferWoke()
+            engine.transferWoke()
         }
+        if transferWake == nil { transferWakeAt = .max }
     }
 
     private func transferWoke() {
@@ -421,7 +425,7 @@ extension MessagesEngine {
             let base = Double(index) / count
             do {
                 let done = try await upload(item, message: message, folder: folder, conversation: conversation) { [weak self] fraction in
-                    Task { await self?.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count) }
+                    self?.spawnOff { $0.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count) }
                 }
                 refs.append(done)
             } catch UploadError.transient {
@@ -712,7 +716,7 @@ extension MessagesEngine {
         // One more look once this upload's task has ended (`uploadTasks`): the accept may have
         // come, or a release may run while the lists below are published, and a look that finds
         // this task still listed skips the message. A held message is not due, so the look is free.
-        defer { startSideWork { $0.kickTransfers() } }
+        defer { spawn { $0.kickTransfers() } }
         if accepted { return }
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
@@ -1010,7 +1014,7 @@ extension MessagesEngine {
         while loadTasks.count < FixedChoices.messagesMaxDownloads, !loadQueue.isEmpty {
             let row = loadQueue.removeFirst()
             guard loadTasks[row] == nil else { continue }
-            loadTasks[row] = Task { await self.download(row) }
+            loadTasks[row] = spawn(.transfer) { await $0.download(row) }
         }
     }
 
@@ -1089,7 +1093,7 @@ extension MessagesEngine {
             guard let url = URL(string: answer.url), url.scheme == "https" else { throw APIError.transport }
             emitTransfer(conversation: conversation, message: messageID, 0)
             let response = try await config.transport.download(URLRequest(url: url), limit: Int(load.size), to: sealedFile) { [weak self] fraction in
-                Task { await self?.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95) }
+                self?.spawnOff { $0.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95) }
             }
             guard response.statusCode == 200 else {
                 throw APIError.http(status: response.statusCode, code: response.statusCode >= 500 ? "server" : "gone", body: Data(), retryAfter: nil)

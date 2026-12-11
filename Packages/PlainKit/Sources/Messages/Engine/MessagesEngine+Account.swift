@@ -345,17 +345,22 @@ extension MessagesEngine {
         // while the person was deciding): a ready device never enrolls again, and never replaces.
         if session?.enrolled == true, store != nil { return }
         guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
-        let task = Task {
+        // An erase that waits for the old session's tasks before it lets its store go: the new
+        // store opens after (`EngineTasks.closeThen`).
+        try await tasks.whenReleased()
+        guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
+        // Closed (Plain shut, or a Sign Out under way): no enrollment starts.
+        guard let task = spawnThrowing(.work, { engine in
             do {
                 // Checked again where the work starts: nothing came between.
-                guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
-                try await self.enroll(replaceKey: replaceKey)
+                guard engine.sessionEpoch == epoch, engine.token == asking else { throw MessagesError.notSignedIn }
+                try await engine.enroll(replaceKey: replaceKey)
             } catch {
                 // Before the next enrollment in line starts: the ask is on screen again.
-                self.restoreAsk(epoch: epoch)
+                engine.restoreAsk(epoch: epoch)
                 throw error
             }
-        }
+        }) else { throw MessagesError.notSignedIn }
         enrollTask = task
         defer { if enrollTask == task { enrollTask = nil } }
         try await task.value
@@ -689,10 +694,10 @@ extension MessagesEngine {
     func watchForAccountKey() {
         guard keyWatch == nil, let wanted = keyWanted else { return }
         let epoch = sessionEpoch, poll = config.accountKeyPoll, sleep = config.sleep
-        keyWatch = Task { [weak self] in
+        keyWatch = spawn(.loop) { engine in
             while true {
                 await sleep(poll)
-                guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+                guard !Task.isCancelled, await engine.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
             }
         }
     }
@@ -818,9 +823,10 @@ extension MessagesEngine {
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }) != nil else {
-            Task { [weak self, sleep = config.sleep] in
+            spawn(.wake) { [sleep = config.sleep] engine in
                 await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.syncBlocks(token: token)
+                guard !Task.isCancelled else { return }
+                await engine.syncBlocks(token: token)
             }
             return false
         }
@@ -1066,7 +1072,7 @@ extension MessagesEngine {
         }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
-        leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+        leavingTask = spawn { await $0.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
     }
 
     /// What removing this device from the list at Sign Out needs, read before the erase: the
@@ -1107,20 +1113,20 @@ extension MessagesEngine {
     /// Past the deadline the flush goes on alone; what it sends after is in the leftovers too,
     /// and the server keeps one copy of each.
     private func flushBeforeSignOut() async {
-        let flush = Task {
-            if !(await self.pendingSettings()).isEmpty { await self.syncSettings() }
-            await self.flushHistory()
-            if await self.session?.profilePending == .saved { await self.syncProfile(force: true) }
+        let first = FirstToEnd()
+        let flush = spawn { engine in
+            if !(await engine.pendingSettings()).isEmpty { await engine.syncSettings() }
+            await engine.flushHistory()
+            if engine.session?.profilePending == .saved { await engine.syncProfile(force: true) }
+            first.end()
         }
-        var deadline: Task<Void, Never>?
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let first = FirstToEnd(done)
-            Task { await flush.value; first.end() }
-            deadline = Task {
-                try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait))
-                first.end()
-            }
+        let deadline = spawn(.wake) { _ in
+            try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait))
+            first.end()
         }
+        // Closed: nothing is sent; the leftovers keep it all.
+        if flush == nil || deadline == nil { first.end() }
+        await first.wait()
         deadline?.cancel()
     }
 
@@ -1311,11 +1317,11 @@ extension MessagesEngine {
             await running.value
             if signOutTask == running { signOutTask = nil }
         }
-        let task = Task {
-            if let removal { await self.removeOwnDevice(removal) }
-            if let unkept { _ = await self.finishSignOut(token: unkept) }
-            await self.signOutPendingTokens()
-        }
+        guard let task = spawn(.work, { engine in
+            if let removal { await engine.removeOwnDevice(removal) }
+            if let unkept { _ = await engine.finishSignOut(token: unkept) }
+            await engine.signOutPendingTokens()
+        }) else { return }
         signOutTask = task
         await task.value
         if signOutTask == task { signOutTask = nil }
@@ -1412,13 +1418,27 @@ extension MessagesEngine {
     /// the device's Keychain items. The account key stays unless the account itself is deleted
     /// (protocol §4 rule 4: deleting a synchronizable item deletes it on every device).
     /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
+    ///
+    /// Every task the engine started is cancelled and has ended before the store is closed and
+    /// its files removed (`close`): none of the old session's work still uses them.
     func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
+        await tasks.close()
         eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
+        tasks.open()
     }
 
     /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
-    /// they just checked (an `account_deleted` answer).
+    /// they just checked (an `account_deleted` answer), and may be one of the engine's tasks.
+    /// The session goes now; the store is closed and its files removed once every task the
+    /// engine started has ended (`EngineTasks.closeThen`), which cancels them all now and starts
+    /// none until then. A new store waits for it (`runEnrollment`).
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
+        let old = store, directory = config.directory
+        store = nil
+        tasks.closeThen {
+            old?.close()
+            Self.removeStoreFiles(in: directory)
+        }
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
@@ -1427,9 +1447,6 @@ extension MessagesEngine {
         groupChangesWaiting = []
         groupPhotoUploads = [:]
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        store?.close()
-        store = nil
-        removeStoreFiles()
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
         } else {
@@ -1510,17 +1527,26 @@ extension MessagesEngine {
     }
 }
 
-/// Resumes one waiter once, for whichever of several tasks ends first.
+/// One wait that ends with whichever of several tasks ends first.
 private final class FirstToEnd: Sendable {
-    private let waiter: Mutex<CheckedContinuation<Void, Never>?>
-
-    init(_ waiter: CheckedContinuation<Void, Never>) { self.waiter = Mutex(waiter) }
+    private let state = Mutex<(ended: Bool, waiter: CheckedContinuation<Void, Never>?)>((false, nil))
 
     func end() {
-        let waiting = waiter.withLock { waiter -> CheckedContinuation<Void, Never>? in
-            defer { waiter = nil }
-            return waiter
+        let waiting = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.ended = true
+            defer { state.waiter = nil }
+            return state.waiter
         }
         waiting?.resume()
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let ended = state.withLock { state -> Bool in
+                if !state.ended { state.waiter = done }
+                return state.ended
+            }
+            if ended { done.resume() }
+        }
     }
 }

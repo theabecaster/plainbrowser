@@ -107,7 +107,7 @@ extension MessagesEngine {
             return ([], retry)
         }
         for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
-        if saved?.retry == true { startSideWork { await $0.readHistory() } }
+        if saved?.retry == true { spawn { await $0.readHistory() } }
     }
 
     /// "Ana's identity changed.": one row in each conversation shared with the account, where
@@ -434,7 +434,7 @@ extension MessagesEngine {
     /// follows in line once the queue is done (`resumeHeld` waits for it).
     private func followAccept(_ account: ID16, automatic: Bool) {
         offered[account] = nil
-        startSideWork { await $0.afterAccept(account, automatic: automatic) }
+        spawn { await $0.afterAccept(account, automatic: automatic) }
     }
 
     // MARK: Key-change policy
@@ -730,7 +730,8 @@ extension MessagesEngine {
     func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async {
         let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
         for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
-            let fetch = listHistoryFetches[account] ?? Task { await self.keepEarlierLists(of: account) }
+            // Closed: not fetched now; tried again at the next need.
+            guard let fetch = listHistoryFetches[account] ?? spawn(.work, { await $0.keepEarlierLists(of: account) }) else { return }
             listHistoryFetches[account] = fetch
             let done = await fetch.value
             listHistoryFetches[account] = nil
@@ -816,7 +817,7 @@ extension MessagesEngine {
             // server's copy; the file at the sweep that follows), and its name, the lines that
             // say them, and their records in the account's history log.
             if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
-            startSideWorkOffEngine { await $0.sweepAfterLeaving() }
+            spawnOff { await $0.sweepAfterLeaving() }
         } else {
             // Added back to a group this account was removed from.
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])

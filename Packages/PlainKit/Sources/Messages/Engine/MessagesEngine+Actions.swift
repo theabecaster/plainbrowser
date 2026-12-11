@@ -133,7 +133,7 @@ extension MessagesEngine {
         await recheckHeldInConversation(conversation)
         await publishAll()
         // A group's photo is fetched from Accept on, never before.
-        startSideWork { await $0.fetchPendingGroupPhotos() }
+        spawn { await $0.fetchPendingGroupPhotos() }
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -689,7 +689,7 @@ extension MessagesEngine {
             return true
         }
         guard deleted == true else { return }
-        startSideWork { await $0.flushHistory() }
+        spawn { await $0.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
@@ -865,7 +865,7 @@ extension MessagesEngine {
             return wasMarked
         }
         guard let wasMarked = changed ?? nil else { return }
-        if wasMarked { startSideWork { await $0.syncSettings() } }
+        if wasMarked { spawn { await $0.syncSettings() } }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -935,10 +935,10 @@ extension MessagesEngine {
         visibleTask?.cancel()
         visibleTask = nil
         guard let conversation = visibleConversation else { return }
-        visibleTask = Task { [weak self, sleep = config.sleep] in
+        visibleTask = spawn(.loop) { [sleep = config.sleep] engine in
             while !Task.isCancelled {
                 // Before the stream is up (a return from the background) it tries again soon.
-                let sent = await self?.sendVisible(conversation) ?? false
+                let sent = await engine.sendVisible(conversation)
                 await sleep(sent ? FixedChoices.messagesVisibleInterval : FixedChoices.messagesVisibleRetry)
             }
         }
@@ -1050,8 +1050,8 @@ extension MessagesEngine {
         // The App Group holds only what the store names now, whatever the snapshot's inputs say.
         await writeTrustSnapshotIfNeeded(force: true)
         if deleted != nil {
-            startSideWork { await $0.flushHistory() }
-            startSideWork { await $0.syncSettings() }
+            spawn { await $0.flushHistory() }
+            spawn { await $0.syncSettings() }
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))

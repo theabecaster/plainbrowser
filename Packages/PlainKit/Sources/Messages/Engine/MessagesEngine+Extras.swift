@@ -238,25 +238,18 @@ extension MessagesEngine {
 
     nonisolated func scans() -> AsyncStream<CodeScan> {
         AsyncStream { continuation in
-            let key = UUID()
-            continuation.onTermination = { _ in Task { await self.removeScan(key) } }
-            Task { await self.addScan(key, continuation) }
+            let key = scanContinuations.add(continuation)
+            continuation.onTermination = { [scanContinuations] _ in scanContinuations.remove(key) }
         }
     }
-
-    private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
 
     /// The account ids of people who accept this account's requests, as they do.
     nonisolated func accepts() -> AsyncStream<String> {
         AsyncStream { continuation in
-            let key = UUID()
-            continuation.onTermination = { _ in Task { await self.setAccept(key, nil) } }
-            Task { await self.setAccept(key, continuation) }
+            let key = acceptContinuations.add(continuation)
+            continuation.onTermination = { [acceptContinuations] _ in acceptContinuations.remove(key) }
         }
     }
-
-    private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
-    private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
     /// Whether the person accepted this account's DM, as the server says: true, false (their side
     /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
@@ -317,7 +310,7 @@ extension MessagesEngine {
             isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
         }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
-        for c in scanContinuations.values { c.yield(scan) }
+        for c in scanContinuations.all { c.yield(scan) }
     }
 
     // MARK: Reports (protocol §12, moderation §5.1, storage `report_outbox`)
@@ -664,7 +657,7 @@ extension MessagesEngine {
     /// is already stored and shown with its stand-in, and its pending row (`recordCardImage`)
     /// names what to fetch.
     func fetchCardImage(messageID: Int64, conversation: ID16) {
-        startSideWork { await $0.downloadCardImage(messageID: messageID, conversation: conversation) }
+        spawn { await $0.downloadCardImage(messageID: messageID, conversation: conversation) }
     }
 
     /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
@@ -682,7 +675,7 @@ extension MessagesEngine {
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
         // One at a time, behind whatever this run receives: a backlog never fetches all at once.
-        startSideWork { engine in for (message, conversation) in waiting { await engine.downloadCardImage(messageID: message, conversation: conversation) } }
+        spawn { engine in for (message, conversation) in waiting { await engine.downloadCardImage(messageID: message, conversation: conversation) } }
     }
 
     private func downloadCardImage(messageID: Int64, conversation: ID16) async {

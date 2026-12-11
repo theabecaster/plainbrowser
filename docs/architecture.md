@@ -453,6 +453,12 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
   `MessagesStore` is `messages.sqlite` on PlainSQLite with the schema of
   `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
   seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
+- **Tasks:** every task the engine starts (loops, wakes, one-shot work, transfers, the publish
+  pump) registers with one owner, `EngineTasks`, through `spawn`; nothing in the engine starts
+  a bare `Task {}`. `close()` refuses new tasks, cancels every task and waits until none is
+  left. Sign Out closes the store and removes its files only after that; an erase that cannot
+  wait (an account deleted elsewhere) cancels now and lets the store go when the last task
+  ends, and the next store opens after.
 - **Receive:** the event stream while the app is active, the queue on every connect. Each row is
   opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
   `ContactTrust`), then its effect, its replay record and the queue cursor commit in one

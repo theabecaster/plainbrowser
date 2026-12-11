@@ -139,7 +139,7 @@ extension MessagesEngine {
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
-        startSideWork { await $0.syncSettings() }
+        spawn { await $0.syncSettings() }
         return true
     }
 
@@ -477,7 +477,7 @@ extension MessagesEngine {
             return (!forget.isEmpty, hiddenChanged, receipts, !cleared.isEmpty, Self.settingsData(["trust": record["trust"] ?? [String: Any]()]))
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
-        if applied?.forgot == true { startSideWork { await $0.flushHistory() } }
+        if applied?.forgot == true { spawn { await $0.flushHistory() } }
         // A chat whose Hide Media or marks changed: its open thread reads its messages again.
         for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if applied?.cleared ?? !((record["cleared"] as? [String: Any]) ?? [:]).isEmpty {

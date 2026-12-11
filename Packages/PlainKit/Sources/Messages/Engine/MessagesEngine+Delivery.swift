@@ -16,7 +16,7 @@ extension MessagesEngine {
         await requeueUnanswered()
         // Copies owed to people left out of a message whose key was taken since: off the
         // connect's path, which waits for none of it.
-        startSideWork { await $0.resendOwedExclusions() }
+        spawn { await $0.resendOwedExclusions() }
         if let pushToken, pushSentKey != pushKey(pushToken.token, sandbox: pushToken.sandbox) {
             await registerPushToken(pushToken.token, sandbox: pushToken.sandbox)
         }
@@ -35,12 +35,13 @@ extension MessagesEngine {
     /// profile (a rename on another phone, N9), and the history log's uploads.
     func syncAccountData() {
         accountDataSyncs += 1
-        Task {
-            await self.syncSettings()
-            await self.syncProfile()
-            await self.flushHistory()
-            await self.endAccountDataSync()
+        let started = spawn { engine in
+            await engine.syncSettings()
+            await engine.syncProfile()
+            await engine.flushHistory()
+            engine.endAccountDataSync()
         }
+        if started == nil { endAccountDataSync() }
     }
 
     private func endAccountDataSync() { accountDataSyncs -= 1 }

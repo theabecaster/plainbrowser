@@ -91,14 +91,18 @@ extension MessagesEngine {
         guard !historyFlushScheduled else { return }
         historyFlushScheduled = true
         let delay = config.historyUploadDelay
-        Task {
+        let started = spawn(.wake) { engine in
             try? await Task.sleep(for: .seconds(delay))
-            await self.runScheduledHistoryFlush()
+            await engine.runScheduledHistoryFlush()
         }
+        // Closed: nothing is scheduled. The batches stay in `history_out` for the next flush.
+        if started == nil { historyFlushScheduled = false }
     }
 
     private func runScheduledHistoryFlush() async {
         historyFlushScheduled = false
+        // Cancelled (a close): what waits stays in `history_out` for the next flush.
+        guard !Task.isCancelled else { return }
         await flushHistory()
     }
 
@@ -115,7 +119,9 @@ extension MessagesEngine {
             historyFlushAgain = true
             if HistoryPass.flushing { return }
             let pass = historyFlushPasses &+ 1
-            await withCheckedContinuation { historyFlushWaiters.append((pass: pass, done: $0)) }
+            let waiter = Waiter()
+            historyFlushWaiters.append((pass: pass, done: waiter))
+            await waiter.wait()
             return
         }
         historyFlushing = true
@@ -219,7 +225,7 @@ extension MessagesEngine {
         guard let store, !targets.isEmpty else { return }
         let keys = accountDataKeys()
         guard await store.attempt("messages.forget", { db -> Void in try Self.noteForget(targets, keys: keys, in: db) }) != nil else { return }
-        startSideWork { await $0.flushHistory() }
+        spawn { await $0.flushHistory() }
     }
 
     /// `forget`'s writes, in the caller's transaction (the one that erased the messages).
@@ -410,7 +416,7 @@ extension MessagesEngine {
             return true
         }
         guard deleted else { return false }
-        startSideWork { await $0.flushHistory() }
+        spawn { await $0.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         return true
@@ -508,7 +514,9 @@ extension MessagesEngine {
             historyReadAgain = true
             if HistoryPass.reading { return }
             let pass = historyReadPasses &+ 1
-            await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
+            let waiter = Waiter()
+            historyReadWaiters.append((pass: pass, done: waiter))
+            await waiter.wait()
             return
         }
         historyReading = true
@@ -637,12 +645,12 @@ extension MessagesEngine {
     /// A history write failed: the flush or read that stopped goes again after a rest
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
-        // Counted from now: the read or flush that waits for its rest is work under way.
-        sideWork.add(1)
-        Task { [weak self, sleep = config.sleep] in
+        // Work under way from now (`.work`, not a wake): the read or flush that waits for its
+        // rest is what a settled phone has finished.
+        spawn { [sleep = config.sleep] engine in
             await sleep(FixedChoices.messagesWriteRetryDelay)
-            if flush { await self?.flushHistory() } else { await self?.readHistory() }
-            self?.endSideWork()
+            guard !Task.isCancelled else { return }
+            if flush { await engine.flushHistory() } else { await engine.readHistory() }
         }
     }
 
@@ -856,7 +864,7 @@ extension MessagesEngine {
             return (true, [], parked)
         }
         if !outcome.parked.isEmpty { await applyParked(outcome.parked, conversation: u.conversation) }
-        if !outcome.forget.isEmpty { startSideWork { await $0.flushHistory() } }
+        if !outcome.forget.isEmpty { spawn { await $0.flushHistory() } }
         return outcome.changed
     }
 
@@ -1038,7 +1046,7 @@ extension MessagesEngine {
             ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
         }
         // Deleted for me, or unsent here: the log's copy is forgotten again.
-        if forgetCopy { startSideWork { await $0.flushHistory() } }
+        if forgetCopy { spawn { await $0.flushHistory() } }
         guard let parked else { return false }
         await applyParked(parked, conversation: s.conversation)
         return true

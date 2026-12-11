@@ -117,7 +117,7 @@ extension MessagesEngine {
         if needsUpload {
             if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
             if withMessage { photoUploadsWithMessage.insert(conversation) }
-            if !photoUploading { startSideWork { await $0.runPhotoUploads() } }
+            if !photoUploading { spawn { await $0.runPhotoUploads() } }
         }
         wakeOutbox()
     }
@@ -248,7 +248,7 @@ extension MessagesEngine {
     /// A message from someone else in a conversation that still owes this account's photo: the
     /// other side may have accepted the request that held it back, so it goes again now.
     func retryOwedPhoto(_ conversation: ID16) {
-        startSideWork { await $0.sendProfileIfNeeded(conversation) }
+        spawn { await $0.sendProfileIfNeeded(conversation) }
     }
 
     // MARK: Receiving
@@ -360,7 +360,7 @@ extension MessagesEngine {
         // holds exactly the avatars the store names now: a copy made a moment before the chat
         // was deleted, or for a photo no longer wanted, does not stay. Forced: the snapshot's
         // inputs may not have changed.
-        defer { if isGroup { startSideWork { await $0.writeTrustSnapshotIfNeeded(force: true) } } }
+        defer { if isGroup { spawn { await $0.writeTrustSnapshotIfNeeded(force: true) } } }
         do {
             // A group's photo is the one its `group_meta` named by hash, or it is dropped for
             // good (`mark(3)` below): a ref never shows another picture than the one it promised.
@@ -534,7 +534,7 @@ extension MessagesEngine {
                 let id = String(f.file.dropFirst("avatar-".count).dropLast(".jpg".count))
                 files[f.account.lowercased()] = ProfilePhotoFile(url: url, id: id)
             }
-            if !missing.isEmpty { startSideWork { [missing] in await $0.refetchPhotos(missing: missing) } }
+            if !missing.isEmpty { spawn { [missing] in await $0.refetchPhotos(missing: missing) } }
         }
         if let url = ownPhotoURL, let photo = ownPhoto() {
             files[own.account.uuidString.lowercased()] = ProfilePhotoFile(url: url, id: Crypto.sha256(photo).hex)

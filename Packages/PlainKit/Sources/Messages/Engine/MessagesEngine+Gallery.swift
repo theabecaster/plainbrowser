@@ -468,19 +468,62 @@ extension MessagesEngine {
         return await noteSettings([.galleryPin(chat, key, pinned)])
     }
 
+    /// This phone's copy of a pin or an unpin: a pin goes to the newest place (a pin kept on this
+    /// phone alone stays so), an unpin goes.
+    nonisolated static func mirrorGalleryPin(_ conversation: String, item: String, _ on: Bool, in db: Database) throws {
+        if on {
+            let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
+            try db.execute(
+                sql: """
+                    INSERT INTO gallery_pin (conversation, item, pinned_order) VALUES (?, ?, ?)
+                    ON CONFLICT (conversation, item) DO UPDATE SET pinned_order = excluded.pinned_order
+                    """,
+                arguments: [conversation, item, order]
+            )
+        } else {
+            try db.execute(sql: "DELETE FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [conversation, item])
+        }
+    }
+
+    /// A clear takes the account's pins of the messages it removes, and of ones deleted for me
+    /// whose names it retires, with them (review round 1: a cleared chat's pins kept places in
+    /// the record's 200 for good, as nothing named them gone any more). In the clear's
+    /// transaction, before its rows and names go; the unpins sync with the next settings round.
+    nonisolated static func unpinCleared(_ id: Int64, server: ID16, through: UInt64, in db: Database) throws {
+        let chat = server.uuidString
+        let items = try Row.fetchAll(db, sql: "SELECT item FROM gallery_pin WHERE conversation = ?", arguments: [chat]).map { $0["item"] as String }
+        var gone = [SettingsOp]()
+        for item in items {
+            guard let message = galleryMessage(ofKey: item) else { continue }
+            let cleared = try db.int(
+                "SELECT 1 FROM message WHERE conversation_id = ? AND client_id = ? AND seq IS NOT NULL AND seq <= ?", [id, message.bytes, Int64(through)]
+            ) != nil
+            let deleted = try db.int(
+                "SELECT 1 FROM message_deleted WHERE substr(target, 33, 16) = ? AND substr(target, 1, 16) = ?", [message.bytes, server.bytes]
+            ) != nil
+            if cleared || deleted { gone.append(.galleryPin(chat, item, false)) }
+        }
+        if !gone.isEmpty { try keepSettings(gone, in: db) }
+    }
+
     nonisolated static func galleryPinCount(_ pins: [String: Any]) -> Int {
         pins.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
     }
 
     /// Makes this phone's pins the record's. Pins kept on this phone only stay, after the
-    /// record's. Returns the chats whose pins changed.
-    nonisolated static func applyGalleryPins(_ pins: [String: [String]], in db: Database) throws -> Set<String> {
-        var had = [String: Set<String>]()
-        for r in try Row.fetchAll(db, sql: "SELECT conversation, item FROM gallery_pin WHERE local_only = 0") {
-            had[r["conversation"], default: []].insert(r["item"])
+    /// record's. The pins and unpins still `pending` go back on top, as this phone showed them
+    /// (review round 1: an older record applied meanwhile took a new pin away until the next
+    /// sync); mirrored, not applied to the record: at its limit a pin is this phone's alone, and
+    /// `keepOverflow` settles that once the record answers. Returns the chats whose pins changed.
+    nonisolated static func applyGalleryPins(_ pins: [String: [String]], pending: [SettingsOp] = [], in db: Database) throws -> Set<String> {
+        // In order, oldest first, as the record holds them: a reorder (a pin again on another
+        // phone) changes the tab's order too.
+        var had = [String: [String]]()
+        for r in try Row.fetchAll(db, sql: "SELECT conversation, item FROM gallery_pin WHERE local_only = 0 ORDER BY pinned_order") {
+            had[r["conversation"], default: []].append(r["item"])
         }
         var changed = Set<String>()
-        for chat in Set(had.keys).union(pins.keys) where had[chat] ?? [] != Set(pins[chat] ?? []) { changed.insert(chat) }
+        for chat in Set(had.keys).union(pins.keys) where had[chat] ?? [] != pins[chat] ?? [] { changed.insert(chat) }
         try db.execute(sql: "DELETE FROM gallery_pin WHERE local_only = 0")
         var order: Int64 = 0
         for (chat, items) in pins.sorted(by: { $0.key < $1.key }) {
@@ -495,6 +538,10 @@ extension MessagesEngine {
         }
         // Phone-only pins keep their place after the account's.
         try db.execute(sql: "UPDATE gallery_pin SET pinned_order = pinned_order + ? WHERE local_only = 1", arguments: [order])
+        for op in pending {
+            guard case .galleryPin(let chat, let item, let on) = op else { continue }
+            try mirrorGalleryPin(chat, item: item, on, in: db)
+        }
         return changed
     }
 }

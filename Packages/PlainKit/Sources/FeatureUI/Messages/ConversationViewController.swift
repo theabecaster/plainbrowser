@@ -1097,8 +1097,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    /// A quote of a message older than what is loaded: earlier pages come in until it is there
-    /// (a bounded number), then the view goes to it as for any quote.
     /// The gallery's Show in Chat (chat-gallery design §6.1): the message comes on screen, earlier
     /// pages read until it is there, and flashes. `then` runs once it is in the history.
     func reveal(fromGallery message: UUID, flash: Bool = true, then: (() -> Void)? = nil) {
@@ -1129,6 +1127,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    /// A quote of a message older than what is loaded: earlier pages come in until it is there
+    /// (a bounded number), then the view goes to it as for any quote.
     private func findEarlier(_ message: UUID) {
         findEarlier(pages: FixedChoices.messagesQuoteSearchPages, flash: true, where: { $0.id == message }) { [weak self] in
             guard let self else { return }

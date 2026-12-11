@@ -97,6 +97,13 @@ final class ChatMediaPictures {
         waiting[key] = nil
     }
 
+    /// Drops every decode not yet begun (the gallery covered): nothing more starts. Ones under
+    /// way finish into the cache; their tiles are gone from the list.
+    func cancelQueued() {
+        for entry in queued { waiting[entry.key] = nil }
+        queued.removeAll()
+    }
+
     private func startQueued() {
         while let limit, running < limit, !queued.isEmpty {
             queued.removeFirst().start()

@@ -1078,6 +1078,7 @@ extension MessagesEngine {
         // The deleted words leave this device's log uploads and the server's copy too.
         let forget = try forgetTargets(id, server: server, through: through, in: db)
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
+        try unpinCleared(id, server: server, through: through, in: db)
         try retireDeletions(server, through: through, in: db)
         // The group's name and photo given up to there go, whether or not the chat itself
         // stays (a newer message, or something unsent here, keeps the chat; a name or photo

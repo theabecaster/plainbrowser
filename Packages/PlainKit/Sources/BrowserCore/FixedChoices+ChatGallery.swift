@@ -18,4 +18,8 @@ extension FixedChoices {
     public static let messagesGalleryDecodes = 4
     /// How far ahead of the screen the next page is asked for, in screen heights.
     public static let messagesGalleryPageAhead: Double = 2
+    /// Pages the viewer reads, at most, to find its next photo or video when the pages it reads
+    /// bring only ones not here yet; after that it ends where it is, and the next swipe near the
+    /// end tries again. Bounds the reads one swipe can cause.
+    public static let messagesGalleryViewerPageTries = 5
 }

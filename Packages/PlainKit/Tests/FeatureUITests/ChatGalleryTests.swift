@@ -55,6 +55,20 @@ import UIKit
         #expect(ChatGalleryRules.groups(pinned: [], items: [], calendar: calendar).isEmpty)
     }
 
+    /// The chat's order and the senders' dates need not agree (a wrong clock): a month that comes
+    /// back joins its group, so no month is two sections (the list's sections are unique).
+    @Test func aMonthThatComesBackJoinsItsGroup() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d)) ?? Date() }
+        let a = Self.item("a", Self.photo(), date: day(2026, 12, 3))
+        let b = Self.item("b", Self.photo(), date: day(2026, 11, 20))
+        let c = Self.item("c", Self.photo(), date: day(2026, 12, 9))
+        let groups = ChatGalleryRules.groups(pinned: [], items: [a, b, c], calendar: calendar)
+        #expect(groups.map(\.0) == [.month(.init(year: 2026, month: 12)), .month(.init(year: 2026, month: 11))])
+        #expect(groups.map { $0.1.map(\.id) } == [["a", "c"], ["b"]])
+    }
+
     // MARK: What may show
 
     @Test func theCoverFollowsTheChatsVisit() {
@@ -110,6 +124,8 @@ import UIKit
         window.rootViewController = controller
         window.makeKeyAndVisible()
         controller.view.layoutIfNeeded()
+        // "Nothing happens" checks: a pause lets a read or decode that should not start show
+        // itself; a slow Mac only makes them pass (docs/testing.md).
         try await Task.sleep(for: .milliseconds(300))
         controller.view.layoutIfNeeded()
         controller.collectionView.contentOffset.y = 600
@@ -117,10 +133,11 @@ import UIKit
         try await Task.sleep(for: .milliseconds(300))
         #expect(model.galleryReads == 0)
         #expect(controller.decodesStarted == 0)
-        // The visit shows: the gallery reads.
+        // The visit shows: the gallery reads (waited for, bounded).
         host.shows = true
         host.changed?()
-        try await Task.sleep(for: .milliseconds(300))
+        let deadline = Date().addingTimeInterval(30)
+        while model.galleryReads == 0, Date() < deadline { await Task.yield() }
         #expect(model.galleryReads > 0)
         window.isHidden = true
     }

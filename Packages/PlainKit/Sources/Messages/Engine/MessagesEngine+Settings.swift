@@ -195,18 +195,7 @@ extension MessagesEngine {
                     try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversation, message])
                 }
             case .galleryPin(let conversation, let item, let on):
-                if on {
-                    let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
-                    try db.execute(
-                        sql: """
-                            INSERT INTO gallery_pin (conversation, item, pinned_order) VALUES (?, ?, ?)
-                            ON CONFLICT (conversation, item) DO UPDATE SET pinned_order = excluded.pinned_order
-                            """,
-                        arguments: [conversation, item, order]
-                    )
-                } else {
-                    try db.execute(sql: "DELETE FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [conversation, item])
-                }
+                try mirrorGalleryPin(conversation, item: item, on, in: db)
             case .clear, .trust, .trustAuto:
                 break
             }
@@ -500,7 +489,7 @@ extension MessagesEngine {
             }
             var hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
             let galleryPins = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
-            hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, in: db))
+            hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, pending: pending, in: db))
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)

@@ -38,9 +38,12 @@ protocol MediaViewerSource: AnyObject {
 final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
     private var items: [MediaViewerItem]
     private(set) var index: Int
+    /// The message of the photo or video on screen.
+    var currentMessage: UUID? { items.indices.contains(index) ? items[index].message : nil }
     /// More items after the last, read as the paging nears the end (the gallery's pages); nil
-    /// when the list is whole (the conversation's).
-    var loadMore: (() async -> [MediaViewerItem])?
+    /// when the list is whole (the conversation's). It answers nil at the end of the list, and
+    /// may answer none for now (the next swipe near the end asks again).
+    var loadMore: (() async -> [MediaViewerItem]?)?
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -384,12 +387,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             let more = await loadMore()
             guard let self else { return }
             self.loadingMore = false
-            let known = Set(self.items.map { $0.media.id })
-            let fresh = more.filter { !known.contains($0.media.id) }
-            guard !fresh.isEmpty, !self.closing else {
-                if fresh.isEmpty { self.loadMore = nil }
+            guard let more else {
+                self.loadMore = nil
                 return
             }
+            let known = Set(self.items.map { $0.media.id })
+            let fresh = more.filter { !known.contains($0.media.id) }
+            guard !fresh.isEmpty, !self.closing else { return }
             let start = self.items.count
             self.items += fresh
             self.pages.performBatchUpdates {

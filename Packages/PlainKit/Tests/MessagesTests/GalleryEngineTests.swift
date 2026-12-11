@@ -384,6 +384,57 @@ import Testing
         #expect(try await world.pinned(.media).items.map(\.key) == [kb])
     }
 
+    /// A pin still on its way stays through a record read before it (review round 1), and an
+    /// unpin on its way keeps it away.
+    @Test func pendingPinsStayOnTopOfAnOlderRecord() async throws {
+        var world = try World()
+        try await world.setUp()
+        let a = try await world.message(kind: .media)
+        try await world.attach(a.row, kind: .photo, position: 0)
+        let b = try await world.message(kind: .media)
+        try await world.attach(b.row, kind: .photo, position: 0)
+        let ka = MessagesEngine.galleryKey(message: a.client, attachment: 0)
+        let kb = MessagesEngine.galleryKey(message: b.client, attachment: 0)
+        let chat = world.chat.uuidString
+        _ = try await world.store.write { db in try MessagesEngine.applyGalleryPins([chat: [kb]], in: db) }
+        let pending: [MessagesEngine.SettingsOp] = [.galleryPin(chat, ka, true), .galleryPin(chat, kb, false)]
+        _ = try await world.store.write { db in try MessagesEngine.applyGalleryPins([chat: [kb]], pending: pending, in: db) }
+        #expect(try await world.pinned(.media).items.map(\.key) == [ka])
+    }
+
+    /// A clear takes the pins of the messages it removes, and of ones deleted for me before it,
+    /// out of the account's pins; a pin of a message not here yet stays (review round 1).
+    @Test func aClearUnpinsWhatItRemoves() async throws {
+        var world = try World()
+        try await world.setUp()
+        let old = try await world.message(kind: .media)
+        try await world.attach(old.row, kind: .photo, position: 0)
+        let deleted = try await world.message(kind: .media)
+        let newer = try await world.message(kind: .media)
+        try await world.attach(newer.row, kind: .photo, position: 0)
+        let keys = [old, deleted, newer].map { MessagesEngine.galleryKey(message: $0.client, attachment: 0) }
+        let early = MessagesEngine.galleryKey(message: .random(), attachment: 0)
+        for key in keys + [early] { try await world.pin(key) }
+        let target = MessagesEngine.historyTarget(world.chat, world.ana, deleted.client)
+        try await world.store.write { db in
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row])
+            try db.execute(sql: "INSERT INTO message_deleted (target, seq, at) VALUES (?, 1, 1)", arguments: [target])
+            try db.execute(sql: "DELETE FROM engine_value WHERE key = 'settings.pending'")
+        }
+        let chat = world.chat
+        let through: UInt64 = 10 // the first message's seq (sort keys go up by 10)
+        try await world.store.write { db in try MessagesEngine.unpinCleared(1, server: chat, through: through, in: db) }
+        let pending = try await world.store.read { db in
+            (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: $0) } ?? []
+        }
+        #expect(Set(pending.compactMap { op -> String? in
+            if case .galleryPin(_, let item, false) = op { return item }
+            return nil
+        }) == [keys[0], keys[1]])
+        let left = try await world.store.read { db in try Row.fetchAll(db, sql: "SELECT item FROM gallery_pin").map { $0["item"] as String } }
+        #expect(Set(left) == [keys[2], early])
+    }
+
     // MARK: A large chat
 
     /// The 3,000-item chat (design §9): each page reads in a few milliseconds wherever it starts.

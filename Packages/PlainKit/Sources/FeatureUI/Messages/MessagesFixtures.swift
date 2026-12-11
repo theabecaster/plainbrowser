@@ -80,7 +80,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public private(set) var me: ChatPerson
-    public private(set) var conversations: [ChatSummary] = []
+    public internal(set) var conversations: [ChatSummary] = []
     public private(set) var friends: [ChatPerson] = []
     /// Someone asked who has not accepted yet: a group can still invite them.
     public private(set) var requested: [ChatPerson] = []
@@ -108,7 +108,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// What a person sent while their key change waited, shown on Accept, by conversation.
     private var held: [UUID: [UUID: [ChatMessage]]] = [:]
     /// Fixed "now": captures do not change from run to run. Sends use the real clock.
-    @ObservationIgnored private let now: Date
+    @ObservationIgnored let now: Date
     /// How long a made-up send takes to leave and to arrive.
     @ObservationIgnored private let sendDelay: Duration
     /// Messages whose next send fails (the "Not sent" state is reachable by hand: any text that

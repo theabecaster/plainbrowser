@@ -166,16 +166,20 @@ nonisolated enum ChatGalleryRules {
         case month(Month)
     }
 
+    /// Items come in the chat's order and are grouped by the sender's date, which need not agree
+    /// (a message sent from a phone with a wrong clock): a month that comes back joins its first
+    /// group, so each group appears once (a section of the list is unique).
     static func groups(pinned: [ChatGalleryItem], items: [ChatGalleryItem], calendar: Calendar = .current) -> [(Group, [ChatGalleryItem])] {
         var out: [(Group, [ChatGalleryItem])] = []
         if !pinned.isEmpty { out.append((.pinned, pinned)) }
-        let pinnedIDs = Set(pinned.map(\.id))
-        var seen = pinnedIDs
+        var seen = Set(pinned.map(\.id))
+        var place: [Group: Int] = [:]
         for item in items where seen.insert(item.id).inserted {
             let month = Group.month(month(of: item.date, calendar: calendar))
-            if let last = out.last, last.0 == month {
-                out[out.count - 1].1.append(item)
+            if let at = place[month] {
+                out[at].1.append(item)
             } else {
+                place[month] = out.count
                 out.append((month, [item]))
             }
         }

@@ -30,14 +30,14 @@ protocol ChatGalleryHost: AnyObject {
 /// are SwiftUI views hosted in its cells.
 final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, MediaViewerSource,
     QLPreviewControllerDataSource {
-    enum Section: Hashable {
+    nonisolated enum Section: Hashable, Sendable {
         /// The gallery's sections carry their tab: the same month in Media and in Links lays
         /// out apart (a grid, a list).
         case header, group, settings, tabs, pinned(ChatGalleryTab), month(ChatGalleryTab, ChatGalleryRules.Month), status
     }
 
-    enum Item: Hashable {
-        case header, name, members, mute, hideMedia, tabs, gallery(String), cover, empty, loading
+    nonisolated enum Item: Hashable, Sendable {
+        case header, name, members, mute, hideMedia, tabs, gallery(String), cover, empty(ChatGalleryTab), loading
     }
 
     /// One tab's loaded items.
@@ -47,6 +47,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var next: ChatGalleryCursor?
         var loaded = false
         var loading = false
+        /// The chat changed while another tab showed: read again when this one shows.
+        var stale = false
         /// Bumped on every reset: a page that answers after one is dropped.
         var generation = 0
         /// Where the tab's scroll stood, under the pinned tabs.
@@ -62,7 +64,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private let tabsBar = ChatGalleryTabsBar()
-    private(set) var tab: ChatGalleryTab = .media
+    /// The tab on show (not `tab`: UIViewController has one, the tab bar's).
+    private(set) var selectedTab: ChatGalleryTab = .media
     private var tabs: [ChatGalleryTab: TabData] = [:]
     private var byID: [String: ChatGalleryItem] = [:]
     private var cover = ChatGalleryRules.Cover.open(includeHidden: false)
@@ -78,8 +81,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var scrollInterval: OSSignpostIntervalState?
     private var hiddenTile: String?
     private var quickLookFile: URL?
-    /// What is open over Info from a hidden item: it closes when the visit ends.
+    /// What is open over Info from a hidden item or a Hide Media chat: it closes when the visit
+    /// no longer shows hidden messages.
     private var openedHidden = false
+    /// What is open over Info (Quick Look, Share) and the tab it came from: it closes when its
+    /// item leaves the tab (an Undo Send, a delete, a Hide from another phone). The viewer is
+    /// asked for the photo it shows.
+    private var openedMessage: UUID?
+    private var openedTab: ChatGalleryTab?
+    /// The page being read for each tab; the viewer waits for it.
+    private var pageTasks: [ChatGalleryTab: Task<Bool, Never>] = [:]
     private let notice = ChatGalleryNotice()
 
     /// What decides the list's sections, apart from the gallery's items.
@@ -148,20 +159,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // What may show changed: every tab reads again (or nothing, covered). What is open of
             // a hidden item closes when the visit no longer shows.
             for key in Array(tabs.keys) { tabs[key] = TabData(generation: (tabs[key]?.generation ?? 0) + 1) }
-            if case .covered = newCover, openedHidden { closeOpened() }
-            if case .open(false) = newCover, openedHidden { closeOpened() }
+            // Covered: no decode that has not begun starts.
+            if newCover == .covered { pictures.cancelQueued() }
+            if openedHidden, newCover != .open(includeHidden: true) { closeOpened() }
         }
         let revisionChanged = newRevision != revision
         revision = newRevision
+        // The other tabs read again when they show (review round 1: they kept what had left).
+        if revisionChanged { for key in Array(tabs.keys) where key != selectedTab { tabs[key]?.stale = true } }
         if next != structure || coverChanged {
             structure = next
             apply(animated: false)
         }
         guard case .open = cover else { return }
-        if tabs[tab]?.loaded != true {
-            load(tab)
-        } else if revisionChanged {
-            refresh(tab)
+        if tabs[selectedTab]?.loaded != true {
+            load(selectedTab)
+        } else if revisionChanged || tabs[selectedTab]?.stale == true {
+            refresh(selectedTab)
         }
     }
 
@@ -182,33 +196,43 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Task { [weak self] in
             guard let self else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
+            defer { Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval) }
             let p = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: include)
+            // Covered (or the visit changed) meanwhile: the page is not read.
+            guard self.tabs[tab]?.generation == generation else { return }
             let first = await self.model.galleryPage(tab, in: self.conversation, after: nil, includeHidden: include)
-            Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
             guard self.tabs[tab]?.generation == generation else { return }
             self.tabs[tab] = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
-            if tab == self.tab { self.apply(animated: false) }
+            if tab == self.selectedTab { self.apply(animated: false) }
         }
     }
 
-    /// The next page, when the list nears the end of what is loaded.
-    private func loadMore() {
-        guard case .open = cover, var data = tabs[tab], data.loaded, !data.loading, let cursor = data.next else { return }
+    /// The next page of `tab`, when the list nears the end of what is loaded (or the viewer pages
+    /// there). One read at a time per tab: a second ask gets the read under way. The task answers
+    /// whether the page joined the tab.
+    @discardableResult
+    private func loadMore(_ tab: ChatGalleryTab) -> Task<Bool, Never>? {
+        if let running = pageTasks[tab] { return running }
+        guard case .open = cover, var data = tabs[tab], data.loaded, !data.loading, let cursor = data.next else { return nil }
         data.loading = true
         tabs[tab] = data
-        let tab = tab, generation = data.generation, include = includeHidden
-        Task { [weak self] in
-            guard let self else { return }
+        let generation = data.generation, include = includeHidden
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            defer { self.pageTasks[tab] = nil }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
             let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: include)
             Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
-            guard var data = self.tabs[tab], data.generation == generation else { return }
+            guard var data = self.tabs[tab], data.generation == generation else { return false }
             data.items += page.items
             data.next = page.next
             data.loading = false
             self.tabs[tab] = data
-            if tab == self.tab { self.apply(animated: false) }
+            if tab == self.selectedTab { self.apply(animated: false) }
+            return true
         }
+        pageTasks[tab] = task
+        return task
     }
 
     /// The chat changed (a message, a download, a pin, a Hide): what is loaded is read again, by
@@ -218,6 +242,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let wanted = data.items.count
         let generation = data.generation + 1
         tabs[tab]?.generation = generation
+        tabs[tab]?.stale = false
+        tabs[tab]?.loading = false
         let include = includeHidden
         Task { [weak self] in
             guard let self else { return }
@@ -226,14 +252,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             var cursor: ChatGalleryCursor?
             var next: ChatGalleryCursor?
             repeat {
+                // Covered, or a newer read, meanwhile: stop reading.
+                guard self.tabs[tab]?.generation == generation else { return }
                 let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: include)
                 items += page.items
                 next = page.next
                 cursor = page.next
             } while cursor != nil && items.count < wanted
             guard self.tabs[tab]?.generation == generation else { return }
-            self.tabs[tab] = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
-            if tab == self.tab { self.apply(animated: !Motion.prefersCrossfade) }
+            let fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            self.tabs[tab] = fresh
+            if tab == self.selectedTab { self.apply(animated: !Motion.prefersCrossfade) }
+            self.closeIfGone(from: tab, fresh)
         }
     }
 
@@ -260,13 +290,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             snapshot.appendSections([.status])
             snapshot.appendItems([.cover], toSection: .status)
         case .open:
+            let tab = selectedTab
             let data = tabs[tab] ?? TabData()
             if !data.loaded {
                 snapshot.appendSections([.status])
                 snapshot.appendItems([.loading], toSection: .status)
             } else if data.pinned.isEmpty, data.items.isEmpty {
                 snapshot.appendSections([.status])
-                snapshot.appendItems([.empty], toSection: .status)
+                snapshot.appendItems([.empty(tab)], toSection: .status)
             } else {
                 for (group, items) in ChatGalleryRules.groups(pinned: data.pinned, items: data.items) {
                     let section: Section = switch group {
@@ -298,23 +329,28 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var shownItems: [String: ChatGalleryItem] = [:]
 
     private func endOpenInterval() {
-        guard let openInterval, tabs[tab]?.loaded == true || cover == .covered else { return }
-        Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(tab.rawValue)")
+        guard let openInterval, tabs[selectedTab]?.loaded == true || cover == .covered else { return }
+        Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(selectedTab.rawValue)")
         self.openInterval = nil
     }
 
     private func pick(_ tab: ChatGalleryTab) {
-        guard tab != self.tab else { return }
+        guard tab != self.selectedTab else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryTab, "\(tab.rawValue)")
-        tabs[self.tab]?.offset = galleryOffset
-        self.tab = tab
+        tabs[self.selectedTab]?.offset = galleryOffset
+        self.selectedTab = tab
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen)
         UIView.transition(with: collectionView, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.apply(animated: false)
             self.collectionView.layoutIfNeeded()
             self.restoreOffset()
         }
-        if case .open = cover, tabs[tab]?.loaded != true { load(tab) }
+        guard case .open = cover else { return }
+        if tabs[tab]?.loaded != true {
+            load(tab)
+        } else if tabs[tab]?.stale == true {
+            refresh(tab)
+        }
     }
 
     /// How far the list is past the point where the tabs pin.
@@ -344,7 +380,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return
         }
         tabsBar.isHidden = false
-        tabsBar.select(tab)
+        tabsBar.select(selectedTab)
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let y = max(pin, top)
         tabsBar.frame = CGRect(x: 0, y: y, width: collectionView.bounds.width, height: ChatGalleryTabsBar.height)
@@ -447,12 +483,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         let status = UICollectionView.CellRegistration<UICollectionViewCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
-            let tab = self.tab
             cell.contentConfiguration = UIHostingConfiguration {
                 switch item {
                 case .cover:
                     ChatGalleryCoverView { [weak self] in self?.showAll() }
-                case .empty:
+                case .empty(let tab):
                     PaperEmptyState(message: MessagesWording.galleryEmpty(tab), systemImage: Self.emptySymbol(tab))
                         .accessibilityIdentifier("chat.gallery.empty")
                 default:
@@ -474,7 +509,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             var content = UIListContentConfiguration.groupedHeader()
             content.text = Self.title(of: section)
             content.textProperties.color = Palette.inkSecondary
-            if self.tab == .media { content.directionalLayoutMargins.leading = Spacing.l + 4 }
+            if self.selectedTab == .media { content.directionalLayoutMargins.leading = Spacing.l + 4 }
             cell.contentConfiguration = content
             cell.backgroundConfiguration = .clear()
             cell.accessibilityTraits = .header
@@ -657,7 +692,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         // The next page is asked for two screens ahead.
         let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
-        if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore() }
+        if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -713,7 +748,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             case .ready:
                 guard let url = file.file else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
-                openedHidden = item.isHidden
+                noteOpened(item)
                 quickLookFile = url
                 let preview = QLPreviewController()
                 preview.dataSource = self
@@ -730,36 +765,69 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The viewer over Info, paging through the gallery's photos and videos in its order (pinned,
     /// then newest first), reading pages as it nears the end.
     private func openViewer(at item: ChatGalleryItem) {
-        let data = tabs[.media] ?? TabData()
-        let ordered = ChatGalleryRules.groups(pinned: data.pinned, items: data.items).flatMap(\.1)
-        let items = ordered.compactMap(Self.viewerItem)
+        let items = viewerOrder()
         guard let start = items.firstIndex(where: { $0.media.id == item.media?.id }) else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
-        openedHidden = ordered.contains { $0.isHidden } || (model.summary(conversation)?.hidesMedia ?? false)
+        noteOpened(item)
+        // The viewer names its own photo: any of the tab's may show there.
+        openedMessage = nil
+        openedHidden = openedHidden || items.contains { $0.isHidden }
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: ChatMediaPictures())
         viewer.loadMore = { [weak self] in
-            guard let self else { return [] }
-            let before = self.tabs[.media]?.items.count ?? 0
-            self.loadMore()
-            // The page lands in the list; the viewer takes what came after what it had.
-            for _ in 0..<50 where (self.tabs[.media]?.items.count ?? 0) == before && self.tabs[.media]?.next != nil {
-                try? await Task.sleep(for: .milliseconds(40))
+            // Pages are read until one brings a photo or video the viewer can show (a page of
+            // ones not here yet brings none), or the tab ends: only then is the viewer's list whole.
+            for _ in 0..<FixedChoices.messagesGalleryViewerPageTries {
+                guard let self else { return nil }
+                guard let task = self.loadMore(.media) else {
+                    // No page to read: the tab's end, or covered (the viewer is closing then).
+                    return self.tabs[.media]?.next == nil ? nil : []
+                }
+                guard await task.value else { continue }
+                let fresh = self.viewerOrder().filter { new in !items.contains { $0.media.id == new.media.id } }
+                if !fresh.isEmpty { return fresh }
             }
-            let all = self.tabs[.media]?.items ?? []
-            return all.dropFirst(before).compactMap(Self.viewerItem)
+            return []
         }
         present(viewer, animated: false)
     }
 
-    nonisolated static func viewerItem(_ item: ChatGalleryItem) -> MediaViewerItem? {
+    /// The Media tab's photos and videos the viewer can show, in the gallery's order.
+    private func viewerOrder() -> [MediaViewerItem] {
+        let data = tabs[.media] ?? TabData()
+        let hidesMedia = model.summary(conversation)?.hidesMedia ?? false
+        return ChatGalleryRules.groups(pinned: data.pinned, items: data.items).flatMap(\.1).compactMap { Self.viewerItem($0, hidesMedia: hidesMedia) }
+    }
+
+    /// A hidden item's, and every one in a Hide Media chat: never to picture in picture, which
+    /// would outlive the visit.
+    nonisolated static func viewerItem(_ item: ChatGalleryItem, hidesMedia: Bool) -> MediaViewerItem? {
         guard let media = item.media, media.state == .ready, media.file != nil else { return nil }
-        return MediaViewerItem(media: media, message: item.message, sender: item.isOwn ? MessagesWording.youName : item.sender.name, date: item.date, isHidden: item.isHidden)
+        return MediaViewerItem(
+            media: media, message: item.message, sender: item.isOwn ? MessagesWording.youName : item.sender.name, date: item.date,
+            isHidden: item.isHidden || hidesMedia
+        )
+    }
+
+    /// Something of `item`'s opens over Info.
+    private func noteOpened(_ item: ChatGalleryItem) {
+        openedMessage = item.message
+        openedTab = selectedTab
+        openedHidden = item.isHidden || (model.summary(conversation)?.hidesMedia ?? false)
     }
 
     private func closeOpened() {
         openedHidden = false
+        openedMessage = nil
+        openedTab = nil
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
         if let viewer = presented as? MediaViewerController { viewer.closeNow() } else { presented.dismiss(animated: false) }
+    }
+
+    /// What is open over Info closes when its item left `tab` as just read again.
+    private func closeIfGone(from tab: ChatGalleryTab, _ data: TabData) {
+        guard openedTab == tab, let presented = presentedViewController, !presented.isBeingDismissed,
+              let message = (presented as? MediaViewerController)?.currentMessage ?? openedMessage else { return }
+        if !(data.pinned + data.items).contains(where: { $0.message == message }) { closeOpened() }
     }
 
     private func showAll() {
@@ -847,7 +915,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .link(let l): LinkTracking.cleaned(l.url, for: .sharing)
         }
         guard let shared else { return }
-        openedHidden = item.isHidden || openedHidden
+        noteOpened(item)
         let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
         if let cell = collectionView.cellForItem(at: indexPath) {
             sheet.popoverPresentationController?.sourceView = cell
@@ -936,7 +1004,7 @@ final class ChatGalleryTabsBar: UIView {
         ground.frame = bounds
         let inset = max(Spacing.l, safeAreaInsets.left + Spacing.xs)
         control.frame = CGRect(x: inset, y: (bounds.height - 36) / 2, width: bounds.width - inset * 2, height: 36)
-        hairline.frame = CGRect(x: 0, y: bounds.height - Metrics.hairline, width: bounds.width, height: Metrics.hairline)
+        hairline.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
     }
 
     func select(_ tab: ChatGalleryTab) {

@@ -20,6 +20,13 @@ extension MessagesEngine {
         }
     }
 
+    /// The photo and video kinds of a media message without a caption, for its line; empty for
+    /// any other message (one indexed read, only when the line needs it).
+    private nonisolated static func mediaKinds(kind: Int64, body: String?, message: Int64, in db: Database) throws -> [Int64] {
+        guard StoredMessageKind(rawValue: kind) == .media, body == nil else { return [] }
+        return try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [message])
+    }
+
     /// Whether a message of this kind is hidden by its chat's Hide Media.
     nonisolated static func mediaKind(_ kind: Int64) -> Bool {
         switch StoredMessageKind(rawValue: kind) {
@@ -28,12 +35,20 @@ extension MessagesEngine {
         }
     }
 
-    private nonisolated static func previewText(kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?) -> String {
+    /// A photo message's line ("2 Photos") is made here, in the reader's language, from its
+    /// attachments' kinds (0 photo, 1 video): the stored title was written in the language Plain
+    /// had when the message arrived, and is used only when the kinds are not known.
+    private nonisolated static func previewText(
+        kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?, mediaKinds: [Int64] = []
+    ) -> String {
         if state == StoredMessageState.unsent.rawValue { return String(localized: "Message unsent") }
         switch StoredMessageKind(rawValue: kind) {
         case .text: return body ?? ""
         case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? String(localized: "Link")
-        case .media: return body ?? cardTitle ?? String(localized: "Photo")
+        case .media:
+            if let body { return body }
+            if !mediaKinds.isEmpty { return mediaTitle(videos: mediaKinds.filter { $0 == 1 }.count, total: mediaKinds.count) }
+            return cardTitle ?? String(localized: "Photo")
         case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? String(localized: "File")
         case .undecryptable: return String(localized: "Message could not be decrypted")
         default: return String(localized: "Update Plain to see this message.")
@@ -233,7 +248,10 @@ extension MessagesEngine {
                     let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
                     preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
                 } else if hasMessage {
-                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    preview = Self.previewText(
+                        kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
+                        cardURL: r["card_url"], mediaKinds: try Self.mediaKinds(kind: r["m_kind"], body: r["m_body"], message: r["m_id"], in: db)
+                    )
                 }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
@@ -449,7 +467,7 @@ extension MessagesEngine {
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
                         text: unsent ? nil : Self.previewText(
                             kind: r["kind"], state: r["state"], body: r["body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
-                            cardURL: r["card_url"]
+                            cardURL: r["card_url"], mediaKinds: try Self.mediaKinds(kind: r["kind"], body: r["body"], message: r["id"], in: db)
                         ),
                         isHidden: hidden
                     )

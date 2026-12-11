@@ -647,7 +647,7 @@ extension MessagesEngine {
             if item.kind == .video { ref["duration_ms"] = NSNumber(value: max(0, item.durationMs ?? 0)) }
             if let thumb = item.thumb, thumb.count <= 2048 { ref["thumb"] = thumb.base64EncodedString() }
         } else {
-            ref["name"] = item.title ?? String(localized: "File")
+            ref["name"] = item.title ?? "File"
         }
         return ref
     }

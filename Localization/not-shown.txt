@@ -77,6 +77,7 @@ Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	AND m.
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	avatar-\(…).jpg	file name on disk
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	kind = \(…) AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Media.swift	 AND conversation_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Media.swift	File	a file ref's name on the wire (protocol §9), sent to the recipient and stored there, so never in this phone's language; a file always has its own name
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Outbox.swift	 AND contact_id NOT IN (\(…))	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Outbox.swift	id = ? AND client_id = ?	SQL
 Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Photos.swift	avatar-\(…).jpg	file name on disk

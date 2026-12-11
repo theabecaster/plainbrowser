@@ -141,6 +141,33 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
+    /// A photo message's line is made when it is read, in the reader's language, from its photos
+    /// and videos: a title stored in another language (the one Plain had when the message came)
+    /// never shows.
+    @Test func aMediaLineIsWordedWhenRead() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        // Two of each: package tests have no catalog, so a count of 1 has no one form here.
+        let videos = (0..<2).map { n in
+            OutgoingAttachment(
+                kind: .video, file: picks.file("clip\(n).mp4", bytes: 50_000), mimeType: "video/mp4", width: 1280, height: 720,
+                durationMs: 2_000, isPrepared: true
+            )
+        }
+        let photos = (0..<2).map { _ in OutgoingAttachment(kind: .photo, file: picks.photo(300, 200)) }
+        let id = await send(photos + videos, from: pair.ana, in: pair.conversation)
+        try await eventually("Ben has them", seconds: 30) { Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).count == 4 }
+        let store = try #require(await pair.ben.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE message SET card_title = '2 fotos, 2 videos' WHERE kind = ?", arguments: [StoredMessageKind.media.rawValue])
+        }
+        await pair.ben.engine.publishAll()
+        let list = await pair.ben.probe.conversations.first { $0.id == pair.conversation }
+        #expect(list?.preview == "2 Photos, 2 Videos")
+        await pair.stop()
+    }
+
     @Test func uploadRetriesAndOfflineQueues() async throws {
         let pair = try await Pair.make()
         let picks = Picks()

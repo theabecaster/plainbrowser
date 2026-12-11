@@ -431,6 +431,27 @@ struct ResetProofTests {
         #expect(try proofs(old, account).isEmpty, "a proof the server no longer takes stayed")
     }
 
+    /// The same for a proof that is no longer the check credential (signed in again, it went to the
+    /// vault): only the check pass's own ask about the proofs kept can drop it (mutation R6g; the
+    /// test above is answered through the check).
+    @Test func aProofThatIsNotTheCheckGoesOnTheServersWord() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try ResetProofVault(old.secrets).check() == nil, "signing in again kept the check credential")
+        #expect(try proofs(old, account) == [oldToken], "signing in again dropped the proof")
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account) == [oldToken], "a proof the server still takes went")
+        await server.forgetEnded(Base64URL.encode(oldToken))
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account).isEmpty, "a proof the server no longer takes stayed")
+    }
+
     /// A pending sign-out's answer that left before Delete Account emptied the vault and lands
     /// after it (review rx-code7): it never brings the token back.
     /// A sign-in waits for any sign-out pass under way (its enrollment runs one first), so no
@@ -470,9 +491,17 @@ struct ResetProofTests {
         try ResetProofVault(new.secrets).record(Data(repeating: 7, count: 32), .proof(account), nowMs: 1)
         let key = try new.secrets.deviceKey()?.publicKey
         let enrollment = await new.engine.session?.enrollmentKey
+        // Quiet (no key watcher asking meanwhile), so the server's count is this call's alone.
+        await new.engine.setActive(false)
+        let devices = "/v1/accounts/\(account.uuidString)/devices"
+        let asked = await server.count(devices)
         new.secrets.refusesRead = Self.refusing(["vault"])
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         new.secrets.refusesRead = nil
+        // Nothing asked of the server either: this phone's earlier attempt left a device key and
+        // an enrollment to reuse, so those alone would not show a Start Fresh that ran on without
+        // its tokens (mutation R7b).
+        #expect(await server.count(devices) == asked, "the Start Fresh went on without its tokens")
         #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
         #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
         #expect(try new.secrets.pendingAccountKey(account) == nil)

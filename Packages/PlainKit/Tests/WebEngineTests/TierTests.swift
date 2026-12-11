@@ -419,6 +419,70 @@ struct TierTests {
         #expect(posts(harness, to: "/b?second") == 1)
     }
 
+    @Test func backGivenWhileAskedWaitsForThePagesOwnLoad() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let state = try await formResultState(harness, paths: ["/b?first", "/b?second"])
+        // Back while the question is up, then Don't Send: Back waits behind the restore and the
+        // page's own load, so that load can't take its place.
+        harness.host.whileResubmitAsks = { $0.goBack() }
+        let restored = harness.pool.makeTab(restoring: state)
+        harness.pool.attach(restored, to: harness.container)
+        let webView = try #require(harness.pool.existingWebView(for: restored))
+        try await waitUntil("back (\(harness.server.requests.map { "\($0.method) \($0.path)" }))") {
+            webView.url == harness.server.url("/b?first") && !webView.isLoading && !restored.isAwaitingResubmit
+        }
+        _ = try await harness.evaluate("0", in: restored)
+        #expect(harness.host.resubmitAsks == 1)
+        #expect(restored.heldFormResends == 1)
+        #expect(posts(harness, to: "/b?first") == 2)
+        #expect(posts(harness, to: "/b?second") == 1)
+    }
+
+    @Test func reloadOfADiscardedHeldFormResultSendsItWithoutAsking() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let state = try await formResultState(harness)
+        let restored = harness.pool.makeTab(restoring: state)
+        harness.pool.attach(restored, to: harness.container)
+        try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
+        let slot = try #require(harness.pool.slot(for: restored))
+        try await waitUntil("held page settled") { slot.isReady }
+        harness.pool.detach(restored)
+        try await waitUntil("discarded") {
+            if restored.tier != .discarded { harness.pool.handleMemoryWarning() }
+            return restored.tier == .discarded
+        }
+
+        // Reload of the discarded tab is the user's answer: no question, one send.
+        restored.reload()
+        try await waitUntil("sent (posts \(posts(harness)))") {
+            posts(harness) == 2 && harness.pool.existingWebView(for: restored)?.isLoading == false && !restored.isAwaitingResubmit
+        }
+        _ = try await harness.evaluate("0", in: restored)
+        #expect(posts(harness) == 2)
+        #expect(harness.host.resubmitAsks == 1)
+    }
+
+    @Test func unreadableHistoryOfAFormResultHoldsNoCommand() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let state = TabRestorationState(
+            url: harness.server.url("/b"), title: "B", interactionState: Data("junk".utf8), sessionStorage: nil, isFormResult: true
+        )
+        let restored = harness.pool.makeTab(restoring: state)
+        harness.pool.attach(restored, to: harness.container)
+        try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
+        let slot = try #require(harness.pool.slot(for: restored))
+        // No history came back, so no load of it is waited for: the user's commands run.
+        try await waitUntil("ready") { slot.isReady }
+        restored.load(harness.server.url("/a"))
+        let webView = try #require(harness.pool.existingWebView(for: restored))
+        try await waitUntil("loaded") { webView.url == harness.server.url("/a") && !webView.isLoading }
+        #expect(posts(harness) == 0)
+        #expect(!restored.isAwaitingResubmit)
+    }
+
     @Test func historyPickOnAHeldFormResultSendsThePagePicked() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

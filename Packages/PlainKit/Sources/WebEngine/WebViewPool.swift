@@ -863,10 +863,15 @@ public final class WebViewPool {
             afterCookies(of: slot) { [weak self, weak slot] lost in
                 if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
             }
-        } else if webView.url == nil, !webView.isLoading, slot.isReady, !slot.holdsForm, let url = tab.url {
-            // The WebContent process died while hidden and WebKit never told us. Not a form's
-            // result that waits for the user: its address alone would replace it.
-            webView.load(URLRequest(url: url))
+        } else if webView.url == nil, !webView.isLoading, slot.isReady, let url = tab.url {
+            // The WebContent process died while hidden and WebKit never told us. A form's result
+            // waits for the user's reload instead: its address alone would replace it.
+            if tab.isFormResult || slot.holdsForm {
+                slot.holdsForm = true
+                tab.set(\.isAwaitingResubmit, true)
+            } else {
+                webView.load(URLRequest(url: url))
+            }
         }
         enforceTiers()
         // A tab coming on screen in the other mode (a background tab after a fold) switches too.
@@ -1166,7 +1171,9 @@ public final class WebViewPool {
         guard tab.pool === self else { return }
         // Reload reloads the embed.
         if tab.showsPostFrame { return reloadPostFrame(of: tab) }
-        guard slots[tab.id] != nil else {
+        // A discarded tab's restore is its reload; a form's result's sends the form, as the user
+        // asked, once (`performUserLoad`).
+        guard slots[tab.id] != nil || tab.isFormResult || tab.isAwaitingResubmit else {
             ensureSlot(for: tab)
             enforceTiers()
             return
@@ -1253,15 +1260,27 @@ public final class WebViewPool {
         if isNew { enforceTiers() }
     }
 
-    /// A held form result never committed (its load was held, or its process ended): WebKit's
-    /// reload has no page to reload, and a load of its address would not send the form. Its
-    /// history entry is loaded instead, which sends it. False when the tab holds no such page.
+    /// Whether the web view's current history entry is a web page (restored history WebKit could
+    /// not read leaves the warm web view's empty page, or nothing).
+    private static func hasHeldPage(_ webView: WKWebView) -> Bool {
+        webView.backForwardList.currentItem.map { NavigationRules.schemeKind(of: $0.url) == .web } ?? false
+    }
+
+    /// The user's reload of a held form result that never committed (its load was held, or its
+    /// history could not be read): WebKit's reload has no page to reload. Its history entry is
+    /// loaded, which sends the form; with no entry, its address. False when the tab holds no such
+    /// page.
     private func loadHeldPage(of tab: Tab, in webView: WKWebView) -> Bool {
-        guard slots[tab.id]?.holdsForm == true, webView.url == nil, let item = webView.backForwardList.currentItem else {
-            return false
+        guard slots[tab.id]?.holdsForm == true else { return false }
+        if Self.hasHeldPage(webView), webView.url == nil, let item = webView.backForwardList.currentItem {
+            webView.go(to: item)
+            return true
         }
-        webView.go(to: item)
-        return true
+        if !Self.hasHeldPage(webView), let url = tab.url {
+            webView.load(URLRequest(url: url))
+            return true
+        }
+        return false
     }
 
     func existingWebView(for tab: Tab) -> WKWebView? {
@@ -1673,9 +1692,10 @@ public final class WebViewPool {
                 // until it has been (`settlesHeldPage`).
                 slot.holdsForm = true
                 slot.userFormLoads = 0
-                slot.settlesHeldPage = true
                 slot.tab?.set(\.isAwaitingResubmit, true)
                 webView.interactionState = interaction
+                // History WebKit could not read is dropped without a word, and loads nothing.
+                slot.settlesHeldPage = Self.hasHeldPage(webView)
                 slot.endRestoreInterval()
                 return
             }
@@ -2088,10 +2108,23 @@ public final class WebViewPool {
             slot.userFormLoads = 0
             tab.set(\.isAwaitingResubmit, true)
         }
-        // Until its cookies and sessionStorage are back (`reloadAfterCrash`, now or when it is
-        // shown), the user's commands wait. The page's own load died with the process.
-        slot.recoversFromCrash = slot.holdsForm
-        heldPageSettled(slot)
+        if slot.holdsForm {
+            // No reload: its cookies and sessionStorage come back, shown or hidden, and the user's
+            // commands wait until they have (`reloadAfterCrash`). The page's own load, if it was
+            // still to come, died with the process.
+            slot.recoversFromCrash = true
+            heldPageSettled(slot)
+            if slot.container != nil, isAppActive { cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.check() }
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+            }
+            if slot.container == nil {
+                slot.media = .idle
+                slot.isDiscarding = false
+                discard(slot, fetchingSessionStorage: false)
+            }
+            return
+        }
         if slot.container == nil {
             // If it is kept anyway (still busy), it reloads when shown. A dead process plays nothing.
             slot.needsReload = true
@@ -2119,6 +2152,7 @@ public final class WebViewPool {
         guard slot.settlesHeldPage else { return }
         slot.settlesHeldPage = false
         slot.runPendingAfterRestore()
+        enforceTiers()
     }
 
     /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
@@ -2128,10 +2162,11 @@ public final class WebViewPool {
         // Its cookies are back by now, and its sessionStorage comes back; then the user's
         // commands that waited for that run.
         if slot.holdsForm {
-            let recovered = { [weak slot] in
+            let recovered = { [weak self, weak slot] in
                 guard let slot, slot.recoversFromCrash else { return }
                 slot.recoversFromCrash = false
                 slot.runPendingAfterRestore()
+                self?.enforceTiers()
             }
             if restoringSessionStorage, let session = slot.lastSessionStorage {
                 let webView = slot.webView

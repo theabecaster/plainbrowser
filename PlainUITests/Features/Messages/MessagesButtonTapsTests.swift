@@ -481,8 +481,18 @@ final class MessagesButtonTapsTests: XCTestCase {
         let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         // The simulator's Device > Shake: the system asks the window's undo.
         XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake")
+        // The undo's alert has Cancel and Undo. A simulator's first shake shows the system's
+        // one-time tip instead ("Undo", "Double-tap with three fingers.", OK only), and undoes
+        // nothing: past it, the next shake offers the undo.
+        let cancel = app.alerts.buttons["Cancel"].firstMatch
+        let tip = app.alerts.buttons["OK"].firstMatch
+        for _ in 0..<2 where !cancel.waitFor(timeout: 5) && tip.exists {
+            tip.tap()
+            pause(1)
+            XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake after the tip")
+        }
         let undo = app.alerts.buttons["Undo"].firstMatch
-        XCTAssertTrue(undo.waitFor(timeout: 5), "a shake offers Undo Close Tab")
+        XCTAssertTrue(cancel.waitFor(timeout: 5) && undo.exists, "a shake offers Undo Close Tab")
         undo.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the closed tab is back")
         pause(1.5)

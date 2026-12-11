@@ -819,6 +819,87 @@ func TestABanBetweenTheMigrationsKeepsItsReport(t *testing.T) {
 	}
 }
 
+// Review 99-2: 0032 locks the reports of the held and removed comments
+// before it makes their decisions, whose trigger touches those reports'
+// keeps: the previous build's release of a report (report row, then its
+// keep, by report_kept) never waits in a cycle with it. While the migration
+// waits for a report row the release holds, it holds no keep row.
+func TestModNoticesMigrationLocksReportsBeforeKeeps(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	author, reporter, comment, report := [16]byte{0xB0, 1}, [16]byte{0xB0, 2}, [16]byte{0xC0, 21}, [16]byte{0x5E, 21}
+	for _, a := range [][16]byte{author, reporter} {
+		exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, a, a[:])
+	}
+	exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author)
+	exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now())`, report, comment, reporter, author)
+	// The previous build holds the comment (comments_kept keeps the report).
+	exec(`UPDATE comments SET state = 'held' WHERE id = $1`, comment)
+	// The previous build's release of that report, under way: its row held.
+	release, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release.Rollback(ctx)
+	if _, err := release.Exec(ctx, `SELECT 1 FROM comment_reports WHERE id = $1 FOR UPDATE`, report); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var blocked int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never waited behind the release")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// The migration waits for the report; it must hold no keep row then.
+	probe, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keepErr := probe.Exec(ctx, `SELECT 1 FROM report_keeps WHERE kind = 'comment' AND report_id = $1 FOR UPDATE NOWAIT`, report)
+	_ = probe.Rollback(ctx)
+	// The release goes on: its keep write, then its commit.
+	if _, err := release.Exec(ctx, `UPDATE comment_reports SET hold = false, hold_released_at = now() WHERE id = $1`, report); err != nil {
+		t.Fatalf("the release failed beside the migration: %v", err)
+	}
+	if err := release.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	if keepErr != nil {
+		t.Fatalf("the migration held the report's keep while it waited for the report: %v", keepErr)
+	}
+}
+
 // 0032 and bans the previous build made on report ids alone (a client picks
 // report ids): a report about someone else, or one received after the ban,
 // is not held as its evidence; the ban's own report is.

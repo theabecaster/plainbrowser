@@ -17,6 +17,5 @@ ALTER TABLE ops_log ADD COLUMN op_id text;
 -- default fills no row.
 ALTER TABLE ops_log ADD COLUMN changed boolean NOT NULL DEFAULT true;
 
--- One row per op: this index alone decides whether an op was used. Partial,
--- so it holds only the rows that carry a token (none yet) and builds at once.
-CREATE UNIQUE INDEX ops_log_op_id ON ops_log (op_id) WHERE op_id IS NOT NULL;
+-- The token's unique index is 0034, a migration of its own: this one holds
+-- the table's lock only for the two column adds.

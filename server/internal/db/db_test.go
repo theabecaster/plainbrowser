@@ -624,53 +624,59 @@ func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
 	}
 }
 
-// 0033 adds ops_log's columns under a 3-second lock cap: while the previous
-// build holds a command's log write open (here 4 seconds), the migration
+// 0033 (ops_log's columns, ACCESS EXCLUSIVE) and 0034 (the op token's index,
+// SHARE while it builds) cap their lock waits at 3 seconds: while the
+// previous build holds a command's log write open (here 4 seconds), each
 // times out, rolls back and is tried again, and that write commits first.
-func TestOpsLogOpsMigrationWaitsOutALogWrite(t *testing.T) {
+func TestOpsLogMigrationsWaitOutALogWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := -1
-	for i, m := range ms {
-		if m.Name == "ops_log_ops" {
-			at = i
+	for _, name := range []string{"ops_log_ops", "ops_log_op_index"} {
+		at := -1
+		for i, m := range ms {
+			if m.Name == name {
+				at = i
+			}
 		}
-	}
-	if at < 0 {
-		t.Fatal("no ops_log_ops migration")
-	}
-	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := db.Migrate(ctx, pool, ms[:at]); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES (now(), 'gate off', NULL, NULL, NULL, NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		time.Sleep(4 * time.Second)
-		_ = tx.Commit(ctx)
-	}()
-	start := time.Now()
-	if err := db.Migrate(ctx, pool, ms); err != nil {
-		t.Fatalf("0033 behind a log write: %v", err)
-	}
-	if took := time.Since(start); took < 3*time.Second {
-		t.Fatalf("took %v: the lock was never waited for", took)
-	}
-	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_log WHERE command = 'gate off' AND op_id IS NULL AND changed`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("the previous build's row: %d %v", n, err)
+		if at < 0 {
+			t.Fatalf("no %s migration", name)
+		}
+		pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Migrate(ctx, pool, ms[:at]); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES (now(), 'gate off', NULL, NULL, NULL, NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(4 * time.Second)
+			_ = tx.Commit(ctx)
+		}()
+		start := time.Now()
+		if err := db.Migrate(ctx, pool, ms[:at+1]); err != nil {
+			t.Fatalf("%s behind a log write: %v", name, err)
+		}
+		if took := time.Since(start); took < 3*time.Second {
+			t.Fatalf("%s took %v: the lock was never waited for", name, took)
+		}
+		if err := db.Migrate(ctx, pool, ms); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM ops_log WHERE command = 'gate off' AND op_id IS NULL AND changed`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s: the previous build's row: %d %v", name, n, err)
+		}
+		pool.Close()
 	}
 }
 

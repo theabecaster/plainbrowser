@@ -614,7 +614,7 @@ extension MessagesEngine {
                         // The name the same way, from the phone that added them.
                         if added, let now = await engine.chain(of: conversation) {
                             await engine.sendGroupName(conversation: conversation, hash: now.sendState.hash)
-                            await engine.wakeOutbox()
+                            engine.wakeOutbox()
                         }
                     }
                 }
@@ -1350,7 +1350,8 @@ extension MessagesEngine {
 
     /// Runs `work` off the caller's path, counted in `sideWorkRunning` from this call until it
     /// ends (counted here, in the caller's step, so whoever sees that step done sees it counted).
-    func startSideWork(_ work: @escaping @Sendable (MessagesEngine) async -> Void) {
+    /// `work` runs on the engine, as a `Task {}` started here would: no extra hop.
+    func startSideWork(_ work: @escaping @Sendable (isolated MessagesEngine) async -> Void) {
         sideWorkRunning += 1
         Task {
             await work(self)

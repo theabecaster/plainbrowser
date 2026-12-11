@@ -712,7 +712,7 @@ extension MessagesEngine {
         // One more look once this upload's task has ended (`uploadTasks`): the accept may have
         // come, or a release may run while the lists below are published, and a look that finds
         // this task still listed skips the message. A held message is not due, so the look is free.
-        defer { startSideWork { await $0.kickTransfers() } }
+        defer { startSideWork { $0.kickTransfers() } }
         if accepted { return }
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()

@@ -419,6 +419,9 @@ public final class PassportFlow {
                     try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
                 case .email?:
                     try await service.emailReauthStart()
+                    // Left while the code was asked for: no alert on a screen that is gone, and
+                    // nothing waits for an answer that cannot come (review final32).
+                    guard !isClosed else { throw PassportFailure.cancelled }
                     introCodeText = ""
                     introAsksCode = true
                     let code = await withCheckedContinuation { introCodeAnswer = $0 }

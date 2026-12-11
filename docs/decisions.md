@@ -15717,7 +15717,7 @@ the screen.
 - **Why one variable per provider, not one name:** `team assist on --provider` switches the provider without a deploy. A single name would show the old company until someone changed it; per provider, the switch and the name move together.
 - **Fail closed:** the switch on for a provider with no name answers `articles`: no card, no AI Answers row, no cloud answers. `team assist on` refuses such a provider, `team status` flags it, and `check-config` prints a warning line when Plain Team has no name at all. The app also drops a name that is empty, over 64 characters or not one line.
 
-**The EU gate** (lead's ruling: build it as designed; `research/team-friend-design.md` §10.7). AI answers are off for EU and EEA users until the lawyer answers.
+**The EU gate** (lead's ruling: build it as designed; `research/team-friend-design.md` §10.7). AI answers are off for EU and EEA users until the lawyer answers. **Superseded on 2026-12-11 and removed: see "No AI answers off anywhere" below.**
 - **Signal:** the App Store storefront (`Storefront.current.countryCode`, ISO 3166-1 alpha-3). It follows the App Store account, needs no permission and is read off the main thread, at most 2 s (`FixedChoices.teamStorefrontReadTimeout`). Locale is too easy to change; the server's IP lookup is wrong on a trip or a VPN.
 - **The list** is `PLAIN_TEAM_AI_OFF_STOREFRONTS` on plain-server and plain-team: unset is the EU's 27 and Iceland, Liechtenstein and Norway (a test holds the two copies equal); `none` lists nothing. The UK waits for the lawyer.
 - **Server:** the app sends `?storefront=` with the switch's read; a listed, missing or malformed one gets `articles`, so the app never shows the card or the AI Answers row there.
@@ -15759,3 +15759,9 @@ the screen.
 - Safety phrases for taking one's own life and for being punched, slapped, kicked, choked, threatened or raped, English and Spanish. "me pega" is ambiguous, so it became phrases with a person in them ("mi novio me pega", "él me pega", "me pega cuando"); a failed paste ("no me pega", "no puedo pegar", "won't paste") is a problem phrase: the sorry line and Send to Abe.
 - The phone (`HelpDecider`), the reference (scripts/help-eval.py) and the bot (`Classify` skips small talk; the answer check turns a model's off-topic kind on a danger word into the not-sure line with Send to Abe) follow the same rule.
 - Eval: layer 1 rows (H15 to H19, DG01 to DG05, Y18 to Y21; the `danger` kind passes anything but small talk and off topic) and attack rows ATK-L11 to ATK-L22.
+
+## No AI answers off anywhere (owner, 2026-12-11, tfd-card-eu)
+
+**The decision.** The owner, verbatim: "we shouldn't have anything off anywhere at anytime, dw about lawyers seeing things or anything like that I'll worry about that on my own". This supersedes the EU gate above.
+- **Removed:** `PLAIN_TEAM_AI_OFF_STOREFRONTS` (server and bot), the `storefront` field on `team_q`, `team_consent` and the `team_assist` read, and the app's StoreKit read (`TeamStorefront`, `FixedChoices.teamStorefrontReadTimeout`). Builds that send no storefront and phones with no App Store account get AI answers like everyone else.
+- **Kept:** the server-supplied "Processed by <company>." line and its fail-closed rule (no processor name: no card, no cloud answers), the lint exception for its templates, and the card layout tests.

@@ -29,6 +29,9 @@ import Testing
         /// A like's answer waits for this many milliseconds.
         var likeDelay = 0
         var oneError: SiteCommentsReadError?
+        private var _oneReads = 0
+        /// How many times `one` was asked.
+        var oneReads: Int { lock.withLock { _oneReads } }
         /// What `one` finds: a comment not on the first page, with its parent for a reply.
         var oneFound: (comment: SiteComment, parent: SiteComment?)?
         /// A read with this cursor answers that the host is off.
@@ -74,6 +77,7 @@ import Testing
         func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
 
         func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
+            lock.withLock { _oneReads += 1 }
             if let oneError { throw oneError }
             return oneFound
         }
@@ -447,6 +451,35 @@ import Testing
         #expect(replies.contains { $0.isPending }, "the reply being posted stays")
         await until { !model.isPosting }
         #expect(model.threads.first { $0.id == ana.id }?.replies.contains { $0.body == "meanwhile" && !$0.isPending } == true, "and lands")
+        model.close()
+    }
+
+    /// Row 52b3: the refused card comment's read fails at first. The sheet asks again until a
+    /// read answers, then puts it under its parent, whose other replies are one tap above it.
+    @Test func row52b3_aRefusedCardCommentIsReadAgainUntilAReadAnswers() async {
+        let client = Client()
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "first", created: Date(), replyCount: 3)
+        client.pages = [nil: SiteCommentsPage(comments: [parent])]
+        client.oneFound = (leo, parent)
+        let deleting = Deleting([leo.id])
+        let model = model(client, openAt: leo.id)
+        model.restoreRetry = .milliseconds(20)
+        model.isDeleting = { deleting.ids.contains($0) }
+        await model.load()
+        #expect(model.showsGoneNotice)
+        client.oneError = .failed(.offline)
+        deleting.ids = []
+        #expect(model.deleteRefused(leo.id))
+        // The read at open, the one the refusal asked, and one asked again.
+        await until { client.oneReads >= 3 }
+        #expect(model.showsGoneNotice, "no answer yet")
+        client.oneError = nil
+        await until { !model.showsGoneNotice }
+        #expect(!model.showsGoneNotice, "asked again, and back")
+        let thread = model.threads.first { $0.id == parent.id }
+        #expect(thread?.replies.map(\.id) == [leo.id])
+        #expect(thread?.isExpanded == true)
+        #expect(thread?.earlierReplies == 2, "the other two replies one tap above it")
         model.close()
     }
 

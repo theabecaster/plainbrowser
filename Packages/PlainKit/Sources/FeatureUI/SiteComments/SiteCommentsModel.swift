@@ -394,6 +394,9 @@ public struct SiteCommentPerson: Identifiable {
     /// The comment a card opened at that Messages was still deleting: a refusal reads it again and
     /// puts it in.
     @ObservationIgnored private var deletingTarget: UUID?
+    /// The first wait before that read is asked again (`FixedChoices.commentRestoreRetryFirst`;
+    /// shorter in tests).
+    @ObservationIgnored var restoreRetry = FixedChoices.commentRestoreRetryFirst
     /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
     /// nothing (no second line).
     @ObservationIgnored private var refusalsShown: Set<UUID> = []
@@ -849,13 +852,22 @@ public struct SiteCommentPerson: Identifiable {
     /// parent shows as it is now, and added to what the sheet shows (replies loaded or being posted
     /// meanwhile stay).
     private func restoreTarget(_ id: UUID) async {
-        let found: (comment: SiteComment, parent: SiteComment?)?
-        do throws(SiteCommentsReadError) {
-            found = try await client.one(id, host: host)
-        } catch {
-            return
+        var answer: (comment: SiteComment, parent: SiteComment?)?
+        var wait = restoreRetry
+        reading: while true {
+            do throws(SiteCommentsReadError) {
+                answer = try await client.one(id, host: host)
+                break reading
+            } catch {
+                // An answer that the thread is off is final; any other means no answer yet. The
+                // comment is still there, so the sheet asks again, less often each time.
+                if case .off = error { return }
+                do { try await Task.sleep(for: wait) } catch { return }
+                guard !isClosed else { return }
+                wait = min(wait * 2, FixedChoices.commentRestoreRetryCap)
+            }
         }
-        guard !isClosed, let found, !isDeleting(id), position(of: id) == nil else { return }
+        guard !isClosed, let found = answer, !isDeleting(id), position(of: id) == nil else { return }
         withAnimation(SiteCommentsMotion.reflow) {
             showsGoneNotice = false
             guard let parent = found.parent else {
@@ -866,6 +878,12 @@ public struct SiteCommentPerson: Identifiable {
                 let replies = threads[index].replies
                 let at = replies.firstIndex { $0.isPending || $0.created > found.comment.created } ?? replies.count
                 threads[index].replies.insert(found.comment, at: at)
+                if !threads[index].didLoadReplies {
+                    // Only replies posted here were shown: the rest are one tap above, as when a
+                    // card opens at a reply.
+                    let others = threads[index].root.replyCount - threads[index].posted.count - 1
+                    threads[index].earlierReplies = max(threads[index].earlierReplies, others, 0)
+                }
                 threads[index].isExpanded = true
             } else {
                 place(found)

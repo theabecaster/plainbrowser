@@ -43,6 +43,11 @@ extension FixedChoices {
     /// A comment opened from a card keeps the accent on its ground for this long, at this strength.
     public static let commentSharedTintHold = Duration.seconds(1)
     public static let commentSharedTintOpacity = 0.12
+    /// A card's comment whose Delete was refused after the sheet said it was gone is read again
+    /// until a read answers: first after this wait, then twice as long each time up to the cap, so
+    /// an offline phone asks rarely and a short outage still ends with the comment back.
+    public static let commentRestoreRetryFirst = Duration.seconds(2)
+    public static let commentRestoreRetryCap = Duration.seconds(60)
     /// A pending comment's opacity until the server answers.
     public static let commentPendingOpacity = 0.6
     /// The text column's widest, as the summary's: a line a reader's eye can follow on an iPad.

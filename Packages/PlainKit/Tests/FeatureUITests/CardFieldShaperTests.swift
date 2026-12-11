@@ -10,8 +10,9 @@ struct CardFieldShaperTests {
     private typealias Edit = CardFieldShaper.Edit
 
     private func edit(_ text: String, _ location: Int, _ length: Int, _ replacement: String,
-                      _ kind: CardFieldShaper.Kind) -> Edit? {
-        CardFieldShaper.edit(text, replacing: NSRange(location: location, length: length), with: replacement, as: kind)
+                      _ kind: CardFieldShaper.Kind, selection: NSRange? = nil) -> Edit? {
+        CardFieldShaper.edit(text, replacing: NSRange(location: location, length: length), with: replacement, as: kind,
+                             selection: selection)
     }
 
     /// Keys typed one after another at the caret, as the keyboard sends them.
@@ -67,6 +68,8 @@ struct CardFieldShaperTests {
         #expect(edit("03/29", 0, 2, "12", .expiry) == Edit(text: "12/29", caret: 2))
         // "3/2" selected and deleted.
         #expect(edit("03/29", 1, 3, "", .expiry) == Edit(text: "09/", caret: 1))
+        // The month's "1" selected and "3" typed over it: the 3 stays, the month reads wrong.
+        #expect(edit("12/30", 0, 1, "3", .expiry) == Edit(text: "32/30", caret: 1))
     }
 
     @Test func lettersChangeNothing() {
@@ -89,7 +92,17 @@ struct CardFieldShaperTests {
     }
 
     @Test func deleteOverASpaceTakesTheDigitBeforeIt() {
-        #expect(edit("4242 4242", 4, 1, "", .number) == Edit(text: "4244 242", caret: 3))
+        #expect(edit("4242 4242", 4, 1, "", .number, selection: NSRange(location: 5, length: 0)) == Edit(text: "4244 242", caret: 3))
+    }
+
+    @Test func forwardDeleteOverASpaceTakesTheDigitAfterIt() {
+        // "4242| 4242", forward delete.
+        #expect(edit("4242 4242", 4, 1, "", .number, selection: NSRange(location: 4, length: 0)) == Edit(text: "4242 242", caret: 4))
+    }
+
+    @Test func aSelectedSpaceDeletedLeavesTheDigits() {
+        #expect(edit("4242 4242", 4, 1, "", .number, selection: NSRange(location: 4, length: 1)) == Edit(text: "4242 4242", caret: 4))
+        #expect(edit("03/", 2, 1, "", .expiry, selection: NSRange(location: 2, length: 1)) == Edit(text: "03/", caret: 2))
     }
 
     @Test func aPastedNumberKeepsItsDigitsWhateverSeparatesThem() {
@@ -106,6 +119,10 @@ struct CardFieldShaperTests {
         let amex = CardFieldShaper.shaped("378282246310005", as: .number)
         #expect(amex == "3782 822463 10005")
         #expect(edit(amex, (amex as NSString).length, 0, "1", .number) == nil)
+        // A paste that makes it an American Express number keeps the paste; the end falls off.
+        #expect(edit("4242 4242 4242 4242 424", 0, 2, "37", .number) == Edit(text: "3742 424242 42424", caret: 2))
+        // A key typed into a full number goes in; the last digit falls off.
+        #expect(edit(full, 0, 0, "1", .number) == Edit(text: "1444 4444 4444 4444 444", caret: 1))
         // A paste keeps what fits.
         let sixteen = "4242 4242 4242 4242"
         #expect(edit(sixteen, 19, 0, "42424", .number) == Edit(text: "4242 4242 4242 4242 424", caret: 23))

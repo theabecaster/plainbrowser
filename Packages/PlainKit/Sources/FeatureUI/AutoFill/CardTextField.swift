@@ -37,35 +37,44 @@ private protocol CardInput: UIView, UITextInput {
 
 @MainActor
 private extension CardInput {
-    var caretOffset: Int {
-        guard let range = selectedTextRange else { return (currentText as NSString).length }
-        return offset(from: beginningOfDocument, to: range.start)
+    /// The selection (a caret when empty), in UTF-16 units.
+    var selection: NSRange {
+        guard let range = selectedTextRange else { return NSRange(location: (currentText as NSString).length, length: 0) }
+        let start = offset(from: beginningOfDocument, to: range.start)
+        return NSRange(location: start, length: offset(from: range.start, to: range.end))
     }
 
     func place(_ text: String, caret: Int) {
+        place(text, selection: NSRange(location: caret, length: 0))
+    }
+
+    func place(_ text: String, selection: NSRange) {
         currentText = text
-        if let position = position(from: beginningOfDocument, offset: caret) {
-            selectedTextRange = textRange(from: position, to: position)
+        if let start = position(from: beginningOfDocument, offset: selection.location),
+           let end = position(from: start, offset: selection.length) {
+            selectedTextRange = textRange(from: start, to: end)
         }
     }
 
     /// Applies an edit and registers its undo (the field's own undo stack can't follow text set
     /// in code).
     func apply(_ edit: CardFieldShaper.Edit) {
-        registerUndo(back: currentText, caret: caretOffset)
+        registerUndo(back: currentText, selection: selection)
         place(edit.text, caret: edit.caret)
         onText?(edit.text)
     }
 
-    func registerUndo(back text: String, caret: Int) {
-        undoManager?.registerUndo(withTarget: self, selector: Selector(("undoCardEdit:")), object: [text, caret] as NSArray)
+    func registerUndo(back text: String, selection: NSRange) {
+        undoManager?.registerUndo(withTarget: self, selector: Selector(("undoCardEdit:")),
+                                  object: [text, selection.location, selection.length] as NSArray)
     }
 
-    /// Undo or redo: puts back the text and caret, and registers the way back.
+    /// Undo or redo: puts back the text and selection, and registers the way back.
     func undoCardEdit(_ state: NSArray) {
-        guard state.count == 2, let text = state[0] as? String, let caret = state[1] as? Int else { return }
-        registerUndo(back: currentText, caret: caretOffset)
-        place(text, caret: caret)
+        guard state.count == 3, let text = state[0] as? String, let location = state[1] as? Int,
+              let length = state[2] as? Int else { return }
+        registerUndo(back: currentText, selection: selection)
+        place(text, selection: NSRange(location: location, length: length))
         onText?(text)
     }
 
@@ -152,7 +161,7 @@ private struct CardExpiryView: UIViewRepresentable {
 
         func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
             guard let field = field as? CardExpiryInput else { return true }
-            if let edit = CardFieldShaper.edit(field.currentText, replacing: range, with: string, as: .expiry) {
+            if let edit = CardFieldShaper.edit(field.currentText, replacing: range, with: string, as: .expiry, selection: field.selection) {
                 field.apply(edit)
             }
             return false
@@ -263,7 +272,7 @@ private struct CardNumberView: UIViewRepresentable {
 
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText string: String) -> Bool {
             guard let view = view as? CardNumberInput else { return true }
-            if let edit = CardFieldShaper.edit(view.currentText, replacing: range, with: string, as: .number) {
+            if let edit = CardFieldShaper.edit(view.currentText, replacing: range, with: string, as: .number, selection: view.selection) {
                 view.apply(edit)
                 view.invalidateIntrinsicContentSize()
             }

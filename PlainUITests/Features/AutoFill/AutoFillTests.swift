@@ -358,6 +358,11 @@ final class AutoFillTests: XCTestCase {
         expiry.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .shift)
         expiry.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertEqual(expiry.value as? String, "12/")
+        // Undo brings the year back, still selected: a new year typed replaces it.
+        expiry.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(expiry.value as? String, "12/30")
+        expiry.typeText("29")
+        XCTAssertEqual(expiry.value as? String, "12/29")
         // Select All, then a date pasted with a four-digit year.
         UIPasteboard.general.string = "3/2029"
         expiry.typeKey("a", modifierFlags: .command)

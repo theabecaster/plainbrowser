@@ -53,20 +53,32 @@ enum CardFieldShaper {
     }
 
     /// `text` after `replacement` takes `range` (UTF-16, as UIKit gives it), or nil when the edit
-    /// changes nothing (a letter, a digit past the most the field keeps).
-    static func edit(_ text: String, replacing range: NSRange, with replacement: String, as kind: Kind) -> Edit? {
+    /// changes nothing (a letter, a digit past the most the field keeps). `selection` is the
+    /// field's selection before the edit: with it, deleting only a space or the slash tells
+    /// Delete (the digit before goes) from forward delete (the digit after goes) and from a
+    /// selected separator (nothing goes).
+    static func edit(_ text: String, replacing range: NSRange, with replacement: String, as kind: Kind,
+                     selection: NSRange? = nil) -> Edit? {
         let whole = text as NSString
         let start = min(max(range.location, 0), whole.length)
         let end = min(max(range.location + range.length, start), whole.length)
         var before = whole.substring(to: start).filter(\.isNumber)
         let removed = whole.substring(with: NSRange(location: start, length: end - start)).filter(\.isNumber)
-        let after = whole.substring(from: end).filter(\.isNumber)
+        var after = whole.substring(from: end).filter(\.isNumber)
 
         var inserted = replacement.filter(\.isNumber)
         if replacement.isEmpty, removed.isEmpty, end > start {
-            // Delete over a space or the slash alone takes the digit before it.
-            guard !before.isEmpty else { return nil }
-            before.removeLast()
+            // Only a space or the slash deleted: Delete takes the digit before it, forward delete
+            // the digit after it; a selected separator deleted leaves the digits as they were.
+            if let selection, selection.length == 0, selection.location == start {
+                guard !after.isEmpty else { return nil }
+                after.removeFirst()
+            } else if let selection, selection.length > 0 {
+                return Edit(text: text, caret: start)
+            } else {
+                guard !before.isEmpty else { return nil }
+                before.removeLast()
+            }
         } else if !replacement.isEmpty, inserted.isEmpty {
             // Letters and punctuation alone: nothing a card field keeps.
             return nil
@@ -76,20 +88,17 @@ enum CardFieldShaper {
             if before.isEmpty, after.isEmpty, replacement.contains(where: { !$0.isNumber && !$0.isWhitespace }),
                let date = CardNumber.expiry(from: replacement) {
                 inserted = String(format: "%02d%02d", date.month, date.year % 100)
-            } else if before.isEmpty, inserted.count == 1, let first = inserted.first, first > "1" {
-                // A first digit over 1 can only be a one-digit month.
+            } else if before.isEmpty, after.isEmpty, inserted.count == 1, let first = inserted.first, first > "1" {
+                // A first digit over 1, typed into an empty field, can only be a one-digit month.
                 inserted = "0" + inserted
             }
         }
-        let limit = maxDigits(before + inserted + after, as: kind)
-        let room = max(limit - before.count - after.count, 0)
-        if inserted.count > room {
-            // What fits of a paste; a key past the end changes nothing.
-            if room == 0, removed.isEmpty, !inserted.isEmpty { return nil }
-            inserted = String(inserted.prefix(room))
-        }
-        let digits = String((before + inserted + after).prefix(limit))
+        // The edit goes in where it was made; digits past the most the brand keeps fall off the
+        // end (a key past the end of a full field changes nothing).
+        let all = before + inserted + after
+        let digits = String(all.prefix(maxDigits(all, as: kind)))
         let shaped = shaped(digits, as: kind)
+        if shaped == text, removed.isEmpty, !inserted.isEmpty { return nil }
         return Edit(text: shaped, caret: caret(in: shaped, after: min(before.count + inserted.count, digits.count)))
     }
 

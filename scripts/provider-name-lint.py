@@ -15,7 +15,12 @@ The names, and the few files allowed to say one, are in tools/plain-friends/assi
 Not server code, docs/privacy.md, the server's privacy template or research docs: the privacy
 policy is where the provider is named.
 A name that is part of a host name (chatgpt.com, *.grok.bot) is a domain, not a name, and passes.
+
+The [words] of the same file ("AI provider", "proveedor de IA") fail the same way: the app calls it
+Plain's AI (owner, 2026-12-10). They are not looked for in what a person may type and the app never
+shows: the help's `keys:` and `asks:` lines, and the compiled `keys`, `asks` and `phrases`.
 """
+import json
 import os
 import re
 import sys
@@ -29,28 +34,30 @@ EXTRA_FILES = [os.path.join("tools", "plain-friends", "help", "help-dev.json")]
 
 
 def load(path=NAMES_FILE):
-    """(compiled regex, {path: {lowercased names}}) from the names file."""
-    section, patterns, allow = None, [], {}
+    """(names regex, words regex, {path: {lowercased names}}) from the names file."""
+    section, patterns, words, allow = None, [], [], {}
     for n, raw in enumerate(open(path, encoding="utf-8"), 1):
         line = raw.rstrip("\n")
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if line.strip() in ("[names]", "[allow]"):
+        if line.strip() in ("[names]", "[words]", "[allow]"):
             section = line.strip()
             continue
-        if section == "[names]":
-            patterns.append(line.split("#", 1)[0].strip())
+        if section in ("[names]", "[words]"):
+            (patterns if section == "[names]" else words).append(line.split("#", 1)[0].strip())
         elif section == "[allow]":
             head = line.split("|", 1)[0].split()
             if len(head) != 2 or "|" not in line:
                 raise SystemExit(f"{path}:{n}: an allow line is `<path> <Name>[,<Name>] | <reason>`")
             allow.setdefault(head[0], set()).update(x.lower() for x in head[1].split(","))
         else:
-            raise SystemExit(f"{path}:{n}: a line outside [names] or [allow]")
-    if not patterns:
-        raise SystemExit(f"{path}: no names")
-    rx = re.compile(r"(?<![\w.@/])(?:" + "|".join(patterns) + r")(?![\w])", re.IGNORECASE)
-    return rx, allow
+            raise SystemExit(f"{path}:{n}: a line outside [names], [words] or [allow]")
+    if not patterns or not words:
+        raise SystemExit(f"{path}: no names or no words")
+
+    def compiled(ps):
+        return re.compile(r"(?<![\w.@/])(?:" + "|".join(ps) + r")(?![\w])", re.IGNORECASE)
+    return compiled(patterns), compiled(words), allow
 
 
 def is_host_part(text, m):
@@ -117,6 +124,37 @@ def scan_text(rx, rel, text, allowed, problems, from_line=1):
         problems.append(f"{rel}:{ln}: {m.group(0)!r} names an AI provider")
 
 
+TYPED = ("keys", "asks", "phrases")
+
+
+def shown_text(rel, text):
+    """The text with what a person may type left out (never shown): blanks the help's `keys:` and
+    `asks:` lines (line numbers kept), or drops `keys`, `asks` and `phrases` from a compiled bundle."""
+    if rel.endswith(".md"):
+        return "\n".join("" if re.match(r"(keys|asks):", ln) else ln for ln in text.split("\n"))
+    if rel.endswith(".json"):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+
+        def drop(v):
+            if isinstance(v, dict):
+                return {k: drop(x) for k, x in v.items() if k not in TYPED}
+            if isinstance(v, list):
+                return [drop(x) for x in v]
+            return v
+        return json.dumps(drop(data), ensure_ascii=False, indent=1)
+    return text
+
+
+def scan_words(rx, rel, text, problems, from_line=1):
+    for m in find(rx, text):
+        ln = from_line + text.count("\n", 0, m.start())
+        where = f"{rel}:{ln}" if not rel.endswith(".json") else rel
+        problems.append(f"{where}: {m.group(0)!r}: say Plain's AI, never an AI provider")
+
+
 def files():
     for folder, _, names in os.walk(os.path.join(ROOT, SOURCES)):
         rel_folder = os.path.relpath(folder, ROOT)
@@ -136,7 +174,7 @@ def files():
 
 
 def lint():
-    rx, allow = load()
+    rx, words, allow = load()
     problems = []
     for rel, kind in files():
         text = open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace").read()
@@ -144,8 +182,10 @@ def lint():
         if kind == "swift":
             for ln, lit in swift_literals(text):
                 scan_text(rx, rel, lit, allowed, problems, ln)
+                scan_words(words, rel, lit, problems, ln)
         else:
             scan_text(rx, rel, text, allowed, problems)
+            scan_words(words, rel, shown_text(rel, text), problems)
     for rel in allow:
         if not os.path.exists(os.path.join(ROOT, rel)):
             problems.append(f"provider_names.txt: allowed file {rel} does not exist")
@@ -160,12 +200,19 @@ def lint():
 
 
 def self_test():
-    rx, _ = load()
+    rx, words, _ = load()
     hits = ['"Ask ChatGPT"', '"OpenAI keeps them"', '"by gpt-4o"', '"GPT5 answers"', '"Claude"', '"Gemini"', '"xAI"',
             '"Meta Llama 3"', '"LLaMA"', '"DeepSeek"', '"Perplexity"', '"Grok"', '"Mistral"', '"Cohere"', '"Anthropic\'s"']
     misses = ['"chatgpt.com"', '"*.apps.grok.bot"', '"Se llama Search"', '"llama ahora al número"', '"open AI Answers"',
               '"Answers with AI"', '"an AI provider"', '"gpt"', '"Google"']
     bad = [h for h in hits if not find(rx, h)] + [m for m in misses if find(rx, m)]
+    word_hits = ['"An AI provider writes"', '"AI providers"', '"an LLM provider"', '"un proveedor de IA"', '"proveedores de IA"']
+    word_misses = ['"Plain\'s AI"', '"Answers with AI"', '"provider"', '"an AI-written answer"', '"AI Answers"']
+    bad += [h for h in word_hits if not find(words, h)] + [m for m in word_misses if find(words, m)]
+    md = shown_text("x.md", "keys: { en: [ai provider] }\nasks: { en: [\"who is the ai provider\"] }\nBody, AI provider.")
+    js = shown_text("x.json", json.dumps({"articles": [{"keys": {"en": ["ai provider"]}, "body": {"en": "ok"}}]}))
+    if len(find(words, md)) != 1 or md.count("\n") != 2 or find(words, js):
+        bad.append(f"shown text: {md!r} {js!r}")
     lits = swift_literals('let a = "x" // "ChatGPT"\n/* "Claude" /* nested */ */\nlet b = #"Gemini"#\nlet c = """\nOpenAI\n"""\n')
     if [t for _, t in lits] != ["x", "Gemini", "\nOpenAI\n"] or [ln for ln, _ in lits] != [1, 3, 4]:
         bad.append(f"swift literals: {lits}")

@@ -172,10 +172,13 @@ func renderInline(s string) string {
 }
 
 // pickLanguage is a legal page's Spanish for `?lang=es` and its English for
-// anything else: the URL names the language, so a cache keeps both apart.
-func pickLanguage(r *http.Request, en, es []byte) []byte {
+// anything else: the URL names the language, so a cache keeps both apart. The
+// response says which one it is (Content-Language), as the page's <html lang> does.
+func pickLanguage(w http.ResponseWriter, r *http.Request, en, es []byte) []byte {
 	if r.URL.Query().Get("lang") == "es" {
+		w.Header().Set("Content-Language", "es")
 		return es
 	}
+	w.Header().Set("Content-Language", "en")
 	return en
 }

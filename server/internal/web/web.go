@@ -354,9 +354,9 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case routeSupport:
 		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
 	case routePrivacy:
-		s.page(w, r, pickLanguage(r, s.privacy, s.privacyES), s.cspDoc, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.privacy, s.privacyES), s.cspDoc, "public, max-age=300")
 	case routeTerms:
-		s.page(w, r, pickLanguage(r, s.terms, s.termsES), s.cspDoc, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.terms, s.termsES), s.cspDoc, "public, max-age=300")
 	case routeAASA:
 		// Status 200, application/json, no redirect (auth §3).
 		h.Set("Content-Type", "application/json")

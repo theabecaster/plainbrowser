@@ -58,6 +58,13 @@ func TestLegalPages(t *testing.T) {
 			t.Fatalf("%s: %d %v", path, rec.Code, rec.Header())
 		}
 		webHeaders(t, rec, false)
+		lang := "en"
+		if strings.HasSuffix(path, "?lang=es") {
+			lang = "es"
+		}
+		if got := rec.Header().Get("Content-Language"); got != lang {
+			t.Errorf("%s: Content-Language %q, want %q", path, got, lang)
+		}
 		body := rec.Body.String()
 		for _, w := range want {
 			if !strings.Contains(body, w) {
@@ -67,7 +74,7 @@ func TestLegalPages(t *testing.T) {
 		if strings.Contains(body, "<script") || strings.Contains(body, "**") || strings.Contains(body, "`") {
 			t.Errorf("%s: unrendered or unsafe: %s", path, body)
 		}
-		if rec := do(s, "HEAD", path); rec.Code != 200 || rec.Body.Len() != 0 {
+		if rec := do(s, "HEAD", path); rec.Code != 200 || rec.Body.Len() != 0 || rec.Header().Get("Content-Language") != lang {
 			t.Errorf("%s HEAD: %d", path, rec.Code)
 		}
 		if rec := do(s, "POST", path); rec.Code != 405 {

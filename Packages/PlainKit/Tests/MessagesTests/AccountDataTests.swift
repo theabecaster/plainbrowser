@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -267,7 +268,7 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         // The record full: pins of messages not here (kept, waiting for them).
         let full = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
-        #expect(await ana1.engine.noteSettings(full.map { .galleryPin(chat, $0, true) }))
+        #expect(await ana1.engine.noteSettings(full.map { MessagesEngine.SettingsOp.galleryPin(chat, $0, true) }))
         try await eventually("ana2 has the full record") {
             let pins = await galleryPins(ana2)
             let pending = await settingsPending(ana1)

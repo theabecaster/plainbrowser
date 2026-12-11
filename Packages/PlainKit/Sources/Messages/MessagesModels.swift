@@ -508,10 +508,6 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide): covered until shown.
     public var isHidden = false
-    /// Its row in this phone's store (`message.id`): a message that came in later has a larger
-    /// one, whatever its date or place in the chat (a new phone's history brings older ones in
-    /// late). 0 when not known (previews, notices that are no message).
-    public var storeOrder: Int64 = 0
     /// The mentions in `text` (a group's), in order.
     public var mentions: [Mention] = []
     /// A group: the members whose read position is this message, the last they read (a face

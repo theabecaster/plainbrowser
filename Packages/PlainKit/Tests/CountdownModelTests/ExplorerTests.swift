@@ -90,10 +90,18 @@ struct ExplorerTests {
 
     /// Tier 1 must fit the shared unit job beside every other package test; the slow tier is the
     /// full run each model round reports (plan §13.8).
-    static let maxDepth = SlowTests.enabled ? 12 : 10
-    static let maxStates = SlowTests.enabled ? 4_000_000 : 1_000_000
+    /// Three caps (docs/testing.md): smoke by default, so lanes that do not touch countdowns pay
+    /// seconds; full (PLAIN_COUNTDOWN_MODEL=full) when the model or countdown code changed; slow at
+    /// tier 3 and for each model round's report (plan §13.8).
+    enum Cap { case smoke, full, slow }
+    static let cap: Cap = SlowTests.enabled ? .slow
+        : ProcessInfo.processInfo.environment["PLAIN_COUNTDOWN_MODEL"] == "full" ? .full : .smoke
+    static let maxDepth = cap == .slow ? 12 : 10
+    static let maxStates = switch cap { case .slow: 8_000_000; case .full: 2_000_000; case .smoke: 150_000 }
     /// Every seed of every scenario is searched completely at least this deep.
-    static let minDepth = SlowTests.enabled ? 7 : 6
+    static let minDepth = switch cap { case .slow: 7; case .full: 6; case .smoke: 4 }
+    /// Random walks per seed, scaled the same way.
+    static func walks(_ full: Int) -> Int { switch cap { case .slow: full * 5; case .full: full; case .smoke: full / 10 } }
 
     @Test("bounded exhaustive search: every property holds", arguments: 0..<10)
     func exhaustive(_ index: Int) {
@@ -125,7 +133,7 @@ struct ExplorerTests {
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
                 let label = variant == 2 ? " (with S's phone)" : lateStart ? "" : " (C14 f fails)"
                 let r = Explorer.walks("random from \(seedName)\(label)", cfg, from: seed,
-                                       prefix: prefix, walks: SlowTests.enabled ? 20_000 : 4_000, length: 60,
+                                       prefix: prefix, walks: Self.walks(4_000), length: 60,
                                        seed: 0xC0FFEE &+ UInt64(seedName.count))
                 print(r)
                 #expect(r.failures.isEmpty, "\(r)")
@@ -159,7 +167,7 @@ struct ExplorerTests {
             var walkCfg = cfg
             walkCfg.budget = Self.walkBudget
             let w = Explorer.walks("R5 design \(variant) walks from \(seedName)", walkCfg, from: seed, prefix: prefix,
-                                   walks: SlowTests.enabled ? 20_000 : 4_000, length: 60, seed: 0xCA27 &+ UInt64(seedName.count))
+                                   walks: Self.walks(4_000), length: 60, seed: 0xCA27 &+ UInt64(seedName.count))
             for r in [d, w] {
                 print(r)
                 for (name, (f, trace)) in r.failures {
@@ -211,7 +219,7 @@ struct ExplorerTests {
             walkCfg.families = Set(Family.allCases).subtracting([.send, .sphone])
             walkCfg.senderEvents = cfg.senderEvents
             let w = Explorer.walks("\(name) walks from \(seedName)", walkCfg, from: seed, prefix: prefix,
-                                   walks: SlowTests.enabled ? 5_000 : 1_000, length: 60, seed: 0x1781 &+ UInt64(seedName.count))
+                                   walks: Self.walks(1_000), length: 60, seed: 0x1781 &+ UInt64(seedName.count))
             print(w)
             #expect(w.failures.isEmpty, "\(w)")
         }

@@ -124,6 +124,14 @@ final class MessagesShellState {
     var zoomSource: MessagesZoomSource?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
+    /// The generation of the last zoom Back runs into a chat's card (`messagesBeginBack`): that
+    /// zoom puts Messages on screen, not a page.
+    var backZoomGeneration: Int?
+    /// A page asked for while Back's zoom runs: it gets its room once the zoom lands
+    /// (`messagesBackEnded`), so the zoom's end never covers it (second round 13).
+    var pageAskedDuringBack: PageAsk?
+    /// The zoom running now is Back's, into a chat's card.
+    var isZoomingBack: Bool { zoom != nil && backZoomGeneration == zoomGeneration }
     /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
     /// tap meanwhile does nothing.
     var isOfferingCardToApp = false
@@ -1034,6 +1042,8 @@ extension BrowserViewController {
         let fades = !known || surface.postFrame(for: opener.message, in: view) == nil
         state.zoomGeneration += 1
         let generation = state.zoomGeneration
+        state.backZoomGeneration = generation
+        state.pageAskedDuringBack = nil
         let source = MessagesZoomSource(surface)
         state.zoomSource = source
         let transition = TabGalleryTransition(
@@ -1063,6 +1073,12 @@ extension BrowserViewController {
         guard generation == state.zoomGeneration, let surface = state.surface else { return }
         state.zoom = nil
         state.zoomSource = nil
+        let asked = state.pageAskedDuringBack
+        state.pageAskedDuringBack = nil
+        // A page asked for while the zoom ran (from outside, a link's menu) was the newer
+        // intent: once Messages has landed and follows the layout, the page gets its room
+        // through the one door, and Messages leaves over it (second round 13).
+        defer { if let asked { givePageItsRoom(for: asked) } }
         // The window may have changed sides while the zoom ran: where Messages shows follows.
         defer { messagesFollowLayout() }
         switch end {

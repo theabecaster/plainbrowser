@@ -787,7 +787,12 @@ extension BrowserViewController {
     func givePageItsRoom(for ask: PageAsk, animated: Bool = true) {
         // A card's zoom into its tab is already putting a page on screen. (The post viewer's own
         // zoom is not: the viewer goes, below.)
-        if ask != .post, messagesUI.zoom != nil, !isShowingPostViewer { return }
+        // Back's zoom into a chat's card is the other way: it puts Messages on screen, so the
+        // page asked for meanwhile gets its room when that zoom lands (`messagesBackEnded`).
+        if ask != .post, messagesUI.zoom != nil, !isShowingPostViewer {
+            if messagesUI.isZoomingBack { messagesUI.pageAskedDuringBack = ask }
+            return
+        }
         if ask != .post {
             dismissPostViewer()
             if isMessagesSurfaceOpen { hideMessagesSurface(animated: animated) }

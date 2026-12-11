@@ -204,6 +204,7 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { app.buttons["addressPill"].label == "Private Address" }, "on the private side")
         tapRow()
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
+        XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
         attachEveryScreen("private-found")
         closeSheet(app)
         expectPage(app)

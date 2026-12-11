@@ -235,20 +235,24 @@ struct HiddenRevealCaptionTests {
             return drawn.height > before.height / 3
         }
         let rowsBefore = controller.collectionView.numberOfItems(inSection: 0)
+        // The outline as drawn just before: what follows must go on from here (Codex round 57).
+        let beforeChange = cell(photo.id, controller)?.debugRevealOutline().outline
         _ = model.send(text: "on my way", mentions: [], card: nil, replyingTo: nil, in: conversation)
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
         #expect(controller.collectionView.numberOfItems(inSection: 0) == rowsBefore, "the new row waits for the move")
         let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
-        var last: CGRect?
+        var last: CGRect? = beforeChange, jumps: [String] = []
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             guard let outline = cell(photo.id, controller)?.debugRevealOutline().outline else { break }
+            if let last, outline.height - last.height > 40 { jumps.append("\(last) to \(outline)") }
             last = outline
             try await tick()
         }
         let reached = try #require(last, "the outline was seen after the edit")
         #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target)")
+        #expect(jumps.isEmpty, "the outline jumped:\n\(jumps.joined(separator: "\n"))")
         try await until("the new row comes once the move has ended") { controller.collectionView.numberOfItems(inSection: 0) > rowsBefore }
     }
 

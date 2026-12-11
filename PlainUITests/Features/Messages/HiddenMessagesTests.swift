@@ -219,10 +219,12 @@ final class HiddenMessagesTests: XCTestCase {
     func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
         executionTimeAllowance = 300
         let app = launch(answer: "unlock,fail")
-        // Two shown (the first asks, the second shows at once): the history is taller than an
-        // iPhone 17's screen, so it scrolls (one photo alone still fit).
-        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows")
-        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the second shows at once")
+        // The lowest two shown (the first asks, the second shows at once): the history grows
+        // below the covers at its top, so scrolling on takes them past the top edge (shown at the
+        // top, the history ended before any cover got there on an iPhone 17).
+        func lowest() -> XCUIElement? { visibleCovers(app).max { $0.frame.minY < $1.frame.minY } }
+        XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest())), "the first show asks and shows")
+        XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest())), "the second shows at once")
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch
         func cut() -> XCUIElement? {
             let top = history.frame.minY

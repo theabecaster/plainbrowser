@@ -13,7 +13,10 @@ extension MessagesEngine {
 
     /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
     /// again. `history`: a record from the account's history log (no queue, no receipts).
-    func applyBody(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil) async throws {
+    /// `replayTarget`: for a parked effect, the client id of the message it waited for.
+    func applyBody(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil, replayTarget: Data? = nil
+    ) async throws {
         guard let store, let own else { return }
         let now = nowMs
         let header = opened.header
@@ -353,9 +356,9 @@ extension MessagesEngine {
                     arguments: [messageID, conversationID, author, fields.clientID.bytes]
                 )
                 result.parked = try Row.fetchAll(
-                    db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+                    db, sql: "SELECT id, effect, seq, target_client_id FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                     arguments: [conversationID, author, fields.clientID.bytes]
-                ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
+                ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]) }
                 result.changed = true
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
@@ -544,7 +547,10 @@ extension MessagesEngine {
                 // A build before positions names only this account's messages: the reader's
                 // face goes to the newest of them (storage D4), here only.
                 var named: UInt64 = 0
-                for client in targets {
+                // A parked copy applies to the message it waited for alone: the others it names
+                // were here, or have copies of their own (one receipt naming 100 missing
+                // messages is 100 updates when they come, not 100 for each of them).
+                for client in targets where replayTarget.map({ $0 == client.bytes }) ?? true {
                     // A receipt can come before its message: from the log, or from the queue on a
                     // phone that has the message only in the log it has not read yet (a new
                     // phone, one back past the queue's 30 days). It waits for it either way:
@@ -790,7 +796,8 @@ extension MessagesEngine {
                 // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
                 do {
                     try await applyBody(
-                        again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h), heldID: -1
+                        again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h), heldID: -1,
+                        replayTarget: parked.target
                     )
                 } catch { continue }
             }
@@ -806,12 +813,12 @@ extension MessagesEngine {
             try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT p.id, p.effect, p.seq, c.server_id FROM pending_effect p JOIN conversation c ON c.id = p.conversation_id
+                    SELECT p.id, p.effect, p.seq, p.target_client_id, c.server_id FROM pending_effect p JOIN conversation c ON c.id = p.conversation_id
                     WHERE EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = p.conversation_id
                       AND m.author_id = p.target_author_id AND m.client_id = p.target_client_id)
                     ORDER BY p.seq
                     """
-            ).map { (ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)), $0["server_id"] as String) }
+            ).map { (ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]), $0["server_id"] as String) }
         }) ?? []
         for (effect, conversation) in rows {
             guard let id = ID16(uuidString: conversation) else { continue }
@@ -910,6 +917,9 @@ extension MessagesEngine {
         let id: Int64
         let bytes: Data
         let seq: UInt64
+        /// The client id of the message it waited for: a receipt naming several of them is
+        /// parked once per missing one, and each copy applies to its own message alone.
+        let target: Data
     }
 
     struct ApplyResult: Sendable {

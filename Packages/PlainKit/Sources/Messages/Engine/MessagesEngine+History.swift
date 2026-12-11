@@ -847,9 +847,9 @@ extension MessagesEngine {
             // and change nothing; a receipt from a build before group positions still moves its
             // reader to this place (group-seen, review round 2).
             let parked = try Row.fetchAll(
-                db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+                db, sql: "SELECT id, effect, seq, target_client_id FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                 arguments: [conversationID, author, u.client.bytes]
-            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
+            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]) }
             return (true, [], parked)
         }
         if !outcome.parked.isEmpty { await applyParked(outcome.parked, conversation: u.conversation) }
@@ -1030,9 +1030,9 @@ extension MessagesEngine {
                 arguments: [messageID, conversationID, author, s.client.bytes]
             )
             return (try Row.fetchAll(
-                db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+                db, sql: "SELECT id, effect, seq, target_client_id FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                 arguments: [conversationID, author, s.client.bytes]
-            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
+            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]) }, false)
         }
         // Deleted for me, or unsent here: the log's copy is forgotten again.
         if forgetCopy { Task { await self.flushHistory() } }

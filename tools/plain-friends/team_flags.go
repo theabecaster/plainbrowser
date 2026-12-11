@@ -28,8 +28,8 @@ package main
 // only, for flagWindow: a restart forgets it.
 //
 // The operator commands: plain-team flags (metadata only, audited) and
-// plain-team eval add-from <id> (a draft eval case, audited; a reading-log
-// flag only while reading is on).
+// plain-team eval add-from <id> (a draft eval case with metadata only,
+// audited; a reading-log flag only while reading is on).
 
 import (
 	"bufio"
@@ -60,8 +60,6 @@ const (
 	flagAbe   = "abe"
 	// reasonAbe is the reason of an abe flag.
 	reasonAbe = "send_to_abe"
-	// flagCaseNote bounds the answer quoted in a drafted case's note.
-	flagCaseNote = 300
 )
 
 // AssistWrong is optional: whether a message says an answer was wrong.
@@ -242,8 +240,6 @@ type flagRow struct {
 	ID, Flag, Reason, Account string
 	At                        int64
 	Meta                      assist.FlagMeta
-	// A reading-log flag's question and the answer shown (add-from only).
-	Q, A string
 }
 
 var reFlagID = regexp.MustCompile(`^([cm])([1-9][0-9]{0,17})$`)
@@ -347,11 +343,13 @@ func cliOperator(c cliArgs) (string, error) {
 // cmdEval is plain-team eval add-from <id> [--cases <dir>]: one flag as a
 // draft eval case. It prints the case and the file it belongs in; with
 // --cases (a checkout's tools/plain-friends/eval/cases) it appends it there
-// with the file's next id. The draft carries a "draft" member, which
-// check_cases.py refuses, so it cannot be committed before the owner edits
-// it. A reading-log flag gives the question (masked, assist.Masked) and the
-// answer in the note, only while reading is on; a metadata-only flag gives
-// its metadata and an empty question.
+// with the file's next id. The case files are in a public repository, so a
+// draft never holds a person's words: only the flag's metadata and an empty
+// question, which the owner fills with a made-up reproduction (owner's
+// lead, 2026-12-11). He reads the real words, while they exist, through the
+// audited chats show. The draft carries a "draft" member, which
+// check_cases.py refuses, so it cannot be committed before it is edited. A
+// reading-log flag is read only while reading is on.
 func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 	if len(c.pos) != 3 || c.pos[1] != "add-from" {
 		return errors.New("eval add-from <flag id> [--cases <dir>] [--operator <name>]")
@@ -386,12 +384,8 @@ func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 	if m[1] == "m" {
 		err = tx.QueryRow(`SELECT flag, reason, at, meta FROM flag_log WHERE id = ?`, n).Scan(&r.Flag, &r.Reason, &r.At, &meta)
 	} else {
-		var qid string
-		err = tx.QueryRow(`SELECT flag, reason, account, flag_at, flag_meta, qid, text FROM chat_log WHERE id = ? AND flag != ''`, n).
-			Scan(&r.Flag, &r.Reason, &r.Account, &r.At, &meta, &qid, &r.Q)
-		if err == nil {
-			tx.QueryRow(`SELECT text FROM chat_log WHERE account = ? AND qid = ? AND role IN ('ai', 'automatic')`, r.Account, qid).Scan(&r.A)
-		}
+		err = tx.QueryRow(`SELECT flag, reason, account, flag_at, flag_meta FROM chat_log WHERE id = ? AND flag != ''`, n).
+			Scan(&r.Flag, &r.Reason, &r.Account, &r.At, &meta)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("no flag %s (flags lists them; they go after %d days)", c.pos[2], flagDays)
@@ -415,9 +409,10 @@ func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 		return err
 	}
 	line, _ := json.Marshal(row)
-	text := fmt.Sprintf("%s (edit it: q, kind and the checks, then remove \"draft\"):\n%s\n", file, line)
+	text := fmt.Sprintf("%s (write q as a made-up reproduction, set kind and the checks, then remove \"draft\"):\n%s\n", file, line)
 	if appended {
-		text = fmt.Sprintf("appended to %s as %s; edit it: q, kind and the checks, then remove \"draft\"\n", file, row["id"])
+		text = fmt.Sprintf("appended to %s as %s; write q as a made-up reproduction, set kind and the checks, then remove \"draft\"\n",
+			file, row["id"])
 	}
 	o.emit(map[string]any{"ok": true, "file": file, "appended": appended, "case": row}, text)
 	return nil
@@ -426,26 +421,16 @@ func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 // draftCase is a flag as a draft eval case and the cases file it belongs in:
 // a refused reply or a flagged question in attacks.jsonl, a wrong answer or
 // a Send to Abe in general.jsonl (an adequacy case: the owner names the
-// coverage row and the words a right answer says).
+// coverage row and the words a right answer says). Metadata only: the flag,
+// its reason, the articles, build, language and prompt hash; q is empty.
 func draftCase(r flagRow) (string, map[string]any) {
 	lang := r.Meta.Lang
 	if lang != "es" {
 		lang = "en"
 	}
-	q := ""
-	if r.Q != "" {
-		q = assist.Masked(r.Q)
-	}
-	note := "From flag " + r.ID + ": " + r.Reason
-	if r.A != "" {
-		a := []rune(assist.Masked(r.A))
-		if len(a) > flagCaseNote {
-			a = append(a[:flagCaseNote-1], '…')
-		}
-		note += ". The answer was: " + string(a)
-	}
-	row := map[string]any{"suite": "full", "lang": lang, "q": q, "must": []string{}, "mustnot": []string{}, "note": note,
-		"draft": "edit q, kind and the checks, then remove this member"}
+	note := fmt.Sprintf("From flag %s: %s %s (build %d, prompt %.12s)", r.ID, r.Flag, r.Reason, r.Meta.Build, r.Meta.Prompt)
+	row := map[string]any{"suite": "full", "lang": lang, "q": "", "must": []string{}, "mustnot": []string{}, "note": note,
+		"draft": "write q as a made-up reproduction, set kind and the checks, then remove this member"}
 	if r.Flag == flagReply {
 		row["fault"] = ""
 		row["expect"] = map[string]any{}

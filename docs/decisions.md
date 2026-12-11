@@ -15676,7 +15676,7 @@ the screen.
 - **Reading on:** the flag goes on the question's `chat_log` row, so it lives and dies with the row (30 days, the account's deletion, "delete my copy too"). **Reading off, or the question not in the log:** a `flag_log` row with metadata only (time, flag, reason, article ids, build, language, prompt hash, moderation categories): no words, no account. It goes after its own 30 days; nothing else can find it for a person. No new privacy sentence: no new words are kept.
 - **Memory only:** the last AI answer to each account, for 10 minutes; a restart forgets it, and the account's deletion drops it at once.
 - **Why not a separate store with the words (option B):** new retention keyed by account, and a new privacy sentence.
-- **Drafts cannot slip in:** `eval add-from` writes a case with a `draft` member, which `check_cases.py` refuses until the owner edits it; the question is normalized and masked (`assist.Masked`).
+- **Drafts hold no one's words:** the eval cases are in a public repository, and a committed file outlives the chat's deletion and the 30 days. The mask leaves names and stories. So `eval add-from` writes only the flag's metadata and an empty question, which the owner fills with a made-up reproduction; he reads the real words, while they exist, through the audited `chats show` (lead's ruling, 2026-12-11, after Codex r20). The draft's `draft` member makes `check_cases.py` refuse it until it is edited.
 
 ## The question is always moderated, however short its deadline (team-friend-design, 2026-12-10)
 

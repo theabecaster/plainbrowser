@@ -431,6 +431,25 @@ struct ResetProofTests {
         #expect(try proofs(old, account).isEmpty, "a proof the server no longer takes stayed")
     }
 
+    /// A server naming a kept proof another account's (review rx-adv13): signed in to the
+    /// proof's own account, the answer is no "no", and the proof stays.
+    @Test func aKeptProofNamedForAnotherAccountStays() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try proofs(old, account) == [oldToken])
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        await server.endAsProof(Base64URL.encode(oldToken), of: "ben")
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account) == [oldToken], "an answer naming another account dropped the proof")
+    }
+
     /// The same for a proof that is no longer the check credential (signed in again, it went to the
     /// vault): only the check pass's own ask about the proofs kept can drop it (mutation R6g; the
     /// test above is answered through the check).

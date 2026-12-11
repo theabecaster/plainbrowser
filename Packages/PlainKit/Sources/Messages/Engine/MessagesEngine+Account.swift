@@ -1692,7 +1692,7 @@ extension MessagesEngine {
         // signed in): the token goes with it, never back into it (review rx-code7).
         guard vaultGeneration == generation else { return true }
         // Its account is in the answer: the session's own is gone with the erase.
-        let verdict = verdictHere(error, account: nil)
+        let verdict = verdictHere(error, account: nil, token: raw)
         do {
             try vault.record(raw, verdict, nowMs: nowMs)
             return true
@@ -1852,7 +1852,7 @@ extension MessagesEngine {
             // (review rx-adv10).
             do {
                 guard try raw == check || vault.holds(raw) else { continue }
-                try vault.record(raw, verdictHere(error, account: nil), nowMs: now)
+                try vault.record(raw, verdictHere(error, account: nil, token: raw), nowMs: now)
             } catch {
                 Self.logFailure("messages.resetProof", error)
                 continue

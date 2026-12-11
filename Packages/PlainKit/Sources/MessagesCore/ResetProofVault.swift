@@ -134,6 +134,12 @@ public struct ResetProofVault: Sendable {
         max(nowMs, (names.map(\.keptAtMs).max() ?? 0) + 1)
     }
 
+    /// Whether the vault keeps `token` as a proof, under any account.
+    public func holdsProof(_ token: Data) throws -> Bool {
+        guard let id = ResetProofName.id(of: token) else { return false }
+        return try secrets.resetProofNames().contains { $0.kind == .proof && $0.id == id }
+    }
+
     /// Whether the vault still holds `token`, of either kind.
     public func holds(_ token: Data) throws -> Bool {
         guard let id = ResetProofName.id(of: token) else { return false }

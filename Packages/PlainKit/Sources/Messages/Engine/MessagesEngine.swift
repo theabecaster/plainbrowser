@@ -768,7 +768,7 @@ actor MessagesEngine: MessagesBackend {
             var recorded = false
             if let token, let raw = Base64URL.decode(token), raw.count == 32 {
                 do {
-                    try vault.record(raw, verdictHere(error, account: session.flatMap { ID16(uuidString: $0.accountID) }), nowMs: nowMs)
+                    try vault.record(raw, verdictHere(error, account: session.flatMap { ID16(uuidString: $0.accountID) }, token: raw), nowMs: nowMs)
                     recorded = true
                 } catch {
                     Self.logFailure("messages.resetProof", error)
@@ -810,9 +810,14 @@ actor MessagesEngine: MessagesBackend {
     /// `device_replaced` without one. `account`: the session's, for an unknown token.
     /// `verdict` as this phone keeps it: a proof of another account than the one signed in here
     /// is not kept (proofs are the signed-in account's only), as when that account signs in.
-    func verdictHere(_ error: APIError, account: ID16?) -> ResetProofVault.Verdict {
+    /// A token the vault already keeps as a proof is never dropped on such an answer: an answer
+    /// naming another account than the first is no "no" (review rx-adv13); it stays as it is.
+    func verdictHere(_ error: APIError, account: ID16?, token: Data) -> ResetProofVault.Verdict {
         let verdict = Self.verdict(error, account: account)
-        if case .proof(let named) = verdict, let session, ID16(uuidString: session.accountID) != named { return .notProof }
+        if case .proof(let named) = verdict, let session, ID16(uuidString: session.accountID) != named {
+            // A Keychain that cannot say is no "no" either.
+            return (try? vault.holdsProof(token)) == false ? .notProof : .unknown(named)
+        }
         return verdict
     }
 

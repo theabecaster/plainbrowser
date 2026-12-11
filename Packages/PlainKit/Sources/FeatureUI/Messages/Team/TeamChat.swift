@@ -1279,9 +1279,11 @@ nonisolated public enum TeamWording {
     public static let processedByTemplate = "Processed by %@."
     public static let processedByTemplateES = "Procesado por %@."
 
-    /// The line for `company`, in English unless `lang` is `es`.
+    /// The line for `company`, in English unless `lang` is `es`. A name that ends in a period
+    /// ("Example Co.", "L.L.C.") gives it to the template's, so the line never ends in "..".
     public static func processedBy(_ company: String, lang: String = "en") -> String {
-        (lang == "es" ? processedByTemplateES : processedByTemplate).replacingOccurrences(of: "%@", with: company)
+        let name = company.hasSuffix(".") ? String(company.dropLast()) : company
+        return (lang == "es" ? processedByTemplateES : processedByTemplate).replacingOccurrences(of: "%@", with: name)
     }
 
 }

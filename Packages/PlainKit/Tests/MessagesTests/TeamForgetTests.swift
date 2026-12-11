@@ -246,6 +246,9 @@ import Testing
         let p = try await phones()
         await p.server.modelBlocks(true)
         let team = await p.team.accountID
+        // Plain Team has not read it yet: its device is closed, so the notice stays queued for it
+        // (a device that read it has acknowledged it, and a block voids only what is queued).
+        try await p.team.engine.closeForTest()
         try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
         let first = try #require(await p.ana.engine.pendingTeamForget())
         try await eventually("the server took it") { await teamSend(p.ana, first) == 1 }
@@ -266,6 +269,9 @@ import Testing
         let p = try await phones()
         await p.server.modelBlocks(true)
         let team = await p.team.accountID
+        // Plain Team has not read it yet: its device is closed, so the notice stays queued for it
+        // (a device that read it has acknowledged it, and a block voids only what is queued).
+        try await p.team.engine.closeForTest()
         try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
         let first = try #require(await p.ana.engine.pendingTeamForget())
         try await eventually("the server took it") { await teamSend(p.ana, first) == 1 }

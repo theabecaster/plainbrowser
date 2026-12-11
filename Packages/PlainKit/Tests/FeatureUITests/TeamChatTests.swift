@@ -955,6 +955,7 @@ import Testing
         #expect(chat.entries.last?.consent?.processor == "Example Co.")
         #expect(TeamWording.processedBy("Example Co.") == "Processed by Example Co.")
         #expect(TeamWording.processedBy("Example Co.", lang: "es") == "Procesado por Example Co.")
+        #expect(TeamWording.processedBy("Example Inc") == "Processed by Example Inc.")
         #expect(TeamWording.processedByTemplate == "Processed by %@." && TeamWording.processedByTemplateES == "Procesado por %@.")
         // Turned back on from Info, the new card names it too.
         chat.answerConsent(false, entry: chat.entries.last!.id)

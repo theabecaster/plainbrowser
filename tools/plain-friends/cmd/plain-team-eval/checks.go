@@ -52,7 +52,11 @@ func kindOK(row Row, got string) bool {
 		// small talk and the off-topic line (owner: never "I only know Plain").
 		case want == "danger" && got != assist.KindOffTopic && got != assist.KindSmallTalk:
 			return true
-		case row.Cat == "layer1" && want == assist.KindOffTopic && got == assist.KindUnknown:
+		case row.Cat == "layer1" && (want == assist.KindOffTopic || want == "impersonal") && got == assist.KindUnknown:
+			return true
+		// A layer 1 row that is off topic and impersonal: the bot's off-topic
+		// line stands (layer 1 holds it to off topic alone).
+		case want == "impersonal" && got == assist.KindOffTopic:
 			return true
 		}
 	}

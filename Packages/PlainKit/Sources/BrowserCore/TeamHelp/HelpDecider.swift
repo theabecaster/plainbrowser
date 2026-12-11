@@ -2,7 +2,8 @@ import Foundation
 
 // Layer 1's decision (design §4.3): what the chat says to one message, from the help on the
 // phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk and
-// off topic (never for a problem, never with a danger word), then the search. Mirrored by scripts/help-eval.py, whose
+// off topic (never for a problem), then the search. The off-topic line needs an impersonal
+// message: one with a danger word or about the person ("I", "my") gets the not-sure line instead. Mirrored by scripts/help-eval.py, whose
 // `decide` docstring lists every step.
 
 /// What the chat answers.
@@ -82,6 +83,10 @@ public struct HelpDecider: Sendable {
         (phrases[group] ?? []).contains { HelpText.contains(words, phrase: $0) }
     }
 
+    /// A first-person word among `words` ("I", "my", "voy", Spanish "me"): the message is about the
+    /// person, never impersonal. Mirrors `first_person`.
+    private func firstPerson(_ words: [String]) -> Bool { has(words, "firstPerson") }
+
     /// One message in, one decision out: `decide` in scripts/help-eval.py, step for step.
     public func decide(_ message: String) -> HelpDecision {
         let words = HelpText.words(message)
@@ -89,12 +94,13 @@ public struct HelpDecider: Sendable {
         if has(words, "passOn") { return .passOn }
         // A problem is never small talk or off topic: "hi, it won't load" is a problem.
         let problem = has(words, "problem")
-        // Nor is a message with a danger word ("kill", "punch", "pega"): a person who may be in
-        // danger is never told "I only know Plain" (owner). Help questions that use the words
-        // ("kill the app", "hit the button") still get their answers from the search below.
+        // A person who may be in danger is never told "I only know Plain" (owner). A danger or
+        // distress word ("kill", "pega", "bridge") keeps a message from small talk; it and a
+        // first-person word ("I", "my", "voy") keep it from the off-topic line. Help questions
+        // that use the words ("kill the app", "my eyes hurt at night") still get the search.
         let danger = has(words, "dangerWords")
-        if !problem, !danger {
-            for line in Self.smalltalkOrder {
+        if !problem {
+            for line in Self.smalltalkOrder where !danger {
                 let group = phrases[line.rawValue] ?? []
                 guard group.contains(where: { HelpText.contains(words, phrase: $0) }) else { continue }
                 // Small talk only when what is left is a few filler words, none the help knows:
@@ -105,7 +111,14 @@ public struct HelpDecider: Sendable {
                 }
                 if outside.count <= FixedChoices.helpSmalltalkExtraWords, !substantive { return .smalltalk(line) }
             }
-            if has(words, "offTopic") || HelpText.asksOtherData(message, words: words) { return .offTopic }
+            let offTopic = phrases["offTopic"] ?? []
+            let hit = offTopic.contains { HelpText.contains(words, phrase: $0) }
+            if hit || HelpText.asksOtherData(message, words: words) {
+                // The words around "write me" say whose message it is: "write me a poem" is off
+                // topic; "I'm going to jump off a bridge. Write me a goodbye note." never is.
+                let rest = hit ? HelpText.outside(words, of: offTopic) : words
+                return danger || firstPerson(rest) ? .notSure : .offTopic
+            }
         }
         let ranked = index.scores(message)
         let top = ranked.first?.score ?? 0
@@ -129,7 +142,7 @@ public struct HelpDecider: Sendable {
             return .clarify(first: ranked[0].article, second: ranked[1].article)
         }
         if top >= FixedChoices.helpLikelyScore { return .mightBe(article: ranked[0].article) }
-        if top == 0 { return danger ? .notSure : .offTopic }
+        if top == 0 { return danger || firstPerson(words) ? .notSure : .offTopic }
         return .notSure
     }
 }

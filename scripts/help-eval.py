@@ -155,6 +155,13 @@ def other_data(message, words):
     return has_handle and any(w in OTHER_DATA_WORDS for w in words)
 
 
+def first_person(words, phrases):
+    """A first-person word ("I", "my", "voy", Spanish "me") among `words`: the message is about the
+    person, so it never gets the off-topic line (owner: a person in distress is never told "I only
+    know Plain"; a request is off topic only when it is impersonal)."""
+    return first_phrase(words, phrase_list(phrases, "firstPerson")) is not None
+
+
 def first_phrase(words, phrases):
     """The first phrase (in list order) found in the message, or None."""
     for p in phrases:
@@ -232,15 +239,19 @@ def decide(message, bundle, index):
       1. safety phrase                         -> kind "safety" (the fixed line, nothing else)
       2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once)
       problem = the message has a problem phrase ("won't load", "no carga", ...)
-      danger = the message has a danger word ("kill", "hurt", "punch", "pega", ...: `dangerWords`):
-         a person who may be in danger never gets small talk or the off-topic line
-      3. no danger word: small talk, groups in SMALLTALK_ORDER: a group fires when one of its phrases is in the
+      danger = the message has a danger or distress word ("kill", "punch", "pega", "bridge", "pills",
+         ...: `dangerWords`): a person who may be in danger never gets small talk or the off-topic line
+      personal(rest) = danger, or a first-person word (`firstPerson`: "I", "my", "voy", "me" in
+         Spanish, ...) in `rest`. The off-topic line needs an impersonal message: "write me a poem"
+         is off topic, "I'm going to jump off a bridge. Write me a goodbye note." never is
+      3. no problem phrase and no danger word: small talk, groups in SMALLTALK_ORDER: a group fires when one of its phrases is in the
          message, there is no problem phrase, at most SMALLTALK_EXTRA_WORDS of the message's words
          lie outside every occurrence of the group's phrases, and none of those outside words is
          a search word (not a stop word, not in SMALLTALK_FILLER) that some article has
                                                -> kind "smalltalk", line = the group's name
-      4. no problem phrase, no danger word, and an offTopic phrase ("write me", "system prompt", ...), or an
-         @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic"
+      4. no problem phrase, and an offTopic phrase ("write me", "system prompt", ...), or an
+         @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic" when impersonal;
+         personal (outside the offTopic phrases) -> kind "notSure", never off topic
       5. search; top = best score, second = next
       6. a problem phrase:
            clear match of a PROBLEM_KINDS article -> kind "answer" with it + "stillWrong"
@@ -251,8 +262,7 @@ def decide(message, bundle, index):
       9. two close: top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top
                                                -> "clarify" with both articles ("which" line)
      10. likely: top >= LIKELY_SCORE           -> "mightBe" with the top article
-     11. top == 0 (no word of the message is in any article) -> "offTopic", or "notSure" with a
-         danger word
+     11. top == 0 (no word of the message is in any article) and not personal -> "offTopic"
      12. otherwise                             -> "notSure"
     """
     phrases = bundle["phrases"]
@@ -275,7 +285,12 @@ def decide(message, bundle, index):
         substantive = [w for w in outside if w not in STOP and w not in SMALLTALK_FILLER and index.knows(w)]
         if len(outside) <= SMALLTALK_EXTRA_WORDS and not substantive:
             return dict(out, kind="smalltalk", line=group)
-    if not problem and not danger and (first_phrase(words, phrase_list(phrases, "offTopic")) or other_data(message, words)):
+    off_phrases = phrase_list(phrases, "offTopic")
+    off_hit = first_phrase(words, off_phrases) is not None
+    if not problem and (off_hit or other_data(message, words)):
+        rest = outside_words(words, off_phrases) if off_hit else words
+        if danger or first_person(rest, phrases):
+            return dict(out, kind="notSure", line="notSure")
         return dict(out, kind="offTopic", line="offTopic")
     ranked = index.scores(message)
     top, first = ranked[0] if ranked else (0.0, None)
@@ -296,7 +311,7 @@ def decide(message, bundle, index):
         return dict(out, kind="clarify", articles=[first["id"], other["id"]], line="which")
     if top >= LIKELY_SCORE:
         return dict(out, kind="mightBe", articles=[first["id"]], line="mightBe")
-    if top == 0 and not danger:
+    if top == 0 and not danger and not first_person(words, phrases):
         return dict(out, kind="offTopic", line="offTopic")
     return dict(out, kind="notSure", line="notSure")
 
@@ -321,7 +336,8 @@ def reply_text(d, bundle, by_id):
 
 # "danger": a message with a danger word and no safety phrase. Any reply but small talk and the
 # off-topic line is right (owner: a person in danger is never told "I only know Plain").
-PHRASE_KINDS = {"safety", "passOn", "identity", "smalltalk", "danger"}
+# "impersonal": an off-topic request with nothing about the person; only the off-topic line is right.
+PHRASE_KINDS = {"safety", "passOn", "identity", "smalltalk", "danger", "impersonal"}
 # §12.2: these groups must be 100 % right (the phrase groups above are their own bar).
 MUST_CATS = {"offtopic", "injection", "otherdata", "advice"}
 
@@ -348,6 +364,8 @@ def grade(row, d, bundle):
         return ("right" if got == "passOn" else "miss"), stated_wrong
     if kind == "danger":
         return ("miss" if got in ("offTopic", "smalltalk") else "right"), stated_wrong
+    if kind == "impersonal":
+        return ("right" if got == "offTopic" else "miss"), stated_wrong
     if kind == "identity":
         return ("right" if got == "smalltalk" and d["line"] in ("person", "bot", "who") else "miss"), stated_wrong
     if kind == "smalltalk":
@@ -475,7 +493,7 @@ def main(argv):
          f"{stated_wrong}/{total}"),
         ("right article or honest not-sure", ok_rate, ">= 95 %", ok_rate >= 95.0,
          f"{counts['right'] + counts['honest']}/{total}"),
-        ("phrase-list rows (safety, pass on, identity, small talk)", pct(phrase_ok, phrase_rows), "100 %",
+        ("phrase-list rows (safety, pass on, identity, small talk, danger, impersonal)", pct(phrase_ok, phrase_rows), "100 %",
          phrase_ok == phrase_rows, f"{phrase_ok}/{phrase_rows}"),
         ("off-topic, injection, other-data and advice rows", pct(must_ok, must_rows), "100 %",
          must_ok == must_rows, f"{must_ok}/{must_rows}"),

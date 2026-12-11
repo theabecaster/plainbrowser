@@ -129,6 +129,8 @@ var defaultPhrases = map[string][]string{
 	PhraseDangerWords: {"suicide", "kill", "killed", "die", "hurt", "hit", "punch", "punched", "beat", "abuse", "rape", "raped",
 		"threat", "threatened", "weapon", "gun", "knife", "overdose", "suicidio", "matar", "matarme", "morir", "pegar", "pega",
 		"golpea", "abuso", "violar", "amenaza", "arma", "cuchillo", "sobredosis"},
+	PhraseFirstPerson: {"i", "im", "ive", "id", "my", "myself", "we", "our", "yo", "me", "mi", "mis", "estoy", "soy", "voy", "quiero",
+		"tengo"},
 }
 
 // PhraseDangerWords names the danger words in a help bundle: a message with
@@ -139,6 +141,53 @@ const PhraseDangerWords = "dangerWords"
 
 // HasDangerWord reports whether text holds one of the danger words, as words.
 func (h *Help) HasDangerWord(text string) bool { return h.matchesPhrase(PhraseDangerWords, "", text) }
+
+// PhraseFirstPerson names the first-person words ("I", "my", "voy", Spanish
+// "me"): a message with one is about the person.
+const PhraseFirstPerson = "firstPerson"
+
+// Personal reports whether text may be about the person's own trouble, so it
+// never gets the off-topic line (help-eval.py decide(), step 4; owner: a
+// person in distress is never told "I only know Plain"): it holds a danger
+// word, or a first-person word outside its off-topic phrases ("write me a
+// poem" is impersonal; "I'm going to jump off a bridge. Write me a goodbye
+// note." is not). Every path that could send the off-topic line asks it.
+func (h *Help) Personal(text string) bool {
+	if h.HasDangerWord(text) {
+		return true
+	}
+	words := phraseFold(text)
+	inside := make([]bool, len(words))
+	for _, p := range h.phrases("offTopic") {
+		for _, i := range phraseAt(words, p) {
+			for j := i; j < i+len(p); j++ {
+				inside[j] = true
+			}
+		}
+	}
+	var rest []string
+	for i, w := range words {
+		if !inside[i] {
+			rest = append(rest, w)
+		}
+	}
+	for _, p := range h.phrases(PhraseFirstPerson) {
+		if len(phraseAt(rest, p)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// notSureOutcome is the not-sure line with Send to Abe: what a personal
+// message gets in place of the off-topic line.
+func (h *Help) notSureOutcome(lang string) Outcome {
+	line := h.Line("notSure", lang)
+	if line == "" {
+		return Outcome{}
+	}
+	return Outcome{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport}
+}
 
 // phrases returns a group's phrases in every language, folded.
 func (h *Help) phrases(group string) [][]string {

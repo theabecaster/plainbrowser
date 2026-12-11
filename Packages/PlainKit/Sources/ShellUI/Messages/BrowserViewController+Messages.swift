@@ -492,8 +492,11 @@ extension BrowserViewController {
             // nothing read whole for a frame on the 17 under Reduce Motion (2026-12-10).
             let layer = surface.view.layer
             // From nothing when it was hidden (its presentation may still hold the opacity it
-            // rested at); from what is drawn when a fade is cut short.
-            let from = fromHidden ? 0 : layer.presentation()?.opacity ?? Float(surface.view.alpha)
+            // rested at); from what is drawn when a fade is cut short. A tap in the same turn
+            // as the one that showed it (fast taps, 4@0 on the 17 under Reduce Motion,
+            // 2026-12-10) finds it shown in the model but not yet drawn: its presentation is
+            // still hidden, or none yet for a surface made this turn, so that is nothing too.
+            let from: Float = fromHidden ? 0 : layer.presentation().map { $0.isHidden ? 0 : $0.opacity } ?? 0
             CATransaction.begin()
             // Once the fade and the bar's are over, or cut short (a newer move, a settle).
             CATransaction.setCompletionBlock { rest() }

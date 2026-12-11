@@ -544,7 +544,7 @@ extension World {
         case .crashAfterFirstRemoval(let p):
             // The first removal of a Can't (§13.7) was made; the process died before its record.
             cantFirstRemoval(p, &cov)
-            crash(p, cfg)
+            crash(p, cfg, &cov)
             cov.hit("13.7.firstRemovalThenCrash")
         case .appStep(let p):
             appStep(p, cfg, &cov)
@@ -588,7 +588,7 @@ extension World {
         case .dropRequest(let p):
             phones[p].request = nil
         case .crash(let p):
-            crash(p, cfg)
+            crash(p, cfg, &cov)
         case .launch(let p):
             open(p)
         case .background(let p):
@@ -607,7 +607,7 @@ extension World {
             // its lock-free removal.
             phones[p].stored = (1 << UInt64(server.log.count)) - 1
             if fold(p, cfg).held, !wants(p, cfg) { phones[p].orphaned = true }
-            crash(p, cfg)
+            crash(p, cfg, &cov)
             cov.hit("R1.readThenCrash")
         case .callFails(let p, let card):
             if card {
@@ -619,7 +619,7 @@ extension World {
             }
             cov.hit("call.failed")
         case .reboot(let p):
-            crash(p, cfg)
+            crash(p, cfg, &cov)
             // The calls that reached iOS before the restart are applied; the cards end anyway.
             if phones[p].nseRemovalAt != nil { phones[p].request = nil; phones[p].nseRemovalAt = nil }
             while !phones[p].nCalls.isEmpty { applyNCall(p, cfg, &cov) }
@@ -798,7 +798,7 @@ extension World {
         if ph.nseRemovalAt == nil { phones[p].nseRemovalAt = server.now }
     }
 
-    mutating func crash(_ p: Int, _ cfg: Config) {
+    mutating func crash(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
         // The Hide's card redraws die with it: residual R4 (§13.9).
         if phones[p].hidden, cardsOfR(p).contains(where: { $0.drawn.words == .full }) { phones[p].hideResidual = true }
         phones[p].app = .dead

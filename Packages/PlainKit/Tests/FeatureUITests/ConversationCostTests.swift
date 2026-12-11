@@ -121,10 +121,11 @@ import UIKit
     }
 
     /// The main thread's time for the last change: the model's change, the look at uploads and
-    /// downloads, and the rows shown when they were measured off the main thread.
+    /// downloads, and, when the rows were measured off the main thread, the measure's whole return
+    /// (its cache put in place, the old one let go, the rows shown).
     private func mainTime(_ screen: Screen, count: Int) -> Double {
         let change = Self.milliseconds(screen.controller.lastModelChange)
-        let apply = Self.milliseconds(screen.controller.lastApply)
+        let apply = Self.milliseconds(screen.controller.lastContinuation)
         let transfers = Self.milliseconds(screen.controller.lastTransfers)
         // A short history is measured and shown inside the change; a long one shows later.
         return (count > FixedChoices.messagesMeasureWindow ? change + apply : change) + transfers
@@ -186,7 +187,7 @@ import UIKit
                 let shownAt = try #require(screen.controller.lastShownAt)
                 visible.append(Self.milliseconds(shownAt - start))
                 let change = Self.milliseconds(screen.controller.lastModelChange)
-                let apply = window == nil ? 0 : Self.milliseconds(screen.controller.lastApply)
+                let apply = window == nil ? 0 : Self.milliseconds(screen.controller.lastContinuation)
                 main.append(change + apply + Self.milliseconds(screen.controller.lastTransfers))
             }
             Self.report("mid.\(mode).main", count, main)

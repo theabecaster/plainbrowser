@@ -877,6 +877,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Tests: the conversation's history as the store answers it now, in one change (a window
     /// that slid as a message came in, an order the server set).
+    /// Tests: the whole history, whatever window is read.
+    func allMessagesForTests(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
+
     /// Tests: who the conversation shows as typing.
     func setTypingForTests(_ people: [ChatPerson], in conversation: UUID) {
         update(conversation) { $0.typing = people }

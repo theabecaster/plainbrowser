@@ -527,6 +527,10 @@ public protocol MessagesUIModel: AnyObject {
     /// The person is back at the newest message: the earlier pages read on the way up may go, so
     /// a long conversation's every change costs one page again.
     func dropEarlier(in conversation: UUID)
+    /// Whether the history `messages(in:)` returned last holds a hidden message or a hidden
+    /// quote, when the model worked it out with its read (off the main thread); nil when it did
+    /// not, and the screen looks itself.
+    func holdsHidden(in conversation: UUID) -> Bool?
 
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
@@ -629,6 +633,18 @@ extension MessagesUIModel {
 /// Runs `apply` now and again after every change to what it read from an `@Observable` model,
 /// until `owner` goes away. One re-read per run loop turn, however many values changed.
 @MainActor
+public extension MessagesUIModel {
+    func holdsHidden(in conversation: UUID) -> Bool? { nil }
+}
+
+/// Whether two arrays are the same storage: a step, where `==` walks them when they hold the
+/// same values (chat-send-scroll lane: a history that is the same array has not changed).
+public nonisolated func sameStorage<T>(_ a: [T], _ b: [T]) -> Bool {
+    guard a.count == b.count else { return false }
+    guard !a.isEmpty else { return true }
+    return a.withUnsafeBufferPointer { left in b.withUnsafeBufferPointer { right in left.baseAddress == right.baseAddress } }
+}
+
 enum MessagesObservation {
     private final class Weak: @unchecked Sendable {
         weak var object: AnyObject?

@@ -42,6 +42,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var freshOwn: UUID?
     /// Key change rows and whether each still waits (the accept's haptic).
     var keyChanges: [(UUID, Bool)] = []
+    /// Messages whose photos or file are on their way up or down (`ConversationViewController.moves`):
+    /// the only ones whose rings the screen watches.
+    var moving: [UUID] = []
     /// The first and last row ids, for the earlier page's signpost.
     var firstRow: ChatTimeline.RowID?
 
@@ -55,7 +58,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var index: [UUID: Int] = [:]
         index.reserveCapacity(new.count)
         var keyChanges: [(UUID, Bool)] = []
+        var moving: [UUID] = []
         for (i, row) in new.enumerated() {
+            if case .bubble(_, let bubble) = row.row, ConversationViewController.moves(bubble.message) { moving.append(bubble.message.id) }
             tops.append(y)
             heights.append(row.height)
             y += row.height
@@ -64,7 +69,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         }
         var plan = ChatRowsPlan(
             rows: new, heights: heights, tops: tops, rowsHeight: y, indexByMessage: index, basis: basis, shape: .other,
-            keyChanges: keyChanges, firstRow: new.first?.id
+            keyChanges: keyChanges, moving: moving, firstRow: new.first?.id
         )
         let sameIDs = old.count == new.count && zip(old, new).allSatisfy { $0.id == $1.id }
         if sameIDs {

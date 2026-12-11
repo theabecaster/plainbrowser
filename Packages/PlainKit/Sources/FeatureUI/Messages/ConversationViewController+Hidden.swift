@@ -22,7 +22,8 @@ extension ConversationViewController {
     func hiddenModelChanged() -> [ChatMessage] {
         let raw = model.messages(in: conversationID)
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
-        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(raw, hidesMedia: hidesMedia) {
+        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny,
+           !hiddenVisit.touches(raw, hidesMedia: hidesMedia, holdsHidden: model.holdsHidden(in: conversationID)) {
             updateHideAgain(raw)
             return raw
         }

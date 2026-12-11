@@ -638,6 +638,46 @@ import UIKit
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
+    /// Far up a long chat, a send, and the store's answer brings it with more messages after it
+    /// than a page: the view keeps the send in sight above them, and the earlier pages are not let
+    /// go while it does (Codex review on 2255f3521: the cut back to one page took the send).
+    @Test func aSendWithMoreThanAPageAfterItKeepsTheSendAndThePages() async throws {
+        let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        defer { screen.model.setVisible(false, conversation: conversation) }
+        let id = try #require(send(screen, "Back to the plan"))
+        let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
+        var all = screen.model.allMessagesForTests(in: conversation).filter { $0.id != id }
+        all.append(sent)
+        all += (0..<70).map { incoming(100 + $0) }
+        screen.model.replaceHistory(all, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[id] != nil && $0.controller.rows.last?.id.message == all.last?.id }
+        #expect(shows(screen, id), "the send went out of sight: \(describe(screen))")
+        #expect(screen.model.messages(in: conversation).count > MessagesFixtureModel.windowPage, "the pages were cut back to one while the send shows")
+        _ = oldest
+    }
+
+    /// Sent during a drag let go into a throw, and the finger catches the throw and drags far up:
+    /// let go there, the view stays where the person put it (Codex review on 2255f3521: the
+    /// second drag kept the first one's send and followed it).
+    @Test func aDragThatCatchesAThrowStartsAfresh() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        screen.controller.scrollViewDidScroll(list)
+        _ = try #require(send(screen, "With the other thumb"))
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: true)
+        // The throw is caught (the first drag's send follows: the view goes to it when it rests),
+        // then dragged far up.
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - 1500)
+        screen.controller.scrollViewDidScroll(list)
+        let resting = list.contentOffset.y
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(!screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
+        #expect(abs(list.contentOffset.y - resting) < 0.5)
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).

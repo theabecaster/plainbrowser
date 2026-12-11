@@ -29,7 +29,10 @@ final class MessagesServiceModel: MessagesUIModel {
     /// changed converts only the items that are new or changed: they are matched by place, from
     /// where the last window's first item went, with no hashing (chat-send-scroll lane: a message
     /// that comes in costs the main thread what it changed, not the 3,000 messages read).
-    @ObservationIgnored private var converted: [UUID: (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?])] = [:]
+    @ObservationIgnored private var converted: [UUID: (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?)] = [:]
+    /// Whether the history last returned holds a hidden message or quote, when known from the read
+    /// (`holdsHidden(in:)`).
+    @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
     /// Members by group, as last read from the engine.
@@ -209,21 +212,28 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
-        let items = thread(conversation).messages
+        let thread = self.thread(conversation)
+        let items = thread.messages
         let messages: [ChatMessage]
-        // The same array (its storage, checked first) when nothing changed: no compare of items.
-        if let last = converted[conversation], last.items == items {
+        let anyHidden: Bool?
+        // By storage, never by walking the items: the same array as last time, or the one the
+        // read made its messages for off the main actor, is found in a step.
+        if let last = converted[conversation], sameStorage(last.items, items) {
             messages = last.messages
-        } else if let derived = thread(conversation).derived, derived.items == items, let made = derived.output as? Converted {
-            // Made with the read, off the main actor (the same array: found in a step).
+            anyHidden = last.anyHidden
+        } else if let derived = thread.derived, sameStorage(derived.items, items), let made = derived.output as? Converted {
             messages = made.messages
+            anyHidden = made.anyHidden
             converted = converted.filter { threads[$0.key] != nil }
-            converted[conversation] = (items, made.messages, made.each)
+            converted[conversation] = (items, made.messages, made.each, made.anyHidden)
         } else {
+            // Changed here on the main actor (a send's bubble before the store has it, the cut
+            // back to one page): made here, from the last.
             let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
             messages = each.compactMap(\.self)
+            anyHidden = nil
             converted = converted.filter { threads[$0.key] != nil }
-            converted[conversation] = (items, messages, each)
+            converted[conversation] = (items, messages, each, nil)
         }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
@@ -231,6 +241,7 @@ final class MessagesServiceModel: MessagesUIModel {
         // loaded window holds back, as its target can't be judged (the conversation judges the
         // loaded ones, `HiddenVisit.apply`).
         let quotesAhead = service.hidesMediaAhead[chat] == true
+        hiddenHint[conversation] = marks.isEmpty && !quotesAhead ? anyHidden : nil
         guard !marks.isEmpty || quotesAhead else { return messages }
         let loaded = quotesAhead ? Set(messages.map(\.id)) : []
         return messages.map { message in
@@ -250,12 +261,15 @@ final class MessagesServiceModel: MessagesUIModel {
     nonisolated struct Converted: Sendable {
         let messages: [ChatMessage]
         let each: [ChatMessage?]
+        /// A hidden message or a hidden quote among them (`HiddenVisit.touches`).
+        let anyHidden: Bool
     }
 
     nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
         let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
         let each = convert(items, reusing: previous)
-        return Converted(messages: each.compactMap(\.self), each: each)
+        let messages = each.compactMap(\.self)
+        return Converted(messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true })
     }
 
     /// Each item's message, the last window's reused where its item is the same in the same place
@@ -280,6 +294,7 @@ final class MessagesServiceModel: MessagesUIModel {
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
     func dropEarlier(in conversation: UUID) { threads[conversation]?.dropEarlier() }
+    func holdsHidden(in conversation: UUID) -> Bool? { hiddenHint[conversation] }
 
     /// What was last read. The list is read again whenever the group's row changed since (a
     /// join, a leave, a swap of one member for another at the same size, an admin change, a

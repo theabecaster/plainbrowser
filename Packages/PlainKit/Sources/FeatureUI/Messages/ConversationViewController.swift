@@ -1,10 +1,17 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import Observation
 import PerfSignposts
 import QuickLook
 import UIKit
 import os
+
+/// The messages a conversation watches the transfers of (`ConversationViewController.updateTransfers`).
+@Observable
+final class TransferWatch {
+    var ids: [UUID] = []
+}
 
 /// What a conversation asks of whoever shows it (the shell).
 @MainActor
@@ -79,6 +86,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var measuredMessages: [ChatMessage] = []
     private var measureGeneration = 0
     private var hasShownFirstRows = false
+    /// The messages whose rings move, as the last rows shown have them: `updateTransfers` watches
+    /// these only, so a message that comes in does not make it look at the whole history.
+    private let transferWatch = TransferWatch()
     private var openInterval: OSSignpostIntervalState?
     private var sendInterval: OSSignpostIntervalState?
     /// The message the send under way made: `messages.send` ends when its row shows, whatever
@@ -170,6 +180,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
+    /// Tests: the main thread's time for the last measure's return (its cache put in place and its
+    /// rows shown).
+    private(set) var lastContinuation: Duration = .zero
     /// Tests: the main thread's time for the last look at uploads and downloads (`updateTransfers`).
     private(set) var lastTransfers: Duration = .zero
     /// Tests: when the last rows were shown, and a measuring window other than
@@ -621,7 +634,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if isVisible { host?.conversationDidDeliverSend(self) }
             }
         }
-        guard isViewLoaded, collectionView.bounds.width > 0, messages != measuredMessages || retriesMoved else { return }
+        // By storage: the model hands the same array while nothing changed, and a compare of a long
+        // history that changed near its end would walk all of it.
+        guard isViewLoaded, collectionView.bounds.width > 0, !sameStorage(messages, measuredMessages) || retriesMoved else { return }
         measure(messages, width: columnWidth)
     }
 
@@ -722,7 +737,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 )
                 return (ChatRowsPlan.make(old: shown, new: rows, basis: basis), cache)
             }.value
-            guard let self, generation == self.measureGeneration else { return }
+            guard let self, generation == self.measureGeneration else { return Self.retire((plan.rows, cache)) }
+            #if DEBUG
+            let resumed = ContinuousClock.now
+            defer { self.lastContinuation = ContinuousClock.now - resumed }
+            #endif
+            // The last measure's cache, as long as the history, is freed off the main thread too.
+            Self.retire(self.measureCache)
             self.measureCache = cache
             self.apply(plan)
         }
@@ -825,6 +846,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Haptic.success.play(in: view)
         }
         indexByMessage = plan.indexByMessage
+        if transferWatch.ids != plan.moving { transferWatch.ids = plan.moving }
         // Messages that came in below what stayed (a send, someone's, the user's own from another
         // device), wherever the rows put them (an earlier page comes in above the first kept row).
         if hasShownFirstRows, let newest = plan.freshNewest {
@@ -1228,17 +1250,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     /// The rings of messages on their way up or down follow `transfer(of:)`. Reads every such
-    /// message (so a change to any of them runs this again), and touches only visible cells.
+    /// message's (so a change to any of them, or to which move, runs this again), and touches only
+    /// visible cells.
     private func updateTransfers() {
         #if DEBUG
         let started = ContinuousClock.now
         defer { lastTransfers = ContinuousClock.now - started }
         #endif
         var fractions: [UUID: Double?] = [:]
-        // The model's history as it is (what moves is the same whether hidden or not): one quick
-        // look at each message, no copy of the history.
-        for message in model.messages(in: conversationID) where Self.moves(message) {
-            fractions[message.id] = model.transfer(of: message.id)
+        // Only the messages that move (worked out with the rows, off the main thread in a long
+        // history); reading the watch makes a new set run this again.
+        for id in transferWatch.ids {
+            fractions[id] = model.transfer(of: id)
         }
         guard isViewLoaded, !fractions.isEmpty else { return }
         for case let cell as ChatMessageCell in collectionView.visibleCells {
@@ -1309,7 +1332,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         tapback?.dismiss(animated: true)
-        if !userScrolls {
+        // The finger catches its own throw: that throw is over, and where it was caught decides
+        // the place (a send during it included) before this drag begins afresh.
+        if case .person(let caught) = mover {
+            mover = .none
+            decidePlace(after: caught)
+        }
+        do {
             // The finger takes the history, also from a move of this screen's own still running.
             // A Jump to Latest caught on its way, still away from the end, did not follow yet.
             let followed: Bool = switch mover {
@@ -1339,17 +1368,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard case .person(let drag) = mover else { return }
         mover = .none
         endScrollInterval()
-        // Let go where the view followed when the drag began (the row that was last then about as
-        // far under the view's bottom: what came in below meanwhile, or left, does not count), or
-        // after a send during the drag: the view follows, to the newest that came in, the send,
-        // or what it kept in sight before. Elsewhere at the end it follows the end.
-        let back = drag.followed && lastRowUnder(drag).map { abs($0 - drag.under) < CGFloat(FixedChoices.messagesFollowDistance) } == true
-        if drag.sent != nil || back {
-            let kept: UUID? = if case .newest(let shown) = place { shown } else { nil }
-            place = .newest(shown: drag.newest ?? drag.sent ?? kept)
-        } else {
-            place = isNearEnd ? .newest(shown: nil) : .reading
-        }
+        decidePlace(after: drag)
         // Resting near the end, the view settles on the newest message: what came in under the
         // finger shows whole over the composer.
         if followsNewest {
@@ -1359,6 +1378,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         updateJump()
         endSendIntervalIfShown()
         arrivedAtNewest()
+    }
+
+    /// Where a drag that is over leaves the place. Let go where the view followed when it began
+    /// (the row that was last then about as far under the view's bottom: what came in below
+    /// meanwhile, or left, does not count), or after a send during it: the view follows, to the
+    /// newest that came in, the send, or what it kept in sight before. Elsewhere at the end it
+    /// follows the end.
+    private func decidePlace(after drag: Drag) {
+        let back = drag.followed && lastRowUnder(drag).map { abs($0 - drag.under) < CGFloat(FixedChoices.messagesFollowDistance) } == true
+        if drag.sent != nil || back {
+            let kept: UUID? = if case .newest(let shown) = place { shown } else { nil }
+            place = .newest(shown: drag.newest ?? drag.sent ?? kept)
+        } else {
+            place = isNearEnd ? .newest(shown: nil) : .reading
+        }
     }
 
     /// This screen moves the history itself (a jump, a reveal) while the person's throw still
@@ -1408,7 +1442,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// chat's next change costs one page, not the whole way up. The rows above leave out of sight.
     private func arrivedAtNewest() {
         // Not while a quoted message is being looked for further up, or waits for its rows.
-        guard followsNewest, hasShownFirstRows, case .none = mover, pending == nil, searching == 0 else { return }
+        // Not while the view stands above the end (a send kept in sight over what came after it):
+        // the cut would take the message it shows.
+        guard followsNewest, hasShownFirstRows, case .none = mover, pending == nil, searching == 0, isNearEnd else { return }
         model.dropEarlier(in: conversationID)
     }
 

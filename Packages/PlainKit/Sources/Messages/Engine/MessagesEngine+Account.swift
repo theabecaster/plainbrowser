@@ -806,10 +806,11 @@ extension MessagesEngine {
     }
 
     private func retryBlocksSync(epoch: Int) async {
-        // Another session's retry: it ends, and leaves the current one's alone.
-        guard sessionEpoch == epoch else { return }
+        // Another session's retry, or one called off: it ends, and leaves the current one's alone.
+        guard sessionEpoch == epoch, !Task.isCancelled else { return }
         blocksRetry = nil
-        guard blocksSyncOwed, let token else { return }
+        // Away from Plain, the owed sync waits for the next connect (`didConnect`).
+        guard active, blocksSyncOwed, let token else { return }
         await syncBlocks(token: token)
     }
 

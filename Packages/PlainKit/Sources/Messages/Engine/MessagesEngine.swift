@@ -349,11 +349,15 @@ actor MessagesEngine: MessagesBackend {
     var blocksSyncOwed: Bool {
         get { session?.blocksSyncOwed == true }
         set {
-            guard session != nil, blocksSyncOwed != newValue else { return }
+            // Written again while the file does not hold it yet: storage that failed the store
+            // may fail the session file too.
+            guard session != nil, blocksSyncOwed != newValue || !blocksOwedSaved else { return }
             session?.blocksSyncOwed = newValue ? true : nil
-            saveSession()
+            blocksOwedSaved = saveSession()
         }
     }
+    /// The session file holds `blocksSyncOwed` as it is now.
+    var blocksOwedSaved = true
     var blocksRetry: Task<Void, Never>?
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).
@@ -499,22 +503,25 @@ actor MessagesEngine: MessagesBackend {
     /// Tests without a folder keep the session here.
     private var memorySession: Data?
 
-    func saveSession() {
+    /// False when the session could not be written to its file.
+    @discardableResult
+    func saveSession() -> Bool {
         guard let session else {
             memorySession = nil
             if let sessionURL { try? FileManager.default.removeItem(at: sessionURL) }
-            return
+            return true
         }
-        guard let data = try? JSONEncoder().encode(session) else { return }
+        guard let data = try? JSONEncoder().encode(session) else { return false }
         memorySession = data
-        guard let sessionURL, let directory = config.directory else { return }
+        guard let sessionURL, let directory = config.directory else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: sessionURL, options: [.atomic])
+        do { try data.write(to: sessionURL, options: [.atomic]) } catch { return false }
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: sessionURL.path
         )
         #endif
+        return true
     }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and

@@ -320,6 +320,59 @@ import WebKit
         #expect(saved.recentlyClosed.flatMap { $0.tabs.map(\.entry.id) }.contains(kept))
     }
 
+    @Test func aDiscardedWindowsSavedWindowIsTakenOnceOnALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        // Two scenes with no saved window: the first takes the saved one at load.
+        let x = app.claim(saved: nil)
+        let y = app.claim(saved: nil)
+        app.sessionWindowIDs = { [y] }
+        await app.load()
+        app.release(x)
+        app.discard([x])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        #expect(!saved.windows.flatMap(\.tabIDs).contains(kept), "Y did not take the window X took")
+        #expect(saved.recentlyClosed.flatMap { $0.tabs.map(\.entry.id) }.contains(kept))
+    }
+
+    @Test func privateTabsOfADiscardedWindowStayClosedOnALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        let savedWindow = try #require(try await database.loadTabSession().windows.first?.id)
+        let kept = SavedPrivateTab(
+            id: UUID(), url: URL(string: "https://example.com/private")!, title: "Private",
+            createdAt: Date(timeIntervalSince1970: 1), lastActiveAt: Date(timeIntervalSince1970: 2), interactionState: nil
+        )
+        #expect(await database.privateTabs.write([SavedPrivateWindow(id: savedWindow, tabs: [kept])]))
+        try await makeSessionUnreadable(database)
+        // The private file's read (the second ask for the database) is held until the late read
+        // has run.
+        let gate = Gate()
+        let asks = Counter()
+        let app = AppTabs(database: {
+            if await asks.next() == 2 { await gate.hold() }
+            return database
+        })
+        let x = app.claim(saved: nil)
+        let y = app.claim(saved: nil)
+        app.sessionWindowIDs = { [y] }
+        await app.load()
+        await gate.waitForArrival()
+        app.release(x)
+        app.discard([x])
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        await gate.open()
+        await app.privateTabs.reading?.value
+        #expect(app.store.tabs(in: y, private: true).isEmpty, "the closed window's private tabs stay closed")
+    }
+
     @Test func theSavedWindowTakesTheScenesWindowIDOnALateRead() async throws {
         let database = try AppDatabase.inMemory()
         let kept = try await savedTab(in: database)

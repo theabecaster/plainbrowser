@@ -44,6 +44,9 @@ public final class AppTabs {
     private var unbound: [WindowID] = []
     /// A window claimed before the load that became a saved one.
     private var remapped: [WindowID: WindowID] = [:]
+    /// Saved windows that took a scene's window id at a late load (`performLoad(isRetry:)`): the
+    /// private tabs file still names them by their saved id.
+    private var savedWindowIDs: [WindowID: WindowID] = [:]
     /// Windows that had tabs opened in them before the load: their own tabs stay on screen.
     private var openedBeforeLoad: Set<WindowID> = []
     /// Windows whose scene the system discarded before the load: closed once it is in.
@@ -269,6 +272,8 @@ public final class AppTabs {
                     renamed[id] = window.id
                     session.windows[target].id = window.id
                     id = window.id
+                    // Under its new id too: no other window takes it again.
+                    taken.insert(id)
                 }
                 if id != window.id { remapped[window.id] = id }
                 if hasTabs {
@@ -319,6 +324,7 @@ public final class AppTabs {
             renamedProfiles = true
         }
         self.remapped = remapped
+        savedWindowIDs = renamed
         claimed = Set(claimed.map { remapped[$0] ?? $0 })
         let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
         store = loaded
@@ -378,7 +384,11 @@ public final class AppTabs {
             guard let self, let fallback = claimedWindows.first ?? store.windows.first?.id else { return }
             // A window closed for good took its private tabs with it; one merged into another
             // (no scene names it any more) gives them to the first window, as its regular tabs.
-            for window in windows where !closedWindows.contains(window.id) {
+            for saved in windows {
+                // A saved window that took a scene's id at a late load goes by that id.
+                var window = saved
+                window.id = savedWindowIDs[saved.id] ?? saved.id
+                guard !closedWindows.contains(window.id) else { continue }
                 let entries = window.tabs.map {
                     TabEntry(
                         id: $0.id, url: $0.url, title: $0.title, isPrivate: true, createdAt: $0.createdAt,

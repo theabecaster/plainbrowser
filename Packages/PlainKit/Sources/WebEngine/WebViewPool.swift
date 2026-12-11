@@ -1210,7 +1210,11 @@ public final class WebViewPool {
     /// restore is its reload.
     func reloadAtTop(_ tab: Tab) {
         if tab.showsPostFrame { return reload(tab) }
-        guard tab.pool === self, slots[tab.id] != nil, !tab.isAwaitingResubmit, !tab.isFormResult else { return reload(tab) }
+        // A tab still being restored may turn out to show a form's result (a saved tab's file):
+        // its Reload is the user's answer to that restore (`performUserLoad`).
+        guard tab.pool === self, let slot = slots[tab.id], !slot.isRestoring, !tab.isAwaitingResubmit, !tab.isFormResult else {
+            return reload(tab)
+        }
         perform(in: tab) { webView in
             if let url = webView.url, url.fragment == nil, !url.isFileURL {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
@@ -1667,8 +1671,8 @@ public final class WebViewPool {
             // A Reload, Back or Forward of the user's waiting behind the restore is their answer, and
             // the page loads by it (`performUserLoad`): history comes back without loading.
             var resubmit = !state.isFormResult
+            // Kept on the slot until it runs below: a discard meanwhile must keep the slot for it.
             let reloadAsked = slot?.reloadAsked == true
-            slot?.reloadAsked = false
             if state.isFormResult, !reloadAsked, let self, let slot, slot.userLoadsWaiting == 0, let tab = slot.tab, let host = self.host {
                 resubmit = await Signposts.prompt("resubmit") { await host.pool(self, shouldResubmitFormIn: tab) }
             }
@@ -1685,6 +1689,7 @@ public final class WebViewPool {
             Self.apply(state, to: webView, slot: slot, resubmit: resubmit)
             if slot.settlesHeldPage { self?.expireSettling(slot) }
             // The Reload given before the saved form result was read: it sends it, once.
+            slot.reloadAsked = false
             if state.isFormResult, reloadAsked, let tab = slot.tab { self?.reload(tab) }
             // The restored page is not a new visit: history already has it.
             slot.markCurrentItemVisited()
@@ -1758,7 +1763,7 @@ public final class WebViewPool {
     /// read is asynchronous; attaching the tab meanwhile cancels the discard.
     private func discard(_ slot: Slot, fetchingSessionStorage: Bool) {
         // Commands the user gave wait in the slot (behind a restore or a held page): kept for them.
-        guard !slot.isDiscarding, slot.container == nil, !slot.hasCommandsWaiting, let tab = slot.tab else { return }
+        guard !slot.isDiscarding, slot.container == nil, !slot.keepsUserCommand, let tab = slot.tab else { return }
         slot.isDiscarding = true
         slot.pendingSave?.cancel()
         let signposter = Signposts.signposter
@@ -1768,7 +1773,7 @@ public final class WebViewPool {
             defer { signposter.endInterval(Signposts.tabDiscard, interval) }
             guard let self, let slot, let tab, slot.isDiscarding, self.slots[tab.id] === slot else { return }
             // It may have started playing or downloading meanwhile, or the user given it a command.
-            guard !slot.isBusy(in: self), !slot.hasCommandsWaiting else {
+            guard !slot.isBusy(in: self), !slot.keepsUserCommand else {
                 slot.isDiscarding = false
                 return
             }
@@ -2131,7 +2136,7 @@ public final class WebViewPool {
         let skipsReload = slot.holdsForm
         // The held page's own load, if it was still to come, died with the process: the commands
         // that waited for it run, and a hidden tab with one just started is not discarded under it.
-        let hadCommands = slot.hasCommandsWaiting
+        let hadCommands = slot.keepsUserCommand
         heldPageSettled(slot)
         if slot.container == nil {
             // If it is kept anyway (still busy), it reloads when shown. A dead process plays nothing.
@@ -2856,6 +2861,8 @@ extension WebViewPool {
 
         /// Commands wait on the restore (a load the user asked for meanwhile).
         var hasCommandsWaiting: Bool { !afterRestore.isEmpty }
+        /// A command of the user's still to run: one waiting, or a Reload kept for its restore.
+        var keepsUserCommand: Bool { hasCommandsWaiting || reloadAsked }
 
         func runPendingAfterRestore() {
             guard isReady else { return }

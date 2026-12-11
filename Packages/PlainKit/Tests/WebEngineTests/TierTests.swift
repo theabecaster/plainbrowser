@@ -540,7 +540,37 @@ struct TierTests {
         // the user's answer.
         let saved = harness.pool.makeSavedTab(id: id, url: harness.server.url("/b"), title: "B")
         saved.reload()
+        // A memory warning meanwhile keeps the tab for its Reload.
+        harness.pool.handleMemoryWarning()
+        #expect(harness.pool.existingWebView(for: saved) != nil)
         harness.pool.attach(saved, to: harness.container)
+        let webView = try #require(harness.pool.existingWebView(for: saved))
+        try await waitUntil("sent (posts \(posts(harness)))") {
+            posts(harness) == 2 && !webView.isLoading && webView.url == harness.server.url("/b") && !saved.isAwaitingResubmit
+        }
+        _ = try await harness.evaluate("0", in: saved)
+        #expect(posts(harness) == 2)
+        #expect(harness.host.resubmitAsks == 0)
+    }
+
+    @Test func pullToRefreshOfASavedFormResultBeforeItIsReadSendsItWithoutAsking() async throws {
+        let harness = try await Harness(tabStates: true)
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        harness.pool.heldPageSettleTimeout = .seconds(60)
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
+        try await waitUntil("form result") { posts(harness) == 1 && tab.title == "B" && !tab.isLoading }
+        let id = tab.id
+        harness.pool.close(tab, keepingSavedState: true)
+        try await waitUntil("state written on close") { FileManager.default.fileExists(atPath: states.fileURL(for: id).path) }
+
+        // Shown first, then pulled to refresh while its file is still being read.
+        let saved = harness.pool.makeSavedTab(id: id, url: harness.server.url("/b"), title: "B")
+        harness.pool.attach(saved, to: harness.container)
+        saved.reloadAtTop()
         let webView = try #require(harness.pool.existingWebView(for: saved))
         try await waitUntil("sent (posts \(posts(harness)))") {
             posts(harness) == 2 && !webView.isLoading && webView.url == harness.server.url("/b") && !saved.isAwaitingResubmit

@@ -27,6 +27,10 @@ New items go under "Open" or "New".
   Messages list row's plain context menu behaves the same as a message's menu (XCUITest keys on
   the iPhone 17, iPad and Duo outer simulators; build/menu-keys-close-proof/runs/first.log).
   Recheck with a real keyboard in the device pass; a fix only if stock menus close there and ours don't.
+- **A keyboard showed over a message's menu in 2 matrix captures** (17 at c3c886378,
+  duo-inner-portrait at 48f13f17f), never again: 18 menu opens on dev and on the lane head, with
+  the first responder logged (`BrowserViewController`, no text input, keyboard down;
+  build/menu-keyboard-diag-proof/runs/diag.log, diag-lane.log). Watch for it in the device pass.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

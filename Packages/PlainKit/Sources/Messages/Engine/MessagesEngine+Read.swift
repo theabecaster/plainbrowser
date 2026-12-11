@@ -344,6 +344,30 @@ extension MessagesEngine {
         if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
     }
 
+    /// A chat's hidden messages now, loaded or not: its marks, and with Hide Media on its messages
+    /// carrying a photo, a video, a file or a card. Client ids. Show All's reach, taken at its tap
+    /// (docs/state-rules.md, "Messages: hidden messages").
+    func hiddenMessageIDs(conversationID: String) async -> (marked: Set<String>, media: Set<String>) {
+        guard let store else { return ([], []) }
+        let found = try? await store.read { db -> (marked: Set<String>, media: Set<String>) in
+            let marked = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversationID])
+            guard let conversation = try Row.fetchOne(db, sql: "SELECT id, hides_media FROM conversation WHERE server_id = ?", arguments: [conversationID]),
+                  (conversation["hides_media"] as Int64) == 1 else { return (marked, []) }
+            let rows = try Row.fetchAll(
+                db, sql: """
+                SELECT client_id FROM message WHERE conversation_id = ? AND state != ?
+                  AND (kind IN (?, ?, ?) OR card_url IS NOT NULL)
+                """,
+                arguments: [
+                    conversation["id"] as Int64, StoredMessageState.unsent.rawValue,
+                    StoredMessageKind.media.rawValue, StoredMessageKind.card.rawValue, StoredMessageKind.file.rawValue,
+                ]
+            )
+            return (marked, Set(rows.compactMap { ID16(blob: $0["client_id"] as Data?)?.uuidString }))
+        }
+        return found ?? ([], [])
+    }
+
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
         guard let store, let own else { return ([], false, 0) }
         let me = own.account.uuidString
@@ -548,7 +572,6 @@ extension MessagesEngine {
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: isMe), sentAt: Self.date(Int64(sentAt)),
                         content: content
                     ))
-                    items[items.count - 1].sortKey = r["sort_key"]
                     sortKeys.append(r["sort_key"])
                     continue
                 }
@@ -577,7 +600,6 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
-                items[items.count - 1].sortKey = r["sort_key"]
                 if state != .unsent, r["mentions"] as String? != nil {
                     items[items.count - 1].mentions = try Self.mentionSpans(
                         stored: r["mentions"], text: body, author: r["author_id"], conversationRow: conversationRow, version: r["membership_version"], in: db

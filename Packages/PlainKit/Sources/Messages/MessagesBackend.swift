@@ -186,4 +186,12 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+    /// A chat's hidden messages now, loaded or not: its marks, and with Hide Media on its messages
+    /// carrying media. Client ids.
+    func hiddenMessageIDs(conversationID: String) async -> (marked: Set<String>, media: Set<String>)
+}
+
+extension MessagesBackend {
+    /// None known: Show All then reaches only the messages loaded at its tap.
+    func hiddenMessageIDs(conversationID: String) async -> (marked: Set<String>, media: Set<String>) { ([], []) }
 }

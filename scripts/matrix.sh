@@ -20,6 +20,9 @@
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
 #   --resizable  skip Device Hub: the Duo's inner rows use the resizable window stand-in.
+#   --app-arg <arg>  pass <arg> to the app on every launch (repeatable; Debug switches such as
+#                -PlainIdleProbe). With -PlainIdleProbe the probe's log comes back as
+#                <out>/<row>/plain-idle-probe.log (docs/development.md).
 #   -only-testing:PlainUITests/<Class>[/<test>]   the tests to run (repeatable). Without a
 #                capture test among them, the default capture test runs too. Default:
 #                FocusCaptureTests/testCaptureAddressFocus (--quick); CaptureTests and
@@ -89,7 +92,7 @@ ROWS=(
   "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )
 
-mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0
+mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 app_args=()
 while (( $# )); do
   case $1 in
     --quick|--full) mode=${1#--}; forward+=$1 ;;
@@ -100,6 +103,7 @@ while (( $# )); do
     --sheets-only) sheets_only=1 ;;
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
+    --app-arg) app_args+=$2; forward+=($1 $2); shift ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
     -h|--help) sed -n '2,37p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
@@ -389,7 +393,7 @@ for row in $rows; do
       > $dir/warmup.log 2>&1 || true
   fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
-      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
+      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \
@@ -432,6 +436,12 @@ for row in $rows; do
     [[ -n $extra ]] && print -r -- "$(( ${window%x*} * 3 ))x$(( ${window#*x} * 3 ))+0+0" > $dir/.crop
   fi
   note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)'); log: $id/xcodebuild.log"
+  # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
+  if (( ${app_args[(I)-PlainIdleProbe]} )); then
+    container=$(xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
+      && cp $container/tmp/plain-idle-probe.log $dir/ 2>/dev/null \
+      || note "$id: no idle probe log"
+  fi
   # One booted simulator at a time: the machine is shared and often loaded.
   xcrun simctl shutdown $udid 2>/dev/null || true
   xcrun simctl delete $udid

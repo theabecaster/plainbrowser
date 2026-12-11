@@ -551,10 +551,12 @@ import UIKit
         let page = MessagesFixtureModel.windowPage
         try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
         // The fixture's long group: message n of 3,000 is id 200,000 + n; the first page holds the
-        // last 60. Up to the top twice: two earlier pages come in, and show.
-        let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3)
+        // last 60. Up to the top twice: two earlier pages come in, and show. The oldest page is
+        // checked half a page in: each message that comes in (one every 1.5 s) slides the window
+        // by one, so its very first message leaves whatever the screen does.
+        let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3 + page / 2)
         for pages in 2...3 {
-            let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages)
+            let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages + page / 2)
             screen.controller.scrollViewWillBeginDragging(screen.list)
             screen.list.contentOffset.y = 0
             screen.controller.scrollViewDidScroll(screen.list)
@@ -571,8 +573,11 @@ import UIKit
         model.setVisible(false, conversation: conversation)
     }
 
-    /// The long group open, three pages read on the way up (the oldest of them shows), the view
-    /// `distance` above the newest message.
+    /// The long group open, three pages read on the way up, the view `distance` above the newest
+    /// message. `oldest`: a message half a page into the oldest page. Its very first message is no
+    /// sign of the pages: the store's answer to a send (30 ms on) and each message that comes in
+    /// (one every 1.5 s) slide the window by one, so it leaves at the top whatever the screen does
+    /// (a package run on a loaded Mac: a send's rows came after the answer).
     private func openLongGroupReadFarUp(atDistance distance: CGFloat) async throws -> (Screen, oldest: UUID) {
         let conversation = MessagesFixtureModel.Conversation.longGroup
         let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
@@ -585,9 +590,9 @@ import UIKit
         let screen = Screen(controller: controller, model: model, window: window)
         let page = MessagesFixtureModel.windowPage
         try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
-        let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3)
+        let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3 + page / 2)
         for pages in 2...3 {
-            let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages)
+            let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages + page / 2)
             scroll(screen, toDistanceFromEnd: screen.controller.layout.contentHeight)
             try await settle(screen) { $0.controller.indexByMessage[first] != nil }
         }
@@ -630,11 +635,13 @@ import UIKit
         let eye = try rowUnderTheEye(screen)
         try await settle(screen) { $0.controller.indexByMessage[id] != nil }
         #expect(screen.controller.indexByMessage[oldest] != nil, "the earlier pages went from under the finger")
+        #expect(screen.model.messages(in: conversation).count > 2 * MessagesFixtureModel.windowPage, "the earlier pages were let go under the finger")
         let shift = try moved(screen, eye)
         #expect(abs(shift) < 0.5, "the rows moved \(shift) pt under the finger: \(describe(screen))")
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         landGlide(screen)
         try await settle(screen) { $0.controller.indexByMessage[oldest] == nil }
+        #expect(screen.model.messages(in: conversation).count <= MessagesFixtureModel.windowPage + 2, "one page again")
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
@@ -1067,7 +1074,9 @@ import UIKit
         controller.view.layoutIfNeeded()
         let screen = Screen(controller: controller, model: model, window: window)
         defer { model.setVisible(false, conversation: conversation) }
-        let oldest = MessagesFixtureModel.id(200_000)
+        // Half a page in: each message that comes in (one every 1.5 s) slides the window of 3,000
+        // by one, so the very first leaves whatever the screen does.
+        let oldest = MessagesFixtureModel.id(200_000 + MessagesFixtureModel.windowPage / 2)
         try await settle(screen) { $0.controller.indexByMessage[oldest] != nil }
         scroll(screen, toDistanceFromEnd: 0)
         try await settle(screen) { _ in true }

@@ -224,7 +224,9 @@ nonisolated struct HiddenIndex {
         if message.isHidden || message.quote?.isHidden == true { touching.insert(id) } else { touching.remove(id) }
     }
 
-    /// Whether the visit has `message` hidden, and shown or covered.
+    /// Whether the visit has `message` hidden, and shown or covered. Covered is the visit's own
+    /// answer (`HiddenVisit.isCovered`, the one cover rule the chat and its gallery share), never
+    /// worked out here.
     private mutating func judgeHiding(_ message: ChatMessage, visit: HiddenVisit, hidesMedia: Bool) {
         let id = message.id
         guard visit.isHidden(message, hidesMedia: hidesMedia) else {
@@ -234,12 +236,12 @@ nonisolated struct HiddenIndex {
             return
         }
         hidden.insert(id)
-        if visit.shown.contains(id) {
-            shownHidden.insert(id)
-            covered.remove(id)
-        } else {
+        if visit.isCovered(message, hidesMedia: hidesMedia) {
             covered.insert(id)
             shownHidden.remove(id)
+        } else {
+            shownHidden.insert(id)
+            covered.remove(id)
         }
     }
 

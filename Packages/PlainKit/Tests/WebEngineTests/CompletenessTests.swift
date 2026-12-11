@@ -121,55 +121,67 @@ struct CompletenessTests {
     /// A loaded simulator can take seconds from a test's press to its menu (imageInAnIframeAddsImageItems
     /// took 8.6 s instead of 3.3 s on a test Mac, 2026-12-10, and lost its press). The harness's
     /// window covers that: a menu built 2.1 s after the iframe's press, past the app's 2 s, still
-    /// has the press's image.
+    /// has the press's image. The press is backdated, as that menu would see it.
     @Test func aMenuBuiltLateStillHasTheTestsPress() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
         let tab = try await harness.loadedTab("/framed-linked")
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         let slot = try #require(harness.pool.slot(for: tab))
-        let now = { Date().timeIntervalSince1970 * 1_000 }
         _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
         try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
-        try await waitUntil("the press is 2.1 s old") { now() - slot.lastSubframePress > 2_100 }
+        slot.lastSubframePress = Date().timeIntervalSince1970 * 1_000 - 2_100
         #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
     }
 
-    /// The window is the pool's, for an iframe's press and the main document's. Each press is
-    /// backdated rather than waited out, so the ages are exact however loaded the simulator: 10 s
-    /// old counts in a 30 s window (a fixed 2 s would drop it), 40 s old does not.
+    /// The window is the pool's, for an iframe's press and the main document's. Presses are
+    /// backdated, not waited out: 5 min old counts in a 1 h window (a fixed 2 s or 60 s would drop
+    /// it), 2 h old does not. The margins dwarf any delay a loaded simulator adds.
     @Test func thePoolsWindowDecidesWhichPressesCount() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
-        harness.pool.pressRecency = .seconds(30)
+        harness.pool.pressRecency = .seconds(3_600)
+        // The page's answer is waited for as any WebKit wait (`webKitWait`), so a missing answer
+        // never stands in for an expired press.
+        harness.pool.pressedElementTimeout = webKitWait
         let tab = try await harness.loadedTab("/framed-linked")
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         let slot = try #require(harness.pool.slot(for: tab))
         let webView = try #require(harness.pool.existingWebView(for: tab))
         let now = { Date().timeIntervalSince1970 * 1_000 }
+        let recent = 300_000.0, old = 7_200_000.0
 
         // An iframe's unlinked image: image items while the press is in the window, none after.
         _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
         try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
-        slot.lastSubframePress = now() - 10_000
+        slot.lastSubframePress = now() - recent
         #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
-        slot.lastSubframePress = now() - 40_000
+        slot.lastSubframePress = now() - old
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
 
-        // The main document's linked image: the page's query reads the same window. The image in
-        // the first menu shows the query answered; the second differs from it only by the age.
+        // The main document's linked image: the page's query reads the window it is given. Asked
+        // directly, an error throws, so a null here is the query's own answer.
         _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
-        let backdate = "globalThis.__plainPressedAt = Date.now() - age; return globalThis.__plainPressedAt"
-        _ = try await webView.callAsyncJavaScript(
-            backdate, arguments: ["age": 10_000], in: nil, contentWorld: UserScripts.world
-        )
-        let recent = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
-        #expect(recent.element.imageURL == harness.server.url("/image.png"))
-        _ = try await webView.callAsyncJavaScript(
-            backdate, arguments: ["age": 40_000], in: nil, contentWorld: UserScripts.world
-        )
-        let old = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
-        #expect(old.element.imageURL == nil)
+        let backdate = { (age: Double) async throws in
+            _ = try await webView.callAsyncJavaScript(
+                "globalThis.__plainPressedAt = Date.now() - age; return 0",
+                arguments: ["age": age], in: nil, contentWorld: UserScripts.world
+            )
+        }
+        let query = { () async throws -> [String: Any]? in
+            try await webView.callAsyncJavaScript(
+                UserScripts.pressedImageQuery, arguments: ["within": harness.pool.pressRecencyMilliseconds],
+                in: nil, contentWorld: UserScripts.world
+            ) as? [String: Any]
+        }
+        let image = harness.server.url("/image.png")
+        try await backdate(recent)
+        #expect(try await query()?["src"] as? String == image.absoluteString)
+        // The pool passes its window: the menu has the image.
+        #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == image)
+        try await backdate(old)
+        #expect(try await query() == nil)
+        #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == nil)
     }
 
     @Test func pressesAPageDispatchesDoNotCount() async throws {
@@ -198,8 +210,15 @@ struct CompletenessTests {
     @Test func pressesAreRealByDefaultAndCountWhileRecent() {
         // Outside a UI test that asks for it, presses must be real.
         #expect(!UserScripts.allowsSyntheticPresses)
-        // The app's window is 2 s, in the page clock's milliseconds.
+        // The app's window is 2 s, in the page clock's milliseconds, and a pool starts with it.
         #expect(EngineChoices.pressRecency == .seconds(2))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-press-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let pool = WebViewPool(
+            dataStore: .nonPersistent(), thumbnailDirectory: directory.appending(path: "Thumbnails"),
+            downloadDirectory: directory.appending(path: "Downloads")
+        )
+        #expect(pool.pressRecency == EngineChoices.pressRecency)
         let window = WebViewPool.milliseconds(EngineChoices.pressRecency)
         #expect(window == 2_000)
         #expect(WebViewPool.milliseconds(.milliseconds(300)) == 300)

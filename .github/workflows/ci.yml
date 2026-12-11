@@ -31,11 +31,9 @@
 # The server job (Go, server/) runs on every push to dev and nightly: go vet, then
 # server/scripts/test.sh, which starts a throwaway Postgres from the runner's own install.
 name: CI
+# Started by hand only. The owner stopped all automatic GitHub Actions use on 2026-12-11:
+# tests run on the test Macs through the job queue (docs/testing.md).
 on:
-  push:
-    branches: ["ci/**", "dev"]
-  schedule:
-    - cron: "17 9 * * *"
   workflow_dispatch:
 permissions:
   contents: read

@@ -90,8 +90,9 @@ public final class Tab: Identifiable {
     public internal(set) var loadFailures = 0
     /// Bumped when a new thumbnail is stored; read it with `WebViewPool.thumbnail(for:)`.
     public internal(set) var thumbnailRevision = 0
-    /// A restored form result is waiting: history is back but the page is not loaded. The shell
-    /// shows "Reload to send the form again"; `reload()` sends it.
+    /// A form result is waiting (restored with Don't Send, or its page's process ended): history
+    /// is back but the page is not loaded, and nothing sends the form on its own. The shell shows
+    /// "Reload to send the form again"; `reload()` sends it.
     public internal(set) var isAwaitingResubmit = false
     /// The page's zoom (1 is 100%), remembered per site. Change it with `zoomIn()`, `zoomOut()`
     /// and `resetZoom()`.
@@ -190,6 +191,9 @@ public final class Tab: Identifiable {
     @ObservationIgnored var restoration: TabRestorationState?
     /// The current page came from a form submission (POST).
     @ObservationIgnored var isFormResult = false
+    /// Loads that would have sent the form again while `isAwaitingResubmit`, held back: WebKit's
+    /// own load of the history item when the page's process comes up. Tests count them.
+    @ObservationIgnored var heldFormResends = 0
     /// The link this tab shows as its address, loading nothing, until a late app check answers
     /// (`holdForApp`).
     @ObservationIgnored var appLinkHold: URL?
@@ -241,12 +245,12 @@ public final class Tab: Identifiable {
         // Post View over the page its link was tapped on: that page, as it was.
         if postViewCoversPage { return pool?.leavePostView(in: self) ?? () }
         pool?.userNavigated(in: self)
-        pool?.perform(in: self) { $0.goBack() }
+        pool?.performUserLoad(in: self) { $0.goBack() != nil }
     }
 
     public func goForward() {
         pool?.userNavigated(in: self)
-        pool?.perform(in: self) { $0.goForward() }
+        pool?.performUserLoad(in: self) { $0.goForward() != nil }
     }
 
     /// The pages Back (or Forward) can reach, nearest first, at most `limit`: what a long press on
@@ -267,10 +271,10 @@ public final class Tab: Identifiable {
     /// different one must never open.
     public func go(to step: HistoryStep) {
         pool?.userNavigated(in: self)
-        pool?.perform(in: self) { webView in
+        pool?.performUserLoad(in: self) { webView in
             guard let item = webView.backForwardList.item(at: step.offset), ObjectIdentifier(item) == step.entry,
-                  item.url == step.url else { return }
-            webView.go(to: item)
+                  item.url == step.url else { return false }
+            return webView.go(to: item) != nil
         }
     }
 

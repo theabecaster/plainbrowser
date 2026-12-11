@@ -369,10 +369,33 @@ Each entry: what was chosen, and why. Newest last.
   fetch so it wakes no suspended process.
 - **Restore checks itself:** if `interactionState` does not decode (WebKit drops it silently), the
   saved URL loads instead. A page that was a form result (POST) asks the shell before sending the
-  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload.
+  form again; on "no" history comes back and `tab.isAwaitingResubmit` waits for a reload. While it
+  waits, a load that would send a form (POST or a form resubmit) is cancelled in the navigation
+  policy: WebKit loads the restored history item on its own when the page's process comes up
+  (measured 2026-12-10: after a "no", 40 times in 40). So after a "no" Plain starts the page's
+  process before history comes back, and keeps the user's commands waiting until the page's load
+  has been decided (held, committed, or its process ended). Then the next load that sends
+  a form can only be one the user asked for (Reload, Back, Forward, a history pick), and it goes,
+  with its redirects. A Reload given while the tab comes back is the answer: nothing is asked and
+  the form goes once. Past `EngineChoices.heldPageSettleTimeout` without that decision (a process
+  that never answers) the commands run, but none sends a form until a page commits or the
+  process ends: from then on no held load can be told from the user's. Why not a fresh web view instead: WebKit's only
+  public way to bring history back, `interactionState`, always loads its current entry (at once,
+  or when the process starts), and that archive is WebKit's private format, so a web view can't
+  hold the history without that load. Holding the history off the web view until the user acts
+  would lose Back on the page (`canGoBack` comes from the web view's list).
+  Not covered: private tabs restored after a relaunch don't keep whether their page was a form
+  result (`PrivateTabsKeeper`), so they don't ask.
 - **A killed process is not always a crash.** A hidden tab's process kill (iOS reclaims suspended
   processes) discards the tab, so it restores in place. A visible tab reloads at once, or when the
-  app is active again; only those reloads count toward the crash-loop limit.
+  app is active again; only those reloads count toward the crash-loop limit. A visible form result
+  does not reload (it would send the form again): it waits for the user's reload, as a restored
+  one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
+  download.
+- **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
+  result's own load): the commands would be lost. Tier limits apply to it again at the next
+  enforcement, not when its commands have run: enforcing right then could discard the tab whose
+  command just started (2026-12-10, accepted).
 - **`window.close()`** closes only tabs a page opened.
 - **Scroll restore lag (measured):** WebKit copies the scroll position into the history item a few
   hundred ms after scrolling stops (not at 200 ms, always by 350 ms on the simulator). A tab
@@ -15220,6 +15243,58 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
   ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
   sign out.") when the Keychain cannot keep an ended token, rather than erase it.
+
+## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
+
+The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
+just logged out, I see a log in view that stutters a bunch as I drag the dialog up and down with
+the keyboard out; this seems like a huge bug". Two per-frame loops, both in
+`KeyboardFittingSheet` (the Passport's sheet and the report sheet):
+
+1. The content's foot was pinned to `keyboardLayoutGuide`, the keyboard's top in the sheet's
+   coordinates, which moves every frame the sheet moves under a still keyboard: the page got a
+   new height each frame.
+2. SwiftUI's own keyboard room answers the keyboard's overlap with the view, none at rest but
+   more each frame the sheet is dragged down behind the keyboard. `safeAreaRegions = .container`
+   did not turn it off, and each screen of a NavigationStack takes it on its own. The sign-in's
+   scroll view shrank and took a new inset each frame (container 239 to 449 pt, inset 210 to 0),
+   its `room` changed, the page and form ran their bodies, the heading stepped aside and the form
+   scrolled Continue with Apple away mid-drag, then back.
+
+- **The room is set when the keyboard moves, never while the sheet does.** The content's foot is a
+  constant set from the keyboard's notifications, in the keyboard's own animation and curve, from
+  where the sheet stands then; a form sheet that rose over the keyboard (iPad, the Duo's inner
+  screen) gets it again once the keyboard is at rest, and a turn or fold once the transition ends.
+  Rejected: freezing the guide only while a drag runs (UIKit says nothing about a sheet's drag;
+  guessing it from frames is the per-frame work this removes). A window moved over a still
+  keyboard (Stage Manager) refits from the scene's geometry, and only the keyboard of the
+  sheet's own screen counts (a keyboard notification names its screen; a second display has its
+  own).
+- **No keyboard room of SwiftUI's own in the sheet.** Its root ignores the keyboard region
+  (`KeyboardFree`), and so does each screen of a navigation stack in it (`keyboardFittedPage()`,
+  a no-op outside the sheet, keyed on an environment value the sheet sets). Dragged, the content
+  moves with the sheet as one picture, its foot behind the keyboard, as a system sheet's does.
+  The report sheet keeps the room that follows the keyboard live, as before
+  (`followsKeyboardLive`): with the room set at rest its note's last line sat under the
+  keyboard's edge on the iPhone 17 (6 matrix runs of 6, with or without SwiftUI's room; whole on
+  dev). Its page is a list of rows, not the sign-in's form; its drag is as it was.
+- **A drag that springs back can end the editing.** It did before this change too; the keyboard
+  comes back with a tap on the field. Not changed here.
+- **Proof:** `SheetDragTests` drags the sheet with the keyboard up (220 pt slow, 160 pt quick) on
+  the sign-in's email, code and username and Add Friends' search, and fails when the content's
+  height changes or the page's bodies run while it moves or just after. Where the page stands
+  scrolled to keep the field above the keyboard (the Duo's outer screen, the code), the first
+  drag takes the page to its top and the sheet stays, as UIKit's sheets do; the trace records
+  the page's scroll too, so that drag is checked as well, and the same drag again moves the
+  sheet (`-PlainSheetTrace`, Debug builds:
+  counts, not times, so it holds on a loaded Mac). iPhone 17 simulator, the email's slow drag:
+  before, 9 height changes, 304 bodies and 9 late frames in 34, the main thread busy up to
+  333 ms in a frame; after the first fix alone, 0 height changes but 428 bodies, up to 250 ms;
+  after both, 0, 0 and 0 late in 69, busy at most 6 ms. Strips and numbers:
+  `build/signin-sheet-stutter-proof/` (gitignored).
+- **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
+  so it has no drag to trace; it gets the same keyboard rule. The cause is open
+  (docs/polish-backlog.md, "Keyboard sheets").
 
 ## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
 

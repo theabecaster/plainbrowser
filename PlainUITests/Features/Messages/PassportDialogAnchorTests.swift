@@ -88,12 +88,17 @@ final class PassportDialogAnchorTests: XCTestCase {
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")
         let signOut = app.buttons["banned.signOut"]
+        scrollUntilHittable(app, signOut)
         signOut.tap()
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-banned-signout-confirm")
         let delete = app.buttons["banned.deleteAccount"]
+        // Below the fold at the largest text on a short screen (the Duo's inner, matrix-t3): the
+        // notice scrolls to it, as a person would.
+        scrollUntilHittable(app, delete)
         XCTAssertTrue(delete.isHittable, "the banned Delete Account can't be reached")
         delete.tap()
         assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-banned-delete-confirm")
+        scrollUntilHittable(app, signOut)
         signOut.tap()
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),
@@ -133,15 +138,20 @@ extension XCTestCase {
         // At the accessibility text sizes every question (Start Fresh, Sign Out, Delete Account)
         // is Plain's own question sheet: a popover there is a narrow column over its own control,
         // and the system's alert cut its Cancel at the largest size on the Duo's inner screen
-        // (`AccessibleQuestion`). At other sizes that sheet is the bug (the title's height says
-        // which). The system's alert is never the form for these questions.
+        // (`AccessibleQuestion`). At other sizes that sheet is the bug. The row's text size comes
+        // from the matrix (`PLAIN_MATRIX_TEXT_SIZE`); without it the simulator's default, Large.
+        // Not the title's height: on the Duo's inner screen the sheet is wide and the title one
+        // line, as short as two lines at Large (matrix-t3, duo-inner-ax3). The system's alert is
+        // never the form for these questions.
+        let textSize = ProcessInfo.processInfo.environment["PLAIN_MATRIX_TEXT_SIZE"] ?? "large"
+        let isAccessibilitySize = textSize.hasPrefix("accessibility")
         let question = app.descendants(matching: .any)["plainQuestion"].firstMatch
         let alert = app.alerts.firstMatch
         XCTAssertFalse(alert.exists && alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists,
                        "the system's alert, not Plain's question", file: file, line: line)
         if question.exists, question.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
             XCTAssertTrue(alertAtLargeText, "Plain's question sheet, not a question from its control", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "Plain's question sheet where the text is small enough for the popover", file: file, line: line)
+            XCTAssertTrue(isAccessibilitySize, "Plain's question sheet at \(textSize), where the question comes from its control", file: file, line: line)
             let answerButton = question.buttons[confirm].firstMatch
             let cancelButton = question.buttons["Cancel"].firstMatch
             // Settled: read and shot once the sheet has stopped sliding in (duo-inner-ax5 once
@@ -169,6 +179,8 @@ extension XCTestCase {
             if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
             return
         }
+        XCTAssertFalse(alertAtLargeText && isAccessibilitySize, "the question from its control at \(textSize), where Plain's question sheet is the form",
+                       file: file, line: line)
         // The dialog's own answer: the one that can be tapped. Another screen's button with the
         // same words (the Messages list's Start Fresh, under the Passport) is not it.
         let answers = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier))

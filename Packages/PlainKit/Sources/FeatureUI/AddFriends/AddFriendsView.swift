@@ -24,6 +24,9 @@ struct AddFriendsView: View {
     private var home: PassportHomeModel { coordinator.home }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("addFriends")
+        #endif
         List {
             if let setup = home.setup {
                 setupSection(setup)

@@ -1870,31 +1870,50 @@ func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 	return nil
 }
 
-// banWaits is true of a report (row x of t's table, since a time parameter)
-// that the last sanction of a banned account names, a ban made after since,
-// while no ban decision of that account made at or after the ban exists: a
-// ban the previous build made during the deploy overlap, which the backfill
-// has not given its decision (and that decision's hold) yet. 0031's
-// sanctions_kept keeps such a report from the ban's own transaction;
-// neither releaseKeeps nor PurgeReports lets it go before the backfill
-// holds it (review 88-1). The same report match as the backfill's: it names
-// the banned account and came before the ban.
-func banWaits(t ReportTable, since string) string {
+// restrictionWaits is true of a report (row x of t's table; since is a time
+// parameter, HoldLife before now) that a restriction the previous build
+// made during the deploy overlap rests on, while the backfill has not given
+// it its decision (and that decision's hold) yet. 0031's sanctions_kept
+// and comments_kept keep such a report in the restriction's own
+// transaction; neither releaseKeeps nor PurgeReports lets it go before the
+// backfill holds it (reviews 88-1, 96-2). A ban: the last sanction of a
+// banned account names the report, a ban made after since, and no ban
+// decision of that account made at or after the ban exists (the report
+// matched as the backfill does: it names the banned account and came
+// before the ban). A hold or removal: commentWaits.
+func restrictionWaits(t ReportTable, since string) string {
 	match := `s.account_id = ANY (x.reported) AND x.received_at <= s.at`
 	if t.Kind == ReportComment {
 		match = `(x.author IS NULL OR x.author = s.account_id) AND x.created_at <= s.at`
 	}
-	return `EXISTS (SELECT 1 FROM sanctions s JOIN accounts a ON a.id = s.account_id AND a.banned_at IS NOT NULL
+	waits := ""
+	if t.Kind == ReportComment {
+		waits = commentWaits(`(`+since+` + interval '180 days')`) + ` OR `
+	}
+	return `(` + waits + `EXISTS (SELECT 1 FROM sanctions s JOIN accounts a ON a.id = s.account_id AND a.banned_at IS NOT NULL
 		WHERE s.report_id = x.` + t.ID + ` AND s.kind = 'ban' AND (s.report_kind IS NULL OR s.report_kind = '` + t.Kind + `')
 		AND ` + match + ` AND s.at > ` + since + `
 		AND NOT EXISTS (SELECT 1 FROM sanctions l WHERE l.account_id = s.account_id AND (l.at > s.at OR (l.at = s.at AND l.id > s.id)))
-		AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = s.account_id AND e.at >= s.at))`
+		AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = s.account_id AND e.at >= s.at)))`
+}
+
+// commentWaits is true of a comment report (row x) whose comment is held or
+// removed with its text and has no active decision that is its own, while
+// the keep 0031's comments_kept gave the report lasts (now is the time
+// parameter): a hold or removal the previous build made, which the
+// backfill has not decided yet (review 96-2). Bounded by the keep's end,
+// so a restriction the backfill never decides (its author gone, a removal
+// past 90 days) keeps its reports no longer than a decision would.
+func commentWaits(now string) string {
+	return `EXISTS (SELECT 1 FROM comments c WHERE c.id = x.comment_id AND c.state IN ('held', 'removed') AND c.body IS NOT NULL
+		AND EXISTS (SELECT 1 FROM report_keeps kk WHERE kk.kind = 'comment' AND kk.report_id = x.id AND kk.kept_until > ` + now + `)
+		AND NOT EXISTS (SELECT 1` + fromTarget + `WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active' AND ` + currentSQL + `))`
 }
 
 // releaseKeeps gives a report no decision rests on any more its own
 // release time back (KeepReports), unless someone changed it since: both
 // builds' retention then applies as before. A report a ban still waits to
-// hold (banWaits) keeps its keep. One report a transaction, its row before
+// hold (restrictionWaits) keeps its keep. One report a transaction, its row before
 // its report_keeps row (the package's order).
 func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 	pool, ok := q.(db.Beginner)
@@ -1903,7 +1922,7 @@ func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 	}
 	since := now.Add(-HoldLife)
 	for _, t := range ReportTables {
-		waits := `EXISTS (SELECT 1 FROM ` + t.Table + ` x WHERE x.` + t.ID + ` = k.report_id AND ` + banWaits(t, "$2::timestamptz") + `)`
+		waits := `EXISTS (SELECT 1 FROM ` + t.Table + ` x WHERE x.` + t.ID + ` = k.report_id AND ` + restrictionWaits(t, "$2::timestamptz") + `)`
 		list, err := collectIDs(q.Query(ctx, `SELECT k.report_id FROM report_keeps k WHERE k.kind = $1
 			AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id)
 			AND NOT `+waits+` ORDER BY 1`, t.Kind, since))
@@ -1944,8 +1963,8 @@ func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 // 90 days after receipt (received names the column), never one on hold,
 // one released from a hold 7 days after the release at the earliest (a
 // release time moved for the previous build counts as the one it
-// replaced), never one a decision rests on (report_holds), nor one a ban
-// still waits to hold (banWaits: a previous build's ban, before the
+// replaced), never one a decision rests on (report_holds), nor one a restriction
+// still waits to hold (restrictionWaits: a previous build's ban, hold or removal, before the
 // backfill). The candidates are read first; then each batch's rows are
 // locked and the conditions checked again in a new statement, so a
 // decision or ban that took a report while the read ran (it holds the
@@ -1958,7 +1977,7 @@ func PurgeReports(ctx context.Context, pool interface {
 		AND (x.hold_released_at IS NULL OR x.hold_released_at < $2 OR EXISTS (SELECT 1 FROM report_keeps k WHERE k.kind = $3
 			AND k.report_id = x.` + t.ID + ` AND k.kept_until = x.hold_released_at AND (k.prev_released_at IS NULL OR k.prev_released_at < $2)))
 		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = $3 AND h.report_id = x.` + t.ID + `)
-		AND NOT ` + banWaits(t, "$4::timestamptz")
+		AND NOT ` + restrictionWaits(t, "$4::timestamptz")
 	args := []any{now.Add(-90 * 24 * time.Hour), now.Add(-releaseGrace), t.Kind, now.Add(-HoldLife)}
 	list, err := collectIDs(pool.Query(ctx, `SELECT x.`+t.ID+` FROM `+t.Table+` x WHERE `+cond+` ORDER BY 1`, args...))
 	if err != nil {

@@ -39,7 +39,18 @@ func move(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c
 // banned: the ban moved the count, and the unban will move it back for
 // the replies that are visible then.
 func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error {
-	if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, c.ID, state); err != nil {
+	// This build's own move: its decision keeps the reports it rests on
+	// (KeepReports), so 0031's comments_kept, which keeps the previous
+	// build's, passes it (the mark is local to the transaction, and put
+	// back right after).
+	if _, err := tx.Exec(ctx, `SELECT set_config('plain.own_move', 'on', true)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, c.ID, state)
+	if _, err2 := tx.Exec(ctx, `SELECT set_config('plain.own_move', 'off', true)`); err == nil {
+		err = err2
+	}
+	if err != nil {
 		return err
 	}
 	if c != root {
@@ -58,7 +69,7 @@ func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error 
 	if delta == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE comments SET reply_count = greatest(reply_count + $2, 0) WHERE id = $1`, root.ID, delta)
+	_, err = tx.Exec(ctx, `UPDATE comments SET reply_count = greatest(reply_count + $2, 0) WHERE id = $1`, root.ID, delta)
 	return err
 }
 

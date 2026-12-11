@@ -41,7 +41,8 @@
 -- The keep trigger (review 64) holds a kept report's release time in place
 -- against either build's release (below, beside the id triggers), so the
 -- previous build's retention never deletes a report a decision rests on. A ban
--- keeps its report at once (sanctions_kept, at the end), whichever build bans.
+-- keeps its report at once (sanctions_kept, at the end), whichever build bans,
+-- and a hold or removal its comment's reports (comments_kept).
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
@@ -298,7 +299,7 @@ CREATE TRIGGER reports_kept BEFORE UPDATE OF hold_released_at ON reports FOR EAC
 -- report_kind, so its report is looked for in both tables, as the backfill
 -- does: only a report that names the banned account and came before the ban
 -- (a client picks report ids). The retention job releases such a keep only
--- once a ban decision made at or after the ban exists (modevents' banWaits).
+-- once a ban decision made at or after the ban exists (modevents' restrictionWaits).
 -- The report rows are locked in the package's order (reports, then
 -- comment_reports, each by id), then the keep rows. From this migration's
 -- commit on, so no ban of either build is missed while mod_notices runs.
@@ -343,5 +344,40 @@ BEGIN
     RETURN NULL;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER sanctions_kept AFTER INSERT ON sanctions FOR EACH ROW EXECUTE FUNCTION sanction_kept();
--- The retention job looks a report up by the ban that names it (banWaits).
+
+-- A hold or removal keeps the comment's reports at once, as a ban keeps its
+-- report (review 96-2): the previous build's has no decision until the
+-- backfill, and either build's purge could delete the evidence first. Every
+-- write of held or removed to a comment that still has its text (a removal
+-- by its author clears it: no evidence), in its own transaction, under the
+-- comment's lock: its reports get a keep up to the hold's cap from now, and
+-- their release time moves to it. This build's own moves keep the reports
+-- their decision rests on (KeepReports, with the decision's time) and mark
+-- their write (plain.own_move, comments.setState): they pass. The retention
+-- job releases such a keep only once the comment has a decision that is
+-- its own (modevents' restrictionWaits). Lock order: the comment, its
+-- reports by id, then the keep rows.
+CREATE FUNCTION comment_kept() RETURNS trigger AS $$
+DECLARE
+    was text;
+    kept timestamptz;
+BEGIN
+    IF current_setting('plain.own_move', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    kept := now() + interval '173 days';  -- HoldLife less the release's 7 days
+    was := current_setting('plain.keep_write', true);
+    PERFORM 1 FROM comment_reports r WHERE r.comment_id = NEW.id ORDER BY r.id FOR UPDATE;
+    INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until)
+    SELECT 'comment', r.id, r.hold_released_at, kept FROM comment_reports r WHERE r.comment_id = NEW.id
+    ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until);
+    PERFORM set_config('plain.keep_write', 'on', true);
+    UPDATE comment_reports r SET hold_released_at = kept
+    WHERE r.comment_id = NEW.id AND (r.hold_released_at IS NULL OR r.hold_released_at < kept);
+    PERFORM set_config('plain.keep_write', coalesce(was, ''), true);
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER comments_kept AFTER UPDATE OF state ON comments FOR EACH ROW
+    WHEN (NEW.state IN ('held', 'removed') AND NEW.body IS NOT NULL) EXECUTE FUNCTION comment_kept();
+-- The retention job looks a report up by the ban that names it (restrictionWaits).
 CREATE INDEX sanctions_report ON sanctions (report_id) WHERE report_id IS NOT NULL;

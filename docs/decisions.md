@@ -2318,9 +2318,15 @@ its outer screen takes none, and iPhone has no system New Window button
   saved window at load, tabs opened meanwhile included. The store has no writer until then, so
   the load writes those tabs at once, and the save on leaving waits for a load under way: a load
   that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10).
-  A read that fails ends the load as a database that can't open does: the store gets no writer,
-  this launch's tabs stay in memory, and the next launch reads again. A write then would replace
-  the saved session with one that never held its tabs. Windows no open scene names (their scene
+  A read that fails writes nothing (a write would replace the saved session with one that never
+  held its tabs); the session is read again when the app comes back to the foreground or leaves,
+  and this launch's tabs, open and recently closed, join it then and are written. Tabs a person
+  opened never live in memory only past a trip to the background (lead ruling, 2026-12-10).
+  Private tabs come back whole (opener, dates) and go to the window that took their saved one
+  (one whose engine tab a window made stays there), and the private file is written again;
+  empty halves stay as they were; splits keep their identity. Profiles named or deleted meanwhile
+  (here or by iCloud sync) stay so, and a deleted one's data goes once its deletion is written. A save on leaving whose background time runs out stops waiting for a slow write; the write goes
+  on. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.
 - **Web views per window:** each scene keeps its own pool. A tab never moves between windows

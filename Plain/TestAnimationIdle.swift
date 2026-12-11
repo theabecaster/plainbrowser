@@ -38,11 +38,10 @@ enum TestAnimationIdle {
         deinit {
             let open = open
             guard open > 0 else { return }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { TestAnimationIdle.reportStops(open) }
-            } else {
-                DispatchQueue.main.async { TestAnimationIdle.reportStops(open) }
-            }
+            // Always on a later turn of the main queue, never inside this free: a state released
+            // inside a wrapped `animationDidStart:` would otherwise report its stop before
+            // XCTest's wrapper, which counts after it calls through, has counted the start.
+            DispatchQueue.main.async { TestAnimationIdle.reportStops(open) }
         }
     }
 

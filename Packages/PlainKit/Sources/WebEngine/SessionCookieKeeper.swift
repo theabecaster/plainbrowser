@@ -147,12 +147,13 @@ public final class SessionCookieKeeper {
     private var running: Task<Void, Never>?
 
     #if DEBUG
-    /// Debug builds only (`-PlainHoldCookieLoads`): a launch's first loads wait until the
-    /// `-PlainOpen` seed has set its tabs up (`debugReleaseHeldLoads`), as on a loaded test Mac,
-    /// where a slow network process held a launch's pages for seconds. At most 60 s, so a launch
+    /// Isolated test runs of Debug builds only (`-PlainHoldCookieLoads`): a launch's first loads
+    /// wait until the `-PlainOpen` seed has set its tabs up (`debugReleaseHeldLoads`), as on a
+    /// loaded test Mac, where a slow network process held a launch's pages for seconds. At most 60 s, so a launch
     /// with no seed still loads. For UI tests of what happens to a tab while its first load waits
     /// (`SplitCardTests.testLaunchPagesKeepTheirTabsWhileLoadsWait`).
-    private static let holdsLoads = ProcessInfo.processInfo.arguments.contains("-PlainHoldCookieLoads")
+    private static let holdsLoads = TestIsolation.isActive
+        && ProcessInfo.processInfo.arguments.contains("-PlainHoldCookieLoads")
     private static var heldLoadsReleased = false
 
     /// Lets loads held by `-PlainHoldCookieLoads` go ahead.

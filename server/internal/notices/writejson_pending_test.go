@@ -506,3 +506,53 @@ func TestNoBucketWhateverTheFlagOrder(t *testing.T) {
 		t.Fatalf("capabilities: %v", err)
 	}
 }
+
+// A deleted account banned already: a ban under another rule changes
+// nothing and says the standing ban's rule, not the one asked for.
+func TestBanOfADeletedAccountSaysItsRule(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	r := e.report(ben, e.post(ana, "reported"))
+	e.mustOps("ban", "@ana", "--rule", "3", "--comment-report", r.String())
+	if err := e.app.Auth.DeleteWithoutSession(t.Context(), ana.id, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Its case is gone (as retention ends it): the ban's object and its
+	// sign-in method's tombstone are its only record.
+	e.exec(`DELETE FROM pending_cases WHERE account_id = $1`, ana.id)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ('\x01', $1, $2) ON CONFLICT DO NOTHING`, ana.id, e.clock.Now())
+	if !e.bucket.Has("banned/" + ana.id.String() + ".json") {
+		t.Fatal("no ban object")
+	}
+	before := e.world()
+	m := e.opsJSON("ban", ana.id.String(), "--rule", "5", "--comment-report", r.String(), "--json", "--op", e.tok("deletedban"))
+	if m["ok"] != true || m["result"] != "already_banned" || m["rule"] != float64(3) || m["changed"] != false {
+		t.Fatalf("the repeat: %v", m)
+	}
+	e.exec(`DELETE FROM ops_log WHERE op_id = $1`, e.tok("deletedban"))
+	if e.world() != before {
+		t.Fatal("the repeat changed something")
+	}
+}
+
+// An account the previous build deleted while an appeal answer's claim was
+// pending: retention clears the claim's account as Delete Account would.
+func TestExpireClearsAClaimsDeletedAccount(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	for i, u := range []*user{ana, ben} {
+		e.exec(`INSERT INTO ops_log (at, command, op_id, changed, op_args, op_account) VALUES (now(), 'appeals reverse', $1, NULL, 'digest', $2)`,
+			e.tok("claim"+itoa(i)), u.id)
+	}
+	// The previous build's Delete Account, which knows nothing of claims:
+	// the account row goes (its sessions first).
+	e.exec(`DELETE FROM sessions WHERE account_id = $1`, ana.id)
+	e.exec(`DELETE FROM accounts WHERE id = $1`, ana.id)
+	e.runJob("expire_mod_events")
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1 AND op_account IS NULL`, e.tok("claim0")); n != 1 {
+		t.Fatal("the deleted account stayed on the claim")
+	}
+	if e.str(`SELECT op_account::text FROM ops_log WHERE op_id = $1`, e.tok("claim1")) != ben.id.String() {
+		t.Fatal("a living account's claim lost it")
+	}
+}

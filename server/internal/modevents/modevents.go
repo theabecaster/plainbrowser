@@ -2015,6 +2015,9 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		// log rows naming the account: they lose it, as ClearAccountLog does.
 		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`,
+		// So does a pending appeal answer's claim (op_account).
+		`UPDATE ops_log l SET op_account = NULL WHERE l.op_account IS NOT NULL AND l.command LIKE 'appeals %'
+			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.op_account)`,
 		// A reporter's entry goes with its report's own time: 90 days from
 		// when the report arrived, seen or not.
 		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,

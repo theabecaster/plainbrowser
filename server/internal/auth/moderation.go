@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -254,11 +255,18 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 			}
 			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 			defer cancel()
-			if _, err := s.Bucket.Get(gctx, bannedKey(id)); err != nil {
+			body, err := s.Bucket.Get(gctx, bannedKey(id))
+			if err != nil {
 				if errors.Is(err, bucket.ErrNotFound) {
 					return ErrNothingToBan
 				}
 				return fmt.Errorf("the bucket did not answer; run status: %w", err)
+			}
+			// The rule is the standing ban's (its object, the account's
+			// only record), not the one asked for.
+			var obj BannedObject
+			if json.Unmarshal(body, &obj) == nil && obj.Rule >= 1 {
+				res.Rule = obj.Rule
 			}
 			res.Result = "already banned"
 			return nil

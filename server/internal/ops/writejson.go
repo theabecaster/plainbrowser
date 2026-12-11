@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
@@ -889,6 +890,8 @@ func classify(err error) (code, msg string) {
 	case errors.Is(err, comments.ErrNoComment):
 		return "not_found", err.Error()
 	case errors.Is(err, modevents.ErrMoved):
+		return "refused", err.Error()
+	case errors.Is(err, auth.ErrNothingToBan):
 		return "refused", err.Error()
 	}
 	msg = err.Error()

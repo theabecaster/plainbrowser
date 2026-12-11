@@ -265,7 +265,8 @@ import Testing
         #expect(waiting == 1)
         try await world.findLinks()
         #expect(try await world.all(.links).count == 1)
-        #expect(try await world.store.read { db in try db.int("SELECT count(*) FROM gallery_link_todo") } == 0)
+        let waiting = try await world.store.read { db in try db.int("SELECT count(*) FROM gallery_link_todo") }
+        #expect(waiting == 0)
     }
 
     // MARK: Pins
@@ -469,7 +470,8 @@ import Testing
             return nil
         }) == [keys[0], keys[1]])
         // Drained: nothing left to note.
-        #expect(try await world.store.write { db in try MessagesEngine.gonePins(in: db) }.isEmpty)
+        let again = try await world.store.write { db in try MessagesEngine.gonePins(in: db) }
+        #expect(again.isEmpty)
     }
 
     // MARK: A large chat

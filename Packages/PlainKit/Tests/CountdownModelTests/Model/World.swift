@@ -153,10 +153,13 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
     case tick
     case extend, cancel, unsend, replace, senderDeleted
     case deliver(Int, Int)          // the phone's queue read stores server event `seq`
-    case queueRead(Int)             // a queue read to the head: stores every server event
+    case readStart(Int)             // round 9: a queue read to the head starts (it takes an lc and the log's head now)
+    case queueRead(Int)             // the read in flight reaches its head: stores the events up to it
     case deliverStart(Int)          // the push-to-start reaches the phone
     case deliverContent(Int, Int)   // channel content `index` reaches the phone's pushed card
     case tap(Int, Ans)              // In, Late, Can't, or a plain reaction (none)
+    case notifTap(Int, Ans)         // round 9: an In, Late or Can't on the delivered reminder's row
+    case dueWindow(Int)             // round 9: the pending request's fire moment is now 2 s or less ahead (§13.3 "due")
     case appStep(Int)               // the serial queue runs one step
     case fastStep(Int)              // a tap's fast path runs one step (needs the effect lock)
     case fastDeadline(Int)          // the stop's fast path gives up waiting for the lock
@@ -214,10 +217,11 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .settled: .appStep
         case .tick: .tick
         case .extend, .cancel, .unsend, .replace, .senderDeleted: .sender
-        case .deliver, .queueRead: .deliver
+        case .deliver, .queueRead, .readStart: .deliver
         case .deliverStart: .start
         case .deliverContent: .content
-        case .tap: .tap
+        case .tap, .notifTap: .tap
+        case .dueWindow: .fire
         case .appStep: .appStep
         case .fastStep, .fastDeadline: .fast
         case .nsePush, .nseStep, .nseDeadline: .nse
@@ -260,7 +264,7 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         switch self {
         case .nseStep, .nseDeadline, .signIn, .unblock, .unhide, .settled, .sendAccepted, .sendFailed,
              .sStep, .sFire, .sLaunch, .sRead, .chatOpen, .nApply, .aApply, .nseApply, .readTimeout,
-             .deliverStray, .takeTap: false
+             .deliverStray, .takeTap, .dueWindow: false
         default: true
         }
     }
@@ -274,10 +278,13 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .replace: "sender replaces"
         case .senderDeleted: "sender account deleted"
         case .deliver(let p, let s): "p\(p) stores seq \(s)"
+        case .readStart(let p): "p\(p) queue read starts"
         case .queueRead(let p): "p\(p) queue read to head"
         case .deliverStart(let p): "p\(p) push-to-start arrives"
         case .deliverContent(let p, let i): "p\(p) channel content \(i) arrives"
         case .tap(let p, let a): "p\(p) taps \(a)"
+        case .notifTap(let p, let a): "p\(p) taps \(a) on the reminder's row"
+        case .dueWindow(let p): "p\(p) request enters its 2 s due window"
         case .appStep(let p): "p\(p) queue step"
         case .fastStep(let p): "p\(p) fast path step"
         case .fastDeadline(let p): "p\(p) fast path deadline"
@@ -516,6 +523,8 @@ struct Request: Hashable, Sendable {
     /// add's own second check, or any later pass). False is the witness of R1 ordering (2): the
     /// add completed in iOS after Plain died or was suspended, before its second check (§13.9).
     var checked = true
+    /// Round 9: its fire moment is 2 s or less ahead (§13.3 step 1 "due"), inside the last tick.
+    var dueOpen = false
 }
 
 enum Words: UInt8, Hashable, Sendable { case generic, full, redacted }
@@ -554,6 +563,9 @@ struct Card: Hashable, Sendable {
     var stray = false
     /// A queue read to the head that began after Plain first saw this card has finished (row 8).
     var readSince = false
+    /// Round 9 ghost: the local sequence number current when Plain first saw this card (a read
+    /// whose start lc is at least this began after).
+    var seenLc: Int?
     /// Ghost: a running Plain has seen this card since ActivityKit applied its start. False is the
     /// witness of residual R5: a start that completed after Plain died or was suspended (§13.9).
     var checked = true
@@ -606,6 +618,12 @@ enum NSEStage: Hashable, Sendable { case received, marked, removed }
 
 /// A tap that arrived while a local card start was in flight (design (b)): its order and the
 /// moment Plain's clock gave it at arrival.
+struct ReadInFlight: Hashable, Sendable {
+    var lc: Int
+    var head: Int
+    var seenAtStart: [Int]
+}
+
 struct WaitingTap: Hashable, Sendable {
     var lc: Int
     var value: Ans
@@ -613,6 +631,8 @@ struct WaitingTap: Hashable, Sendable {
     var at: Int
     /// A Can't's first removal at arrival saw evidence that the reminder fired.
     var fired = false
+    /// Round 9: made on the delivered reminder's row (a notification action), not in the app.
+    var fromRow = false
 }
 
 /// What the drain (or the promotion of an unread action) read when it judged a tap: the durable
@@ -727,6 +747,14 @@ struct Phone: Hashable, Sendable {
     // iOS.
     var request: Request?
     var deliveredRow: Words?
+    /// Round 9: a notification action on the row answered nothing, so the row goes (§13.7).
+    var rowAnsweredNothing = false
+    /// Round 9: a local card start the system refused (its limit, an error); no new start until
+    /// Plain next comes to the foreground (lead 2026-12-11). Answers and reminders go on.
+    var startRefused = false
+    /// Round 9 ghosts (never reset): the reminder was consumed once (G8), and an add was made after.
+    var consumedEver = false
+    var addAfterConsumed = false
     var cards: [Card] = []
     var nextCardId = 1
     // Processes.
@@ -768,6 +796,15 @@ struct Phone: Hashable, Sendable {
     var refused: [Int] = []
     /// Ghost: Plain ended an unmatched pushed card before a qualifying read (row 8).
     var unmatchedEndedEarly = false
+    /// Round 9: the queue read in flight: the lc it took at its start, the log's head then, and
+    /// the cards Plain had seen then. One at a time; a crash or a timeout ends it.
+    var readInFlight: ReadInFlight?
+    /// Round 9 ghosts, by the events: each finished read's start lc, and each read timeout's
+    /// marker (the next lc then); a tap with a lower lc may be validated.
+    var readsDone: [Int] = []
+    var readsDoneByRead: [Int] = []
+    /// Round 9 ghost: a tap was validated before a read that began after it finished.
+    var drainedBeforeRead = false
     /// Ghost: a card of the countdown appeared while a Can't's stop held (how), for
     /// `noCardAfterCant`; and the cards live when the stop was taken.
     var cardAfterCant: String?
@@ -825,6 +862,8 @@ struct TapRecord: Hashable, Sendable {
     var dispatchStored: UInt64 = 0
     /// Round 8 ghost, set by the sign-out event: the tap was not yet drained when sign-out opened.
     var lostAtSignOut = false
+    /// Round 9 ghost: made on the delivered reminder's row (§13.7: if it answers nothing, the row goes).
+    var fromRow = false
 }
 
 /// S's sending phone (`Config.senderPhone`): skew 0, always sampled, no Hide or sign-out (those

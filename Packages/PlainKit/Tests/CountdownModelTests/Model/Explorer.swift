@@ -88,7 +88,7 @@ enum Explorer {
         func reset(_ x: World) -> World { var y = x; y.used = Array(repeating: 0, count: Family.allCases.count); return y }
         out.append(("start", reset(w), trace))
         if cfg.senderPhone { run(.sendAccepted); run(.sRead) }
-        run(.sample(0, 0)); run(.sample(1, 0)); run(.queueRead(0)); run(.queueRead(1))
+        run(.sample(0, 0)); run(.sample(1, 0)); run(.readStart(0)); run(.queueRead(0)); run(.readStart(1)); run(.queueRead(1))
         out.append(("held", reset(w), trace))
         run(.tap(0, .inn)); settle()
         out.append(("p0 in", reset(w), trace))

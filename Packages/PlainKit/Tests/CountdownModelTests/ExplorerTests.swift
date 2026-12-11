@@ -242,7 +242,9 @@ struct ExplorerTests {
             }
         }
         // Round 8: the orderings Codex round 7 found unreachable are reached.
-        let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero"])
+        let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero",
+                                             "13.3.dueWindow", "13.7.rowActionAnsweredNothing", "13.4.startRetriedAtForeground",
+                                             "13.7.readOlderThanTap"])
             .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
     }

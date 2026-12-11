@@ -16,7 +16,7 @@ enum Rules {
         ("3", .branch("13.3#3")),
         ("4", .outside("the budget ranks several countdowns against 20 places; the model has one countdown (CR.reminderBudget)")),
         ("5", .branch("13.3#5")),
-        ("6", .property("ringsAtMostOnce")),
+        ("6", .property("consumedStaysConsumed")),
         ("7", .branch("13.3#7")),
     ]
 

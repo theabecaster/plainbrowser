@@ -187,6 +187,7 @@ extension World {
         guard cardKept(p, pushed: false, cfg), let n = now(p) else { return false }
         let f = fold(p, cfg)
         return n < f.end && f.end - n >= cfg.minLeadCard && phones[p].app == .foreground && phones[p].laAuth
+            && !phones[p].startRefused
             && cardsOfR(p).isEmpty && phones[p].cards.count < 2
     }
 
@@ -249,6 +250,6 @@ extension World {
 
     func due(_ p: Int) -> Bool {
         guard let fv = fireView(p), let n = now(p) else { return false }
-        return fv <= n
+        return fv <= n || phones[p].request?.dueOpen == true
     }
 }

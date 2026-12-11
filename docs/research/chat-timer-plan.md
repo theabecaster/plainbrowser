@@ -915,7 +915,8 @@ the queue while it waits on a system call (no actor re-entrancy). Each job reads
 settings and the signed-in account when it starts. So a pass that started before a Hide, a Can't or
 a sign-out finishes before that job begins, and the next pass sees it. **The queue drains the
 intake journal (§13.2) in `lc` order:** for an account, an entry is processed only after every
-lower entry is settled, so an action never reaches the outbox, and an add or start never runs,
+lower entry is settled; a queue read takes an `lc` when it starts, and validates only taps with a
+lower `lc` (one made while it was in flight waits for the next read, model round 9), so an action never reaches the outbox, and an add or start never runs,
 ahead of an earlier tap. **Two exceptions run outside the queue: the stop's fast path and a tap's
 immediate selection** (§13.7). So that they never race the queue, **every** app-originated system call
 sequence for a countdown, queue jobs included (a card's read-update-read, a card start or end, a
@@ -981,7 +982,11 @@ this order:
    fired, the NSE removed it, iOS dropped it), at any time: **consumed**, for good (G8). A request
    can fire between this read and a removal: so **every removal Plain makes** (steps 2, 3, 4 and
    sign-out) is read back, and one whose identifier is then among the delivered rows, or whose fire
-   moment was 2 s or less ahead or already past, is recorded **consumed**; otherwise none. A
+   moment was 2 s or less ahead or already past, is recorded **consumed**; otherwise none. One
+   exception (model round 9, lead 2026-12-11): a request that a stored +5 made early is removed even
+   when due, and its read-back records consumed only if it rang (its row delivered); otherwise none,
+   and the pass adds it for the new end. If it rings in those 2 s before the removal reaches iOS,
+   that is R1 (1). A
    request is **due** when its own fire moment (its trigger's next date) is 2 s or less ahead or
    past.
 2. **Remove.** Plain removes (none, or consumed by the read-back): every armed request whose `Wants`
@@ -1412,7 +1417,10 @@ below that keeps an effect fail.
   and before its provisional end.
 - **`CardStartable`** (Plain starts a local card): `CardKept` as a local card (so `Asked`); running
   with at least 30 s left; Live Activities enabled; Plain in the foreground; no card for this
-  countdown live; fewer than 2 cards live on this phone, any origin. With several candidates, the
+  countdown live; fewer than 2 cards live on this phone, any origin; no start of it refused by the
+  system since Plain last came to the foreground (its activity limit or an error: the answer and
+  the reminder go on, and the card is tried again at the next foreground; model round 9, lead
+  2026-12-11). With several candidates, the
   soonest end first, ties by key, while room lasts. Consumption and the reminder budget never apply
   to cards.
 
@@ -1740,7 +1748,14 @@ disagree, the model says what Plain does, and the prose is fixed.
   the journal at sign-out stays lost after a new sign-in; a button's queue read may run across one
   tick boundary, zero included; L7 and L8 have their own configuration, a modified sender's client
   (`modifiedClient`: changes without a server part, a server end one tick later or earlier), where
-  the server's row and channel follow the server parts only.
+  the server's row and channel follow the server parts only. Round 9 (Codex round 8, fixed by class,
+  lead 2026-12-11): the 2 s due window is its own step (`dueWindow`), and a request a +5 made
+  early is removed inside it too; a queue read starts and ends as two events, takes an `lc` at
+  its start, stores the log as it was then, and validates or qualifies only what came before it
+  (ghosts `readsDone`, `seenLc`; property `tapValidatedAfterItsRead`); a notification action that
+  answers nothing takes its row (`notifTap`, property `rowGoesWhenActionAnswersNothing`); consumed
+  stays consumed, checked on its own (`consumedStaysConsumed`, now §13.3 row 6's property); a
+  refused card start waits for the next foreground.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -1950,7 +1965,8 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   docs/feedback.md).** The reminder rings once at the old end after a change that ends it (or a
   second time, or past the late grace) only in one of these orderings:
   (1) the removal reached iOS too late: iOS removes pending requests asynchronously, so a Can't, a
-  sign-out or a read of a cancel made within that delay before the fire moment can still ring,
+  sign-out, a read of a cancel, or a stored +5 inside the request's 2 s due window, made within
+  that delay before the fire moment can still ring,
   whether or not Plain still runs. The delay is Apple's (a secondary thread, milliseconds); the
   model assumes every notification call (add or removal) reaches iOS within one tick of being
   made, so a removal is never held longer behind an earlier add, and the ring counts as (1) only

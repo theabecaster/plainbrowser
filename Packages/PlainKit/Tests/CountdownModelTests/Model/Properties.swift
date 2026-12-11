@@ -85,6 +85,9 @@ extension World {
             for c in ph.cards where c.drawn.buttons && c.drawnWall >= c.staleWall {
                 out.append(Failure(property: "staleHidesButtons", phone: p, detail: "card \(c.id) was drawn stale with buttons"))
             }
+            if ph.drainedBeforeRead {
+                out.append(Failure(property: "tapValidatedAfterItsRead", phone: p, detail: "a tap was validated before a read that began after it finished (§13.7)"))
+            }
             if ph.unmatchedEndedEarly {
                 out.append(Failure(property: "unmatchedKeptUntilRead", phone: p, detail: "an unmatched pushed card was ended before a qualifying read (row 8)"))
             }
@@ -122,6 +125,14 @@ extension World {
             // local start that landed after its process died): checked when the pass converged.
             if mine.filter(\.pushed).count > 1 {
                 out.append(Failure(property: "atMostOneCardPerCountdown", phone: p, detail: "\(mine.count) cards live"))
+            }
+            // Round 9: consumed stays consumed (G8): no record leaves it, and no add is made after,
+            // across crashes, extensions and sign-out (an add already made is R1's).
+            if ph.addAfterConsumed {
+                out.append(Failure(property: "consumedStaysConsumed", phone: p, detail: "an add was made after the reminder was consumed"))
+            }
+            if ph.consumedEver, ph.account == .r, [Rem.none, .armed].contains(ph.rem) || { if case .arming = ph.rem { true } else { false } }() {
+                out.append(Failure(property: "consumedStaysConsumed", phone: p, detail: "the record left consumed: \(ph.rem)"))
             }
             // L8 (round 8): a pushed card shows only what the server's channel published; Plain
             // never writes the encrypted fold's time into it (it may only end it).
@@ -208,6 +219,10 @@ extension World {
         var out: [Failure] = []
         func fail(_ name: String, _ d: String) { out.append(Failure(property: name, phone: p, detail: d)) }
         let ph = phones[p]
+        // Round 9 (§13.7): an action on the reminder's row that answered nothing takes the row.
+        if ph.deliveredRow != nil, ph.tapLog.contains(where: { $0.fromRow && $0.acct == .r && fate($0, cfg) == .notMade }) {
+            fail("rowGoesWhenActionAnswersNothing", "the reminder's row stays after its action answered nothing")
+        }
         // Cards of another account than the one signed in never stay (any account).
         for c in ph.cards where c.a != ph.account { fail("cardOnlyForSignedInAccount", "card \(c.id) belongs to \(c.a), signed in as \(ph.account)") }
         guard ph.account == .r else {
@@ -408,7 +423,7 @@ extension World {
                 case .appStep, .sStep: 4
                 case .deliverStart: pushes ? 5 : nil
                 case .deliverContent: pushes ? 6 : nil
-                case .queueRead, .sRead: 7
+                case .readStart, .queueRead, .sRead: 7
                 case .dispatch, .serverTake(_, true, false): 8
                 default: nil
                 }

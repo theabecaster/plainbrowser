@@ -135,18 +135,19 @@ struct CompletenessTests {
     }
 
     /// The window is the pool's, for an iframe's press and the main document's. Presses are
-    /// backdated, not waited out: 5 min old counts in a 1 h window (a fixed 2 s or 60 s would drop
-    /// it), 2 h old does not. The margins dwarf any delay a loaded simulator adds.
+    /// backdated, not waited out: 5 min old counts in a 30 min window (a fixed 2 s or 60 s would
+    /// drop it), 45 min old does not (the harness's own 1 h would keep it). The 25 min margins
+    /// dwarf any delay a loaded simulator adds.
     @Test func thePoolsWindowDecidesWhichPressesCount() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
-        harness.pool.pressRecency = .seconds(3_600)
+        harness.pool.pressRecency = .seconds(1_800)
         let tab = try await harness.loadedTab("/framed-linked")
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         let slot = try #require(harness.pool.slot(for: tab))
         let webView = try #require(harness.pool.existingWebView(for: tab))
         let now = { Date().timeIntervalSince1970 * 1_000 }
-        let recent = 300_000.0, old = 7_200_000.0
+        let recent = 300_000.0, old = 2_700_000.0
 
         // An iframe's unlinked image: image items while the press is in the window, none after.
         _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)

@@ -48,6 +48,18 @@ struct PillGrabberTests {
         #expect(grabber.isHidden)
     }
 
+    /// The host's font stops growing at XXXL: there, in the 48 pt pill, the grabber still shows
+    /// (lead, 2026-12-11: large-text users keep the sign).
+    @Test func itShowsAtTheLargestHostSize() {
+        let grabber = PillGrabber()
+        grabber.setWanted(true)
+        let content = CGRect(x: 0, y: 0, width: 226, height: ChromeGeometry.pillHeight)
+        let largest = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: largest).lineHeight
+        grabber.place(in: content, hostTextTop: content.midY - line / 2)
+        #expect(!grabber.isHidden, "line \(line) pt")
+    }
+
     @Test func itTakesNoTouchAndIsNoElement() {
         let grabber = PillGrabber()
         #expect(!grabber.isUserInteractionEnabled)

@@ -67,6 +67,14 @@ extension FixedChoices {
     /// two pages, enough for any active group's recent voices, and a member who never wrote does
     /// not make a 3,000-message history be walked to its start on every message that comes in.
     public static let messagesMentionRecentMessages = 120
+    /// A long history let go of is held this long on a background task before its last reference
+    /// goes, so the main thread's own reference, still in use when it was handed over, goes first
+    /// and the freeing (thousands of rows) never lands on it. A quarter second is many frames of
+    /// margin and keeps no history alive long.
+    public static let messagesRetireDelay: Duration = .milliseconds(250)
+    /// A quote looked for further back waits for a page the scroll asked for this often: short
+    /// enough to start the moment that page is in, long enough to cost nothing while it waits.
+    public static let messagesSearchWaitStep: Duration = .milliseconds(50)
     /// A draft is written this long after the last keystroke, not on every one.
     public static let messagesDraftSaveDelay: Duration = .milliseconds(400)
     /// A link must sit unchanged in the composer this long before its card is built: no fetch

@@ -47,6 +47,8 @@ extension ConversationViewController {
     /// `quoting`: more messages whose quotes cover (what the visit showed, loaded or not).
     func revoke(_ ids: Set<UUID>, quoting: Set<UUID> = [], animated: Bool) {
         guard !ids.isEmpty || !quoting.isEmpty else { return }
+        // A measure under way was made with them uncovered: it never shows.
+        invalidateMeasuresUnderWay()
         if let id = replyingTo?.id ?? editingMessage?.id, ids.contains(id) { cancelContext() }
         if let menuMessage, ids.contains(menuMessage) { collectionView.contextMenuInteraction?.dismissMenu() }
         let closing = openedHidden.intersection(ids)

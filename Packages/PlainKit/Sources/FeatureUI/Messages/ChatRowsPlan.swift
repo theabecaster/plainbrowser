@@ -45,6 +45,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     /// Messages whose photos or file are on their way up or down (`ConversationViewController.moves`):
     /// the only ones whose rings the screen watches.
     var moving: [UUID] = []
+    /// The piles of photos the rows were measured open (a grid's reveal waits for its own rows).
+    var expanded: Set<UUID> = []
     /// The first and last row ids, for the earlier page's signpost.
     var firstRow: ChatTimeline.RowID?
 

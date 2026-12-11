@@ -15472,7 +15472,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   that comes back shows (unless the width or the text size changed since); a change meanwhile
   measures when it is back. Before, each change threw the measure under way away, so a busy chat
   whose messages came faster than a measure (a slow phone, a loaded Mac in a package run) showed
-  nothing new until they stopped. The device's Release
+  nothing new until they stopped. A measure under way never shows when, since it began, the
+  width, the text size or what may show of a hidden message changed (Hide, Hide Again, the
+  visit's end): it was made with the message uncovered. A grid's reveal waits for rows measured
+  with the grid open. The store's read also does off the main actor which waiting bubbles it
+  holds now (a send not stored yet no longer hashes the window there on every message). What
+  stays proportional on the main thread: a conversation with something hidden, shown or covered
+  walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
+  decided there, at once), and the made-up data of the tests reads its whole history. The device's Release
   number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
   (budget `chatScrollHitchMsPerS`, device only) in the device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade

@@ -700,6 +700,40 @@ import UIKit
         try await settle(screen, until: lastRowIs(all[659].id))
     }
 
+    /// A long history (measured off the main thread) with a hidden message shown, a message comes
+    /// in, and Hide Again before its measure is back: that measure, made with the message shown,
+    /// never shows; the message stays covered at every set of rows from Hide Again on (Codex
+    /// review on 659954e1b: the older measure showed it again until the next one came).
+    @Test func hideAgainDuringAMeasureNeverShowsTheMessageAgain() async throws {
+        var messages = history(260)
+        messages[250].isHidden = true
+        let hiddenID = messages[250].id
+        let screen = try await open(messages)
+        let controller = screen.controller
+        func covered() -> Bool {
+            controller.indexByMessage[hiddenID].map { controller.rows[$0].cover != nil } ?? true
+        }
+        #expect(covered(), "a hidden message opens covered")
+        controller.hiddenVisit.confirm()
+        controller.hiddenVisit.show([hiddenID], in: messages)
+        controller.measure(controller.shownMessages(), width: controller.columnWidth)
+        try await settle(screen) { _ in !covered() }
+        var exposedAfterHide = false
+        var hidden = false
+        controller.onRowsShownForTests = { _ in if hidden, !covered() { exposedAfterHide = true } }
+        let theirs = incoming(41)
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        // The arrival's measure is under way (its history is the one measured), then Hide Again.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while controller.measuredMessages.last?.id != theirs.id, ContinuousClock.now < deadline { await Task.yield() }
+        hidden = true
+        controller.endHiddenVisit("again")
+        #expect(covered(), "Hide Again covers at once")
+        try await settle(screen, until: lastRowIs(theirs.id))
+        #expect(covered() && !exposedAfterHide, "the hidden message showed again after Hide Again")
+        controller.onRowsShownForTests = nil
+    }
+
     /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
     /// message places the view at the newest, and the earlier pages still go (Codex review,
     /// round 2: the cut-short glide never reported its end).

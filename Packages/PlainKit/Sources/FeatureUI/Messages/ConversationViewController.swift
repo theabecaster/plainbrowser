@@ -95,9 +95,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// again and never showing (chat-send-scroll lane: a package test caught it on a loaded Mac).
     private var measureInFlight = false
     private var measureQueued = false
-    /// Counts changes of what rows are measured for (the width, the text size): a measure made
-    /// for another never shows.
+    /// Counts changes of what rows are measured for (the width, the text size, what may show of a
+    /// hidden message): a measure made for another never shows.
     private var layoutEpoch = 0
+
+    /// A measure under way was made before something it must not show was covered (Hide, Hide
+    /// Again, the visit's end): it never shows, and a new one follows.
+    func invalidateMeasuresUnderWay() { layoutEpoch += 1 }
     private var hasShownFirstRows = false
     /// The messages whose rings move, as the last rows shown have them: `updateTransfers` watches
     /// these only, so a message that comes in does not make it look at the whole history.
@@ -203,6 +207,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// main thread instead of on it).
     private(set) var lastShownAt: ContinuousClock.Instant?
     var measureWindowForTests: Int?
+    /// Tests: called after each set of rows shows.
+    var onRowsShownForTests: ((ConversationViewController) -> Void)?
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
     /// to run UIKit's animation, so it lands the scroll itself).
     private(set) var lastScrollTarget: CGFloat?
@@ -734,7 +740,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
-            ))
+            ), expanded: expanded)
             // The whole history measured here (a short one): no measure from before shows over it.
             // The first rows of a long one are its newest window only: the whole one follows.
             guard messages.count > window else {
@@ -762,7 +768,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
                 )
-                return (ChatRowsPlan.make(old: shown, new: rows, basis: basis), cache)
+                var plan = ChatRowsPlan.make(old: shown, new: rows, basis: basis)
+                plan.expanded = expanded
+                return (plan, cache)
             }.value
             guard let self else { return Self.retire((plan.rows, cache)) }
             self.measureInFlight = false
@@ -792,15 +800,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// the caller's own reference (still in use) goes first.
     nonisolated static func retire<T: Sendable>(_ value: T) {
         Task.detached(priority: .background) {
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: FixedChoices.messagesRetireDelay)
             withExtendedLifetime(value) {}
         }
     }
 
     /// Shows rows measured here and now (a short history, the first rows, rows a menu held): the
     /// plan is worked out on the main thread.
-    private func apply(_ new: [ChatRowLayout]) {
-        apply(ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion))
+    /// - Parameter expanded: the piles of photos measured open (none known: rows a menu held).
+    private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = []) {
+        var plan = ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion)
+        plan.expanded = expanded
+        apply(plan)
     }
 
     /// Shows newly measured rows, keeping what is on screen where it is: rows added at the end
@@ -809,7 +820,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// on screen. Where the view goes is `place`'s and `mover`'s (`settle`).
     private func apply(_ plan: ChatRowsPlan) {
         // Worked out against rows that changed since (a cover put in place): worked out again.
-        let plan = plan.basis == rowsVersion ? plan : ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
+        var plan = plan
+        if plan.basis != rowsVersion {
+            let expanded = plan.expanded
+            plan = ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
+            plan.expanded = expanded
+        }
         let new = plan.rows
         let interval = Signposts.signposter.beginInterval(Signposts.messagesApply, "\(new.count)")
         #if DEBUG
@@ -820,6 +836,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             #if DEBUG
             lastApply = ContinuousClock.now - started
             lastShownAt = ContinuousClock.now
+            onRowsShownForTests?(self)
             #endif
         }
         // Under a message's menu no row comes or goes: those rows show when the message has
@@ -1077,7 +1094,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if case .quote(let id, let flash) = pending, indexByMessage[id] != nil {
             pending = nil
             scroll(to: id, flash: flash)
-        } else if case .reveal(let id) = pending, !userScrolls, !expandedStacks.isEmpty {
+        } else if case .reveal(let id) = pending, !userScrolls, plan.expanded.contains(id) {
             pending = nil
             reveal(id)
         } else if case .glide(let glide) = mover {
@@ -1700,7 +1717,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // it found nothing.
             var superseded: Bool { self.intents != intentsAtTap }
             // A page the scroll asked for is still being read: this search reads after it.
-            while self.loadingEarlier, !superseded { try? await Task.sleep(for: .milliseconds(50)) }
+            while self.loadingEarlier, !superseded { try? await Task.sleep(for: FixedChoices.messagesSearchWaitStep) }
             guard !superseded else { return }
             self.loadingEarlier = true
             // What is loaded first (an older search's pages may hold it), then a page at a time.

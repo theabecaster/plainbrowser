@@ -714,37 +714,50 @@ public final class MessagesThread {
         let page = await backend.messages(conversationID: conversationID, limit: limit)
         // A newer read started meanwhile: its answer wins.
         guard mine == generation else { return false }
-        // An optimistic bubble stays until the store has it. (Only then are the page's ids looked
-        // at: a long window is not hashed on the main actor for nothing.)
-        if !optimistic.isEmpty {
-            let stored = Set(page.items.map(\.id))
-            optimistic.removeAll { stored.contains($0.id) }
-        }
-        let merged = optimistic.isEmpty ? page.items : page.items + optimistic
         if let derive {
-            // Off the main actor: whether the window changed (a compare that walks it when an
-            // edit is near the end), and what the screen makes of it.
+            // Off the main actor: which waiting bubbles the store has now, the window, whether it
+            // changed (a compare that walks it when an edit is near the end), and what the screen
+            // makes of it. The main actor only puts the results in place.
             let previous = messages, last = derived, optimisticBefore = optimistic
-            let (changed, output) = await Task.detached(priority: .userInitiated) {
+            let (stillWaiting, merged, changed, output) = await Task.detached(priority: .userInitiated) {
+                // An optimistic bubble stays until the store has it.
+                var stillWaiting = optimisticBefore
+                if !stillWaiting.isEmpty {
+                    let stored = Set(page.items.map(\.id))
+                    stillWaiting.removeAll { stored.contains($0.id) }
+                }
+                let merged = stillWaiting.isEmpty ? page.items : page.items + stillWaiting
                 let changed = previous != merged
                 let stale = last.map { $0.items != merged } ?? true
-                return (changed, stale ? derive(merged, last) : nil)
+                return (stillWaiting, merged, changed, stale ? derive(merged, last) : nil)
             }.value
             guard mine == generation else { return false }
             if optimistic != optimisticBefore {
-                // A send (or its failure) during the work: the window shows it too, and the
-                // screen makes that one on the main actor (`derived` is for the window without).
-                messages = page.items + optimistic
+                // A send (or its failure) during the work: the bubbles the store has go, the new
+                // one stays, and the screen makes that window on the main actor (`derived` is for
+                // the window without it). A send's moment, not a message coming in.
+                let stored = Set(optimisticBefore.lazy.map(\.id)).subtracting(stillWaiting.lazy.map(\.id))
+                optimistic.removeAll { stored.contains($0.id) }
+                messages = optimistic.isEmpty ? page.items : page.items + optimistic
                 if let output { derived = Derived(items: merged, output: output) }
-            } else if changed {
-                // The same array in both: the screen finds its messages made, in a step.
-                messages = merged
-                if let output { derived = Derived(items: merged, output: output) }
-            } else if let output {
-                derived = Derived(items: previous, output: output)
+            } else {
+                optimistic = stillWaiting
+                if changed {
+                    // The same array in both: the screen finds its messages made, in a step.
+                    messages = merged
+                    if let output { derived = Derived(items: merged, output: output) }
+                } else if let output {
+                    derived = Derived(items: previous, output: output)
+                }
             }
-        } else if messages != merged {
-            messages = merged
+        } else {
+            // An optimistic bubble stays until the store has it.
+            if !optimistic.isEmpty {
+                let stored = Set(page.items.map(\.id))
+                optimistic.removeAll { stored.contains($0.id) }
+            }
+            let merged = optimistic.isEmpty ? page.items : page.items + optimistic
+            if messages != merged { messages = merged }
         }
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }

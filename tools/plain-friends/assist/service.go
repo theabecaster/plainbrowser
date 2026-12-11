@@ -1090,6 +1090,27 @@ func (s *Service) ForgetAccount(ctx context.Context, account string) error {
 	return err
 }
 
+// ForgetChat erases an account's AI thread and the device details kept with
+// it, because the person deleted the Plain Team chat (team_forget; owner,
+// 2026-12-10). The consent stays: it is the person's AI choice, not the
+// chat's words. Spend rows stay as they are. Counted as chat:forget.
+func (s *Service) ForgetChat(ctx context.Context, account string) error {
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		for _, q := range []string{`DELETE FROM assist_turns WHERE account = ?`, `DELETE FROM assist_asks WHERE account = ?`} {
+			if _, err := tx.ExecContext(ctx, q, account); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	// A call under way answers a chat that is gone.
+	s.cancelCalls(account)
+	if err == nil {
+		s.count(ctx, s.now(), CountChatForget)
+	}
+	return err
+}
+
 // thread returns the person's AI thread since the last withdrawal, oldest first:
 // at most MaxThreadTurns turns and MaxThreadTokens estimated tokens, the
 // newest kept.

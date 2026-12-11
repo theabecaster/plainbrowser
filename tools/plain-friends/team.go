@@ -15,6 +15,8 @@ package main
 //   - team_device bodies: Share or Not Now on a device ask the bot sent
 //     (docs/research/team-assistant-next.md §2), checked and passed to the
 //     assistant, then one more answer to the question the ask was for;
+//   - team_forget bodies: the person deleted the chat; the bot's copy of it
+//     goes at once (team_forget.go);
 //   - account_deleted rows and a daily check: everything held for a
 //     deleted account is purged;
 //   - groups are left at once; requests are never accepted; everything
@@ -364,6 +366,8 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 		return t.onLog(f, in)
 	case "team_device":
 		return t.onDevice(ctx, f, in)
+	case "team_forget":
+		return t.onForget(ctx, f, in)
 	case "team_eval_grade":
 		return t.onEvalGrade(ctx, f, in)
 	case "text":

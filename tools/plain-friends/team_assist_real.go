@@ -187,6 +187,12 @@ func (a assistAdapter) ChooseDevice(ctx context.Context, c DeviceChoice) (Device
 // DeviceInvalid counts a team_device dropped before it reached the assistant.
 func (a assistAdapter) DeviceInvalid(ctx context.Context) { a.s.CountDeviceInvalid(ctx) }
 
+// ForgetChat erases the AI thread and device details of a deleted chat
+// (team_forget.go).
+func (a assistAdapter) ForgetChat(ctx context.Context, account string) error {
+	return a.s.ForgetChat(ctx, account)
+}
+
 func (a assistAdapter) ForgetAccount(ctx context.Context, account string) error {
 	return a.s.ForgetAccount(ctx, account)
 }

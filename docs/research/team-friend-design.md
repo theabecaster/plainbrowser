@@ -1099,6 +1099,12 @@ in both layers, so in layer 2 a report never passes through the provider.
 - **In the owner's mailbox:** the email is a copy. The owner deletes report emails older than 90
   days (Monday's digest lists the ids that passed 90 days, so it is one step a week), and the
   policy says so. Account deletion cannot reach emails already sent; the policy says that too.
+- **When the person deletes the chat** (owner, 2026-12-10, "Delete my copy too"): the phone sends
+  `team_forget`, and the bot deletes at once the reading log of that account, its AI thread and
+  the device details kept with it, questions still held, and the outbox rows holding the chat's
+  words. It keeps the AI choice, the reports and their replies, the operator's audit and the
+  welcome rows. Blocking alone deletes nothing; while Plain Team is blocked the notice waits on
+  the phone until it is unblocked (the server drops anything sent across a block).
 - **The replica:** the bucket keeps 7 days of history (Litestream's retention), so a deleted
   report can live there 7 days longer; the policy's backup sentence covers it.
 
@@ -1692,6 +1698,7 @@ to Plain Team's devices, no copy to the sender's other devices; strict JSON of p
 | `team_report` | `v` 1, `id` (uuid), `subject` (1 to 80), `words` (1 to 2,000), `version` ("1.0"), `build` (int), `ios` ("27.2"), `device` (`phone-small`, `phone-large`, `tablet`), `lang` ("en"), `contact` (bool: true from every build with the card, whose text says he may reply; the bot sends a "fixed" line only when true) |
 | `team_q` | `v` 1, `id` (uuid), `text` (1 to 500), `build` (int), `lang`, `provider` (the id the person agreed to), `epoch` (int), `expires` (unix seconds, sent time + 5) |
 | `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int) |
+| `team_forget` | `v` 1 and nothing else (owner, 2026-12-10, "Delete my copy too"). The person deleted the chat on this phone. Class `control`. The bot deletes its copy of that sender's chat at once (§9.5) and says nothing. The phone keeps it owed until the server took it, and holds it while Plain Team is blocked (team-assistant-next.md §3) |
 
 **Messages from Plain Team** are `text` bodies with a `team` member:
 `{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed"|"notice","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;

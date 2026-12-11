@@ -1607,6 +1607,32 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C11 item 1: the upkeep read its pending Deletes once, then repeated each across
+    /// suspensions; a Clear while the first was on its way removed the rest, yet their claims
+    /// (an update of no row) still sent DELETEs. A repeat needs its row still pending.
+    @Test func test52h2_c11_1_aClearDuringTheUpkeepStopsTheRepeatsAfterIt() async throws {
+        let (ana, friends, remote, first) = try await delivered()
+        let engine = ana.engine
+        let second = newComment()
+        let stored = comment(second, by: await ana.accountID, mentioning: [friends[0].id])
+        remote.keep(stored)
+        await post(ana, draft(second, friends)) { .success(stored) }
+        remote.script(deletes: [.unknown, .unknown])
+        let tap = tapped(clock.now)
+        #expect(await engine.deleteComment(first, host: Self.host, tappedAt: tap) == .pending)
+        #expect(await engine.deleteComment(second, host: Self.host, tappedAt: tap) == .pending)
+        #expect(remote.count("delete") == 2)
+        let gate = Gate()
+        remote.deleteGate = gate
+        let upkeep = Task { await engine.commentMentionsUpkeep() }
+        try await eventually("the first repeat is on its way") { remote.count("delete") == 3 }
+        #expect(await engine.clearCommentMentions())
+        await gate.open()
+        await upkeep.value
+        #expect(remote.count("delete") == 3, "nothing repeated after the Clear")
+        await stop([ana, friends[0].device])
+    }
+
     /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
     /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {

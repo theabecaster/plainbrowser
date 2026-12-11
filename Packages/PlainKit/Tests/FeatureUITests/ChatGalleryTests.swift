@@ -199,14 +199,42 @@ import UIKit
     }
 
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
+    /// Show All reaches only what was in the store at its tap (by store row): an item past the
+    /// reach stays covered, with Show All above what shows (hidden-rework's reach).
+    @MainActor @Test func showAllReachesOnlyWhatWasThereAtItsTap() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
+        let orders = Set(page.items.map(\.storeOrder)).sorted()
+        try #require(orders.count >= 2, "two messages with media")
+        let reach = orders[0]
+        let inReach = page.items.filter { $0.storeOrder <= reach }.count
+        host.reachUpTo = reach
+        host.galleryShowAll()
+        let deadline = Date().addingTimeInterval(30)
+        while controller.listedMedia == 0, Date() < deadline { await Task.yield() }
+        #expect(controller.listedMedia == inReach, "only what the reach holds")
+        #expect(controller.coverListed, "Show All stays above for what came after")
+        window.isHidden = true
+    }
+
     @MainActor final class StubHost: ChatGalleryHost {
         var showsAll = false
         var hidesMedia = true
         var shown: Set<UUID> = []
+        /// Show All's reach, by store row: nil reaches everything.
+        var reachUpTo: Int64?
         var changed: (@MainActor () -> Void)?
         var galleryShowsAll: Bool { showsAll }
         func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool {
-            !showsAll && !shown.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
+            let reached = showsAll && (reachUpTo.map { item.storeOrder <= $0 } ?? true)
+            return !reached && !shown.contains(item.message) && (item.isMarked || (hidesMedia && item.carriesMedia))
         }
         func galleryShowAll() {
             showsAll = true

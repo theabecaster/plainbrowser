@@ -1271,7 +1271,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         reveal(fromGallery: id, flash: false) { [weak self] in
-            guard let self, let message = self.message(id) else { return }
+            // Covered while earlier pages came in (a Hide, the visit's end): nothing opens.
+            guard let self, let message = self.message(id), !self.hiddenState.isCovered(message) else { return }
             self.noteOpened(message)
             self.host?.conversation(self, openPost: message)
         }

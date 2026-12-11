@@ -98,7 +98,7 @@ struct ChatInfoHeaderRow: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, Spacing.s)
+            .padding(.top, Spacing.xs)
             .accessibilityElement(children: state.canEdit ? .contain : .combine)
         }
     }

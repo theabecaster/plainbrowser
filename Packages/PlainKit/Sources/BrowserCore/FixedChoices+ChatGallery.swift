@@ -26,4 +26,7 @@ extension FixedChoices {
     /// screen asks for the next): 10 pages are 400 messages; past that the tab's cover waits for
     /// a scroll to it. Keeps a covered chat from being read to its end for nothing.
     public static let messagesGalleryCoveredReads = 10
+    /// Info's first height shows the first row of tiles and this share of the next: the list
+    /// reads as going on below (lead, 2026-12-10).
+    public static let messagesGalleryFoldNextRow: Double = 0.3
 }

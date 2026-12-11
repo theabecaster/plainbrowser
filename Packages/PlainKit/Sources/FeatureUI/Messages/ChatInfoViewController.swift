@@ -367,10 +367,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 for item in items { byID[item.id] = item }
             }
         }
-        // An item that left (covered, gone): a decode queued for it does not start.
+        // An item that left (covered, gone): a decode queued for it does not start, and a tab
+        // change's crossfade still drawing the old list stops at once (independent review 2).
+        var left = false
         for (id, item) in before where byID[id] == nil {
+            left = true
             if let media = item.media { pictures.cancel(media) }
         }
+        if left { collectionView.layer.removeAllAnimations() }
         // Items whose content changed (a download, a pin's mark) draw again in place.
         let current = Set(dataSource.snapshot().itemIdentifiers)
         let changed = snapshot.itemIdentifiers.filter { identifier in
@@ -505,6 +509,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
            let indexPath = dataSource.indexPath(for: first), let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame {
             bottom = frame.maxY
         }
+        // And the start of the next row, so the list reads as more below (lead, captures-1).
+        bottom += (side * FixedChoices.messagesGalleryFoldNextRow).rounded()
         let inWindow = collectionView.convert(CGPoint(x: 0, y: bottom), to: window).y
         onFold(inWindow)
     }
@@ -527,13 +533,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             config.separatorConfiguration.color = Palette.paperHairline
             return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
         }
+        // Plain's section spacing (`Spacing.m` between cards), not the inset list's 35 pt: the
+        // tabs and a full row of tiles show at the first height (lead, captures-1).
         switch section {
         case .header:
             let s = list(header: false, separators: false)
             s.contentInsets.top = 0
+            s.contentInsets.bottom = 0
             return s
         case .group, .settings:
-            return list(header: false)
+            let s = list(header: false)
+            s.contentInsets.top = Spacing.m
+            s.contentInsets.bottom = section == .settings ? Spacing.m : 0
+            return s
         case .tabs, .status, .coverRow:
             let size = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1), heightDimension: section == .tabs ? .absolute(ChatGalleryTabsBar.height) : .estimated(200)
@@ -616,6 +628,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             [weak self] cell, _, indexPath in
             guard let self, let section = self.dataSource.sectionIdentifier(for: indexPath.section) else { return }
             var content = UIListContentConfiguration.header()
+            content.directionalLayoutMargins.top = Spacing.s
+            content.directionalLayoutMargins.bottom = Spacing.xs
             content.text = Self.title(of: section)
             content.textProperties.color = Palette.inkSecondary
             if self.selectedTab == .media { content.directionalLayoutMargins.leading = Spacing.l + 4 }
@@ -1010,6 +1024,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
+    /// A tile lifts in place: its own frame and Plain's tile corner, on a clear ground (lead,
+    /// captures-1). Rows keep the system's.
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        tilePreview(at: indexPath)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        tilePreview(at: indexPath)
+    }
+
+    private func tilePreview(at indexPath: IndexPath) -> UITargetedPreview? {
+        guard let cell = collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell, cell.window != nil else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: Radius.medium)
+        return UITargetedPreview(view: cell, parameters: parameters)
+    }
+
     func collectionView(
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
@@ -1089,7 +1127,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let id = item.id
         Task { [weak self] in
             // Photos' permission can take a while: covered or gone meanwhile, nothing is saved.
-            let saved = await MediaSaving.save(file, video: media.kind == .video) { [weak self] in self?.byID[id] != nil }
+            let saved = await MediaSaving.save(file, video: media.kind == .video) { [weak self] in
+                guard let self else { return false }
+                return self.byID[id] != nil && !self.refreshing(self.selectedTab)
+            }
             self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
             if saved { Haptic.success.play(in: self?.view) }
         }

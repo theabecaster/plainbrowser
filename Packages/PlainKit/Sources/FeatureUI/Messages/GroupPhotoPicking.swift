@@ -21,7 +21,9 @@ struct GroupPhotoControl: View {
     /// A current member of a group that still takes changes.
     let canEdit: Bool
 
-    static let side: CGFloat = 84
+    /// Info's picture: one step under the Passport's 84, so the gallery's first row shows at
+    /// Info's first height (lead, chat-gallery captures-1).
+    static let side: CGFloat = 72
 
     @State private var picked: PhotosPickerItem?
     @State private var choosesPhoto = false

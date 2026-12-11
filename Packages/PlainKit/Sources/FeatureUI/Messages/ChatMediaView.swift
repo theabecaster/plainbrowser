@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import BrowserCore
+import CoreImage
 import DesignSystem
 import ImageIO
 import PerfSignposts
@@ -50,10 +51,24 @@ final class ChatMediaPictures {
         if let image = thumbs.object(forKey: key) { return done(image) }
         guard let data = item.thumb else { return done(nil) }
         Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { ChatPictures.decodeSmall(data, maxPixels: 64) }.value
+            let image = await Task.detached(priority: .userInitiated) { ChatPictures.decodeSmall(data, maxPixels: 64).flatMap(Self.softened) }.value
             if let image { self?.thumbs.setObject(image, forKey: key) }
             done(image)
         }
+    }
+
+    // CIContext is safe to share across threads (Core Image).
+    private nonisolated(unsafe) static let softening = CIContext(options: [.cacheIntermediates: false])
+
+    /// The stand-in, blurred: shown large (a gallery tile, a bubble) it reads as a soft picture,
+    /// never as enlarged blocks (lead, chat-gallery captures-1). Off the main thread.
+    nonisolated static func softened(_ image: UIImage) -> UIImage? {
+        guard let cg = image.cgImage else { return image }
+        let input = CIImage(cgImage: cg)
+        let radius = max(1.5, Double(max(cg.width, cg.height)) / 24)
+        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: input.extent)
+        guard let out = softening.createCGImage(blurred, from: input.extent) else { return image }
+        return UIImage(cgImage: out, scale: image.scale, orientation: image.imageOrientation)
     }
 
     /// The item's picture at bubble size; nil when it has no file yet or it is no picture.
@@ -72,16 +87,22 @@ final class ChatMediaPictures {
         let start = { [weak self] in
             guard let self else { return }
             running += 1
-            decodesStarted += 1
             Task { [weak self] in
+                // Nobody waits any more (cancelled before the decode began): none starts.
+                guard let self, self.waiting[key] != nil else {
+                    self?.running -= 1
+                    self?.startQueued()
+                    return
+                }
+                self.decodesStarted += 1
                 let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     let interval = Signposts.signposter.beginInterval(signpost)
                     defer { Signposts.signposter.endInterval(signpost, interval) }
                     return video ? await Self.firstFrame(file, maxPixels: pixels) : ChatPictures.decode(.file(file), maxPixels: pixels)
                 }.value
-                guard let self else { return }
                 running -= 1
-                if let image {
+                // Cancelled while it ran (a covered tile): not kept.
+                if let image, waiting[key] != nil {
                     let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
                     cache.setObject(image, forKey: key as NSString, cost: cost)
                 }
@@ -96,12 +117,11 @@ final class ChatMediaPictures {
         }
     }
 
-    /// No one wants `item`'s picture any more (its tile scrolled away before the decode began):
-    /// a queued decode is dropped. One under way finishes into the cache.
+    /// No one wants `item`'s picture any more (its tile scrolled away, or covered): a queued
+    /// decode is dropped, and one already scheduled or running is neither begun nor kept.
     func cancel(_ item: ChatMedia) {
         let key = Self.key(item)
-        guard let index = queued.firstIndex(where: { $0.key == key }) else { return }
-        queued.remove(at: index)
+        if let index = queued.firstIndex(where: { $0.key == key }) { queued.remove(at: index) }
         waiting[key] = nil
     }
 

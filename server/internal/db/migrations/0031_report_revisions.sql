@@ -98,6 +98,24 @@ BEGIN
     RETURN NULL;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER comments_changed AFTER INSERT OR DELETE ON comments FOR EACH ROW EXECUTE FUNCTION target_changed();
+-- A comment's incarnation (lead 2026-12-11, review 89): a number the
+-- database gives every comment it inserts, from either build, that no other
+-- comment under any id ever has, so an operator's command names the comment
+-- read, never one posted again under its id (even in the same microsecond).
+-- The row goes with its comment (ON DELETE CASCADE): nothing outlives it.
+-- Comments from before this migration have none; their token is their time
+-- of posting, which no comment posted again (numbered) ever shares.
+CREATE SEQUENCE comment_incarnation;
+CREATE TABLE comment_incarnations (
+    comment_id uuid PRIMARY KEY REFERENCES comments (id) ON DELETE CASCADE,
+    n          bigint NOT NULL
+);
+CREATE FUNCTION comment_incarnated() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO comment_incarnations (comment_id, n) VALUES (NEW.id, nextval('comment_incarnation'));
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER comments_incarnated AFTER INSERT ON comments FOR EACH ROW EXECUTE FUNCTION comment_incarnated();
 -- A write of a moderation state counts even when the state stays (review
 -- 72): the previous build removes a removed comment again under another
 -- rule (its ops log has the rule; the row only its state), and that is a

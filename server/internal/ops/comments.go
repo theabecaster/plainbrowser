@@ -261,7 +261,11 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		if err != nil {
 			return nil, err
 		}
-		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d  incarnation %s\n", label, id, state, devices.Safe(host), age(now, created), likes, replies, comments.Incarnation(created))
+		inc, err := comments.Incarnation(ctx, e.Pool, id, created)
+		if err != nil {
+			return nil, err
+		}
+		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d  incarnation %s\n", label, id, state, devices.Safe(host), age(now, created), likes, replies, inc)
 		if expires != nil {
 			e.printf("    expires %s\n", expires.UTC().Format(time.RFC3339))
 		}

@@ -405,7 +405,9 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 		return nil, err
 	}
 	c.ID, c.Host, c.Author, c.CreatedAt, c.ExpiresAt = id, devices.Safe(c.Host), e.acctp(ctx, author), jt(created), jtp(expires)
-	c.Incarnation = comments.Incarnation(created)
+	if c.Incarnation, err = comments.Incarnation(ctx, e.Pool, id, created); err != nil {
+		return nil, err
+	}
 	if body != nil {
 		t := devices.Safe(*body)
 		c.Text = &t

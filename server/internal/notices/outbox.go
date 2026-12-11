@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -355,12 +356,29 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []id
 	var took []ids.ID
 	retry := false
 	// One 10-second limit for all the account's devices: the decision's
-	// lock is held while they go.
+	// lock is held while they go. They go at once, so a device whose
+	// provider never answers cannot use the limit up for the others (review
+	// 98-1); the answers are read in device order.
 	sctx, cancel := context.WithTimeout(ctx, s.sendTimeout())
 	defer cancel()
-	for _, d := range devs {
-		res, err := s.Push.Send(sctx, apns.Environment(d.env), apns.Notification{Token: d.token, Topic: s.Topic, PushType: "alert",
-			Priority: 10, CollapseID: collapseAccount, Expiration: now.Add(24 * time.Hour), Payload: payload})
+	type answer struct {
+		res apns.Result
+		err error
+	}
+	answers := make([]answer, len(devs))
+	var wg sync.WaitGroup
+	for i, d := range devs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := s.Push.Send(sctx, apns.Environment(d.env), apns.Notification{Token: d.token, Topic: s.Topic, PushType: "alert",
+				Priority: 10, CollapseID: collapseAccount, Expiration: now.Add(24 * time.Hour), Payload: payload})
+			answers[i] = answer{res, err}
+		}()
+	}
+	wg.Wait()
+	for i, d := range devs {
+		res, err := answers[i].res, answers[i].err
 		switch {
 		case err != nil:
 			retry = true

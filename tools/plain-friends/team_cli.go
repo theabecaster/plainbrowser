@@ -36,6 +36,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/proto"
 )
 
@@ -508,16 +509,24 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 	return nil
 }
 
-// chatReadPolicy is the "Updated" date of the privacy policy this bot ships
-// with (docs/privacy.md and server/internal/web/privacy.md; a test holds
-// them equal). Reading chats (PLAIN_TEAM_CHAT_READ=on) needs
-// PLAIN_TEAM_CHAT_READ_POLICY set to it: the operator says which policy he
-// approved reading under, and a policy change stops the bot until he says
-// it again (docs/messages-prod-deploy.md §11).
-const chatReadPolicy = "2026-12-10"
+// chatReadPolicy is the "Updated" date of the first privacy policy version
+// that holds the owner's reading-log sentences, as YYYY-MM-DD; "" while none
+// does, and then production can never read chats. When the owner's
+// sentences land in docs/privacy.md and server/internal/web/privacy.md, set
+// it to that policy's date in the same commit; the sentences must carry
+// chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
+// three together). A var only so tests can set it.
+var chatReadPolicy = ""
 
-// chatReadFromEnv is PLAIN_TEAM_CHAT_READ: on only with
-// PLAIN_TEAM_CHAT_READ_POLICY equal to chatReadPolicy; off needs nothing.
+// chatReadMarker is a phrase the owner's reading-log sentences carry. If the
+// approved wording uses other words, change the marker with chatReadPolicy.
+const chatReadMarker = "reading log"
+
+// chatReadFromEnv is PLAIN_TEAM_CHAT_READ. Off needs nothing. On, the dev bot
+// (PLAIN_TEAM_ENV=dev, for Plain Dev testing; TestFlight builds use
+// production) reads as it is; production reads only under an approved
+// policy version, with PLAIN_TEAM_CHAT_READ_POLICY naming its date
+// (docs/messages-prod-deploy.md §11).
 func chatReadFromEnv(getenv func(string) string) (bool, error) {
 	switch getenv("PLAIN_TEAM_CHAT_READ") {
 	case "", "off":
@@ -526,9 +535,16 @@ func chatReadFromEnv(getenv func(string) string) (bool, error) {
 	default:
 		return false, errors.New("PLAIN_TEAM_CHAT_READ is on or off")
 	}
+	if assist.IsDevEnv(getenv("PLAIN_TEAM_ENV")) {
+		return true, nil
+	}
+	if chatReadPolicy == "" {
+		return false, errors.New("PLAIN_TEAM_CHAT_READ=on: no policy version this build ships with describes the reading " +
+			"log yet, so production cannot read chats (only the dev bot, PLAIN_TEAM_ENV=dev, can)")
+	}
 	if p := strings.TrimSpace(getenv("PLAIN_TEAM_CHAT_READ_POLICY")); p != chatReadPolicy {
-		return false, fmt.Errorf("PLAIN_TEAM_CHAT_READ=on needs PLAIN_TEAM_CHAT_READ_POLICY=%s, the date of the privacy policy this "+
-			"build ships with, set once the owner approved reading chats under it (got %q)", chatReadPolicy, p)
+		return false, fmt.Errorf("PLAIN_TEAM_CHAT_READ=on needs PLAIN_TEAM_CHAT_READ_POLICY=%s, the date of the approved "+
+			"policy that describes the reading log (got %q)", chatReadPolicy, p)
 	}
 	return true, nil
 }

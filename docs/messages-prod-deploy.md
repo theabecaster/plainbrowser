@@ -246,10 +246,10 @@ railway run --environment production --service plain-server -- go run ./cmd/plai
 cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
 ```
 
-**Hard gate, Plain Team:** `PLAIN_TEAM_CHAT_READ` stays off in production until the owner's
-reading-log policy sentences are in both policy copies; then set `PLAIN_TEAM_CHAT_READ_POLICY` to
-that policy's date (section 11). Dev is not gated by this checklist; its bot still needs the date
-to read chats.
+**Hard gate, Plain Team:** production stays off (`PLAIN_TEAM_CHAT_READ` unset) until the owner's
+reading-log policy sentences are in both policy copies and the build's `chatReadPolicy` names that
+policy's date; then set `PLAIN_TEAM_CHAT_READ_POLICY` to it (section 11). Dev is not gated by this
+checklist.
 
 The tests pin production at 0015 (`prodVersion` and `productionSums` in
 `server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
@@ -468,8 +468,8 @@ shut (step 9), it never calls a provider.
 | `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
 | `PLAIN_TEAM_EMBED_DIR` | Unset on both: article vectors are cached beside the database (`/data`, the volume). Set it only to move the cache |
 | `PLAIN_TEAM_EVAL_GRADER_SMOKE`, `PLAIN_TEAM_EVAL_GRADER_RELEASE` | Production: unset. The dev service: unset (`gpt-6-luna` and `gpt-6.1-terra`); a model with no price in `assist/prices.go` is refused |
-| `PLAIN_TEAM_CHAT_READ` | Production: unset (`off`) until the owner approves the reading-log wording (the pre-promote checklist, section 9). The dev service may set `on` for testing with Plain Dev (TestFlight builds use the production server). `on` lets the owner read and answer chats (`docs/moderation-cli.md`) |
-| `PLAIN_TEAM_CHAT_READ_POLICY` | With `PLAIN_TEAM_CHAT_READ=on`, on any service: the `Updated` date of the privacy policy the bot ships with, as `YYYY-MM-DD` (`chatReadPolicy` in `team_cli.go`, held equal to both policy copies by a test). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. A new policy date stops it until this is set again |
+| `PLAIN_TEAM_CHAT_READ` | Production: unset (`off`). `on` lets the owner read and answer chats (`docs/moderation-cli.md`); in production the bot refuses to start with it until a policy version that describes the reading log is approved and shipped (`PLAIN_TEAM_CHAT_READ_POLICY`). The dev service (`PLAIN_TEAM_ENV=dev`) may set `on` for testing with Plain Dev, with no policy variable (TestFlight builds use the production server) |
+| `PLAIN_TEAM_CHAT_READ_POLICY` | Production, with `PLAIN_TEAM_CHAT_READ=on`: the `Updated` date (`YYYY-MM-DD`) of the approved policy that holds the owner's reading-log sentences, which the build names in `chatReadPolicy` (`team_cli.go`; empty until those sentences land, so production cannot read before). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. Dev: not needed |
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,

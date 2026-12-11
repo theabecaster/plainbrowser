@@ -21,37 +21,57 @@ func policyEnv() map[string]string {
 		"PLAIN_TEAM_SERVER": "http://127.0.0.1:9", "PLAIN_TEAM_AI": "off"}
 }
 
-// Reading chats on needs PLAIN_TEAM_CHAT_READ_POLICY set to the date of the
-// privacy policy this bot ships with; reading off needs nothing.
-func TestChatReadNeedsThePolicyDate(t *testing.T) {
+// withPolicy sets chatReadPolicy for one test.
+func withPolicy(t *testing.T, v string) {
+	t.Helper()
+	old := chatReadPolicy
+	chatReadPolicy = v
+	t.Cleanup(func() { chatReadPolicy = old })
+}
+
+// Reading chats in production needs an approved policy version (one that
+// holds the reading-log sentences) and PLAIN_TEAM_CHAT_READ_POLICY naming its
+// date; with none approved, production can never read. The dev bot
+// (PLAIN_TEAM_ENV=dev) may read without it, for Plain Dev testing. Reading
+// off always starts.
+func TestChatReadNeedsTheApprovedPolicy(t *testing.T) {
 	cases := []struct {
-		read, policy string
-		ok, on       bool
+		approved, env, read, policy string
+		ok, on                      bool
 	}{
-		{"on", "", false, false},
-		{"on", "2026-12-09", false, false},
-		{"on", "December 10, 2026", false, false},
-		{"on", chatReadPolicy, true, true},
-		{"off", "", true, false},
-		{"", "", true, false},
-		{"off", "2026-01-01", true, false},
+		{"", "", "on", "", false, false},
+		{"", "", "on", "2026-12-10", false, false},
+		{"", "prod", "on", "2026-12-10", false, false},
+		{"", "dev", "on", "", true, true},
+		{"", "", "off", "", true, false},
+		{"", "", "", "", true, false},
+		{"2027-01-05", "", "on", "", false, false},
+		{"2027-01-05", "", "on", "2026-12-10", false, false},
+		{"2027-01-05", "", "on", "2027-01-05", true, true},
+		{"2027-01-05", "dev", "on", "", true, true},
+		{"2027-01-05", "", "off", "2026-01-01", true, false},
 	}
 	for _, tc := range cases {
+		withPolicy(t, tc.approved)
 		env := policyEnv()
-		env["PLAIN_TEAM_CHAT_READ"], env["PLAIN_TEAM_CHAT_READ_POLICY"] = tc.read, tc.policy
+		env["PLAIN_TEAM_ENV"], env["PLAIN_TEAM_CHAT_READ"], env["PLAIN_TEAM_CHAT_READ_POLICY"] = tc.env, tc.read, tc.policy
 		cfg, err := teamConfigFromEnv("/x", func(k string) string { return env[k] })
 		if (err == nil) != tc.ok || cfg.ChatRead != tc.on {
-			t.Fatalf("read %q policy %q: on %v, %v", tc.read, tc.policy, cfg.ChatRead, err)
+			t.Fatalf("%+v: on %v, %v", tc, cfg.ChatRead, err)
 		}
-		if err != nil && (!strings.Contains(err.Error(), "PLAIN_TEAM_CHAT_READ_POLICY") || !strings.Contains(err.Error(), chatReadPolicy)) {
+		if err != nil && !strings.Contains(err.Error(), "PLAIN_TEAM_CHAT_READ") {
 			t.Fatalf("the error does not say why: %v", err)
+		}
+		if err != nil && tc.approved == "" && !strings.Contains(err.Error(), "no policy version") {
+			t.Fatalf("the error does not say no version is approved: %v", err)
 		}
 	}
 }
 
-// The bot does not start with reading on and no approved policy date; it
-// says why. The operator commands treat reading as off.
+// The production bot does not start with reading on and no approved policy;
+// it says why. The operator commands treat reading as off.
 func TestBotRefusesToStartWithoutThePolicyDate(t *testing.T) {
+	withPolicy(t, "")
 	env := policyEnv()
 	env["PLAIN_TEAM_CHAT_READ"] = "on"
 	var out, errb bytes.Buffer
@@ -62,7 +82,7 @@ func TestBotRefusesToStartWithoutThePolicyDate(t *testing.T) {
 	}()
 	select {
 	case code := <-done:
-		if code != 1 || !strings.Contains(errb.String(), "PLAIN_TEAM_CHAT_READ_POLICY") {
+		if code != 1 || !strings.Contains(errb.String(), "no policy version") {
 			t.Fatalf("exit %d: %s", code, errb.String())
 		}
 	case <-time.After(10 * time.Second):
@@ -77,19 +97,36 @@ func TestBotRefusesToStartWithoutThePolicyDate(t *testing.T) {
 		!strings.Contains(e, "reading chats is off") {
 		t.Fatalf("chats without the policy date: %d %s", code, e)
 	}
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_CHAT_READ_POLICY": chatReadPolicy}
-	if _, e, code := runChats(t, fx, on, "chats", "list"); code != 0 {
-		t.Fatalf("chats with the policy date: %d %s", code, e)
+	for _, on := range []map[string]string{
+		{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"},
+		{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_CHAT_READ_POLICY": "2027-01-05", "approved": "2027-01-05"},
+	} {
+		withPolicy(t, on["approved"])
+		if _, e, code := runChats(t, fx, on, "chats", "list"); code != 0 {
+			t.Fatalf("chats %v: %d %s", on, code, e)
+		}
 	}
 }
 
-// chatReadPolicy is the date both privacy policy copies carry.
-func TestChatReadPolicyIsThePublishedDate(t *testing.T) {
+// chatReadPolicy and the policy change together: while neither policy copy
+// holds chatReadMarker (the phrase the owner's reading-log sentences carry),
+// no version is approved and chatReadPolicy is ""; once both hold it,
+// chatReadPolicy is their "Updated" date.
+func TestChatReadPolicyFollowsThePublishedPolicy(t *testing.T) {
 	re := regexp.MustCompile(`(?m)^Updated ([A-Z][a-z]+ \d{1,2}, \d{4})\.`)
+	var held []bool
 	for _, p := range []string{"../../docs/privacy.md", "../../server/internal/web/privacy.md"} {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
+		}
+		has := strings.Contains(strings.ToLower(string(data)), strings.ToLower(chatReadMarker))
+		held = append(held, has)
+		if !has {
+			if chatReadPolicy != "" {
+				t.Fatalf("%s has no %q, so no version is approved, but chatReadPolicy is %q", p, chatReadMarker, chatReadPolicy)
+			}
+			continue
 		}
 		m := re.FindSubmatch(data)
 		if m == nil {
@@ -100,7 +137,10 @@ func TestChatReadPolicyIsThePublishedDate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := d.Format("2006-01-02"); got != chatReadPolicy {
-			t.Fatalf("%s is dated %s; chatReadPolicy is %s: update the constant (team_cli.go) with the policy", p, got, chatReadPolicy)
+			t.Fatalf("%s holds the reading log and is dated %s; chatReadPolicy is %q", p, got, chatReadPolicy)
 		}
+	}
+	if held[0] != held[1] {
+		t.Fatalf("one policy copy holds the reading log and the other does not: %v", held)
 	}
 }

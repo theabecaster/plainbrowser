@@ -354,7 +354,7 @@ func TestChatsCommands(t *testing.T) {
 	chatRead(fx)
 	fx.deliver(p, logBody(proto.NewV4().String(), "SECRET-QUESTION where is AutoFill", "Settings › AutoFill.", fx.clock.now().Unix()))
 	fx.deliver(q, logBody(proto.NewV4().String(), "other question", "other answer", fx.clock.now().Unix()))
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_CHAT_READ_POLICY": chatReadPolicy}
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
 
 	if _, e, code := runChats(t, fx, nil, "chats", "list", "--json"); code != 1 || !strings.Contains(e, "reading chats is off") {
 		t.Fatalf("off: %d %s", code, e)
@@ -590,7 +590,7 @@ func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
 		}
 	}
 	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', '', 'show')`, now.Add(-366*24*time.Hour).UnixMilli())
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_CHAT_READ_POLICY": chatReadPolicy}
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
 	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
 	if code != 0 || strings.Contains(out, short(old)) || !strings.Contains(out, short(recent)) {
 		t.Fatalf("list %d %s %s", code, out, e)

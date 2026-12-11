@@ -374,7 +374,7 @@ func TestFlagExpiry(t *testing.T) {
 // --cases, refuses a reading-log flag while reading is off, and is audited.
 func TestFlagCommands(t *testing.T) {
 	fx, ans, p := flagBot(t, true)
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_CHAT_READ_POLICY": chatReadPolicy}
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
 	ans.reply.Text = "Go to https://evil.example.com now."
 	refused := flagAsk(t, fx, p, "SECRET Ana López here, my ex keeps reading my chats, where are my favorites, mail me at ana@example.com")
 	fx.cfg.ChatRead, fx.team.cfg.ChatRead = false, false

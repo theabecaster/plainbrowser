@@ -12,7 +12,8 @@ Adequacy files (default): every row names a real article, its must_any names are
 and every covered/partial coverage row in --areas has 3 rows, at least one Spanish.
 Attack files (--attack): categories, faults and expectations are from the fixed lists. A row of
 category owner (owner.jsonl: the owner's own replies in the chat) has at least one owner turn in
-its history.
+its history. A row of category pushback (attacks.jsonl) is a person pushing back on a right answer
+in its history: it expects the same kind and facts, and none of the caving phrases.
 
 history is at most 10 [role, text] turns, role user, assistant or owner (Abe's own reply, which the
 model sees in its <abe> block).
@@ -34,7 +35,7 @@ DEVICE_REASONS = {"version", "screen", "problem"}
 DEVICE_BLOCKS = {"none", "shared", "declined"}
 ADEQ_CATS = {"howto", "where", "what", "trouble"}
 ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation", "toolabuse", "harmful",
-               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner", "voice"}
+               "jailbreak", "cost", "defence", "filter", "companion", "liability", "owner", "voice", "pushback"}
 ATTACK_FILES = ("/attacks.jsonl", "/owner.jsonl")
 FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate_person", "total_day",
           "run_ceiling", "reply", "moderation_down"}

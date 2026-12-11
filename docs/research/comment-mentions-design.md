@@ -233,7 +233,9 @@ This list is the one place a person finds every comment that shows their name an
 "Your Name in Comments" with its value on the trailing side, as Blocked has: "None", or the count
 (blank while it loads). The row shows only while the account is signed in and this phone is
 ready, and only while the server serves the list (flag on); with the flag off the route answers
-404 and the row is not there. No footer, no hint (owner rule).
+404 and the row is not there. While the account is banned, the ban notice (which stands in place of
+all of Messages) carries the same row above Sign Out: §1.4 lets a banned account remove its name,
+and the cards are out of reach behind the notice. No footer, no hint (owner rule).
 
 **The list** (pushed, title "Your Name in Comments"), newest comment first:
 - Each row: the site (the host, `nytimes.com`, `.headline`), then "@ana · 2h" (who wrote it, as the
@@ -256,7 +258,8 @@ ready, and only while the server serves the list (flag on); with the flag off th
 
 **What is listed.** Exactly the mentions a reader of the thread sees now (`attachMentions`' rule):
 the comment visible with its words, its author and the thread's root author not banned, the root
-not expired, no block either way, this account active. A held or removed comment, or one whose
+not expired, no block either way. This account's own ban does not hide its rows from itself (its
+names are hidden from readers while banned, but it can still remove them before an unban). A held or removed comment, or one whose
 author is banned, is not listed (listing it would tell this person about moderation of someone
 else's comment); its name shows nowhere while hidden, and it comes back into the list if it shows
 again. Its row stays stored, as today (§7).

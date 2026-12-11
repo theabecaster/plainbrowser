@@ -12,6 +12,9 @@ enum MessagesBackendEvent: Sendable {
     case blocked(Set<String>)
     /// The rule a ban names (moderation §7.4), when the account is banned and the server said.
     case bannedRule(Int?)
+    /// The session's account id, nil signed out. Kept while banned, when `account` names none:
+    /// a banned account still removes its name from comments (comment mentions, design §1.4).
+    case sessionAccountID(String?)
     case signInMethod(SignInMethod?)
     case profile(MessagesProfile)
     /// Every profile photo this device holds, the account's own included, by account id.

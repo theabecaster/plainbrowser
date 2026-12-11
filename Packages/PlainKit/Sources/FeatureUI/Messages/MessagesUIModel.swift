@@ -522,9 +522,12 @@ public protocol MessagesUIModel: AnyObject {
     func clearFailure()
     /// Remove My Name from an incoming mention card's menu (comment mentions, design §1.4): true
     /// once the server has it, and the card's `commentMention.nameRemoved` follows. `account`:
-    /// the account signed in at the tap (`me.id`), read before anything suspends; the request
-    /// goes only while it is still the one signed in.
+    /// the account signed in at the tap (`removalAccount`), read before anything suspends; the
+    /// request goes only while it is still the one signed in.
     func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool
+    /// The account Remove My Name acts as: `me`'s, and the session's while banned, when `me` names
+    /// no account (a banned account still removes its name, design §1.4).
+    var removalAccount: UUID { get }
 
     /// A conversation came on screen or left it: while it shows, what arrives is read at once.
     func setVisible(_ visible: Bool, conversation: UUID)
@@ -641,6 +644,8 @@ extension MessagesUIModel {
     /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
     /// true once the server has it. A model without it says no.
     public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool { false }
+
+    public var removalAccount: UUID { me.id }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

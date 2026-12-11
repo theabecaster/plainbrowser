@@ -36,6 +36,9 @@ public final class MessagesService {
     /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
     /// and the server said which.
     public private(set) var bannedRule: Int?
+    /// The session's account id, nil signed out; kept while banned, when `account` names none
+    /// (Remove My Name works for a banned account, comment mentions design §1.4).
+    public private(set) var sessionAccountID: String?
 
     /// How this device signed in; nil signed out.
     public private(set) var signInMethod: SignInMethod?
@@ -115,6 +118,8 @@ public final class MessagesService {
             if blockedAccountIDs != ids { blockedAccountIDs = ids }
         case .bannedRule(let rule):
             if bannedRule != rule { bannedRule = rule }
+        case .sessionAccountID(let id):
+            if sessionAccountID != id { sessionAccountID = id }
         case .signInMethod(let method):
             if signInMethod != method { signInMethod = method }
         case .profile(let value):

@@ -507,6 +507,7 @@ actor MessagesEngine: MessagesBackend {
         // Pending Deletes before the account: no comment screen reads a thread without them.
         if let deleting = await commentsDeletingForSubscriber() { continuation.yield(.commentsDeleting(deleting)) }
         continuation.yield(.account(accountState))
+        continuation.yield(.sessionAccountID(session?.accountID))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         continuation.yield(.profile(currentProfile))
@@ -541,6 +542,7 @@ actor MessagesEngine: MessagesBackend {
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         emit(.bannedRule(session?.bannedRule))
+        emit(.sessionAccountID(session?.accountID))
         // The extensions learn of a session that ended or a ban (and its lifting) as Plain does.
         updateSessionFileEnded()
     }

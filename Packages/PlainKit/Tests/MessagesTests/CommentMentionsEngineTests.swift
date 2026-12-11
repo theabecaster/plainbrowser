@@ -1680,6 +1680,34 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Independent round 14: a banned account's card offered Remove My Name and always failed,
+    /// because the account it acts as was read from a state that names no account while banned.
+    /// The session's account stays published through the ban (design §1.4: the card's menu still
+    /// works for a banned account), and the removal it is bound to goes through.
+    @Test func test51l_i14_1_aBannedAccountRemovesItsName() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let benRemote = Remote()
+        await ben.device.engine.setCommentsRemote(benRemote)
+        benRemote.setRemove(.success(()))
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let service = MessagesService(backend: ben.device.engine)
+        await server.ban("ben", rule: 3)
+        await server.endStreams(with: "revoked")
+        try await eventually("banned") { await ben.device.probe.account == .banned }
+        try await eventually("the service has the session's account while banned") {
+            await MainActor.run { service.account == .banned && service.sessionAccountID?.lowercased() == ben.id.lowercased() }
+        }
+        let account = await MainActor.run { service.sessionAccountID }
+        #expect((try? await ben.device.engine.removeMyName(fromComment: id, account: account).get()) != nil)
+        #expect(await mentionCards(ben.device, in: ben.dm).first?.commentMention?.nameRemoved == true)
+        #expect(benRemote.count("remove") == 1)
+        await stop([ana, ben.device])
+    }
+
     /// Review C11 item 1: the upkeep read its pending Deletes once, then repeated each across
     /// suspensions; a Clear while the first was on its way removed the rest, yet their claims
     /// (an update of no row) still sent DELETEs. A repeat needs its row still pending.

@@ -10,9 +10,10 @@ import WebKit
 /// finger is on it, the bar's collapse progress, the pill's glass as drawn (the presentation
 /// layers) and as set (the model layers, which the drawn one must follow with no animation of
 /// its own), the button bar's drawn top, the animations attached to the bar's views, and the
-/// page's bottom inset, and the host's text as drawn (the resting label and the small pill's, their
-/// opacity and frames, and the text each shows). `BarScrollMotionTests` reads the frames from the
-/// element `chrome.probe`, whose value is one sample per frame, `;`-separated, once a gesture is
+/// page's bottom inset, the host's text as drawn (the resting label and the small pill's, their
+/// opacity and frames, and the text each shows), and whether the search sheet's morph scales the
+/// pill. `BarScrollMotionTests` reads the frames from the element `chrome.probe`, whose value is
+/// one sample per frame, `;`-separated, once a gesture is
 /// over; while it waits for that it reads `chrome.probe.state`, a few numbers about the last
 /// frames. Debug builds, on request. Observes only: it lays nothing out.
 @MainActor
@@ -38,6 +39,8 @@ final class ChromeProbe: UIView {
         /// The texts the two labels show.
         var hostText: String
         var wideHostText: String
+        /// The search sheet's morph scales the pill (`AddressPill.isSheetMorphing`).
+        var morphing: Bool
     }
 
     /// About 50 s of frames at 60 Hz, 25 s at 120 Hz.
@@ -86,7 +89,7 @@ final class ChromeProbe: UIView {
                 return ([String(format: "%.4f", s.time), f(s.offset), s.tracking ? "1" : "0", String(format: "%.4f", s.progress)]
                     + r(s.drawn) + r(s.model)
                     + [f(s.barTop), f(s.barAlpha), "\(s.animations)", f(s.inset), Self.clean(s.keys)]
-                    + r(s.host) + [f(s.hostAlpha)] + r(s.wideHost) + [f(s.wideHostAlpha), Self.clean(s.hostText), Self.clean(s.wideHostText)])
+                    + r(s.host) + [f(s.hostAlpha)] + r(s.wideHost) + [f(s.wideHostAlpha), Self.clean(s.hostText), Self.clean(s.wideHostText), s.morphing ? "1" : "0"])
                     .joined(separator: ",")
             }.joined(separator: ";")
         }
@@ -173,7 +176,8 @@ extension BrowserViewController {
             host: presented(hostLabel.layer), hostAlpha: CGFloat((hostLabel.layer.presentation() ?? hostLabel.layer).opacity),
             wideHost: wideHost.map { presented($0.layer) } ?? .zero,
             wideHostAlpha: wideHost.map { CGFloat(($0.layer.presentation() ?? $0.layer).opacity) } ?? 0,
-            hostText: hostLabel.attributedText?.string ?? "", wideHostText: wideHost?.attributedText?.string ?? ""
+            hostText: hostLabel.attributedText?.string ?? "", wideHostText: wideHost?.attributedText?.string ?? "",
+            morphing: pill.isSheetMorphing
         )
     }
 }

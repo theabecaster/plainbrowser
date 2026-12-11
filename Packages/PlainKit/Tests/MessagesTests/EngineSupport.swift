@@ -108,6 +108,16 @@ extension MessagesEngine {
         !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !settingsSyncing && !snapshotWriting
             && accountDataSyncs == 0
     }
+
+    /// Nothing started off a path is under way: the loops' own work, the side work
+    /// (`sideWorkRunning`) and every upload and download, read in one step.
+    var workEnded: Bool { loopsWorkEnded && sideWorkRunning == 0 && uploadTasks.isEmpty && loadTasks.isEmpty }
+
+    /// The tasks a shut-down waits for once it stopped them: the stream, the outbox, the
+    /// transfers. Taken before anything cancels them, which also forgets them.
+    var runningTasks: [Task<Void, Never>] {
+        [streamTask, outboxTask].compactMap { $0 } + Array(uploadTasks.values) + Array(loadTasks.values)
+    }
 }
 
 /// A thread-safe one-way switch.
@@ -157,12 +167,27 @@ struct TestDevice: Sendable {
     /// opens another engine on it). A folder removed under an open store unlinks files SQLite
     /// still uses: the engine's work that is still running then fails with SQLITE_IOERR_VNODE
     /// (6922), logged as "vnode unlinked while in use" and "disk I/O error in PRAGMA
-    /// schema_version" in whatever test runs at that moment.
+    /// schema_version", and retried by the orphaned engine for the rest of the run, in whatever
+    /// test runs then. Call it instead of `setActive(false)`, which forgets the stream's task: the
+    /// loops and transfers are stopped and waited for, then all the work they started. A wait
+    /// that times out is recorded as an issue; the store is shut either way.
     func shutDown() async {
         await probe.stop()
-        try? await engine.closeForTest()
         let engine = engine
-        try? await eventually("the accept work to end") { await engine.acceptWorkRunning == 0 }
+        do {
+            let running = await engine.runningTasks
+            try await engine.closeForTest()
+            // Bounded: a transfer the server holds must not hang the run.
+            let joined = Flag()
+            Task {
+                for task in running { await task.value }
+                joined.set()
+            }
+            try await eventually("the loops and transfers to end") { joined.isSet }
+            try await eventually("the work under way to end") { await engine.workEnded }
+        } catch {
+            Issue.record(error)
+        }
         let store = await engine.store
         store?.close()
     }

@@ -72,7 +72,6 @@ import Testing
         let group = try await ana.engine.createGroup(name: "S0", memberAccountIDs: [await ben.accountID])
         try await eventually("the group is listed", seconds: 30) { await ana.probe.conversations.first { $0.id == group }?.title == "S0" }
         // Nothing else publishes from here on: Ben is gone and Ana is offline.
-        await ben.engine.setActive(false)
         // Ben's store is in `root`, which `end` removes: shut now.
         await ben.shutDown()
         await ana.engine.setActive(false)

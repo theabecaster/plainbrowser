@@ -236,10 +236,12 @@ actor MessagesEngine: MessagesBackend {
     var profileSyncing = false
     /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
     var accountDataSyncs = 0
-    /// Work a connect or a row starts off its path that can end a wait for an accept, sign an
-    /// accept or send this account's name (`startAcceptWork`), still under way. Tests wait for it
-    /// to end before they check that something did not happen, instead of waiting on the clock.
-    var acceptWorkRunning = 0
+    /// One-shot work a connect, a row or an accept starts off its path (`startSideWork`), still
+    /// under way or waiting for its rest: a history read or a settings or profile sync, a request
+    /// recheck, owed statements, a DM's own accept, the name after an accept, a photo or group
+    /// photo upload pass, the transfers that are due. Tests wait for it to end before they check
+    /// that something did not happen, instead of waiting on the clock.
+    var sideWorkRunning = 0
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.

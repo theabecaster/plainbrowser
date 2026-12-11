@@ -83,11 +83,8 @@ import UniformTypeIdentifiers
     }
 
     private func stop(_ devices: TestDevice...) async {
-        for d in devices {
-            await d.engine.setActive(false)
-            // Its store is in `root`: shut before it goes.
-            await d.shutDown()
-        }
+        // Each store is in `root`: shut before it goes.
+        for d in devices { await d.shutDown() }
         try? FileManager.default.removeItem(at: root)
     }
 

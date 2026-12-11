@@ -70,7 +70,7 @@ extension MessagesEngine {
             if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
             // Behind the queue, what the account's other devices accepted and this one missed
             // (the history log, docs/messages-account-data.md §4.4).
-            startAcceptWork { await $0.readHistory() }
+            startSideWork { await $0.readHistory() }
             let cursor = await committedQueue()
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -84,7 +84,7 @@ extension MessagesEngine {
                     wakeOutbox()
                     connects += 1
                     let reconnect = connects > 1
-                    startAcceptWork { await $0.didConnect(reconnect: reconnect) }
+                    startSideWork { await $0.didConnect(reconnect: reconnect) }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()
@@ -144,12 +144,12 @@ extension MessagesEngine {
                     case .read(let read):
                         await noteAccountRead(read.conversationID, seq: read.seq)
                     case .settings:
-                        Task { await self.syncSettings() }
+                        startSideWork { await $0.syncSettings() }
                     case .history:
-                        Task { await self.readHistory() }
+                        startSideWork { await $0.readHistory() }
                     case .profile:
                         // Renamed on another phone: this one shows and sends the new name (N9).
-                        Task { await self.syncProfile(force: true) }
+                        startSideWork { await $0.syncProfile(force: true) }
                     case .rollover: return .rollover
                     case .resync: return .resync
                     case .replaced: return .replaced
@@ -340,7 +340,7 @@ extension MessagesEngine {
             // This account's own new phone gets its groups' photos from this one (its history
             // may name a copy the server no longer has; a fresh copy may have to go up, so the queue
             // does not wait for it). A friend's new phone has them with the next fresh copy.
-            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
+            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { startSideWork { await $0.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
@@ -609,12 +609,12 @@ extension MessagesEngine {
                 // Not awaited here: a fresh copy may have to go up first, and the queue does
                 // not wait for an upload.
                 if added || changedIt {
-                    Task {
-                        await self.repeatGroupPhoto(conversation)
+                    startSideWork { engine in
+                        await engine.repeatGroupPhoto(conversation)
                         // The name the same way, from the phone that added them.
-                        if added, let now = await self.chain(of: conversation) {
-                            await self.sendGroupName(conversation: conversation, hash: now.sendState.hash)
-                            self.wakeOutbox()
+                        if added, let now = await engine.chain(of: conversation) {
+                            await engine.sendGroupName(conversation: conversation, hash: now.sendState.hash)
+                            await engine.wakeOutbox()
                         }
                     }
                 }
@@ -729,7 +729,7 @@ extension MessagesEngine {
         }
         // A DM someone made with this account, shown with no request: this device signs for it
         // only on its own group record (`autoAccept`, protocol §10A). Off this row.
-        if commit.commit.kind == .dm, !ownMade { startAcceptWork { await $0.autoAccept(conversation) } }
+        if commit.commit.kind == .dm, !ownMade { startSideWork { await $0.autoAccept(conversation) } }
         // A group someone else put this account in, as a member (not a request): the others
         // hear its name and photo now, not only at its first message, as it hears theirs. A group
         // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or
@@ -737,9 +737,9 @@ extension MessagesEngine {
         // never tells the one who asked.
         if commit.commit.kind == .group, adder != nil { await sendProfileIfNeeded(conversation) }
         // The account's pins, marks and deletions for it, and history records that waited for it.
-        Task {
-            await self.reapplySettings()
-            await self.readHistory()
+        startSideWork {
+            await $0.reapplySettings()
+            await $0.readHistory()
         }
         return conversation
     }
@@ -1342,21 +1342,21 @@ extension MessagesEngine {
         // sent while the server keeps it. Off this row's processing: the queue does not wait
         // for an upload.
         // Never to someone this account blocked since it asked (`sendProfileIfNeeded`).
-        startAcceptWork { await $0.resendProfile(to: conversation) }
+        startSideWork { await $0.resendProfile(to: conversation) }
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()
         for c in acceptContinuations.values { c.yield(accepted) }
     }
 
-    /// Runs `work` off the caller's path, counted in `acceptWorkRunning` from this call until it
+    /// Runs `work` off the caller's path, counted in `sideWorkRunning` from this call until it
     /// ends (counted here, in the caller's step, so whoever sees that step done sees it counted).
-    func startAcceptWork(_ work: @escaping @Sendable (MessagesEngine) async -> Void) {
-        acceptWorkRunning += 1
+    func startSideWork(_ work: @escaping @Sendable (MessagesEngine) async -> Void) {
+        sideWorkRunning += 1
         Task {
             await work(self)
-            await self.endAcceptWork()
+            await self.endSideWork()
         }
     }
 
-    private func endAcceptWork() { acceptWorkRunning -= 1 }
+    func endSideWork() { sideWorkRunning -= 1 }
 }

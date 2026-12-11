@@ -197,7 +197,7 @@ extension MessagesEngine {
     /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
     func kickTransfers() {
         guard store != nil, token != nil, session?.enrolled == true else { return }
-        Task { await self.startDueTransfers() }
+        startSideWork { await $0.startDueTransfers() }
     }
 
     private func startDueTransfers() async {

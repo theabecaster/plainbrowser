@@ -109,12 +109,12 @@ import Testing
     }
 
     private func stop(_ devices: TestDevice...) async {
+        // Every phone the test made keeps its store in `root`: each is shut before it goes.
+        for d in made.all { await d.shutDown() }
         for d in devices {
             await d.engine.setActive(false)
             await d.probe.stop()
         }
-        // Every phone the test made keeps its store in `root`: each is shut before it goes.
-        for d in made.all { await d.shutDown() }
         try? FileManager.default.removeItem(at: root)
     }
 

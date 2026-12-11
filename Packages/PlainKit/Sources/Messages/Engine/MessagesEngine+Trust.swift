@@ -107,7 +107,7 @@ extension MessagesEngine {
             return ([], retry)
         }
         for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
-        if saved?.retry == true { Task { await self.readHistory() } }
+        if saved?.retry == true { startSideWork { await $0.readHistory() } }
     }
 
     /// "Ana's identity changed.": one row in each conversation shared with the account, where
@@ -434,7 +434,7 @@ extension MessagesEngine {
     /// follows in line once the queue is done (`resumeHeld` waits for it).
     private func followAccept(_ account: ID16, automatic: Bool) {
         offered[account] = nil
-        Task { await self.afterAccept(account, automatic: automatic) }
+        startSideWork { await $0.afterAccept(account, automatic: automatic) }
     }
 
     // MARK: Key-change policy

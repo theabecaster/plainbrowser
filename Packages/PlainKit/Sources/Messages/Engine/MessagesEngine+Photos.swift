@@ -117,7 +117,7 @@ extension MessagesEngine {
         if needsUpload {
             if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
             if withMessage { photoUploadsWithMessage.insert(conversation) }
-            if !photoUploading { Task { await self.runPhotoUploads() } }
+            if !photoUploading { startSideWork { await $0.runPhotoUploads() } }
         }
         wakeOutbox()
     }
@@ -248,7 +248,7 @@ extension MessagesEngine {
     /// A message from someone else in a conversation that still owes this account's photo: the
     /// other side may have accepted the request that held it back, so it goes again now.
     func retryOwedPhoto(_ conversation: ID16) {
-        Task { await self.sendProfileIfNeeded(conversation) }
+        startSideWork { await $0.sendProfileIfNeeded(conversation) }
     }
 
     // MARK: Receiving

@@ -11,8 +11,8 @@ extension MessagesEngine {
 
     /// Connected, and nothing a connect or a row started is still under way, read in one step.
     /// The step that marks the stream connected also counts that connect's `didConnect` in
-    /// `acceptWorkRunning`, and every new try marks it `connecting` first.
-    var idleOnline: Bool { connection == .connected && acceptWorkRunning == 0 && loopsWorkEnded }
+    /// `sideWorkRunning`, and every new try marks it `connecting` first.
+    var idleOnline: Bool { connection == .connected && workEnded }
 }
 
 extension MessagesEngine {
@@ -98,8 +98,9 @@ extension MessagesEngine {
     /// `d` did all it would with what it holds now, so a check that something did not happen
     /// means it (never a wait on the clock): it handled every row the server queued for it (a
     /// mark queued after them came through), its stream is up, and the work its connect and the
-    /// rows started off their path ended (`acceptWorkRunning`: a request recheck, owed
-    /// statements, a DM's own accept, the name after an accept, a history read). Connected is
+    /// rows started off their path ended (`workEnded`: the side work, such as a request recheck,
+    /// owed statements, a DM's own accept, the name after an accept, a history read, and every
+    /// upload and download). Connected is
     /// read after the mark: whether the mark came through the stream or the catch-up before it,
     /// that connect's `didConnect` is counted by then.
     private func settled(_ d: TestDevice) async throws {
@@ -386,7 +387,6 @@ extension MessagesEngine {
         #expect(await first.engine.acceptNeedsProof())
         await first.engine.signOut()
         await first.engine.leavingTask?.value
-        await first.engine.setActive(false)
         await first.shutDown()
         // Plain starts again with its clock set back, and someone signs up.
         let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
@@ -398,9 +398,9 @@ extension MessagesEngine {
         try await other.signUp(name: "dan", handle: "dan")
         await other.engine.setAcceptProofFrom(.max)
         #expect(await other.engine.acceptNeedsProof() == false)
-        await stop(again, other)
         // Shut before the folder goes (`defer`): never removed under an open store.
         await again.shutDown()
+        await stop(other)
     }
 
     /// A statement still owed is not sent once Ben blocked Ana: the Accept is taken back.
@@ -861,7 +861,6 @@ extension MessagesEngine {
         await #expect(throws: (any Error).self) { try await ben.engine.changeGroup(conversationID: group, change: .leave) }
         #expect(await groupRecord(ben, group) == "here=0 refused=1")
         // Plain is killed and starts again: its store is shut before the next run opens it.
-        await stop(ben)
         await ben.shutDown()
         let back = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory)
         await back.engine.setAcceptProofFrom(0)
@@ -875,9 +874,9 @@ extension MessagesEngine {
         try await settled(ana)
         #expect(await server.count("/conversations/\(conversation)/accept") == 0)
         #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
-        await stop(ana, back)
         // Shut before the folder goes (`defer`): never removed under an open store.
         await back.shutDown()
+        await stop(ana)
     }
 
     /// Review round 7, second finding. No set of groups is read ahead for several DMs: each

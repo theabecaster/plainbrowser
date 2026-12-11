@@ -611,37 +611,70 @@ extension MessagesEngine {
         guard let session = commentWorkSession() else { return .notDeleted(.notSignedIn) }
         let store = session.store
         let key = Self.commentKey(id)
-        let sentAt = nowMs
-        // The row, when this request leaves, and that it may have left (`unknown`), are written
-        // before it goes: a kill, or an answer lost while nothing can be written, never leaves
-        // an older time for `/mine` to settle against, nor a row that forgot a request may have
-        // landed. What an earlier request left is read first: only a first request's definite
-        // failure brings the comment back.
-        let earlier: Bool? = await store.attempt("messages.commentRetraction") { db -> Bool in
-            try db.execute(
-                sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, ?)",
-                arguments: [key, host, Int64(tap)]
-            )
-            let earlier = try db.int("SELECT unknown FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key]) == 1
-            try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [key])
-            try Self.recordDeleteSent(key, at: sentAt, in: db)
-            return earlier
+        // What the first claim read of an earlier request: a claim made again after a Clear
+        // finds either no row (the Clear took it: a fresh Delete) or the row this run wrote.
+        var firstEarlier: Bool?
+        while true {
+            // A Delete tapped during a Clear History and Data is not lost: it claims its row once
+            // the Clear has ended, and goes.
+            await commentClearsEnded()
+            guard isCurrent(session) else { return .notDeleted(.notSignedIn) }
+            let clears = commentClearGeneration
+            let sentAt = nowMs
+            // The row, when this request leaves, and that it may have left (`unknown`), are
+            // written before it goes: a kill, or an answer lost while nothing can be written,
+            // never leaves an older time for `/mine` to settle against, nor a row that forgot a
+            // request may have landed. What an earlier request left is read first: only a first
+            // request's definite failure brings the comment back.
+            let claim: (existed: Bool, unknown: Bool)? = await store.attempt("messages.commentRetraction") { db in
+                let unknown = try db.int("SELECT unknown FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key])
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, ?)",
+                    arguments: [key, host, Int64(tap)]
+                )
+                try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [key])
+                try Self.recordDeleteSent(key, at: sentAt, in: db)
+                return (unknown != nil, unknown == 1)
+            }
+            guard let claim else { return .notDeleted(.server) }
+            if let work = commentDeleteAfterClaim { await work() }
+            let earlier = firstEarlier.map { claim.existed && $0 } ?? claim.unknown
+            if firstEarlier == nil { firstEarlier = claim.unknown }
+            // A Clear or a Sign Out since the claim was read: the request does not leave without
+            // its row (the check and the request's start are one turn of the actor).
+            guard mayDispatchCommentDelete(session, clears: clears) else { continue }
+            publishCommentsDeleting()
+            commentDeletesInFlight.insert(key)
+            let result = await sendCommentDelete(id)
+            commentDeletesInFlight.remove(key)
+            let outcome = await settleDelete(key, id: id, result: result, sentAt: sentAt, earlierUnknown: earlier, session: session)
+            // A Delete not yet definite, a confirmation or a take-back that failed: still owed.
+            if isCurrent(session) { scheduleCommentUpkeep() }
+            return outcome
         }
-        guard let earlier else { return .notDeleted(.server) }
-        publishCommentsDeleting()
-        commentDeletesInFlight.insert(key)
-        let result = await sendCommentDelete(id)
-        commentDeletesInFlight.remove(key)
-        let outcome = await settleDelete(key, id: id, result: result, sentAt: sentAt, earlierUnknown: earlier, session: session)
-        // A Delete not yet definite, a confirmation or a take-back that failed: still owed.
-        if isCurrent(session) { scheduleCommentUpkeep() }
-        return outcome
     }
 
-    /// The upkeep's claimed repeat of a DELETE: not sent when a Clear came after the claim (the
-    /// check and the request's start are one turn of the actor). Nil: not sent.
-    private func sendClaimedDelete(_ key: String, id: UUID, clears: Int) async -> CommentDeleteResult? {
-        guard clears == commentClearGeneration else { return nil }
+    /// A DELETE claimed under `session`, its claim read when the Clears were at `clears`, may
+    /// leave now: still that account, no Clear begun since and none running. Every DELETE (a
+    /// sheet's first and the upkeep's repeats) passes it in the actor turn its request starts,
+    /// and a Clear moves `commentClearGeneration` before it suspends, so no request leaves once
+    /// a Clear may have removed its row.
+    func mayDispatchCommentDelete(_ session: CommentWorkSession, clears: Int) -> Bool {
+        isCurrent(session) && clears == commentClearGeneration && commentClearsRunning == 0
+    }
+
+    /// Returns once no Clear History and Data is running.
+    func commentClearsEnded() async {
+        while commentClearsRunning > 0 {
+            await withCheckedContinuation { commentClearWaiters.append($0) }
+        }
+    }
+
+    /// The upkeep's claimed repeat of a DELETE: not sent when a Clear or a Sign Out came after
+    /// the claim was read (`mayDispatchCommentDelete`). Nil: not sent.
+    private func sendClaimedDelete(_ key: String, id: UUID, clears: Int, session: CommentWorkSession) async -> CommentDeleteResult? {
+        if let work = commentDeleteAfterClaim { await work() }
+        guard mayDispatchCommentDelete(session, clears: clears) else { return nil }
         commentDeletesInFlight.insert(key)
         let result = await sendCommentDelete(id)
         commentDeletesInFlight.remove(key)
@@ -768,7 +801,7 @@ extension MessagesEngine {
                 // Registered as the comment's one Delete: a tap of Delete meanwhile joins it.
                 let key = row.key
                 _ = await coalescedDelete(key) {
-                    guard let result = await self.sendClaimedDelete(key, id: id, clears: clears) else { return .pending }
+                    guard let result = await self.sendClaimedDelete(key, id: id, clears: clears, session: session) else { return .pending }
                     // The row's earlier request, whatever became of it, may have landed.
                     return await self.settleDelete(key, id: id, result: result, sentAt: sentAt, earlierUnknown: true, session: session)
                 }
@@ -1078,10 +1111,26 @@ extension MessagesEngine {
 
     /// Clear History and Data: every row of comment mentions goes. False when they could not
     /// be removed: the clear reports it, nothing is said to be gone, and the pending Deletes are
-    /// published as they still stand. Signed out: nothing is held, so it is done.
+    /// published as they still stand. It waits for the store a launch is still opening; no
+    /// store open while its files are there (one that failed to open) is a failure too, since
+    /// its rows would come back with it. Signed out, nothing kept: nothing is held, so it is done.
     @discardableResult
     func clearCommentMentions() async -> Bool {
-        guard let store else { return true }
+        await boot()
+        guard let store else { return !storeFilesExist() }
+        // From here no DELETE leaves (`mayDispatchCommentDelete`): one whose claim was read
+        // before now, or claims while this runs, could find its row gone. Moved in the turn that
+        // asks for the removal, so no request can start between the rows' removal and this mark.
+        commentClearGeneration += 1
+        commentClearsRunning += 1
+        defer {
+            commentClearsRunning -= 1
+            if commentClearsRunning == 0 {
+                let waiters = commentClearWaiters
+                commentClearWaiters = []
+                for waiter in waiters { waiter.resume() }
+            }
+        }
         let done: Void? = await store.attempt("messages.commentMentionClear") { db -> Void in
             try db.execute(sql: "DELETE FROM comment_mention")
             try db.execute(sql: "DELETE FROM comment_retraction")
@@ -1091,8 +1140,6 @@ extension MessagesEngine {
             publishCommentsDeleting()
             return false
         }
-        // A repeat the upkeep claimed before the Clear is not sent.
-        commentClearGeneration += 1
         commentDeletesInFlight = []
         commentsDeletingGeneration += 1
         commentsDeletingKnown = (store, [])

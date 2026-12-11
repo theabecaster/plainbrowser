@@ -419,8 +419,19 @@ actor MessagesEngine: MessagesBackend {
     /// leaves it alone, so two requests never settle one row against each other.
     var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
     var commentDeleteRun = 0
-    /// Moves on with each Clear History and Data: a Delete repeat claimed before it is not sent.
+    /// Moves on as each Clear History and Data begins, before it suspends: a DELETE whose claim
+    /// was read before it is not sent (`mayDispatchCommentDelete`).
     var commentClearGeneration = 0
+    /// Clears begun and not yet ended: no DELETE leaves while one runs.
+    var commentClearsRunning = 0
+    /// Deletes that wait for the running Clears to end before they claim their row.
+    var commentClearWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Tests run something after a Delete's claim committed, before its request may leave.
+    var commentDeleteAfterClaim: (@Sendable () async -> Void)?
+    func setCommentDeleteAfterClaim(_ work: (@Sendable () async -> Void)?) { commentDeleteAfterClaim = work }
+    /// Tests hold the boot here, before an enrolled store opens.
+    var bootHold: (@Sendable () async -> Void)?
+    func setBootHold(_ hold: (@Sendable () async -> Void)?) { bootHold = hold }
     /// Tests: how many Delete taps joined one already under way.
     var commentDeleteJoins = 0
     /// Which publication of the pending Deletes is the latest: an older read that comes back
@@ -590,6 +601,7 @@ actor MessagesEngine: MessagesBackend {
         // The ask was on screen when Plain last ran: it is there again at once.
         if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
         if session?.enrolled == true {
+            if let bootHold { await bootHold() }
             await openEnrolledStore()
             await dropIdleCommentMentions()
         }
@@ -630,6 +642,12 @@ actor MessagesEngine: MessagesBackend {
     func openStore() throws -> MessagesStore {
         if let directory = config.directory { return try MessagesStore.open(directory: directory) }
         return try MessagesStore.inMemory()
+    }
+
+    /// The store's database is on disk (open or not).
+    func storeFilesExist() -> Bool {
+        guard let directory = config.directory else { return false }
+        return FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path(percentEncoded: false))
     }
 
     func removeStoreFiles() {

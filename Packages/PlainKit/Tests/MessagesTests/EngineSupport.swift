@@ -128,7 +128,7 @@ struct TestDevice: Sendable {
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
         directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
-        enrollRetry: TimeInterval? = nil
+        enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -148,6 +148,8 @@ struct TestDevice: Sendable {
         if let sleep { config.sleep = sleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)
+        // Before anything boots it: the store of an enrolled phone opens only once this returns.
+        if let bootHold { await engine.setBootHold(bootHold) }
         let probe = Probe()
         await probe.attach(engine)
         return TestDevice(engine: engine, probe: probe, secrets: secrets)

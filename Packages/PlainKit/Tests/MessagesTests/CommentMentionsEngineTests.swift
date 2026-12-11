@@ -1633,6 +1633,125 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
+    /// Review C12 item 1: the Clear moved its mark only after its rows were gone, so a repeat
+    /// claimed before it could still leave after its rows went and before the mark moved. A
+    /// Clear begun between the claim and the request's turn (running, or done): it does not leave.
+    @Test(arguments: [false, true]) func test52h3_c12_1_aClearAfterARepeatsClaimStopsItsRequest(wholeClear: Bool) async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let engine = ana.engine
+        remote.script(deletes: [.unknown])
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        #expect(remote.count("delete") == 1)
+        let cleared = Counter()
+        await engine.setCommentDeleteAfterClaim {
+            await engine.setCommentDeleteAfterClaim(nil)
+            if wholeClear {
+                if await engine.clearCommentMentions() { await cleared.add() }
+                return
+            }
+            // The Clear begins and is still on its way (its rows going or gone) when the
+            // request's turn comes.
+            Task { if await engine.clearCommentMentions() { await cleared.add() } }
+            try? await eventually("the Clear began") {
+                let running = await engine.commentClearsRunning
+                let done = await cleared.value
+                return running == 1 || done == 1
+            }
+        }
+        await engine.commentMentionsUpkeep()
+        try await eventually("the Clear ended") { await cleared.value == 1 }
+        #expect(remote.count("delete") == 1, "the claimed repeat never left (whole Clear: \(wholeClear))")
+        #expect(await retraction(ana, id) == nil)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C12 item 1: a sheet's first DELETE had no check before it left, so a Clear between
+    /// its claim and its request sent it with no row to record it. A Delete tapped across a
+    /// Clear is not lost: it claims its row again once the Clear has ended, then goes, and
+    /// settles against that row.
+    @Test func test52h4_c12_1_aDeleteTappedAcrossAClearGoesWithItsRow() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let engine = ana.engine
+        let cleared = Counter()
+        let sentBeforeClear = Counter()
+        await engine.setCommentDeleteAfterClaim {
+            await engine.setCommentDeleteAfterClaim(nil)
+            if remote.count("delete") > 0 { await sentBeforeClear.add() }
+            if await engine.clearCommentMentions() { await cleared.add() }
+        }
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
+        #expect(await cleared.value == 1, "the Clear ran between the claim and the request")
+        #expect(await sentBeforeClear.value == 0)
+        #expect(remote.count("delete") == 1, "one request, after the Clear")
+        #expect(await retraction(ana, id)?.phase == 1, "it left with its row, which it confirmed")
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C12 item 1: a Sign Out, and Cara signing in on the same phone, between a Delete's
+    /// claim and its request: the request does not leave as Cara.
+    @Test func test52h5_c12_1_aSignOutAfterTheClaimStopsTheRequest() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let engine = ana.engine
+        await engine.setCommentDeleteAfterClaim {
+            await engine.setCommentDeleteAfterClaim(nil)
+            await engine.signOut()
+            await engine.leavingTask?.value
+            try? await ana.signUp(name: "cara", handle: "cara")
+        }
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .notDeleted(.notSignedIn))
+        #expect(remote.count("delete") == 0)
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review I9 item 1: Clear History and Data answered done while a launch was still opening
+    /// the store, so its rows survived and resumed. It waits for the store; and a store whose
+    /// files are there but would not open is a failure, never a success.
+    @Test func test46c_i9_1_aClearWaitsForTheStoreAndFailsWhenItCannotOpen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-cm-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let clock = clock
+        let first = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+        )
+        try await first.signUp(name: "ana", handle: "ana")
+        let key = MessagesEngine.commentKey(newComment())
+        let host = Self.host
+        let stored: Void? = await first.engine.store?.attempt("test.retraction") { db in
+            try db.execute(sql: "INSERT INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, 1)", arguments: [key, host])
+        }
+        #expect(stored != nil)
+        await stop([first])
+        await first.engine.store?.close()
+
+        // The next launch, its store still opening when Clear History and Data asks.
+        let gate = Gate()
+        let second = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: MentionsEngineTests.fastSleep, now: { clock.now }, bootHold: { await gate.wait() }
+        )
+        let clear = Task { await second.engine.clearCommentMentions() }
+        await gate.open()
+        #expect(await clear.value, "the rows went")
+        let left = try? await second.engine.store?.read { db in try db.int("SELECT count(*) FROM comment_retraction", []) }
+        #expect(left == 0, "none survives the Clear")
+        await stop([second])
+        await second.engine.store?.close()
+
+        // A launch whose store would not open: its files stay, so the Clear failed.
+        for name in ["messages.sqlite-wal", "messages.sqlite-shm"] { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
+        try Data(repeating: 0x5A, count: 4096).write(to: directory.appending(path: "messages.sqlite"))
+        let third = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+        )
+        #expect(await third.engine.clearCommentMentions() == false)
+        #expect(await third.engine.store == nil)
+        await stop([third])
+    }
+
+
     /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
     /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {

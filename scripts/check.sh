@@ -141,7 +141,8 @@ for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
 done
 # The job's last step marks its evidence folder complete: only then is it removed on the host.
-cmd+="; mkdir -p build/test-kept && touch build/test-kept/$keep_id.complete"
+# Markers older than 24 h (their check.sh died before fetching) go here too, failure or not.
+cmd+="; mkdir -p build/test-kept && { find build/test-kept -maxdepth 1 -name '*.complete' -mmin +1440 -delete 2>/dev/null || true; } && touch build/test-kept/$keep_id.complete"
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
 # so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
@@ -181,7 +182,7 @@ out=build/check/$(date +%Y%m%d-%H%M%S)
 mkdir -p $out
 excl=(--exclude '*.xcresult')
 (( rc )) && excl=()
-rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
+rsync -az --timeout=600 $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
 # This job's kept evidence of failing and FLAKY runs (scripts/test.sh keep_failed): brought back,
 # then removed there only once the copy is whole. Best effort: never changes the verdict.
@@ -189,14 +190,16 @@ rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
 # lost track of may still be adding to it) and the copy is whole; any doubt (an ssh error, no
 # marker) leaves it on the host and says so. ssh: 0 = there, 1 = not there, other = unknown.
 kept_dir=plain-lanes/$lane/build/test-kept/$keep_id
-done_rc=0; ssh "$ssh_host" "test -e $kept_dir.complete" 2>/dev/null || done_rc=$?
-dir_rc=0; ssh "$ssh_host" "test -d $kept_dir" 2>/dev/null || dir_rc=$?
+# Every call here is bounded: a stalled connection ends, and the evidence stays there.
+kssh=(ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$ssh_host")
+done_rc=0; $kssh "test -e $kept_dir.complete" 2>/dev/null || done_rc=$?
+dir_rc=0; $kssh "test -d $kept_dir" 2>/dev/null || dir_rc=$?
 if (( dir_rc == 0 )); then
   # --timeout: a stalled copy ends (and keeps the evidence there) long before keep_failed's 24 h reaper.
   if rsync -az --timeout=600 "$ssh_host:$kept_dir/" "$out/kept/" 2>/dev/null; then
     print "check.sh: failure evidence in $out/kept/"
     if (( done_rc == 0 )); then
-      ssh "$ssh_host" "rm -rf $kept_dir $kept_dir.complete" 2>/dev/null \
+      $kssh "rm -rf $kept_dir $kept_dir.complete" 2>/dev/null \
         || print -u2 "check.sh: could not remove the copied evidence on $host ($kept_dir)"
     else
       print -u2 "check.sh: the job had not marked its evidence complete; also left on $host in $kept_dir"
@@ -205,7 +208,7 @@ if (( dir_rc == 0 )); then
     print -u2 "check.sh: could not bring back the failure evidence; it stays on $host in $kept_dir"
   fi
 elif (( dir_rc == 1 && done_rc == 0 )); then
-  ssh "$ssh_host" "rm -f $kept_dir.complete" 2>/dev/null || true
+  $kssh "rm -f $kept_dir.complete" 2>/dev/null || true
 elif (( dir_rc != 1 || (done_rc != 0 && done_rc != 1) )); then
   print -u2 "check.sh: could not check $host for failure evidence (ssh failed); look in $kept_dir"
 fi

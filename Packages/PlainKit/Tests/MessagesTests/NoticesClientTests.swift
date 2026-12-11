@@ -3,6 +3,11 @@ import Foundation
 @testable import Messages
 import Testing
 
+/// Another entry than the one asked about, on the wire.
+private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+/// The entry asked about, with no appeal.
+private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+
 /// The Notices routes of docs/messages-api.md §12b through `NoticesClient`, against the fixture
 /// server (`NoticesFixtureServer`), which keeps the contract's rules: revisions, the window that
 /// starts at the acknowledgment, one appeal per decision, the 409s and a server without Notices.
@@ -235,6 +240,35 @@ import Testing
             }
         }
         await #expect(throws: NoticesError.server) { try await NoticesClient(transport: Twice()).list() }
+    }
+
+    /// An answer about one entry that names another, a conflict that names another, and an
+    /// `appeal_exists` without its appeal (never the server's contract) are not used: `.server`,
+    /// which keeps the words and says "Couldn't send. Try again." (review 103).
+    @Test(arguments: [
+        (200, #"{"notice":"# + otherEntry + "}"),
+        (409, #"{"error":"changed","message":"x","notice":"# + otherEntry + "}"),
+        (409, #"{"error":"appeal_exists","message":"x","notice":"# + otherEntry + "}"),
+        (409, #"{"error":"appeal_closed","message":"x","notice":"# + otherEntry + "}"),
+        (409, #"{"error":"appeal_exists","message":"x","notice":"# + sameEntry + "}"),
+    ])
+    func anAnswerAboutAnotherEntryIsNotUsed(status: Int, body: String) async {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let status: Int
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let client = NoticesClient(transport: Answer(status: status, body: body), now: { Self.now })
+        await #expect(throws: NoticesError.server) {
+            try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+        }
+        if status == 200 {
+            await #expect(throws: NoticesError.server) { try await client.one("r1") }
+        }
     }
 
     /// `claimed` says which phone's acknowledgment counted the entry; a server that does not say

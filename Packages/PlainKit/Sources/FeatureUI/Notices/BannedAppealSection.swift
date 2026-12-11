@@ -55,6 +55,9 @@ struct BannedAppealSection: View {
                     // Only its opacity changes (its place is held), so it fades in either way.
                     .animation(Motion.crossfadeAnimation, value: waiting)
                     .accessibilityHidden(waiting)
+                    // Invisible, it takes no tap: nothing opens from a link nobody can see.
+                    .allowsHitTesting(!waiting)
+                    .disabled(waiting)
             }
             if listed, let onOpenNotices {
                 Button(action: onOpenNotices) {

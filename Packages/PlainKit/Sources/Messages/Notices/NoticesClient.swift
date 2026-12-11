@@ -72,9 +72,9 @@ public actor NoticesClient {
 
     /// `GET /v1/account/notices/{id}`.
     public func one(_ id: String) async throws(NoticesError) -> ModerationNotice {
-        let data = try await send(request("GET", address("v1", "account", "notices", id), body: nil), notFound: .notFound)
+        let data = try await send(request("GET", address("v1", "account", "notices", id), body: nil), notFound: .notFound, entry: id)
         guard let answer = try? JSONDecoder().decode(NoticesWire.One.self, from: data) else { throw .server }
-        return NoticesWire.value(answer.notice)
+        return try Self.checked(NoticesWire.value(answer.notice), entry: id)
     }
 
     /// `POST /v1/account/notices/seen`: sent before an entry is drawn at that revision. Answers
@@ -92,9 +92,16 @@ public actor NoticesClient {
     /// revision so a draft written against a hold is never spent on the removal after it.
     public func appeal(_ id: String, text: String, phase: String, rev: Int) async throws(NoticesError) -> ModerationNotice {
         let body: [String: Any] = ["text": text, "phase": phase, "rev": rev]
-        let data = try await send(request("POST", address("v1", "account", "notices", id, "appeal"), body: body), notFound: .notFound)
+        let data = try await send(request("POST", address("v1", "account", "notices", id, "appeal"), body: body), notFound: .notFound, entry: id)
         guard let answer = try? JSONDecoder().decode(NoticesWire.One.self, from: data) else { throw .server }
-        return NoticesWire.value(answer.notice)
+        return try Self.checked(NoticesWire.value(answer.notice), entry: id)
+    }
+
+    /// Every answer about one entry names that entry (the contract): another's is not used, and
+    /// the caller shows "Couldn't send. Try again." with the words kept.
+    private static func checked(_ notice: ModerationNotice, entry id: String) throws(NoticesError) -> ModerationNotice {
+        guard notice.id == id else { throw .server }
+        return notice
     }
 
     // MARK: Pieces
@@ -121,7 +128,8 @@ public actor NoticesClient {
         return request
     }
 
-    private func send(_ request: URLRequest, notFound: NoticesError) async throws(NoticesError) -> Data {
+    /// `entry`: the entry a one-entry route asks about; a conflict's entry must be it.
+    private func send(_ request: URLRequest, notFound: NoticesError, entry: String? = nil) async throws(NoticesError) -> Data {
         let data: Data
         let response: HTTPURLResponse
         do {
@@ -138,10 +146,12 @@ public actor NoticesClient {
             throw .server
         }
         if (200..<300).contains(response.statusCode) { return data }
-        throw Self.error(status: response.statusCode, data: data, response: response, notFound: notFound, now: now())
+        throw Self.error(status: response.statusCode, data: data, response: response, notFound: notFound, entry: entry, now: now())
     }
 
-    static func error(status: Int, data: Data, response: HTTPURLResponse, notFound: NoticesError, now: Date) -> NoticesError {
+    static func error(
+        status: Int, data: Data, response: HTTPURLResponse, notFound: NoticesError, entry: String? = nil, now: Date
+    ) -> NoticesError {
         let body = try? JSONDecoder().decode(NoticesWire.ErrorBody.self, from: data)
         switch status {
         case 404:
@@ -149,10 +159,12 @@ public actor NoticesClient {
         case 401:
             return .notSignedIn
         case 409:
-            guard let body, let notice = body.notice.map(NoticesWire.value) else { return .server }
+            // The conflict names the entry asked about (the contract); anything else is not used.
+            guard let body, let notice = body.notice.map(NoticesWire.value), entry.map({ $0 == notice.id }) ?? true else { return .server }
             switch body.error {
             case "changed": return .changed(notice)
-            case "appeal_exists": return .appealExists(notice)
+            // An appeal is in: the entry carries it.
+            case "appeal_exists": return notice.appeal == nil ? .server : .appealExists(notice)
             case "appeal_closed": return .appealClosed(notice)
             default: return .server
             }

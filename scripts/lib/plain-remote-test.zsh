@@ -45,13 +45,11 @@ while [[ \$1 == -* ]]; do case \$1 in -o) shift 2 ;; *) shift ;; esac; done
 h=\$1; shift
 root=$T/hosts/\$h
 [[ -d \$root && \$h != local && ! -e $T/down.\$h ]] || { sleep 1; print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
-# While hang.<host> exists, that host takes every connection and never answers.
-[[ -e $T/hang.\$h ]] && { while [[ -e $T/hang.\$h && ! -e $T/stop ]]; do sleep 0.1; done; exit 255; }
+# While hang.<host> exists, that host takes every connection (noted in hung.<host>) and never answers.
+[[ -e $T/hang.\$h ]] && { : >$T/hung.\$h; while [[ -e $T/hang.\$h && ! -e $T/stop ]]; do sleep 0.1; done; exit 255; }
 print -r -- "\$h \${\${*//\$'\\n'/ }[1,4000]}" >>$T/ssh.log
 cd \$root/home
-# While slow-sync exists, a sync's first step takes 6 s (longer than a 4 s ticket life);
-# while stall-sync exists it hangs (its pid in stall.pid) until stall-sync goes.
-[[ -e $T/slow-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]] && sleep 6
+# While stall-sync exists, a sync's first step hangs (its pid in stall.pid) until stall-sync goes.
 if [[ -e $T/stall-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]]; then
   print \$\$ >$T/stall.pid; while [[ -e $T/stall-sync && ! -e $T/stop ]]; do sleep 0.1; done
 fi
@@ -128,7 +126,7 @@ reset_hosts() {
   stop_all
   unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS
   export PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/hung.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -262,7 +260,8 @@ test_hung_host() {
   : >$T/hang.fake1
   go hh
   job hh auto:mac1
-  check "it runs here, not after the hung host's 30 s" wait_for "started hh" 20
+  check "it runs here" wait_for "started hh" 60
+  check "without asking the hung host first" eval "[[ ! -e $T/hung.fake1 ]]"
   check "on this Mac" wait_for "finished hh && grep -q 'ran on local' $T/out.hh" 30
 }
 
@@ -431,11 +430,17 @@ test_build_backfill() {
 }
 
 # PLAIN_REMOTE_WAIT bounds the wait to start, a sync too: a sync that ends past it starts nothing.
+# The sync is held until the limit has passed for sure: the job was queued before its sync began.
 test_wait_sync() {
-  : >$T/slow-sync
+  local limit=15 synced_at
+  : >$T/stall-sync
   go ws
-  job ws mac1 PLAIN_REMOTE_SYNC=1 PLAIN_REMOTE_WAIT=3
-  check "the job ends after its sync" wait_for "finished ws" 40
+  job ws mac1 PLAIN_REMOTE_SYNC=1 PLAIN_REMOTE_WAIT=$limit
+  check "its sync starts within the limit" wait_for "[[ -s $T/stall.pid ]]" 60
+  synced_at=$EPOCHSECONDS
+  wait_for "(( EPOCHSECONDS > synced_at + limit ))" $(( limit + 5 ))
+  rm -f $T/stall-sync
+  check "the job ends after its sync" wait_for "finished ws" 60
   check "with 75, not run" eval "[[ \$(rc_of ws) == 75 ]] && ! started ws && grep -q 'not run' $T/out.ws"
 }
 

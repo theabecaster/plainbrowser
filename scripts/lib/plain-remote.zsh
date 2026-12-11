@@ -583,7 +583,7 @@ cleanup() {
 # tickets and marks with it. Before the job starts they go back to the default, so a signal stops
 # this process at once, as it always did.
 # A signal that comes while a gate is asked (asking) ends the job only once that gate has answered
-# (at most sshq's 30 s): zsh runs a trap at once during a command substitution, and the gate goes on
+# (a test Mac's within sshq's 30 s; this Mac's does file checks only, none of them waits): zsh runs a trap at once during a command substitution, and the gate goes on
 # after the job's exit, so its heartbeat would put the ticket (and a priority job's mark) back after
 # cleanup removed them, holding up the jobs behind it until the ticket runs out.
 asking=0 pending=0

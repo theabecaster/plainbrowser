@@ -24,7 +24,8 @@
 #
 # With no options it does what it always did: all of `swift test`, then the Smoke plan on the
 # iPhone Duo and iPhone 17 simulators.
-# Simulators are <prefix>-<device>, prefix PLAIN_SIM_PREFIX (default plain), cloned from the Mac's
+# Simulators are <prefix>-<device>, prefix PLAIN_SIM_PREFIX (default plain-<lane>: PLAIN_LANE or this
+# checkout's folder name, so two lanes on one Mac never share a simulator), cloned from the Mac's
 # templates (scripts/lib/sim.zsh) and deleted afterwards unless KEEP_SIMS=1. Only simulators named
 # plain-* are ever touched. Each test is capped by XCTest's execution time allowance.
 # Failed tests run once more, alone. A test that passes the second time is FLAKY: it is reported
@@ -50,7 +51,7 @@ while (( $# )); do
     --slow) slow=1 ;;
     --iterations) [[ $2 == <1-> ]] || { print -u2 "test.sh: --iterations takes a count"; exit 2; }
                   iterations=(-test-iterations $2); retry=0; shift ;;
-    -h|--help) sed -n '2,32p' $0; exit 0 ;;
+    -h|--help) sed -n '2,34p' $0; exit 0 ;;
     *) print -u2 "test.sh: unknown argument $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -65,7 +66,7 @@ done
 cores=$(sysctl -n hw.ncpu)
 export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain}
+PREFIX=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
 [[ $PREFIX == plain || $PREFIX == plain-* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain"; exit 1; }
 typeset -A TYPES=(
   duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"

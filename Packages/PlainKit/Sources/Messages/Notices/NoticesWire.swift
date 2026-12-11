@@ -41,6 +41,10 @@ enum NoticesWire {
         /// is not used.
         var next: String?
 
+        private enum CodingKeys: String, CodingKey {
+            case notices, unseen, next
+        }
+
         init(notices: [Notice], unseen: Int?, next: String?) {
             self.notices = notices
             self.unseen = unseen

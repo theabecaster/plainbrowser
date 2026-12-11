@@ -130,7 +130,7 @@ public final class NoticesCenter {
     @ObservationIgnored private(set) var callsUnderWay = 0
     /// Hears each acknowledgment batch as it is decided, before it is asked (the model test checks
     /// L3 at that moment, review 104-5). Never set in the app.
-    @ObservationIgnored var willAcknowledge: (([String]) -> Void)?
+    @ObservationIgnored var willAcknowledge: (@MainActor ([String]) -> Void)?
     @ObservationIgnored private let now: () -> Date
     /// Where a toast not yet shown is kept across a quit (nil: in memory only).
     @ObservationIgnored private let defaults: UserDefaults?
@@ -1251,7 +1251,7 @@ public final class NoticesCenter {
     // MARK: Pieces
 
     /// One server call, counted while under way (`callsUnderWay`).
-    private func call<T>(_ body: () async throws(NoticesError) -> T) async throws(NoticesError) -> T {
+    private func call<T>(_ body: @MainActor () async throws(NoticesError) -> T) async throws(NoticesError) -> T {
         callsUnderWay += 1
         defer { callsUnderWay -= 1 }
         return try await body()

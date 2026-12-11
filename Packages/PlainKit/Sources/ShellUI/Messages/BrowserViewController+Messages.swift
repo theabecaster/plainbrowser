@@ -436,7 +436,7 @@ extension BrowserViewController {
             }
             if wanted {
                 state.surfaceInterval = signposter.beginInterval(Signposts.messagesOpen)
-                messagesTakesTheKeys(from: surface.view)
+                messagesTakesTheKeys()
             } else {
                 signposter.emitEvent(Signposts.messagesClose)
                 surface.view.endEditing(true)
@@ -1128,7 +1128,7 @@ extension BrowserViewController {
         state.zoom = transition
         // Messages owns the keys from here: the page shrinking away gives them up (Codex r62:
         // Return on its focused link navigated it mid-swipe and turned Back around).
-        messagesTakesTheKeys(from: surface.view)
+        messagesTakesTheKeys()
         return transition
     }
 
@@ -1145,6 +1145,10 @@ extension BrowserViewController {
         state.zoomSource = nil
         let asked = state.pageAskedDuringBack
         state.pageAskedDuringBack = nil
+        // `messagesBeginBack` took the keys from the page: whatever the end, once it is settled,
+        // a page on screen gets them back (Codex r63: landing wide or on another tab, Messages
+        // never covered it, so nothing else would give them back). Not under Messages.
+        defer { claimKeyFocusIfFree(fromBrowser: true) }
         // The window may have changed sides while the zoom ran: where Messages shows follows.
         // (Runs last: after the page asked for, below, has had its room.)
         defer { messagesFollowLayout() }
@@ -1200,8 +1204,6 @@ extension BrowserViewController {
             surface.view.isHidden = true
             setMessagesOpen(false, motion: .placed)
             setChromeHiddenForGallery(false, animated: true)
-            // And its keys come back (`messagesBeginBack` took them).
-            claimKeyFocusIfFree(fromBrowser: true)
         }
     }
 

@@ -5,6 +5,7 @@ import GameController
 import PerfSignposts
 import UIKit
 import WebEngine
+import WebKit
 
 // MARK: - Keyboard shortcuts and the system's undo
 
@@ -275,12 +276,15 @@ extension BrowserViewController {
         }
     }
 
-    /// Messages has taken the window (its full-window surface): a view under it that holds the
-    /// keys (the page, its Reader, a find field) gives them to the browser, so a key never acts
-    /// on a page out of sight (Codex r61: Return on a page's focused link opened it under
-    /// Messages). A field inside Messages keeps them.
-    func messagesTakesTheKeys(from surface: UIView) {
-        guard let holder = KeyFocusProbe.current() as? UIView, !holder.isDescendant(of: surface) else { return }
+    /// Messages has taken the window (its full-window surface, or Back's zoom into a chat): a
+    /// web page under it that holds the keys (the page, its Reader) gives them to the browser,
+    /// so a key never acts on a page out of sight (Codex r61: Return on a page's focused link
+    /// opened it under Messages). Only a page: a field asked for meanwhile (⌘L during Back's
+    /// zoom, second round 22) and one inside Messages keep them. Messages gone, the page gets
+    /// them back (`claimKeyFocusIfFree(fromBrowser:)`).
+    func messagesTakesTheKeys() {
+        guard let holder = KeyFocusProbe.current() as? UIView,
+              sequence(first: holder, next: \.superview).contains(where: { $0 is WKWebView }) else { return }
         becomeFirstResponder()
     }
 

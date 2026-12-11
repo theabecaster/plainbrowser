@@ -384,7 +384,9 @@ extension BrowserViewController: GalleryHost {
         updatePageState()
         showPendingToast()
         tabsUI.tip.showIfPossible(in: self)
-        claimKeyFocusIfFree()
+        // The browser held the keys under the switcher (or Back's zoom gave them to it): the
+        // page back on screen gets them (Codex r63).
+        claimKeyFocusIfFree(fromBrowser: true)
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller

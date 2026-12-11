@@ -144,6 +144,39 @@ extension BrowserViewController {
         return [newTab]
     }
 
+    /// Show All Tabs beside New Tab in the page sheet, where the tabs slot is the phone bar's
+    /// grabber (`ControlRules.moreShowAllTabs`): the way to the switcher that needs neither the
+    /// swipe nor the grabber's band (lead, 2026-12-11). The tabs menu's words.
+    func showAllTabsItemForMore(_ rules: ControlRules) -> [UIAction] {
+        guard rules.moreShowAllTabs else { return [] }
+        let all = UIAction(title: "Show All Tabs", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
+            self?.presentGallery(source: "sheet")
+        }
+        all.accessibilityIdentifier = "more.allTabs"
+        return [all]
+    }
+
+    /// The tabs menu's items as VoiceOver actions on the phone bar's grabber, as the Tabs button's
+    /// long press was VoiceOver's: the same words, the same order, what the menu would show now.
+    /// Tabs on other devices load while the menu opens and are left out; the switcher lists them.
+    func tabsMenuAccessibilityActions() -> [UIAccessibilityCustomAction] {
+        func leaves(_ elements: [UIMenuElement]) -> [UIAction] {
+            elements.flatMap { element -> [UIAction] in
+                if let menu = element as? UIMenu { return leaves(menu.children) }
+                if let action = element as? UIAction, !action.attributes.contains(.disabled), !action.attributes.contains(.hidden) {
+                    return [action]
+                }
+                return []
+            }
+        }
+        return leaves(tabsMenuElements()).map { action in
+            UIAccessibilityCustomAction(name: action.title, image: action.image) { _ in
+                action.performWithSender(nil, target: nil)
+                return true
+            }
+        }
+    }
+
     private func reopenClosedTabAction() -> UIAction {
         let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")

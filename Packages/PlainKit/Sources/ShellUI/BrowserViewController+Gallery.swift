@@ -931,6 +931,8 @@ extension BrowserViewController: GalleryHost {
         offerArchiveNotice()
         duo.sidebar?.reloadTabs()
         duo.strip?.reloadTabs()
+        // A second card for the switcher may be the moment to show the swipe up (`SwitcherHint`).
+        switcherHint.tabsChanged()
         // A tab closed or archived elsewhere may have left the other pane, or ended a split.
         settlePanesWithStore()
         updateStartScreen()

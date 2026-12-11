@@ -619,6 +619,8 @@ final class BarButton: MenuReportingButton {
 final class ChromeRowView: UIView {
     weak var buttonBar: ButtonBar?
     weak var pill: UIView?
+    /// The phone bar's grabber: read after the address, where Tabs was (lead, 2026-12-11).
+    weak var grabber: BarGrabber?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -642,7 +644,8 @@ final class ChromeRowView: UIView {
             guard let bar = buttonBar, bar.superview === self, !bar.isHidden else { return pill.map { [$0] } ?? [] }
             // In the order on screen: the sidebar's toggle comes first on the skinny bar with Left.
             if bar.isSplit {
-                elements = bar.shownLeadingButtons + (pill.map { [$0] } ?? []) + bar.shownTrailingButtons
+                let grabber = grabber.flatMap { $0.superview === self && !$0.isHidden ? [$0.menuButton] : nil } ?? []
+                elements = bar.shownLeadingButtons + (pill.map { [$0] } ?? []) + grabber + bar.shownTrailingButtons
             } else {
                 elements = (pill.map { [$0] } ?? []) + bar.shownLeadingButtons
             }

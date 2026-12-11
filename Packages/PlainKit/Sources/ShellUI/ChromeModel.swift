@@ -44,6 +44,10 @@ struct ChromeGeometry: Equatable {
     var safeBottom: CGFloat
     /// Whether the bottom button bar shows under the pill (iPhones without a vertical bar).
     var hasButtonBar: Bool
+    /// The band above the expanded pill that belongs to the bar: the phone bar's grabber sits in it
+    /// (`FixedChoices.phoneBarGrabberBand`), so the page's expanded inset reaches over it and the
+    /// grabber's touch zone never covers live page. Zero elsewhere.
+    var topBand: CGFloat = 0
 
     static let pillHeight: CGFloat = 48
     static let barHeight: CGFloat = 48
@@ -75,8 +79,8 @@ struct ChromeGeometry: Equatable {
         hasButtonBar ? restBottom - Self.barHeight - Self.gap : restBottom
     }
 
-    /// The top of the expanded chrome (the pill's top).
-    var expandedTop: CGFloat { pillRestBottom - Self.pillHeight }
+    /// The top of the expanded chrome: the pill's top, or the grabber's band above it.
+    var expandedTop: CGFloat { pillRestBottom - Self.pillHeight - topBand }
 
     /// The bottom of the collapsed pill: low in the home-indicator zone, like Safari's compact bar.
     var collapsedBottom: CGFloat {

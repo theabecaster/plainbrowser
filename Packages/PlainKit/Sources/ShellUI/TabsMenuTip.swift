@@ -105,6 +105,10 @@ final class TabsTipPresenter {
     func showIfPossible(in browser: BrowserViewController) {
         guard wantsToShow, popover == nil, browser.presentedViewController == nil, !browser.isShowingGallery,
               !browser.isEditingAddress, browser.rules.tabsSlot == .tabs, browser.view.window != nil,
+              // The phone bar's grabber has no button to point at, and the tip's words would be
+              // new ones: there the grabber, the sheet's Show All Tabs and the taught motion teach
+              // the way (lead, 2026-12-11).
+              !browser.rules.tabsSlotIsGrabber,
               FeatureTips.claimLaunchSlot() else { return }
         let source: any UIPopoverPresentationControllerSourceItem = browser.usesVerticalBar
             ? (browser.barItems[.tabs] ?? browser.buttonBar.button(.tabs))

@@ -10,8 +10,14 @@ import UIKit.UIGestureRecognizerSubclass
 final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     /// The views whose touches count.
     var tracked: [UIView] = []
+    /// Which touches count, where they are not a tracked view's (the grabber's zone over the page,
+    /// whose touches belong to the page's views). Nil: the tracked views decide.
+    var accepts: ((UITouch) -> Bool)?
     /// The last finger lifted (or its touch was cancelled: a menu took it).
     var onLift: (() -> Void)?
+    /// The first finger came down, and moved: the swipe up's first points (`TabSwipe.preLift`).
+    var onDown: ((UITouch) -> Void)?
+    var onMove: ((UITouch) -> Void)?
     private var touches = Set<UITouch>()
 
     var isDown: Bool { !touches.isEmpty }
@@ -25,6 +31,7 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if let accepts { return accepts(touch) }
         guard let view = touch.view else { return false }
         return tracked.contains { view.isDescendant(of: $0) }
     }
@@ -37,8 +44,16 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if self.touches.isEmpty { BarLog.record("down") }
+        let first = self.touches.isEmpty
+        if first { BarLog.record("down") }
         self.touches.formUnion(touches)
+        if first, self.touches.count == 1, let touch = touches.first { onDown?(touch) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        // One finger only: the swipe up is a one-finger gesture.
+        guard self.touches.count == 1, let touch = touches.first else { return }
+        onMove?(touch)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }

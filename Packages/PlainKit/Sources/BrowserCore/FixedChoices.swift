@@ -1498,6 +1498,37 @@ public enum FixedChoices {
     /// Back's long press and the page sheet's address row (the lead's call, 2026-12-07, open to
     /// the owner's veto; docs/decisions.md, "The SE's phone bar").
     public static let phoneBarForwardMinWidth: Double = 390
+
+    // MARK: The phone bar's grabber (owner, 2026-12-11; docs/decisions.md, "The phone bar's grabber")
+
+    /// The band above the phone bar's pill that holds the grabber, as part of the bar: the page's
+    /// expanded inset reaches over it, so the grabber's touch zone covers no live page (lead,
+    /// 2026-12-11: at least 20 pt and no more). It costs the page this much at rest, expanded only.
+    public static let phoneBarGrabberBand: Double = 20
+    /// The grabber's capsule: the system sheet grabber's size (36 by 5, as the search sheet's).
+    public static let phoneBarGrabberWidth: Double = 36
+    public static let phoneBarGrabberHeight: Double = 5
+    /// The touch zone's width at least: the whole band over the pill, never under 88 pt (the search
+    /// sheet's grabber target) on the narrowest pill.
+    public static let phoneBarGrabberMinZoneWidth: Double = 88
+    /// A finger moving up from the bar starts the page toward its card after this much travel,
+    /// before the pan's own start (about 10 pt): enough to ignore a tap's jitter, small enough
+    /// that the first movement is answered.
+    public static let barPreLiftStart: Double = 3
+    /// The taught motion (the switcher's own first points, then back): at most this many times in
+    /// all, once per launch, never again once a swipe up has opened the switcher. Three: one
+    /// glimpse can be missed; more would be a nag.
+    public static let switcherHintMaxShows = 3
+    /// How far the taught motion lifts the page's bottom edge, as a finger would: enough to see
+    /// the page start toward its card and the switcher's edge behind it, not to arm the swipe.
+    public static let switcherHintLift: Double = 28
+    /// The lift's rise, from rest to the top, on an ease out: a finger's pace, not a jump.
+    public static let switcherHintRise: Double = 0.32
+    /// After the moment that arms it (a tab added while a page shows), the hint runs once the
+    /// screen has been calm this long: the page loaded, the bar expanded, no finger, no toast.
+    public static let switcherHintCalm: Double = 0.8
+    /// The moment passes after this long: a hint later than this would come from nowhere.
+    public static let switcherHintWindow: Double = 10
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

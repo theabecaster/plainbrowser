@@ -617,6 +617,37 @@ enum SwitcherSwipe {
     }
 }
 
+/// The swipe up's first points, before the gallery exists (the phone bar's pre-lift, lead
+/// 2026-12-11): where the page would be for a finger at `translation`, by the same pose the swipe
+/// uses once it runs (`SwitcherSwipe.pose`), so the hand-over to the real transition moves
+/// nothing. The card is only estimated here: at these first points the page has moved a few
+/// hundredths of the way, and the card's size changes the page's by that share of the difference.
+public enum SwitcherPreview {
+    /// The cascade's card for a page of `page`'s shape: two thirds of its width (`TabGalleryLayout`).
+    public static func estimatedCard(for page: CGRect) -> CGRect {
+        let width = (page.width * TabGalleryLayout.cascadeWidthFraction).rounded(.down)
+        let height = page.height * width / max(1, page.width)
+        return CGRect(x: page.midX - width / 2, y: page.midY - height / 2, width: width, height: height)
+    }
+
+    /// 0 (the page) to 1 (the card), as the swipe shows it.
+    public static func progress(translationY: CGFloat, pageHeight: CGFloat) -> CGFloat {
+        SwitcherSwipe.progress(translationY: translationY, pageHeight: pageHeight)
+    }
+
+    /// The page's frame for a finger at `translation` (points, negative up).
+    public static func pageFrame(translation: CGPoint, page: CGRect, card: CGRect, topOvershoot: CGFloat) -> CGRect {
+        let pose = SwitcherSwipe.pose(translation: translation, page: page, card: card, topOvershoot: topOvershoot)
+        let p = pose.progress
+        return CGRect(
+            x: page.minX + (card.minX - page.minX) * p + pose.offset.x,
+            y: page.minY + (card.minY - page.minY) * p + pose.offset.y,
+            width: max(1, page.width + (card.width - page.width) * p),
+            height: max(1, page.height + (card.height - page.height) * p)
+        )
+    }
+}
+
 /// When a card's title shows. Covered cards in the cascade show only their icon, as in Arc: a
 /// title needs most of the card's width to say anything.
 enum CardTitle {

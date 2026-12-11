@@ -338,6 +338,26 @@ public struct ControlRules: Sendable, Equatable {
         state.sideTabs || galleryHasCards ? .tabs : .hidden
     }
 
+    /// The phone bar draws the tabs slot as the grabber on the bar's top edge, above the pill, not
+    /// as a button in the trailing capsule (owner, 2026-12-11: "the bottom bar seems too
+    /// overloaded ... maybe the tab switcher toggle since you can already go by swiping up the
+    /// bar, but that also needs to somehow be designed to be intuitive"). On a page the row is
+    /// Back, the pill, Messages and More; on Start the pill with Messages and More beside it (one
+    /// bar language on a phone; lead, 2026-12-11). The grabber says the bar pulls up: a tap on it
+    /// or a swipe up from it opens the switcher. The Duo's bars and the top bar keep their Tabs.
+    public var tabsSlotIsGrabber: Bool { usesPhoneBar && !state.sideTabs }
+
+    /// The Tabs button in the bar: wherever the slot shows, except where the grabber is its face.
+    public var tabsButton: ControlVisibility {
+        tabsSlot == .hidden || tabsSlotIsGrabber ? .hidden : .shown
+    }
+
+    /// The grabber above the phone bar's pill: the tabs slot's face on a page, while the bar shows
+    /// (it steps aside with the bar for editing, Find and Hide Items).
+    public var barGrabber: ControlVisibility {
+        tabsSlotIsGrabber && tabsSlot == .tabs && barShown ? .shown : .hidden
+    }
+
     /// The gallery has a card to show: another tab, or the tab on screen, an empty one too (one
     /// tab shows its card alone, with New Tab in the bar under it). An empty tab is a tab with a
     /// New Tab card (owner, 2026-11-29), as one page tab has its card (owner, 2026-11-27). Only
@@ -597,6 +617,11 @@ public struct ControlRules: Sendable, Equatable {
     /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
     /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
     public var moreNewTab: Bool { usesPhoneBar && !standsForNoTab }
+
+    /// Show All Tabs in the page sheet, beside New Tab, where the tabs slot is the phone bar's
+    /// grabber: the one way to the switcher that is neither a gesture nor a small target (lead,
+    /// 2026-12-11). The swipe up's predicate (principle 3).
+    public var moreShowAllTabs: Bool { tabsSlotIsGrabber && swipeUpOpensGallery }
 
     // MARK: The search field (§6)
 

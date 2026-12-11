@@ -444,7 +444,8 @@ extension BrowserViewController {
         let bottom = panes.view.frame.maxY
         let geometry = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,
-            hasButtonBar: !usesVerticalBar && !usesSingleRow
+            hasButtonBar: !usesVerticalBar && !usesSingleRow,
+            topBand: phoneBarTopBand
         )
         let expanded = geometry.expandedInset(pageBottom: bottom)
         let hidden = geometry.hiddenInset(pageBottom: bottom)

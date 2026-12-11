@@ -1026,9 +1026,86 @@ import Testing
         var reader = Self.page()
         reader.isReaderOpen = true
         #expect(ControlRules(reader).newTab == .hidden && ControlRules(reader).moreNewTab)
-        // The phone bar keeps the rest: Back, Tabs and More on every page.
+        // The phone bar keeps the rest: Back, the tabs slot (as the grabber) and More on every page.
         let rules = ControlRules(Self.page())
         #expect(rules.back == .dimmed && rules.tabsSlot == .tabs && rules.more == .shown)
+        #expect(rules.tabsSlotIsGrabber && rules.barGrabber == .shown && rules.tabsButton == .hidden)
+    }
+
+    // MARK: The phone bar's grabber (owner, 2026-12-11)
+
+    @Test func thePhoneBarDrawsTheTabsSlotAsTheGrabberOnEveryPage() {
+        for condition: PageCondition in [.loading, .loaded, .failed, .crashed, .awaitingResubmit] {
+            for isPrivate in [false, true] {
+                for others in [0, 3] {
+                    var page = Self.page(others: others, condition: condition, isPrivate: isPrivate)
+                    let rules = ControlRules(page)
+                    let label = "\(condition), private \(isPrivate), others \(others)"
+                    #expect(rules.tabsSlotIsGrabber, "\(label)")
+                    #expect(rules.tabsButton == .hidden, "no Tabs button in the row: \(label)")
+                    #expect(rules.barGrabber == .shown, "\(label)")
+                    // The swipe up and the grabber share the slot's predicate (principle 3).
+                    #expect(rules.swipeUpOpensGallery == (rules.barGrabber == .shown), "\(label)")
+                    page.isReaderOpen = true
+                    #expect(ControlRules(page).barGrabber == .shown, "the reader: \(label)")
+                }
+            }
+        }
+    }
+
+    @Test func theGrabberStepsAsideWithTheBar() {
+        var editing = Self.page(others: 2)
+        editing.isEditing = true
+        #expect(ControlRules(editing).barGrabber == .hidden)
+        var find = Self.page(others: 2)
+        find.isFindOpen = true
+        #expect(ControlRules(find).barGrabber == .hidden)
+        var picking = Self.page(others: 2)
+        picking.isHidingItems = true
+        #expect(ControlRules(picking).barGrabber == .hidden)
+    }
+
+    @Test func startOnThePhoneHasTheGrabberWhereItHadTabs() {
+        // Start, the phone: the slot's predicate as before (a card to show), drawn as the grabber.
+        for start in [Self.emptyTab(), Self.emptyTab(others: 3), Self.emptyTab(isPrivate: true)] {
+            let rules = ControlRules(start)
+            #expect(rules.usesPhoneBar && rules.barBesidePill)
+            #expect(rules.tabsSlotIsGrabber && rules.tabsButton == .hidden)
+            #expect(rules.barGrabber == (rules.tabsSlot == .tabs ? .shown : .hidden))
+            #expect(rules.swipeUpOpensGallery == (rules.barGrabber == .shown))
+        }
+    }
+
+    @Test func theDuosBarsAndTheTopBarKeepTheTabsButton() {
+        // The Duo's vertical bar, the top bar and the skinny bar, on a page and on Start.
+        for state in [Self.page(others: 2), Self.emptyTab(others: 2)] {
+            let bars = Self.bars(state)
+            for var other in [bars.vertical, bars.top] {
+                #expect(!ControlRules(other).tabsSlotIsGrabber && ControlRules(other).barGrabber == .hidden)
+                #expect(ControlRules(other).tabsButton == .shown)
+                other.sideTabs = true
+                #expect(ControlRules(other).barGrabber == .hidden)
+                #expect(ControlRules(other).tabsButton == .shown, "the sidebar's toggle")
+            }
+        }
+    }
+
+    @Test func nothingOpenHasNeitherTheButtonNorTheGrabber() {
+        let none = ControlRules(Self.firstRun)
+        #expect(none.tabsButton == .hidden && none.barGrabber == .hidden)
+        #expect(!none.moreShowAllTabs)
+    }
+
+    @Test func thePageSheetShowsAllTabsWhereTheGrabberStandsForTabs() {
+        // The phone: on every page and on Start with a card, the swipe up's predicate.
+        for state in [Self.page(), Self.page(others: 3), Self.emptyTab(), Self.emptyTab(others: 2)] {
+            let rules = ControlRules(state)
+            #expect(rules.moreShowAllTabs == rules.swipeUpOpensGallery)
+            #expect(rules.moreShowAllTabs)
+        }
+        // The Duo's bars and the top bar keep Tabs in the bar: no sheet item.
+        let bars = Self.bars(Self.page(others: 2))
+        #expect(!ControlRules(bars.vertical).moreShowAllTabs && !ControlRules(bars.top).moreShowAllTabs)
     }
 
     @Test func newTabButtonAndTheSwipePastTheLastTabAgreeOnPages() {

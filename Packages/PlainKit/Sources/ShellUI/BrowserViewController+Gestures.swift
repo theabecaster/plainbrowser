@@ -132,12 +132,19 @@ extension BrowserViewController {
     /// Close Other Tabs on the tab on screen, from the tabs menu or ⌥⌘W: asks first with more than
     /// one to close, from the tabs button.
     func confirmCloseOtherTabs(_ tab: Tab, targets: [TabID], source: String) {
-        let item: (any UIPopoverPresentationControllerSourceItem)? = usesVerticalBar ? barItems[.tabs] : buttonBar.button(.tabs)
-        CloseOthersPrompt.confirm(count: targets.count, isPrivate: tab.isPrivate, from: self, source: nil, sourceItem: item) {
+        CloseOthersPrompt.confirm(count: targets.count, isPrivate: tab.isPrivate, from: self, source: nil, sourceItem: tabsSlotSourceItem) {
             [weak self, weak tab] in
             guard let self, let tab else { return }
             closeOtherTabs(besides: tab, confirmed: targets, offer: .toast, source: source)
         }
+    }
+
+    /// Where the tabs menu's confirmations point from: the tabs slot as it shows, the Duo's
+    /// vertical bar item, the phone bar's grabber (lead, 2026-12-11), or the bar's Tabs button.
+    var tabsSlotSourceItem: any UIPopoverPresentationControllerSourceItem {
+        if usesVerticalBar, let item = barItems[.tabs] { return item }
+        if rules.tabsSlotIsGrabber, !grabber.isHidden { return grabber.menuButton }
+        return buttonBar.button(.tabs)
     }
 
     private func confirmCloseAllTabs(count: Int) {
@@ -151,13 +158,7 @@ extension BrowserViewController {
         close.accessibilityIdentifier = "confirm.closeAllTabs"
         sheet.addAction(close)
         sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            if usesVerticalBar, let item = barItems[.tabs] {
-                popover.sourceItem = item
-            } else {
-                popover.sourceItem = buttonBar.button(.tabs)
-            }
-        }
+        if let popover = sheet.popoverPresentationController { popover.sourceItem = tabsSlotSourceItem }
         present(sheet, animated: true)
     }
 

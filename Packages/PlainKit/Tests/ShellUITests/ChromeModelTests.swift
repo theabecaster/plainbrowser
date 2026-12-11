@@ -24,6 +24,26 @@ struct ChromeGeometryTests {
         #expect(duo.pillRestBottom == duo.restBottom)
     }
 
+    /// The phone bar keeps a band above its pill for the grabber: the page's expanded inset
+    /// covers it (the grabber's zone is never live page), and nothing else moves: the pill's
+    /// place, its collapse and the collapsed inset are the same with the band and without.
+    @Test func thePhoneBarsGrabberBandIsInsideTheExpandedInsetAndMovesNothingElse() {
+        let band = CGFloat(FixedChoices.phoneBarGrabberBand)
+        for height in [874, 667, 956] as [CGFloat] {
+            let plain = ChromeGeometry(viewHeight: height, safeBottom: height == 667 ? 0 : 34, hasButtonBar: false)
+            var banded = plain
+            banded.topBand = band
+            let bottom = height
+            #expect(banded.expandedInset(pageBottom: bottom) == plain.expandedInset(pageBottom: bottom) + band)
+            #expect(banded.expandedTop == banded.pillRestBottom - ChromeGeometry.pillHeight - band)
+            #expect(banded.collapsedInset(pageBottom: bottom) == plain.collapsedInset(pageBottom: bottom))
+            #expect(banded.pillRestBottom == plain.pillRestBottom)
+            for progress in [0, 0.2, 1.0 / 3, 0.7, 1, 1.5, 2] as [CGFloat] {
+                #expect(banded.pillTransform(progress: progress) == plain.pillTransform(progress: progress))
+            }
+        }
+    }
+
     @Test func expandedPillHasNoTransform() {
         let move = phone.pillTransform(progress: 0)
         #expect(move.translationY == 0)

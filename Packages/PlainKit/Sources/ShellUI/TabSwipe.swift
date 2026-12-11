@@ -39,6 +39,30 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private var bumpVertical = false
     /// The rules when the finger came down: one read of the tab list per gesture, not per frame.
     private var gestureRules: ControlRules?
+    /// The swipe up's first points on the phone bar, before the pan begins (`preLift`).
+    private var preLift: PreLift?
+
+    /// A finger on the phone bar (or the grabber's zone) that may become the swipe up. Until the
+    /// pan's own start (about 10 pt) nothing else answers the finger, so the page follows it here,
+    /// by the swipe's own pose, from `FixedChoices.barPreLiftStart` of upward travel on (lead,
+    /// 2026-12-11: "the first movement teaches"); the pan takes it from exactly there.
+    private struct PreLift {
+        /// Where the finger came down, in the browser's view.
+        let start: CGPoint
+        /// Where the lift began (the start line crossed), once it has: translations count from it.
+        var anchor: CGPoint?
+        /// The page's frame at rest and the card it heads for (estimated), in the browser's view.
+        var page: CGRect = .zero
+        var card: CGRect = .zero
+        var interval: OSSignpostIntervalState?
+        /// The taught motion's lift (`playHint`): no finger, the same pose.
+        var isHint = false
+        var name: StaticString { isHint ? Signposts.switcherHint : Signposts.barPreLift }
+    }
+    /// Drives the taught motion's lift, frame by frame (`playHint`).
+    private var hintLink: CADisplayLink?
+    private var hintStart: CFTimeInterval = 0
+    private var hintEnded: ((Bool) -> Void)?
 
     /// One swipe from a tab toward a neighbour, kept while the page settles so a finger can grab it.
     private final class Swipe {
@@ -108,7 +132,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         return !browser.chromeOnTop || view === browser.pill
     }
 
-    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+    @objc func panned(_ pan: UIPanGestureRecognizer) {
         guard let browser, let view = browser.view else { return }
         let translation = pan.translation(in: view)
         let velocity = pan.velocity(in: view)
@@ -119,6 +143,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             let rules = browser.currentRules()
             gestureRules = rules
             if abs(velocity.x) > abs(velocity.y) || swipe != nil {
+                // A sideways swipe owns the page: any first points of a lift go at once.
+                endPreLift(animated: false, reason: "sideways")
                 if rules.barSwipeSwitchesTabs || swipe != nil {
                     beginTabSwipe()
                 } else {
@@ -130,17 +156,29 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 mode = .gallery
                 galleryLatch.reset()
                 Haptic.threshold.prepare(in: view)
+                // The first points already moved the page (`preLift`): the transition takes it from
+                // there, at the finger's travel since the lift began, in the same frame.
+                let lifted = handOverPreLift(at: pan.location(in: view))
                 galleryTransition = browser.presentGallery(source: "swipe", interactive: true)
-                // The page starts from rest under the finger, as a scroll view's content does:
-                // the travel the recognizer needed to begin (about 10 pt) is not the page's. With
-                // it, the first update moved the page that far in one frame.
-                pan.setTranslation(.zero, in: view)
+                if let lifted {
+                    pan.setTranslation(lifted, in: view)
+                    // The transition's first frame is the finger's, not the page at rest.
+                    trackGallery(lifted)
+                } else {
+                    // The page starts from rest under the finger, as a scroll view's content does:
+                    // the travel the recognizer needed to begin (about 10 pt) is not the page's.
+                    // With it, the first update moved the page that far in one frame.
+                    pan.setTranslation(.zero, in: view)
+                }
                 // The page's bar follows the page after the finger lets go too: one progress
                 // moves both, in the same frame, to the end of the run.
                 galleryTransition?.onProgress = { [weak browser] in browser?.setChromeGalleryProgress($0) }
             } else {
+                endPreLift(animated: false, reason: "bump")
                 beginBump(vertical: true)
             }
+            // The first points end with the pan's start whatever it became (a top bar's nothing).
+            endPreLift(animated: true, reason: "pan")
         case .changed:
             switch mode {
             case .tabs: track(startOffset + direction * translation.x)
@@ -179,6 +217,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let browser, let transition = galleryTransition else { return }
         galleryTransition = nil
         let opens = transition.release(velocity: velocity) == .gallery
+        // The swipe is known: the taught motion retires for good.
+        if opens { browser.switcherHint.swipeOpenedSwitcher() }
         // Already announced while the finger was down: silent. A flick that opened it without
         // ever arming commits with a tap as the spring starts; armed and flicked back, a tick.
         if opens != galleryLatch.isArmed { (opens ? Haptic.tap : Haptic.selection).play(in: browser.view) }
@@ -191,6 +231,155 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         } else {
             browser.setChromeHiddenForGallery(opens, animated: true, staggered: false)
         }
+    }
+
+    // MARK: Swipe up: the first points (the phone bar)
+
+    /// A finger came down on the phone bar or the grabber's zone: it may lift the page.
+    func barTouchDown(_ touch: UITouch) {
+        guard let browser else { return }
+        // A finger ends the taught motion at once: the page goes back to rest, the finger's next.
+        if preLift?.isHint == true { return endPreLift(animated: true, reason: "touch") }
+        endPreLift(animated: false, reason: "down")
+        guard preLiftAllowed(browser) else { return }
+        preLift = PreLift(start: touch.location(in: browser.view))
+    }
+
+    /// The finger moved before the pan began: past the start line, upward more than sideways, the
+    /// page follows it by the swipe's pose; sideways, down or back over the line before lifting,
+    /// it is not a swipe up and nothing moves.
+    func barTouchMoved(_ touch: UITouch) {
+        guard let browser, var lift = preLift, !lift.isHint, mode == .none else { return }
+        // Anything that took the screen or the bar since the finger came down ends it.
+        guard preLiftAllowed(browser) else { return endPreLift(animated: true, reason: "state") }
+        let point = touch.location(in: browser.view)
+        let delta = CGPoint(x: point.x - lift.start.x, y: point.y - lift.start.y)
+        let line = CGFloat(FixedChoices.barPreLiftStart)
+        guard let anchor = lift.anchor else {
+            if -delta.y >= line, abs(delta.y) > abs(delta.x) {
+                lift.anchor = point
+                // A return still settling from the last lift is the finger's now: no spring under it.
+                browser.pageClip.layer.removeAllAnimations()
+                lift.page = browser.pageClip.convert(browser.pageClip.bounds, to: browser.view)
+                lift.card = SwitcherPreview.estimatedCard(for: lift.page)
+                lift.interval = Signposts.signposter.beginInterval(lift.name)
+                preLift = lift
+            } else if abs(delta.x) >= line || delta.y >= line {
+                // A sideways swipe, a tap's slide, a scroll down: never a lift.
+                preLift = nil
+            }
+            return
+        }
+        applyPreLift(CGPoint(x: point.x - anchor.x, y: point.y - anchor.y), lift: lift, browser: browser)
+    }
+
+    /// The last finger lifted (or a menu took the touch) before the pan began.
+    func barTouchesEnded() {
+        endPreLift(animated: true, reason: "lift")
+    }
+
+    /// The first points run only where the swipe up runs from the bar: the phone bar, expanded and
+    /// at rest (never mid-collapse), nothing over it, and the switcher with a card to show. Not
+    /// under Reduce Motion, where the swipe moves nothing until it lands.
+    private func preLiftAllowed(_ browser: BrowserViewController) -> Bool {
+        browser.usesSingleRow && !browser.chromeOnTop && !Motion.prefersCrossfade && swipe == nil
+            && browser.collapseProgress == 0 && browser.acceptsBarGestures && browser.rules.swipeUpOpensGallery
+            && galleryTransition == nil
+    }
+
+    /// The page at the swipe's pose for `translation` (from the lift's start), and the bar faded
+    /// and lowered with it, as the running swipe does (`setChromeGalleryProgress`). Transform and
+    /// alpha only, set as the finger moves: nothing runs between the finger and the page.
+    private func applyPreLift(_ translation: CGPoint, lift: PreLift, browser: BrowserViewController) {
+        let frame = SwitcherPreview.pageFrame(
+            translation: translation, page: lift.page, card: lift.card, topOvershoot: Motion.galleryHeldTopOvershoot
+        )
+        let scale = frame.width / max(1, lift.page.width)
+        UIView.performWithoutAnimation {
+            browser.pageClip.transform = CGAffineTransform(
+                translationX: frame.midX - lift.page.midX, y: frame.midY - lift.page.midY
+            ).scaledBy(x: scale, y: scale)
+            browser.setChromeGalleryProgress(
+                SwitcherPreview.progress(translationY: translation.y, pageHeight: lift.page.height)
+            )
+        }
+    }
+
+    /// The pan began as the swipe up: the page goes back to rest in the same frame the transition
+    /// draws it at the finger, and the pan carries on from the lift's travel. Nil when nothing was
+    /// lifted (the pan starts from zero, as before).
+    private func handOverPreLift(at point: CGPoint) -> CGPoint? {
+        guard let lift = preLift, !lift.isHint, let anchor = lift.anchor, let browser else {
+            preLift = nil
+            return nil
+        }
+        preLift = nil
+        UIView.performWithoutAnimation { browser.pageClip.transform = .identity }
+        if let interval = lift.interval { Signposts.signposter.endInterval(lift.name, interval, "swipe") }
+        return CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
+    }
+
+    /// The touch was not a swipe up after all (a tap, a long press, a sideways swipe, a scroll, a
+    /// sheet): the page and the bar go back to rest on the spring of a card swiped up short of its
+    /// mark (`Motion.cardReturn`), or at once where something else takes the page now.
+    func endPreLift(animated: Bool, reason: StaticString) {
+        guard let lift = preLift else { return }
+        preLift = nil
+        if lift.isHint { stopHintLink(shown: reason.description == "shown") }
+        guard lift.anchor != nil, let browser else { return }
+        if let interval = lift.interval { Signposts.signposter.endInterval(lift.name, interval, "\(reason)") }
+        let clip = browser.pageClip
+        let restore = {
+            clip.transform = .identity
+            browser.setChromeGalleryProgress(0)
+        }
+        if animated, clip.window != nil {
+            Motion.animate(Motion.cardReturn, changes: restore)
+        } else {
+            UIView.performWithoutAnimation(restore)
+        }
+    }
+
+    // MARK: The taught motion
+
+    /// The swipe up's first points with no finger: the page lifts `FixedChoices.switcherHintLift`
+    /// as a finger would lift it, by the same pose and the same code (`applyPreLift`), then goes
+    /// back on the same return spring (`SwitcherHint`; lead, 2026-12-11). False when the bar is not
+    /// where a swipe up could start now. `ended` says whether it ran to its top (else something
+    /// cut it short: a finger, the bar moving, a sheet).
+    func playHint(ended: @escaping (Bool) -> Void) -> Bool {
+        guard let browser, preLift == nil, mode == .none, preLiftAllowed(browser), browser.view.window != nil else { return false }
+        var lift = PreLift(start: .zero)
+        lift.isHint = true
+        lift.anchor = .zero
+        lift.page = browser.pageClip.convert(browser.pageClip.bounds, to: browser.view)
+        lift.card = SwitcherPreview.estimatedCard(for: lift.page)
+        lift.interval = Signposts.signposter.beginInterval(lift.name)
+        preLift = lift
+        hintEnded = ended
+        hintStart = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(hintFrame(_:)))
+        link.add(to: .main, forMode: .common)
+        hintLink = link
+        return true
+    }
+
+    @objc private func hintFrame(_ link: CADisplayLink) {
+        guard let browser, let lift = preLift, lift.isHint else { return stopHintLink(shown: false) }
+        guard preLiftAllowed(browser) else { return endPreLift(animated: true, reason: "state") }
+        let t = min(1, max(0, (link.targetTimestamp - hintStart) / FixedChoices.switcherHintRise))
+        // An ease out, as a finger's lift slows to its height.
+        let eased = 1 - pow(1 - t, 3)
+        applyPreLift(CGPoint(x: 0, y: -CGFloat(FixedChoices.switcherHintLift * eased)), lift: lift, browser: browser)
+        if t >= 1 { endPreLift(animated: true, reason: "shown") }
+    }
+
+    private func stopHintLink(shown: Bool) {
+        hintLink?.invalidate()
+        hintLink = nil
+        let ended = hintEnded
+        hintEnded = nil
+        ended?(shown)
     }
 
     // MARK: Nothing there: the bump

@@ -315,6 +315,8 @@ extension BrowserViewController {
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
             applyPillMorphScale(p)
             if buttonBar.superview != nil { buttonBar.alpha = barAlpha }
+            // The grabber goes with the capsules it sits among.
+            grabber.body.alpha = barAlpha
         case .sheet:
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
             applyPillMorphScale(p)
@@ -322,6 +324,8 @@ extension BrowserViewController {
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
+            grabber.body.transform = buttonBar.transform
+            grabber.body.alpha = barAlpha
         }
     }
 
@@ -345,6 +349,7 @@ extension BrowserViewController {
     /// The bar's buttons back at their top bar place (the sheet's ride no longer applies).
     private func restoreTopBarButtons() {
         buttonBar.transform = .identity
+        grabber.body.transform = .identity
     }
 
     // MARK: Dismissing

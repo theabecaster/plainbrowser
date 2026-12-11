@@ -46,7 +46,7 @@ func TestAPushMovedByAnAdoptionDuringItsRunGoes(t *testing.T) {
 // takes turns on the floor's one lock, never in a cycle: the second waits
 // for the first to commit, then lands, and the floor ends at the higher
 // revision.
-func TestCommentDecisionDeletionsDoNotWaitOnEachOther(t *testing.T) {
+func TestCommentDecisionDeletionsTakeTurnsOnTheFloor(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
 	ca, cb := e.post(ana, "held once"), e.post(ben, "held, restored, held")

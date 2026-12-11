@@ -2977,8 +2977,11 @@ final class HostLabel: UILabel {
                    leadWidth: leadWidth(scale), scale: scale, fades: width > ceil(room) + 0.5, natural: natural)
     }
 
-    /// One line of `text` as `draw(at:)` sets it: its height and its baseline below its top (the
-    /// line's tallest font or symbol sets both).
+    /// One line of `text` as `draw(at:)` sets it: its height as UIKit measures it (the height a
+    /// label centres, so a line drawn here lies where a stock label draws it), and its baseline
+    /// below its top (the line's tallest font or symbol sets both). The layout's line fragment is
+    /// taller than that by the space it keeps below the text: centring the fragment drew the line
+    /// a point above a stock label's.
     private static func line(of text: NSAttributedString) -> (height: CGFloat, baseline: CGFloat) {
         let storage = NSTextStorage(attributedString: text)
         let layout = NSLayoutManager()
@@ -2988,8 +2991,7 @@ final class HostLabel: UILabel {
         storage.addLayoutManager(layout)
         layout.ensureLayout(for: container)
         guard layout.numberOfGlyphs > 0 else { return (text.size().height, 0) }
-        let fragment = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
-        return (fragment.height, layout.location(forGlyphAt: layout.numberOfGlyphs - 1).y)
+        return (text.size().height, layout.location(forGlyphAt: layout.numberOfGlyphs - 1).y)
     }
 
     /// `text` with every font given (the label's where a range has none) at `scale` of its size.

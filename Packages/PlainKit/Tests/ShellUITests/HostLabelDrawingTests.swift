@@ -61,7 +61,9 @@ struct HostLabelDrawingTests {
             if most > Self.tolerance {
                 Attachment.record(try #require(ours.pngData()), named: "\(name)-\(Int(scale))x-host-label.png")
                 Attachment.record(try #require(theirs.pngData()), named: "\(name)-\(Int(scale))x-stock-label.png")
-                Attachment.record(label.headMappingsForTest.joined(separator: "\n"), named: "\(name)-\(Int(scale))x-mappings.txt")
+                let measures = "frame \(frame) line height \(drawing.height) baseline \(drawing.baseline) size \(text.size()) "
+                    + "stock text rect \(stock.textRect(forBounds: frame, limitedToNumberOfLines: 1)) line origin \(label.lineOrigin)"
+                Attachment.record(([measures] + label.headMappingsForTest).joined(separator: "\n"), named: "\(name)-\(Int(scale))x-mappings.txt")
             }
             #expect(ink > 0.3, "\(name) at \(scale)x: the stock label drew \(ink) ink")
             #expect(most <= Self.tolerance, "\(name) at \(scale)x: \(most) from a stock label's pixels")

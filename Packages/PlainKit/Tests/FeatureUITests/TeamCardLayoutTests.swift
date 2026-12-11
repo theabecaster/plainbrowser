@@ -91,8 +91,8 @@ import UIKit
         }
     }
 
-    /// The consent card's Privacy Policy link sits on those words, inside the card's words, at
-    /// every size and width; VoiceOver reaches it right after the words; a tap asks for the policy.
+    /// The consent card's small Privacy Policy link sits under the card's words, on its own words,
+    /// at every size and width; VoiceOver reaches it right after the words; a tap asks for the policy.
     @Test func theConsentCardLinksThePrivacyPolicy() throws {
         for category in sizes {
             let fonts = ChatFonts(category: category)
@@ -107,9 +107,10 @@ import UIKit
                 #expect(link.accessibilityTraits.contains(.link) && link.accessibilityLabel == TeamWording.consentLink)
                 let words = body.convert(body.bounds, to: card)
                 let frame = link.convert(link.bounds, to: card)
-                #expect(frame.width > 0 && words.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame) in \(words) at \(where_)")
-                // The words end the card's text: the link is on its last line or two.
-                #expect(words.maxY - frame.maxY <= fonts.cardCaption.lineHeight, "\(where_)")
+                #expect(frame.width > 0 && frame.minY >= words.maxY, "under the words: \(frame) after \(words) at \(where_)")
+                #expect(card.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "inside the card: \(frame) at \(where_)")
+                let yes = try #require(card.controls.last)
+                #expect(frame.maxY <= yes.convert(yes.bounds, to: card).minY, "above the buttons: \(where_)")
                 var asked: TeamCardAction?
                 card.onAction = { asked = $0 }
                 link.sendActions(for: .touchUpInside)

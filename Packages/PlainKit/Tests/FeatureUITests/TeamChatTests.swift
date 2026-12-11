@@ -915,15 +915,12 @@ import Testing
         #expect(!recorder.kinds().contains("team_device"))
     }
 
-    /// The card says Plain's AI, no provider's name and not "AI provider" (owner, 2026-12-10), and
-    /// stays true: "who processes it" says someone else does, and the card links the privacy
-    /// policy, which names them. The device sentence is the owner's.
+    /// The card's words are the owner's (2026-12-10): Plain's AI, no provider's name and not "AI
+    /// provider", no policy in the words; the small Privacy Policy link sits under them.
     @Test func theConsentCardSaysPlainsAIAndLinksThePolicy() {
-        let body = TeamWording.consentBody
-        #expect(body.hasPrefix("Plain's AI can answer here from Plain's help."))
-        #expect(body.contains("If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language."))
-        #expect(body.hasSuffix("The \(TeamWording.consentLink) says who processes it and what is kept."))
-        #expect(!body.localizedCaseInsensitiveContains("provider"))
-        #expect(!body.contains("days") && !body.contains("train"))
+        #expect(TeamWording.consentBody == "Plain's AI here. OK if I read your question and the last day of this chat?")
+        #expect(TeamWording.consentLink == "Privacy Policy" && TeamWording.consentYes == "Sure" && TeamWording.noThanks == "No Thanks")
+        #expect(!TeamWording.consentBody.localizedCaseInsensitiveContains("provider"))
+        #expect(!TeamWording.consentBody.contains("Privacy Policy"))
     }
 }

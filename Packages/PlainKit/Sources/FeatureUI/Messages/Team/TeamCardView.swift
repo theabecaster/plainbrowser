@@ -197,6 +197,8 @@ nonisolated enum TeamCardMetrics {
         var height: CGFloat
         var title: CGRect
         var body: CGRect
+        /// The small Privacy Policy link, its own line under the words (owner, 2026-12-10).
+        var policy: CGRect
         var buttons: CGRect
     }
 
@@ -211,15 +213,17 @@ nonisolated enum TeamCardMetrics {
         let title = CGRect(x: pad, y: pad, width: inner, height: 0)
         let text = TeamWording.consentBody
         let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
+        let policy = CGRect(x: pad, y: body.maxY + gap / 2, width: inner,
+                            height: ChatMeasurer.height(of: TeamWording.consentLink, font: fonts.cardMeta, width: inner))
         // The buttons' room, which the answer ("AI Answers: On") takes over once given.
         let buttons = CGRect(
-            x: pad, y: body.maxY + gap * 2, width: inner,
+            x: pad, y: policy.maxY + gap * 2, width: inner,
             height: max(
-                buttons(quiet: TeamWording.noThanks, filled: TeamWording.continueTitle, width: inner, fonts: fonts).height,
+                buttons(quiet: TeamWording.noThanks, filled: TeamWording.consentYes, width: inner, fonts: fonts).height,
                 card.answer.map { ChatMeasurer.height(of: consentState($0), font: fonts.cardMeta, width: inner) } ?? 0
             )
         )
-        return Consent(height: buttons.maxY + pad, title: title, body: body, buttons: buttons)
+        return Consent(height: buttons.maxY + pad, title: title, body: body, policy: policy, buttons: buttons)
     }
 
     struct Device {
@@ -607,12 +611,15 @@ final class TeamReportCard: UIView {
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
 }
 
-/// The one moment the person decides about AI answers (§10.5), in the chat, not a modal. Its
-/// words end with the Privacy Policy, a link: the policy names the provider (owner, 2026-12-10).
+/// The one moment the person decides about AI answers (§10.5), in the chat, not a modal. Under
+/// its words, a small Privacy Policy link (owner, 2026-12-10): the policy names who processes
+/// questions and what is kept.
 final class TeamConsentCardView: UIView {
     var onAction: ((TeamCardAction) -> Void)?
     private let title = UILabel()
     private let body = UILabel()
+    /// Draws the link's words; `policy` over it takes the taps.
+    private let policyWords = UILabel()
     private let state = UILabel()
     private let no = TeamCapsule(filled: false)
     private let yes = TeamCapsule(filled: true)
@@ -630,36 +637,32 @@ final class TeamConsentCardView: UIView {
         body.numberOfLines = 0
         state.numberOfLines = 0
         state.textColor = Palette.inkSecondary
-        for view in [title, body, state, no, yes, policy] { addSubview(view) }
+        policyWords.numberOfLines = 0
+        policyWords.isAccessibilityElement = false
+        for view in [title, body, policyWords, state, no, yes, policy] { addSubview(view) }
         no.addAction(UIAction { [weak self] _ in self?.onAction?(.consent(false)) }, for: .touchUpInside)
         yes.addAction(UIAction { [weak self] _ in self?.onAction?(.consent(true)) }, for: .touchUpInside)
         policy.addAction(UIAction { [weak self] _ in self?.onAction?(.privacy) }, for: .touchUpInside)
         // A press dims the link's words, as a button's title dims.
         policy.onHighlight = { [weak self] pressed in
             guard let self, let fonts = self.fonts else { return }
-            self.body.attributedText = Self.text(fonts: fonts, in: self, pressed: pressed)
+            self.policyWords.attributedText = Self.link(fonts: fonts, in: self, pressed: pressed)
         }
         no.accessibilityIdentifier = "team.consent.no"
         yes.accessibilityIdentifier = "team.consent.yes"
         policy.accessibilityIdentifier = "team.consent.privacy"
     }
 
-    /// The card's words, the link in the accent and underlined. The alignment is set, not natural,
-    /// so the link's rects (`TeamTextLink.rects`) are found where the label draws them.
-    static func text(fonts: ChatFonts, in view: UIView, pressed: Bool = false) -> NSAttributedString {
+    /// The link's words: small, in the accent, underlined. The alignment is set, not natural, so
+    /// the link's rects (`TeamTextLink.rects`) are found where the label draws them.
+    static func link(fonts: ChatFonts, in view: UIView, pressed: Bool = false) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.alignment = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
-        let text = NSMutableAttributedString(string: TeamWording.consentBody, attributes: [
-            .font: fonts.cardCaption, .foregroundColor: Palette.ink, .paragraphStyle: style,
+        return NSAttributedString(string: TeamWording.consentLink, attributes: [
+            .font: fonts.cardMeta, .paragraphStyle: style, .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .foregroundColor: Palette.accentOnPaper.withAlphaComponent(pressed ? 0.5 : 1),
         ])
-        text.addAttributes([
-            .foregroundColor: Palette.accentOnPaper.withAlphaComponent(pressed ? 0.5 : 1), .underlineStyle: NSUnderlineStyle.single.rawValue,
-        ], range: linkRange)
-        return text
     }
-
-    /// Where the link's words are in the card's words.
-    static var linkRange: NSRange { (TeamWording.consentBody as NSString).range(of: TeamWording.consentLink) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -667,13 +670,17 @@ final class TeamConsentCardView: UIView {
     func show(_ card: TeamConsentCard, metrics: TeamCardMetrics.Consent, fonts: ChatFonts) {
         title.isHidden = true
         self.fonts = fonts
-        body.attributedText = Self.text(fonts: fonts, in: self)
+        body.font = fonts.cardCaption
+        body.text = TeamWording.consentBody
         body.frame = metrics.body
-        policy.place(TeamTextLink.rects(of: Self.linkRange, in: body.attributedText ?? NSAttributedString(), width: metrics.body.width),
-                     over: body, title: TeamWording.consentLink)
+        let words = Self.link(fonts: fonts, in: self)
+        policyWords.attributedText = words
+        policyWords.frame = metrics.policy
+        policy.place(TeamTextLink.rects(of: NSRange(location: 0, length: words.length), in: words, width: metrics.policy.width),
+                     over: policyWords, title: TeamWording.consentLink)
         no.set(TeamWording.noThanks, font: fonts.cardCaption)
-        yes.set(TeamWording.continueTitle, font: fonts.cardAuthor)
-        layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.continueTitle, in: metrics.buttons, fonts: fonts)
+        yes.set(TeamWording.consentYes, font: fonts.cardAuthor)
+        layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.consentYes, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardMeta
         state.frame = metrics.buttons
         state.textAlignment = trailing(in: self)
@@ -691,7 +698,7 @@ final class TeamConsentCardView: UIView {
         }
         no.isEnabled = open
         yes.isEnabled = open
-        // The link right after the words it is in, then the buttons: VoiceOver reaches each.
+        // The link right after the words it is under, then the buttons: VoiceOver reaches each.
         accessibilityElements = open ? [body, policy, no, yes] : [body, policy, state]
     }
 

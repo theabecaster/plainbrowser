@@ -1163,13 +1163,15 @@ nonisolated public enum TeamWording {
     public static let reportTitle = "Send to Abe"
     public static let reportFooter = "He gets this by email and may reply here."
     public static let consentTitle = "Answers with AI"
-    public static let continueTitle = "Continue"
+    /// The consent card's yes, in Plain Team's voice (owner, 2026-12-10: casual, short).
+    public static let consentYes = "Sure"
     public static let noThanks = "No Thanks"
     public static let aiAnswers = "AI Answers"
 
-    // Device details on request (docs/research/team-assistant-next.md §2). Every string below is a
-    // draft: pending owner approval (2026-12-10). Plain Team's server holds the same ask lines
-    // (tools/plain-friends/assist/device.go, deviceAskLines); its test reads them here.
+    // Device details on request (docs/research/team-assistant-next.md §2). The ask lines are in
+    // Plain Team's casual voice (owner, 2026-12-10); the card under them shows every detail that
+    // would go. Plain Team's server holds the same ask lines (tools/plain-friends/assist/device.go,
+    // deviceAskLines); its test reads them here.
     public static let share = "Share"
     public static let notNow = "Not Now"
     public static let shared = "Shared"
@@ -1178,22 +1180,22 @@ nonisolated public enum TeamWording {
     /// The ask's fixed line for its reason, in the question's language (English or Spanish).
     public static func deviceAsk(_ reason: TeamDeviceReason, lang: String) -> String {
         switch (reason, lang == "es") {
-        case (.version, false): "To check this for your version, can I see these details?"
-        case (.version, true): "Para comprobarlo en tu versión, ¿puedo ver estos datos?"
-        case (.screen, false): "It depends on your device. Can I see these details?"
+        case (.version, false): "Can I see these? Then I can check your version."
+        case (.version, true): "¿Puedo ver estos datos? Así lo miro en tu versión."
+        case (.screen, false): "Depends on your device. Can I see these?"
         case (.screen, true): "Depende de tu dispositivo. ¿Puedo ver estos datos?"
-        case (.problem, false): "To look into this, can I see these details?"
-        case (.problem, true): "Para revisarlo, ¿puedo ver estos datos?"
+        case (.problem, false): "Can I see these? They'll help me look into it."
+        case (.problem, true): "¿Puedo ver estos datos? Me ayudan a revisarlo."
         }
     }
 
-    /// The consent card's words (§10.5). Plain's own AI to the person: no provider's name and not
-    /// the words "AI provider" (owner, 2026-12-10: "just our own internal AI agent"). Still true:
-    /// "who processes it" says someone else does, and the privacy policy `consentLink` opens names
-    /// the processor and what it keeps. The device sentence is the owner's (2026-12-10). The rest
-    /// is a draft: pending owner approval (2026-12-10).
-    public static let consentBody = "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept."
-    /// The link in `consentBody`: the words that open the privacy policy.
+    /// The consent card's words (§10.5), approved by the owner verbatim (2026-12-10: "short like a
+    /// cool company employee DMing you"). Plain's own AI: no provider's name, not the words "AI
+    /// provider". Under them, the small `consentLink`; the policy names who processes questions and
+    /// what is kept. The device details are not here: the device card asks at that moment and
+    /// shows its four rows.
+    public static let consentBody = "Plain's AI here. OK if I read your question and the last day of this chat?"
+    /// The small link under `consentBody`: the words that open the privacy policy.
     public static let consentLink = "Privacy Policy"
 
 }

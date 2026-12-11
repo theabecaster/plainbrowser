@@ -76,6 +76,10 @@ extension XCUIApplication {
             // page still loading (codex review, 2026-12-10).
             typeKey(".", modifierFlags: .command)
             if keyboards.firstMatch.waitForNonExistence(timeout: 3) { return }
+            // Beside a side pane (the Duo's inner screen) XCTest finds no hit point for Cancel,
+            // and the key and the tap outside left the field open (the row swipe's failure,
+            // 2026-12-11): Cancel's middle, through the window.
+            if cancel.exists, showsInWindow(cancel) { return tapMiddle(of: cancel) }
             tapOutsideOverlay()
         } else {
             tapOutsideOverlay()

@@ -293,6 +293,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertTrue(chat.waitFor(timeout: 30), "the chat beside the page")
         if app.keyboards.firstMatch.exists {
             app.closeSearchSheet()
+            // The chat moves as the keyboard leaves: the card is found once it has.
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the search sheet closed")
             pause(1)
         }
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch

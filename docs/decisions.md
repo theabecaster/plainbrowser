@@ -15384,8 +15384,9 @@ the iPad.
      ("Tabs", the tab count as its value, the tabs menu as its actions).
   2. **Show All Tabs in the page sheet** (`ControlRules.moreShowAllTabs`, chip "All Tabs" beside New
      Tab): the full-size way in that is neither a gesture nor a short target. The tabs menu's words.
-  3. **The taught swipe up** (docs/ui-motion.md §4.6): the swipe's own first points shown a few
-     times at a calm moment, never again once a swipe has opened the switcher.
+  3. **The taught swipe up** (docs/ui-motion.md §4.6): the swipe's own transition shown a few
+     times at a calm moment, the switcher showing behind the page as it lifts (a bare gap taught
+     nothing, lead 2026-12-11), never again once a swipe has opened the switcher.
   The swipe up itself now answers the finger from 3 pt of travel (before the pan's own ~10 pt
   start), so the first movement shows where it leads.
 - **The grabber's touch zone covers no live page.** The lead's rule: no patch of live page may stop

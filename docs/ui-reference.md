@@ -236,7 +236,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
   gaps between capsules, so they float apart.
 - **The phone bar's tabs slot is a grabber, not a button** (owner, 2026-12-11; docs/state-rules.md,
   "The phone bar"): the system sheet grabber's capsule (36 by 5 pt, `Palette.sheetGrabber`) on
-  the pill's top edge, on the bar's own paper ground, in a 20 pt band the page's inset already
+  the pill's top edge, centred on the window as the home indicator is (it never moves, Forward's
+  arrival included), on the bar's own paper ground, in a 20 pt band the page's inset already
   leaves to the bar. It says "this pulls up" with no words. A tap opens the switcher, a hold the
   tabs menu, a swipe up the switcher; a drag down or sideways from it scrolls the page. The page
   sheet's Show All Tabs is the full-size way in. The Duo's bars and the top bar keep Tabs.

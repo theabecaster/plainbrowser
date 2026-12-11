@@ -545,15 +545,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             barSpansRow,
         ]
         NSLayoutConstraint.activate(buttonBarConstraints)
-        // The grabber's band: on the pill's top edge, as wide as the pill (88 pt at least), its
-        // height the band the expanded bar keeps above the pill (`ChromeGeometry.topBand`). From the
-        // pill's laid-out frame: the collapse moves it by transform (`applyCollapse`).
+        // The grabber's band: on the pill's top edge, its height the band the expanded bar keeps
+        // above the pill (`ChromeGeometry.topBand`), as wide as the pill (88 pt at least). Centred
+        // on the window's centre line, as the home indicator is, never on the pill: Forward's
+        // arrival moves the pill's leading end and the grabber stays put (lead, 2026-12-11). The
+        // collapse moves it by transform (`applyCollapse`).
         let grabberWide = grabber.widthAnchor.constraint(equalTo: pill.widthAnchor)
         grabberWide.priority = .defaultHigh
         NSLayoutConstraint.activate([
             grabber.bottomAnchor.constraint(equalTo: pill.topAnchor),
             grabber.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.phoneBarGrabberBand)),
-            grabber.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
+            grabber.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             grabber.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(FixedChoices.phoneBarGrabberMinZoneWidth)),
             grabberWide,
         ])
@@ -1567,7 +1569,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.barTranslation(progress: progress))
         let barAlpha = usesSingleRow ? ChromeGeometry.phoneBarCapsulesAlpha(progress: progress) : ChromeGeometry.barAlpha(progress: progress)
         if !isEditingAddress { buttonBar.alpha = barAlpha }
-        if usesSingleRow { applyGrabberCollapse(progress, pillMove: pillMove, centring: centring, capsulesAlpha: barAlpha) }
+        if usesSingleRow { applyGrabberCollapse(progress, pillMove: pillMove, capsulesAlpha: barAlpha) }
     }
 
     func expandChrome(animated: Bool) {

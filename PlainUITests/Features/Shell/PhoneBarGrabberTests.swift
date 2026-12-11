@@ -93,6 +93,20 @@ final class PhoneBarGrabberTests: XCTestCase {
         backToThePage(app, heading: "Page A")
     }
 
+    /// The band's tap is reliable: ten taps in a row each open the switcher (the band's height is
+    /// judged on it, lead 2026-12-11). Centred on the window, as the home indicator is.
+    func testGrabberTapIsReliable() throws {
+        let app = try launch()
+        try open(app, "/a", "Page A")
+        let window = app.windows.firstMatch.frame
+        XCTAssertEqual(grabber(app).frame.midX, window.midX, accuracy: 1, "centred on the window")
+        for round in 1...10 {
+            grabber(app).tap()
+            XCTAssertTrue(gallery.waitFor(timeout: 5), "tap \(round) opened the switcher")
+            backToThePage(app, heading: "Page A")
+        }
+    }
+
     /// A swipe up that starts on the grabber is the swipe up: the page follows from its first
     /// points, the swipe takes it over, the switcher opens.
     func testSwipeUpFromTheGrabberOpensTheSwitcher() throws {

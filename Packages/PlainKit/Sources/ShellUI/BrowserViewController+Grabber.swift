@@ -61,14 +61,15 @@ extension BrowserViewController {
     }
 
     /// The grabber through the bar's collapse (`applyCollapse`): it fades with the capsules over the
-    /// collapse's first third and rides on the pill's top edge. Transform and alpha only, on its
-    /// drawing: its frame, and the pill's, never change mid-scroll.
-    func applyGrabberCollapse(_ progress: CGFloat, pillMove: (translationY: CGFloat, scale: CGFloat), centring: CGFloat, capsulesAlpha: CGFloat) {
+    /// collapse's first third and goes down with the pill's top edge, never sideways (it is
+    /// centred on the window, not the pill). Transform and alpha only, on its drawing: its frame,
+    /// and the pill's, never change mid-scroll.
+    func applyGrabberCollapse(_ progress: CGFloat, pillMove: (translationY: CGFloat, scale: CGFloat), capsulesAlpha: CGFloat) {
         guard !isEditingAddress else { return }
         // The pill scales about its centre: its top edge moves by its translation and half the
         // height it lost.
         let topShift = pillMove.translationY + ChromeGeometry.pillHeight * (1 - pillMove.scale) / 2
-        let transform = progress == 0 ? .identity : CGAffineTransform(translationX: centring, y: topShift)
+        let transform = progress == 0 ? .identity : CGAffineTransform(translationX: 0, y: topShift)
         if grabber.body.transform != transform { grabber.body.transform = transform }
         if grabber.body.alpha != capsulesAlpha { grabber.body.alpha = capsulesAlpha }
     }

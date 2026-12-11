@@ -7,9 +7,9 @@ import UIKit
 import WebEngine
 
 /// The taught swipe up (lead, 2026-12-11; docs/ui-motion.md, "The taught swipe up"): the first time
-/// there is somewhere to switch to, the page lifts a little toward its card and settles back, as a
-/// finger on the bar would move it (`TabSwipe.playHint`, the swipe's own first points). Form and
-/// motion, never words.
+/// there is somewhere to switch to, the page starts toward its card with the switcher showing
+/// behind it, then settles back, as a swipe up let go early does (`TabSwipe.playHint`, the swipe's
+/// own transition: a bare gap behind the page would teach nothing). Form and motion, never words.
 ///
 /// It arms when another tab opens while a page shows (a link opened in the background, the first
 /// moment the switcher has a second card). It runs once the screen has been calm for

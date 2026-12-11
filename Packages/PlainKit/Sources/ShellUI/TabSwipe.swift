@@ -55,14 +55,16 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         var page: CGRect = .zero
         var card: CGRect = .zero
         var interval: OSSignpostIntervalState?
-        /// The taught motion's lift (`playHint`): no finger, the same pose.
-        var isHint = false
-        var name: StaticString { isHint ? Signposts.switcherHint : Signposts.barPreLift }
     }
-    /// Drives the taught motion's lift, frame by frame (`playHint`).
-    private var hintLink: CADisplayLink?
-    private var hintStart: CFTimeInterval = 0
-    private var hintEnded: ((Bool) -> Void)?
+    /// The taught swipe up while it runs (`playHint`): the swipe's own transition, no finger.
+    private var hint: Hint?
+
+    private struct Hint {
+        let link: CADisplayLink
+        let start: CFTimeInterval
+        let interval: OSSignpostIntervalState
+        let ended: (Bool) -> Void
+    }
 
     /// One swipe from a tab toward a neighbour, kept while the page settles so a finger can grab it.
     private final class Swipe {
@@ -238,8 +240,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// A finger came down on the phone bar or the grabber's zone: it may lift the page.
     func barTouchDown(_ touch: UITouch) {
         guard let browser else { return }
-        // A finger ends the taught motion at once: the page goes back to rest, the finger's next.
-        if preLift?.isHint == true { return endPreLift(animated: true, reason: "touch") }
+        // A finger ends the taught motion at once: the page goes back to its place, the finger's next.
+        if hint != nil { return endHint(reason: "touch") }
         endPreLift(animated: false, reason: "down")
         guard preLiftAllowed(browser) else { return }
         preLift = PreLift(start: touch.location(in: browser.view))
@@ -249,7 +251,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// page follows it by the swipe's pose; sideways, down or back over the line before lifting,
     /// it is not a swipe up and nothing moves.
     func barTouchMoved(_ touch: UITouch) {
-        guard let browser, var lift = preLift, !lift.isHint, mode == .none else { return }
+        guard let browser, var lift = preLift, mode == .none else { return }
         // Anything that took the screen or the bar since the finger came down ends it.
         guard preLiftAllowed(browser) else { return endPreLift(animated: true, reason: "state") }
         let point = touch.location(in: browser.view)
@@ -262,7 +264,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 browser.pageClip.layer.removeAllAnimations()
                 lift.page = browser.pageClip.convert(browser.pageClip.bounds, to: browser.view)
                 lift.card = SwitcherPreview.estimatedCard(for: lift.page)
-                lift.interval = Signposts.signposter.beginInterval(lift.name)
+                lift.interval = Signposts.signposter.beginInterval(Signposts.barPreLift)
                 preLift = lift
                 BarLog.record("lift")
             } else if abs(delta.x) >= line || delta.y >= line {
@@ -311,13 +313,13 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// draws it at the finger, and the pan carries on from the lift's travel. Nil when nothing was
     /// lifted (the pan starts from zero, as before).
     private func handOverPreLift(at point: CGPoint) -> CGPoint? {
-        guard let lift = preLift, !lift.isHint, let anchor = lift.anchor, let browser else {
+        guard let lift = preLift, let anchor = lift.anchor, let browser else {
             preLift = nil
             return nil
         }
         preLift = nil
         UIView.performWithoutAnimation { browser.pageClip.transform = .identity }
-        if let interval = lift.interval { Signposts.signposter.endInterval(lift.name, interval, "swipe") }
+        if let interval = lift.interval { Signposts.signposter.endInterval(Signposts.barPreLift, interval, "swipe") }
         BarLog.record("swipe")
         return CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
     }
@@ -328,9 +330,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     func endPreLift(animated: Bool, reason: StaticString) {
         guard let lift = preLift else { return }
         preLift = nil
-        if lift.isHint { stopHintLink(shown: reason.description == "shown") }
         guard lift.anchor != nil, let browser else { return }
-        if let interval = lift.interval { Signposts.signposter.endInterval(lift.name, interval, "\(reason)") }
+        if let interval = lift.interval { Signposts.signposter.endInterval(Signposts.barPreLift, interval, "\(reason)") }
         BarLog.record("rest-\(reason)")
         let clip = browser.pageClip
         let restore = {
@@ -346,45 +347,55 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: The taught motion
 
-    /// The swipe up's first points with no finger: the page lifts `FixedChoices.switcherHintLift`
-    /// as a finger would lift it, by the same pose and the same code (`applyPreLift`), then goes
-    /// back on the same return spring (`SwitcherHint`; lead, 2026-12-11). False when the bar is not
-    /// where a swipe up could start now. `ended` says whether it ran to its top (else something
-    /// cut it short: a finger, the bar moving, a sheet).
+    /// The swipe up shown with no finger (`SwitcherHint`; lead, 2026-12-11): the swipe's own
+    /// transition opens interactively, so the switcher is built behind the page and its ground and
+    /// the cards' edges show as the page goes `FixedChoices.switcherHintProgress` toward its card, then
+    /// the release that falls short of the commit line carries it back, as a swipe let go early
+    /// does. The same code a finger drives (`trackGallery`, `releaseGallery`), never a copy of it.
+    /// False when a swipe up could not start now. `ended` says whether it ran to its top (else a
+    /// finger, the bar or a sheet cut it short).
     func playHint(ended: @escaping (Bool) -> Void) -> Bool {
-        guard let browser, preLift == nil, mode == .none, preLiftAllowed(browser), browser.view.window != nil else { return false }
-        var lift = PreLift(start: .zero)
-        lift.isHint = true
-        lift.anchor = .zero
-        lift.page = browser.pageClip.convert(browser.pageClip.bounds, to: browser.view)
-        lift.card = SwitcherPreview.estimatedCard(for: lift.page)
-        lift.interval = Signposts.signposter.beginInterval(lift.name)
-        preLift = lift
+        guard let browser, hint == nil, preLift == nil, mode == .none, preLiftAllowed(browser),
+              browser.view.window != nil else { return false }
+        let interval = Signposts.signposter.beginInterval(Signposts.switcherHint)
+        guard let transition = browser.presentGallery(source: "hint", interactive: true) else {
+            Signposts.signposter.endInterval(Signposts.switcherHint, interval, "no switcher")
+            return false
+        }
+        galleryTransition = transition
+        galleryLatch.reset()
+        transition.onProgress = { [weak browser] in browser?.setChromeGalleryProgress($0) }
+        mode = .gallery
         BarLog.record("hint")
-        hintEnded = ended
-        hintStart = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(hintFrame(_:)))
+        hint = Hint(link: link, start: CACurrentMediaTime(), interval: interval, ended: ended)
         link.add(to: .main, forMode: .common)
-        hintLink = link
         return true
     }
 
     @objc private func hintFrame(_ link: CADisplayLink) {
-        guard let browser, let lift = preLift, lift.isHint else { return stopHintLink(shown: false) }
-        guard preLiftAllowed(browser) else { return endPreLift(animated: true, reason: "state") }
-        let t = min(1, max(0, (link.targetTimestamp - hintStart) / FixedChoices.switcherHintRise))
+        guard let hint else { return link.invalidate() }
+        let t = min(1, max(0, (link.targetTimestamp - hint.start) / FixedChoices.switcherHintRise))
         // An ease out, as a finger's lift slows to its height.
         let eased = 1 - pow(1 - t, 3)
-        applyPreLift(CGPoint(x: 0, y: -CGFloat(FixedChoices.switcherHintLift * eased)), lift: lift, browser: browser)
-        if t >= 1 { endPreLift(animated: true, reason: "shown") }
+        let height = browser?.pageClip.bounds.height ?? 0
+        trackGallery(CGPoint(x: 0, y: SwitcherPreview.translationY(
+            forProgress: CGFloat(FixedChoices.switcherHintProgress) * eased, pageHeight: height
+        )))
+        if t >= 1 { endHint(reason: "shown") }
     }
 
-    private func stopHintLink(shown: Bool) {
-        hintLink?.invalidate()
-        hintLink = nil
-        let ended = hintEnded
-        hintEnded = nil
-        ended?(shown)
+    /// The lift lets go: short of the commit line, the transition carries the page back to its
+    /// place and the switcher away, on the swipe's own return.
+    private func endHint(reason: StaticString) {
+        guard let hint else { return }
+        self.hint = nil
+        hint.link.invalidate()
+        if mode == .gallery { mode = .none }
+        releaseGallery(velocity: .zero)
+        Signposts.signposter.endInterval(Signposts.switcherHint, hint.interval, "\(reason)")
+        BarLog.record("rest-\(reason)")
+        hint.ended(reason.description == "shown")
     }
 
     // MARK: Nothing there: the bump

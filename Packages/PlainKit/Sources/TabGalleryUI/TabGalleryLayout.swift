@@ -635,6 +635,11 @@ public enum SwitcherPreview {
         SwitcherSwipe.progress(translationY: translationY, pageHeight: pageHeight)
     }
 
+    /// The finger travel (points, negative up) that shows `progress` of the way, short of the card.
+    public static func translationY(forProgress progress: CGFloat, pageHeight: CGFloat) -> CGFloat {
+        -min(max(progress, 0), 1) * max(1, pageHeight * SwitcherSwipe.travel)
+    }
+
     /// The page's frame for a finger at `translation` (points, negative up).
     public static func pageFrame(translation: CGPoint, page: CGRect, card: CGRect, topOvershoot: CGFloat) -> CGRect {
         let pose = SwitcherSwipe.pose(translation: translation, page: page, card: card, topOvershoot: topOvershoot)

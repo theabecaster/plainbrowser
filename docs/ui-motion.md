@@ -165,7 +165,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
 | A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace and sets them frame by frame (`SpringDriver`, `SwitcherSettle`). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
 | The swipe up's first points on the phone bar, before the pan begins | no token: the swipe's own pose (`SwitcherPreview`, `SwitcherSwipe.pose`) set as the finger moves, from 3 pt up (`FixedChoices.barPreLiftStart`); back on `cardReturn` if it was not a swipe | none | The page answers the first movement, and the swipe takes it from the same place (2026-12-11) |
-| The taught swipe up (§4.6) | the first points' code with no finger: a lift of `switcherHintLift` (28 pt) over `switcherHintRise` (0.32 s, ease out), back on `cardReturn` | about 0.65 s in all | A finger's pace up, a missed swipe's return down |
+| The taught swipe up (§4.6) | the swipe's own transition with no finger: to `switcherHintProgress` (0.16 of the way to the card) over `switcherHintRise` (0.32 s, ease out), back on the swipe's own return | about 0.65 s in all | A finger's pace up, a missed swipe's return down |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
@@ -270,9 +270,13 @@ Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list
 The phone bar's swipe up has no button beside it any more (owner, 2026-12-11; docs/state-rules.md,
 "The phone bar"), and a friend shown the bar "had no idea swiping the bar would open the tab
 switcher". So the first times there is somewhere to switch to, Plain shows the gesture's own first
-points once: the page lifts 28 pt toward its card, the bar fading with it as under a finger, and
-settles back (`SwitcherHint`). It is the swipe's code with no finger (`TabSwipe.playHint`), so what
-it shows is exactly what a finger does. Form and motion only, never words.
+points once: the page starts toward its card, 0.16 of the way (`switcherHintProgress`, about 56 pt
+of finger on an iPhone 17), the bar fading with it as under a finger, and settles back as a swipe
+let go early does (`SwitcherHint`). It is the swipe's own transition with no finger
+(`TabSwipe.playHint` drives `trackGallery` and `releaseGallery`), so the switcher is built behind
+the page and its ground and the cards' edges show as the page lifts: what the lift leads to is
+on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of the commit line
+(0.3), so it never arms and never plays the threshold haptic. Form and motion only, never words.
 
 - **Cap:** at most `FixedChoices.switcherHintMaxShows` (3) times in all, once per launch, and never
   again once a swipe up has opened the switcher (`SwitcherHintRecord`).
@@ -283,7 +287,9 @@ it shows is exactly what a finger does. Form and motion only, never words.
 - **Never:** under Reduce Motion or VoiceOver, while a finger is down (a touch ends it at once and
   the page settles back), while the bar collapses or is collapsed, during a load, over a sheet; in
   UI tests and perf runs unless `-PlainSwitcherHint`.
-- Signposts: `tab.switcherHint` (the run), `tab.switcherHintSkip` (why one did not run).
+- Signposts: `tab.switcherHint` (the run), `tab.switcherHintSkip` (why one did not run); the
+  switcher's own `gallery.show` and `gallery.showFirstFrame` (source `hint`) measure the hitch of
+  building it behind the page.
 
 ## 5. Performance
 

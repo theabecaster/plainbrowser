@@ -1519,9 +1519,11 @@ public enum FixedChoices {
     /// all, once per launch, never again once a swipe up has opened the switcher. Three: one
     /// glimpse can be missed; more would be a nag.
     public static let switcherHintMaxShows = 3
-    /// How far the taught motion lifts the page's bottom edge, as a finger would: enough to see
-    /// the page start toward its card and the switcher's edge behind it, not to arm the swipe.
-    public static let switcherHintLift: Double = 28
+    /// How far along toward its card the taught motion takes the page, as a share of the way: the
+    /// switcher's ground and the cards' edges show behind it (lead, 2026-12-11: a bare gap teaches
+    /// nothing), well short of the swipe's commit line (`gallerySwipeCommit`, 0.3), so it never
+    /// arms and never plays the threshold haptic. About 56 pt of finger on an iPhone 17 upright.
+    public static let switcherHintProgress: Double = 0.16
     /// The lift's rise, from rest to the top, on an ease out: a finger's pace, not a jump.
     public static let switcherHintRise: Double = 0.32
     /// After the moment that arms it (a tab added while a page shows), the hint runs once the

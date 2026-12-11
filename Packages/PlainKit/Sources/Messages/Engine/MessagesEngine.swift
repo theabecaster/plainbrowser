@@ -773,7 +773,7 @@ actor MessagesEngine: MessagesBackend {
                 } catch {
                     Self.logFailure("messages.resetProof", error)
                 }
-                do { try vault.keepCheck(raw) } catch { Self.logFailure("messages.endedSession", error) }
+                do { try vault.keepCheck(raw, account: session.flatMap { ID16(uuidString: $0.accountID) }, nowMs: nowMs) } catch { Self.logFailure("messages.endedSession", error) }
             }
             // The end is on disk before the token goes: a session file that could not be written
             // still holds the session as it was, and the token kept beside it makes the next

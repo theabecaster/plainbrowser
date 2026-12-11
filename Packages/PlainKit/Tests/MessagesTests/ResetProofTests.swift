@@ -431,6 +431,32 @@ struct ResetProofTests {
         #expect(try proofs(old, account).isEmpty, "a proof the server no longer takes stayed")
     }
 
+    /// An older build kept a proof's only copy as the check, beside a live session (review
+    /// rx-adv14): the next session's end keeps its own check only after the older one is in the
+    /// vault, and a vault that cannot take it leaves the older check where it was.
+    @Test func aNewCheckNeverOverwritesAnOlderBuildsCheck() async throws {
+        for refusing in [false, true] {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await old.accountID))
+            let legacy = Crypto.random32()
+            await server.endAsProof(Base64URL.encode(legacy), of: "ana")
+            try old.secrets.write(.endedSession, legacy)
+            if refusing { old.secrets.refusesWrite = Self.refusing(["vault"]) }
+            await server.setProofOnReplace(true)
+            try await new.engine.replaceAccountKey()
+            try await signedOut(old)
+            if refusing {
+                old.secrets.refusesWrite = nil
+                #expect(try ResetProofVault(old.secrets).check() == legacy, "a refused vault lost the older check")
+            } else {
+                #expect(try ResetProofVault(old.secrets).holds(legacy), "the older build's check was overwritten")
+                await old.engine.checkEndedAccount()
+                #expect(try proofs(old, account).contains(legacy), "the older build's proof was not kept")
+            }
+        }
+    }
+
     /// A server naming a kept proof another account's (review rx-adv13): signed in to the
     /// proof's own account, the answer is no "no", and the proof stays.
     @Test func aKeptProofNamedForAnotherAccountStays() async throws {

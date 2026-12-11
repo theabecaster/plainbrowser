@@ -112,7 +112,15 @@ public struct ResetProofVault: Sendable {
     // MARK: The check credential (review N15)
 
     /// The ended session's token that asks, at each start, whether the account was deleted since.
-    public func keepCheck(_ token: Data) throws { try secrets.write(.endedSession, token) }
+    /// Another token already kept there (an older build's, maybe a proof's only copy: review
+    /// rx-adv14) goes into the vault to ask about first; a vault that cannot take it throws, and
+    /// the older check stays.
+    public func keepCheck(_ token: Data, account: ID16?, nowMs: UInt64) throws {
+        if let older = try check(), older != token {
+            try record(older, .unknown(account ?? Self.unknownAccount), nowMs: nowMs)
+        }
+        try secrets.write(.endedSession, token)
+    }
     public func check() throws -> Data? { try secrets.read(.endedSession) }
     /// The server answered about it (a session that just expired): nothing left to ask.
     public func dropCheck() throws { try secrets.delete(.endedSession) }

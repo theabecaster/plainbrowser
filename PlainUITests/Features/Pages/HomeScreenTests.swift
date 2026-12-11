@@ -79,20 +79,20 @@ final class HomeScreenTests: XCTestCase {
         let icons = springboard.icons.matching(identifier: unique)
         XCTAssertTrue(icons.firstMatch.waitFor(timeout: 8), "the icon is on the Home Screen")
         // What the icon opens is the system's (a web app of its own, with the default on): shown,
-        // not asserted. A new icon lands on the last Home Screen page, so a swipe toward the last
-        // page never passes it (on that page it only bounces). A swipe starts only once SpringBoard
-        // is idle, and waits for that again after it: the zoom home, the scroll to the icon's page
-        // and the icon's bounce in have ended before the icon is asked whether it can be hit. Asked
-        // during them, SpringBoard gives the new icon a zero frame, or one growing half off the
-        // screen's edge, and `isHittable` records "Activation point invalid" instead of answering
-        // (both failures of 2026-12-10).
+        // not asserted. A new icon lands on the last Home Screen page, and SpringBoard zooms home,
+        // scrolls to that page and bounces the icon in. During that it gives the icon a zero frame,
+        // or one growing half off the screen's edge, and `isHittable` then records "Activation
+        // point invalid" instead of answering (both failures of 2026-12-10). So the icon is asked
+        // only once its frame lies wholly on the screen, until it can be hit. Only when that never
+        // comes (SpringBoard stayed on an earlier page) does one swipe left move toward it. No
+        // swipe first: on the last page a swipe left opens the App Library.
         let icon = icons.firstMatch
         var hittable = false
-        for _ in 0..<3 where !hittable {
-            springboard.swipeLeft()
-            hittable = isWholeOnScreenAndHittable(icon)
+        for swipes in 0..<2 where !hittable {
+            if swipes > 0 { springboard.swipeLeft() }
+            hittable = waitUntil(timeout: 30) { isWholeOnScreen(icon) && icon.isHittable }
         }
-        XCTAssertTrue(hittable, "the icon can be tapped on the last Home Screen page")
+        XCTAssertTrue(hittable, "the icon can be tapped on its Home Screen page")
         attachMainScreen("icon")
         icon.tap()
         // The web app loads the page on its own (a capture's pacing).
@@ -100,12 +100,11 @@ final class HomeScreenTests: XCTestCase {
         attachMainScreen("after-icon")
     }
 
-    /// Whether `icon` lies wholly on the screen and SpringBoard can hit it. The frame comes
-    /// first: `isHittable` on a zero frame, or one partly off the screen, records a failure
-    /// instead of answering false.
-    private func isWholeOnScreenAndHittable(_ icon: XCUIElement) -> Bool {
+    /// Whether `icon` is there with a frame that is not empty and lies wholly on the screen.
+    private func isWholeOnScreen(_ icon: XCUIElement) -> Bool {
+        guard icon.exists else { return false }
         let frame = icon.frame
-        return !frame.isEmpty && springboard.frame.contains(frame) && icon.isHittable
+        return !frame.isEmpty && springboard.frame.contains(frame)
     }
 
     func testAPrivateTabDoesNotOfferIt() throws {

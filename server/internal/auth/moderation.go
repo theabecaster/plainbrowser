@@ -106,12 +106,13 @@ type BanResult struct {
 // unban comes first). report is the report the ban rests on, as the
 // command read and checked it, or nil; basis is what the ban was for
 // ("messages", "comments", "account"); rev is the account's last ban
-// decision's revision as read (nil when it never had one); by is who
-// decided. Only the ban command calls it (the source test in
+// decision's revision as read (nil when it never had one); gen is the
+// account's generation as read (account history; nil when not given),
+// refused when stale under the account's lock; by is who decided. Only the ban command calls it (the source test in
 // ops/invariant_test.go).
 // log, when set, writes the command's audit row in the ban's own
 // transaction, only when it bans (never for "already banned").
-func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, basis, by string, log func(context.Context, pgx.Tx) error) (BanResult, error) {
+func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, gen *string, basis, by string, log func(context.Context, pgx.Tx) error) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
 		return BanResult{}, errors.New("the rule is 1 to 11")
@@ -182,6 +183,12 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 			}
 			res.Result = "already banned"
 			return nil
+		}
+		// The account as the operator read it (review 88-2): after its
+		// decisions were read (BanRev), so a decision retention deleted
+		// meanwhile shows as a moved floor.
+		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
+			return err
 		}
 		var reportID *ids.ID
 		if report != nil {
@@ -327,7 +334,10 @@ type Unbanning struct {
 	RequireAppeal bool
 	// Note is the operator's note with the answer of a waiting appeal.
 	Note *string
-	By   string
+	// Generation is the account's generation as read (account history),
+	// nil when not given: a stale one is refused under the account's lock.
+	Generation *string
+	By         string
 	// Log, when set, writes the command's audit rows in the unban's own
 	// transaction, whenever it unbans; note is the result's Note.
 	Log func(ctx context.Context, tx pgx.Tx, note string) error
@@ -417,6 +427,9 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			return errors.New("refused: that decision is not the account's standing ban (read it again). Nothing changed")
 		}
 		if err := modevents.CheckRev(ev, u.Rev); err != nil {
+			return err
+		}
+		if err := modevents.CheckGeneration(ctx, tx, id, u.Generation); err != nil {
 			return err
 		}
 		// Everything is checked before the object goes (design §6).

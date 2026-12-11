@@ -277,7 +277,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		case "mint":
 			return e.inviteMint(ctx, flags["count"])
 		case "hold", "release":
-			return e.inviteHold(ctx, arg(2), arg(1) == "hold")
+			return e.inviteHold(ctx, arg(2), arg(1) == "hold", flags)
 		}
 	case "away":
 		return e.away(ctx, arg(1))
@@ -295,7 +295,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return e.reviewRun(ctx, arg(1))
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
-			return e.moderators(ctx, arg(2), arg(1) == "add")
+			return e.moderators(ctx, arg(2), arg(1) == "add", flags)
 		}
 	}
 	return errors.New("unknown command\n" + Usage)
@@ -894,6 +894,10 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if err != nil {
 		return err
 	}
+	gen, err := e.optGeneration(flags)
+	if err != nil {
+		return err
+	}
 	var logged *ids.ID
 	if reportID != nil {
 		logged = &reportID.ID
@@ -902,7 +906,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	audit := func(ctx context.Context, tx pgx.Tx) error {
 		return e.logRowIn(ctx, tx, "ban", &id, logged, &rule, reason)
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, basis, e.operator(), audit)
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, gen, basis, e.operator(), audit)
 	if err != nil {
 		return err
 	}
@@ -930,10 +934,14 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	if err != nil {
 		return err
 	}
+	gen, err := e.optGeneration(flags)
+	if err != nil {
+		return err
+	}
 	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
 		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
 	}
-	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit})
+	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Generation: gen, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit})
 	if err != nil {
 		return err
 	}
@@ -971,7 +979,10 @@ func (e *Env) inviteMint(ctx context.Context, count string) error {
 	return e.logRow(ctx, "invite mint", nil, nil, nil, strconv.Itoa(n))
 }
 
-func (e *Env) inviteHold(ctx context.Context, who string, hold bool) error {
+// inviteHold is invite hold|release: under the account's row lock, the
+// generation given checked (review 88-2: a ban sets the hold too), the flag
+// set and the log row written, in one transaction.
+func (e *Env) inviteHold(ctx context.Context, who string, hold bool, flags map[string]string) error {
 	if !strings.HasPrefix(who, "@") {
 		return errors.New("an @handle is needed")
 	}
@@ -979,15 +990,46 @@ func (e *Env) inviteHold(ctx context.Context, who string, hold bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE accounts SET invite_hold = $2 WHERE id = $1`, id, hold); err != nil {
+	gen, err := e.optGeneration(flags)
+	if err != nil {
 		return err
 	}
 	name := "invite release"
 	if hold {
 		name = "invite hold"
 	}
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
+			return err
+		}
+		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET invite_hold = $2 WHERE id = $1`, id, hold); err != nil {
+			return err
+		}
+		return e.logRowIn(ctx, tx, name, &id, nil, nil, "")
+	}); err != nil {
+		return err
+	}
 	e.printf("%s: invite_hold = %v\n", who, hold)
-	return e.logRow(ctx, name, &id, nil, nil, "")
+	return nil
+}
+
+// optGeneration reads --generation: the account as the operator read it
+// (account history's generation, review 88-2). Every command that acts on
+// an account by its id or handle takes it; without it the command acts and
+// warns on stderr (it becomes required once the moderation tool passes it).
+func (e *Env) optGeneration(flags map[string]string) (*string, error) {
+	v, ok := flags["generation"]
+	if !ok {
+		e.warnf("warning: no --generation: the account is not checked to be as you read it (account history prints it)\n")
+		return nil, nil
+	}
+	if v == "" {
+		return nil, errors.New("--generation <token> (account history) is needed with the flag")
+	}
+	return &v, nil
 }
 
 // away sets or clears settings.away_until (moderation 7.4): while it is in
@@ -1061,7 +1103,10 @@ func (e *Env) gateOff(ctx context.Context) error {
 	return e.logRow(ctx, "gate off", nil, nil, nil, "")
 }
 
-func (e *Env) moderators(ctx context.Context, who string, add bool) error {
+// moderators is moderators add|remove: under the account's row lock (FOR
+// SHARE: a ban or unban waits), the generation given checked (review 88-2),
+// the change and its log row in one transaction.
+func (e *Env) moderators(ctx context.Context, who string, add bool, flags map[string]string) error {
 	if !strings.HasPrefix(who, "@") {
 		return errors.New("an @handle is needed")
 	}
@@ -1069,18 +1114,36 @@ func (e *Env) moderators(ctx context.Context, who string, add bool) error {
 	if err != nil {
 		return err
 	}
-	name := "moderators remove"
-	if add {
-		name = "moderators add"
-		_, err = e.Pool.Exec(ctx, `INSERT INTO moderators (account_id, since) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, e.Clock.Now())
-	} else {
-		_, err = e.Pool.Exec(ctx, `DELETE FROM moderators WHERE account_id = $1`, id)
-	}
+	gen, err := e.optGeneration(flags)
 	if err != nil {
 		return err
 	}
+	name := "moderators remove"
+	if add {
+		name = "moderators add"
+	}
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, id); err != nil {
+			return err
+		}
+		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
+			return err
+		}
+		var err error
+		if add {
+			_, err = tx.Exec(ctx, `INSERT INTO moderators (account_id, since) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, e.Clock.Now())
+		} else {
+			_, err = tx.Exec(ctx, `DELETE FROM moderators WHERE account_id = $1`, id)
+		}
+		if err != nil {
+			return err
+		}
+		return e.logRowIn(ctx, tx, name, &id, nil, nil, "")
+	}); err != nil {
+		return err
+	}
 	e.printf("%s %s\n", name, who)
-	return e.logRow(ctx, name, &id, nil, nil, "")
+	return nil
 }
 
 // status is operations 9.5's status.

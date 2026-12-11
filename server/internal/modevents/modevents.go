@@ -467,6 +467,48 @@ func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
 	return n, err
 }
 
+// Generation is an account's generation token (account history's
+// generation, review 88-2): the revision floor (mod_floor's highest) and the
+// account's ban change count (target_changes 'b:<id>'), read in one
+// statement. The count moves with every ban and unban, by either build, and
+// goes back to none only when retention forgets it (ForgetBanCounts), once
+// the account has no ban decision left; every decision made after a read
+// starts above the floor read (nextRev), and its deletion raises the floor
+// to at least its revision (0032). So the token moves on any change of the
+// account's ban, and a count gone back to none never repeats a token read
+// before the ban: a command read before either is refused
+// (CheckGeneration). The two numbers are kept apart, never added: a
+// count forgotten to 0 while the floor rose by as much would repeat a sum.
+func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
+	var floor, n int64
+	err := q.QueryRow(ctx, `SELECT coalesce((SELECT max(rev) FROM mod_floor), 0),
+		coalesce((SELECT n FROM target_changes WHERE target = $1), 0)`, "b:"+account.String()).Scan(&floor, &n)
+	if err != nil {
+		return "", err
+	}
+	return "g" + strconv.FormatInt(floor, 36) + "." + strconv.FormatInt(n, 36), nil
+}
+
+// CheckGeneration refuses a command given another generation than the
+// account's now; nil (no --generation) passes. The caller holds the
+// account's row lock (every ban and unban takes it before its count moves,
+// and ForgetBanCounts before it forgets one) and has read the account's
+// decisions first, so a decision retention deleted meanwhile shows here as
+// a moved floor.
+func CheckGeneration(ctx context.Context, q db.Querier, account ids.ID, gen *string) error {
+	if gen == nil {
+		return nil
+	}
+	now, err := Generation(ctx, q, account)
+	if err != nil {
+		return err
+	}
+	if *gen != now {
+		return errors.New("refused: the account is not as you read it (its ban changed, or its records aged out, since); read it again with account history. Nothing changed")
+	}
+	return nil
+}
+
 // CheckNew is CheckRev for a change that makes a new decision (none is
 // active): last is the target's revision (CommentRev, BanRev).
 func CheckNew(last int, rev *int) error {

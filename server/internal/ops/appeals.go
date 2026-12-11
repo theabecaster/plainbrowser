@@ -733,11 +733,17 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 	if err != nil {
 		return err
 	}
+	// What ban, unban, invite and moderators pass as --generation (review
+	// 88-2).
+	gen, err := modevents.Generation(ctx, e.Pool, id)
+	if err != nil {
+		return err
+	}
 	if e.JSON {
 		return e.printJSON(map[string]any{"now": jt(now), "account": e.acct(ctx, id), "deleted": deleted, "banned": banned,
-			"ban_rev": banRev, "counts": c, "counts_12m": c12, "repeat": rep, "events": hist, "sanctions": sanc})
+			"ban_rev": banRev, "generation": gen, "counts": c, "counts_12m": c12, "repeat": rep, "events": hist, "sanctions": sanc})
 	}
-	e.printf("%s  %s  deleted: %v  banned: %v  ban rev: %d\n", e.handleOf(ctx, id), id, deleted, banned, banRev)
+	e.printf("%s  %s  deleted: %v  banned: %v  ban rev: %d  generation %s\n", e.handleOf(ctx, id), id, deleted, banned, banRev, gen)
 	if t := rep.text(); t != "" {
 		e.printf("%s\n", t)
 	}

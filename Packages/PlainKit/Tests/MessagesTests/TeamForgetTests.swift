@@ -322,9 +322,11 @@ import Testing
         service?.teamHelpDirectory = folder
         _ = await p.ana.send("hello", in: p.teamChat)
         _ = await p.ana.send("hi", in: p.benChat)
-        try await eventually("the second phone has both chats") {
-            let ids = await ana2.probe.conversations.map(\.id)
-            return ids.contains(p.teamChat) && ids.contains(p.benChat)
+        // Their messages, not only the chats: a delete covers what that phone holds, and one made
+        // before "hi" reached it would rightly leave the newer message, and the chat, here.
+        try await eventually("the second phone has both chats' messages") {
+            let team = await ana2.texts(in: p.teamChat), ben = await ana2.texts(in: p.benChat)
+            return team.contains("hello") && ben.contains("hi")
         }
         try await ana2.engine.deleteConversation(conversationID: p.benChat)
         try await eventually("Ben's chat is gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.benChat } == false }
@@ -344,7 +346,7 @@ import Testing
         let ana2 = try await secondPhone(p)
         let (folder, file) = try await helpLog(p)
         _ = await p.ana.send("hello", in: p.teamChat)
-        try await eventually("the second phone has the chat") { await ana2.probe.conversations.contains { $0.id == p.teamChat } }
+        try await eventually("the second phone has the chat's message") { await ana2.texts(in: p.teamChat).contains("hello") }
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)
         try await eventually("gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
         #expect(FileManager.default.fileExists(atPath: file.path))
@@ -371,7 +373,7 @@ import Testing
         let cleared = ClearCount()
         service.onTeamChatCleared = { cleared.n += 1 }
         _ = await p.ana.send("hello", in: p.teamChat)
-        try await eventually("the second phone has the chat") { await ana2.probe.conversations.contains { $0.id == p.teamChat } }
+        try await eventually("the second phone has the chat's message") { await ana2.texts(in: p.teamChat).contains("hello") }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)

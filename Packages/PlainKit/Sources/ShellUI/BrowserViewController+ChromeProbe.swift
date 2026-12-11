@@ -165,6 +165,8 @@ extension BrowserViewController {
         // Mid-crossover a copy of the resting drawing stands in for the label (`restingLead`).
         let restingDrawing = pill.restingHostDrawingView
         let wideHost = pill.wideHostView
+        // And of the small pill's (`wideLead`), its label whole only at the crossover's end.
+        let smallDrawing = pill.smallHostDrawingView
         let bar = buttonBar.layer.presentation() ?? buttonBar.layer
         let barTop = buttonBar.superview == nil ? 0 : bar.convert(bar.bounds, to: root.presentation() ?? root).minY
         // UIKit animations on the bar's moving parts: the frame-driven collapse must have none.
@@ -177,7 +179,7 @@ extension BrowserViewController {
             keys: keys.joined(separator: "|"),
             host: presented(hostLabel.layer), hostAlpha: CGFloat((restingDrawing.layer.presentation() ?? restingDrawing.layer).opacity),
             wideHost: wideHost.map { presented($0.layer) } ?? .zero,
-            wideHostAlpha: wideHost.map { CGFloat(($0.layer.presentation() ?? $0.layer).opacity) } ?? 0,
+            wideHostAlpha: smallDrawing.map { CGFloat(($0.layer.presentation() ?? $0.layer).opacity) } ?? 0,
             hostText: hostLabel.attributedText?.string ?? "", wideHostText: wideHost?.attributedText?.string ?? "",
             morphing: pill.isSheetMorphing
         )

@@ -15285,7 +15285,14 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   new text, width or trait and once at the widening's start, makes one line bitmap (about 200 KB
   at 3x) and copies it. The label draws again on every trait that changes its pixels, its
   unwinding drawings with it, and its pixels at rest are a stock label's in every script and
-  direction (`HostLabelDrawingTests`). The two split a line between them by
+  direction (`HostLabelDrawingTests`). The shared drawing and the leads that stand in for the
+  two labels (`restingLead`, `wideLead`) show only while a crossover runs: at either rest (no
+  widening, the crossover not yet begun, or all of it done, the collapsed bar) one label alone
+  shows, whole, the resting one or the small pill's, so a resting bar is the plain label by
+  construction (`eachRestShowsOneLabelAlone`). The stand-ins are drawn once as the widening starts,
+  hidden, so showing them draws nothing. Before, the collapsed bar kept the composite, and a
+  composite of drawings made at the same pixels still differed from the label alone by up to 0.22
+  at a glyph edge (run 12, a warning's host at 3x). The two split a line between them by
   character: each draws the whole line, set the same way, with the other's characters clear (a
   colour does not change how the line is set), so every glyph is drawn once and whole. A split
   is only between whole glyphs, never inside a composed character or a ligature ("fi" set as one

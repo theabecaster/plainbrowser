@@ -251,6 +251,15 @@ final class AddressPill: UIView {
     var wideHostTailView: UILabel? { wideHostShown && !wideHostTail.isHidden ? wideHostTail : nil }
     /// The resting drawing while it stands in for the resting label (`restingLead`), else that label.
     var restingHostDrawingView: UILabel { wideHostShown && !restingLead.isHidden ? restingLead : hostLabel }
+    /// The small pill's drawing as shown: its lead while it stands in mid-crossover
+    /// (`wideLead`), else the whole label.
+    var smallHostDrawingView: UILabel? { wideHostShown ? (wideLead.isHidden ? wideHost : wideLead) : nil }
+    /// Whether the two drawings share a part (drawn once by `wideHostTail` while they cross over).
+    var hostSharedForTest: Bool { wideHostShown && hostShareKey?.share != nil }
+    /// The host labels a frame shows (not hidden, not clear), bottom first.
+    var shownHostLabelsForTest: [UILabel] {
+        glass.contentView.subviews.compactMap { $0 as? HostLabel }.filter { !$0.isHidden && $0.alpha > 0 }
+    }
     /// How far the two drawings have crossed over (0 to 1) while the small pill's is shown.
     var hostCrossoverForTest: CGFloat? { wideHostShown ? hostCrossover : nil }
     /// The least room the host keeps from the glass's edges.
@@ -511,10 +520,11 @@ final class AddressPill: UIView {
     /// its end, at full strength. A resting host whose head fades has that fade drawn by the same
     /// drawing, unwinding as the two cross over (`HostLabel.headFade`, `headUnwound`), so no
     /// letter is ever drawn twice. Only what differs crosses over: the leads, `restingLead` (the
-    /// resting drawing up to there, standing in for `hostLabel`) and `wideHost` (the small
-    /// pill's, up to there). Two drawings of the same letters on each other read bolder (their
-    /// soft edges add up), however well they lie. Each label's part is set when the widening
-    /// starts.
+    /// resting drawing up to there, standing in for `hostLabel`) and `wideLead` (the small
+    /// pill's, up to there, standing in for `wideHost`). Two drawings of the same letters on each
+    /// other read bolder (their soft edges add up), however well they lie. Each label's part is
+    /// set when the widening starts. All three show only while the two cross over: at either rest
+    /// one label alone shows, whole (`applyHostWidening`).
     private lazy var wideHostTail: HostLabel = {
         let label = Self.wideHostLabel()
         glass.contentView.insertSubview(label, aboveSubview: wideHost)
@@ -523,6 +533,13 @@ final class AddressPill: UIView {
     private lazy var restingLead: HostLabel = {
         let label = Self.wideHostLabel()
         glass.contentView.insertSubview(label, aboveSubview: hostLabel)
+        return label
+    }()
+    /// The small pill's drawing up to the shared part, standing in for `wideHost` (drawn whole,
+    /// for the rest after the crossover) while the two cross over.
+    private lazy var wideLead: HostLabel = {
+        let label = Self.wideHostLabel()
+        glass.contentView.insertSubview(label, aboveSubview: wideHost)
         return label
     }()
     private static func wideHostLabel() -> HostLabel {
@@ -632,30 +649,46 @@ final class AddressPill: UIView {
         UIView.performWithoutAnimation {
             hostLabel.transform = restTransform
             wideHost.transform = wideTransform
-            wideHost.alpha = wideAlpha
-            guard let share else {
-                hostLabel.alpha = restAlpha
-                wideHost.part = .whole
-                if !restingLead.isHidden { restingLead.isHidden = true }
-                if !wideHostTail.isHidden { wideHostTail.isHidden = true }
+            // Each label's part, set as the widening starts (the share holds from frame to
+            // frame, so nothing draws again), and drawn while hidden: a drawing shown first mid-
+            // crossover would draw on the scroll's frame.
+            if let share {
+                restingLead.part = .before(share.rest)
+                wideLead.part = .before(share.wide)
+                wideHostTail.part = .from(share.wide)
+                wideHostTail.headFade = share.head
+                for (label, model) in [(restingLead, hostLabel), (wideLead, wideHost), (wideHostTail, wideHost)] {
+                    // Exactly where the label each stands for is, whatever resized the glass since.
+                    if label.bounds != model.bounds { label.bounds = model.bounds }
+                    if label.center != model.center { label.center = model.center }
+                    label.layer.displayIfNeeded()
+                    for view in label.subviews { view.layer.displayIfNeeded() }
+                }
+                // And the small pill's whole drawing, shown only once the crossover is done.
+                wideHost.layer.displayIfNeeded()
+            }
+            // At either rest, no crossover running (none yet, or all of it), one label alone:
+            // the resting drawing or the small pill's, each whole, as without a share. The shared
+            // drawing and the leads show only while the two cross over, so a resting bar is the
+            // plain label by construction.
+            guard let share, crossover > 0, crossover < 1 else {
+                let small = crossover >= 1
+                hostLabel.alpha = share == nil ? restAlpha : (small ? 0 : 1)
+                wideHost.alpha = share == nil ? wideAlpha : (small ? 1 : 0)
+                for label in [restingLead, wideLead, wideHostTail] where !label.isHidden { label.isHidden = true }
                 return
             }
             hostLabel.alpha = 0
-            wideHost.part = .before(share.wide)
-            // Exactly where the label each stands for is, whatever resized the glass since.
-            for (label, model) in [(restingLead, hostLabel), (wideHostTail, wideHost)] {
-                if label.bounds != model.bounds { label.bounds = model.bounds }
-                if label.center != model.center { label.center = model.center }
-            }
-            restingLead.part = .before(share.rest)
+            wideHost.alpha = 0
             restingLead.transform = restTransform
             restingLead.alpha = restAlpha
             restingLead.isHidden = false
-            wideHostTail.part = .from(share.wide)
-            // Where either drawing's host fades at its head: the shared drawing shows the head as
-            // the resting drawing does and turns to its own as the crossover goes (opacities:
-            // nothing draws again).
-            wideHostTail.headFade = share.head
+            wideLead.transform = wideTransform
+            wideLead.alpha = wideAlpha
+            wideLead.isHidden = false
+            // Where either drawing's host fades at its head (`headFade`): the shared drawing shows
+            // the head as the resting drawing does and turns to its own as the crossover goes
+            // (opacities: nothing draws again).
             wideHostTail.headUnwound = crossover
             wideHostTail.transform = wideTransform
             wideHostTail.alpha = 1
@@ -753,6 +786,7 @@ final class AddressPill: UIView {
         wideHost.transform = .identity
         wideHostTail.isHidden = true
         restingLead.isHidden = true
+        wideLead.isHidden = true
         hostLabel.transform = .identity
         hostLabel.alpha = isEditing ? 0 : 1
     }
@@ -789,7 +823,7 @@ final class AddressPill: UIView {
         let natural = Self.width(of: text, font: hostLabel.font)
         let size = CGSize(width: min(natural, room), height: hostLabel.bounds.height)
         let content = glass.contentView.bounds
-        for label in [wideHost, wideHostTail] {
+        for label in [wideHost, wideLead, wideHostTail] {
             label.font = hostLabel.font
             label.textColor = hostLabel.textColor
             label.lineBreakMode = hostLabel.lineBreakMode

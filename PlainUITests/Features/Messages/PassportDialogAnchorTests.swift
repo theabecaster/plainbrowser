@@ -81,7 +81,8 @@ final class PassportDialogAnchorTests: XCTestCase {
         reach(button, in: app, "Start Fresh")
         for round in 0..<2 {
             assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button, asked: ask(button),
-                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertFrom: Self.startFreshAlertFrom)
+                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertFrom: Self.startFreshAlertFrom,
+                         warning: "won't get your earlier messages")
         }
         XCTAssertTrue(button.isWhollyVisible(in: app.frameWindow.frame), "Start Fresh went away after Cancel")
     }
@@ -135,9 +136,12 @@ extension XCTestCase {
     /// A control the popover hides from accessibility (a popover is modal: on an iPad the question
     /// asked from the Messages list is up before the Passport's button is read) is measured right
     /// after the dismissal, where the sheet has not moved.
+    /// `warning` is words of the question's own message where it has one apart from its title
+    /// (Start Fresh's): an alert must hold it, readable whole.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, asked before: CGRect? = nil, shot name: String? = nil,
-                      answer: Bool = false, alertFrom: UIContentSizeCategory? = nil, file: StaticString = #filePath, line: UInt = #line) {
+                      answer: Bool = false, alertFrom: UIContentSizeCategory? = nil, warning: String? = nil,
+                      file: StaticString = #filePath, line: UInt = #line) {
         let titled = NSPredicate(format: "label BEGINSWITH %@", title)
         let titleText = app.staticTexts.matching(titled).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
@@ -151,14 +155,19 @@ extension XCTestCase {
         }
         if anyAlert.exists, anyAlert.staticTexts.matching(titled).firstMatch.exists || anyAlert.label.hasPrefix(title) {
             XCTAssertTrue(wantsAlert, "an alert, not a question from its control, at the text size \(deviceTextSize.rawValue)", file: file, line: line)
-            // On the screen, its whole warning readable (the alert scrolls where the words are
-            // taller than it) and its answer reachable inside it.
+            // On the screen, its title and its warning each readable whole (the alert scrolls
+            // where the words are taller than it) and its answer reachable inside it.
             let alertFrame = anyAlert.settledFrame() ?? anyAlert.frame
             XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(alertFrame), "the alert is off the screen: \(alertFrame) in \(window)", file: file, line: line)
             let inAlert = alertFrame.intersection(window)
-            let warning = anyAlert.staticTexts.matching(titled).firstMatch
-            if warning.exists {
-                XCTAssertTrue(scroll(app, until: warning, isWhollyVisibleIn: inAlert), "the alert's warning can't be read whole: \(warning.frame) in \(inAlert)", file: file, line: line)
+            var texts = [("title", anyAlert.staticTexts.matching(titled).firstMatch)]
+            if let warning {
+                let message = anyAlert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", warning)).firstMatch
+                XCTAssertTrue(message.exists, "the alert has no warning \"…\(warning)…\"", file: file, line: line)
+                texts.append(("warning", message))
+            }
+            for (what, text) in texts where text.exists {
+                XCTAssertTrue(scroll(app, until: text, isWhollyVisibleIn: inAlert), "the alert's \(what) can't be read whole: \(text.frame) in \(inAlert)", file: file, line: line)
             }
             if let name { attachScreens(name) }
             let answerButton = anyAlert.buttons[confirm].firstMatch

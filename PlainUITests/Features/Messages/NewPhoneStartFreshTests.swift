@@ -44,7 +44,8 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
         // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
         // screen a popover pointing at it), and Cancel leaves the choice where it was.
-        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch, alertFrom: PassportDialogAnchorTests.startFreshAlertFrom)
+        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch,
+                     alertFrom: PassportDialogAnchorTests.startFreshAlertFrom, warning: "won't get your earlier messages")
         // Wholly in the Passport list's part on the screen, settled: not under its top bar.
         let after = app.buttons["passportStartFresh"].firstMatch
         let region = passportVisibleRegion(app)

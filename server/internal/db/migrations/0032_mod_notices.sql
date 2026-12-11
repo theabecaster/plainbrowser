@@ -11,8 +11,8 @@
 
 -- Nothing here alters an existing table, so no ACCESS EXCLUSIVE lock is
 -- taken on one; the backfill writes only report rows' hold_released_at
--- (row locks) and locks the held and removed comments' rows while it
--- reads them. The reports' revision and the targets' change counts are
+-- (row locks) and locks the banned accounts' and the held and removed
+-- comments' rows while it reads them. The reports' revision and the targets' change counts are
 -- 0031, before it, in their own short transaction. The cap is kept as in 0030: past 3 seconds of waiting this
 -- migration rolls back and db.Migrate tries again.
 SET LOCAL lock_timeout = '3s';
@@ -171,6 +171,15 @@ CREATE INDEX mod_outbox_sent ON mod_outbox (account_id, first_pushed_at) WHERE f
 -- kind of report its last ban rests on, or NULL. A report counts only if
 -- it names the banned account and came before the ban: a client picks
 -- report ids, so an id alone can name a report about someone else.
+-- The banned accounts are locked first, in id order, and the insert locks
+-- the rows it reads again (FOR NO KEY UPDATE OF a), as the comments' below:
+-- the decision's trigger reads the account's change count in a snapshot of
+-- its own, so a ban the previous build replaced between the read and the
+-- trigger would pair the old ban's rule and time with the new ban's count,
+-- and Lock would take the old ban for the one in force. With the lock, a
+-- ban or unban by that build either committed before (in the ban read and
+-- in the count) or waits for this migration and is counted after.
+SELECT 1 FROM accounts WHERE banned_at IS NOT NULL ORDER BY id FOR NO KEY UPDATE;
 INSERT INTO mod_events (id, account_id, kind, rule, basis, at, source, state, rev, toast_rev, changed_at, backfilled)
 SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
     (SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at)
@@ -184,7 +193,8 @@ SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
     'active', 1, 0, now(), true
 FROM accounts a
 WHERE a.banned_at IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active');
+  AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')
+FOR NO KEY UPDATE OF a;
 
 -- The held and removed comments are locked first, in id order, and each
 -- insert below locks the rows it reads again (FOR UPDATE OF c: a row a

@@ -120,12 +120,24 @@ struct BarMotionCheckTests {
         #expect(result.relaxed == 0)
     }
 
-    /// The same turn with the late frame on a model the probe never sampled (half way between
-    /// two it did) passes: what the allowance is for.
-    @Test func anUnsampledModelAtATurnPasses() {
+    /// A turn after a stall, the late frame on a model sampled four frames before (round 2's
+    /// case): it fails. At a turn there is no allowance at all.
+    @Test func anOlderModelAtATurnFails() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
-                      Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(5, 0, drawn: 11, model: 0)]
-        for k in 6...25 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+                      Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(3, 0.3, drawn: 44, model: 66),
+                      Self.frame(4, 0.4, drawn: 66, model: 88), Self.frame(7, 0, drawn: 22, model: 0)]
+        for k in 8...21 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 5: drawn") }, "\(result.steps)")
+        #expect(result.relaxed == 0)
+    }
+
+    /// A late frame on a model the probe never sampled, half way between two it did, with no
+    /// turn: it passes. What the allowance is for.
+    @Test func anUnsampledModelPasses() {
+        var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
+                      Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(5, 0.4, drawn: 66, model: 88)]
+        for k in 6...25 { frames.append(Self.frame(Double(k), 0.4, drawn: 88, model: 88)) }
         let result = Self.judged(frames)
         #expect(!result.steps.contains { $0.hasPrefix("frame 3: drawn") }, "\(result.steps)")
         #expect(result.relaxed == 1)

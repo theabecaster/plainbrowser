@@ -163,7 +163,8 @@ struct BarMotionCheck {
     /// (the drawn rect is a frame behind its model): in those two frames only, a drawn rect on the
     /// bar's own curve (`setModels`, the models it set) at a progress strictly between this
     /// frame's sample and the last one's, every edge within half a point, is a model the bar set.
-    /// Never a model the probe sampled one or two frames before the last (a bar drawn late). The
+    /// Never a model the probe sampled one or two frames before the last (a bar drawn late), and
+    /// never at a turn (`turns`), where the path just taken lies between the two samples. The
     /// cap on the frames that need it is the gesture's (`judge`). Returns the frames that fail
     /// (described, and their indices), and the frames the allowance passed.
     private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Set<Int>, failing: Set<Int>) {
@@ -177,7 +178,10 @@ struct BarMotionCheck {
             // A model the probe did sample, one or two frames before the last, is a bar drawn late,
             // never an unsampled one (a turn can put an old model between the two samples).
             let sampledBefore = (2...3).contains { back in index >= back && Self.distance(s.drawn, frames[index - back].model) <= 0.5 }
-            if late || afterLate, !sampledBefore, onCurve(s.drawn, between: frames[index - 1], and: s) {
+            // Nor at a turn: between two samples either side of a turn lies the path the bar just
+            // took, every model it set there, so a bar drawn frames late would pass as one the
+            // probe missed. A turn under a stall has no allowance: drawn as set, or it fails.
+            if late || afterLate, !sampledBefore, !Self.turns(frames, at: index), onCurve(s.drawn, between: frames[index - 1], and: s) {
                 relaxed.insert(index)
                 continue
             }
@@ -187,6 +191,18 @@ struct BarMotionCheck {
                                 s.model.minX, s.model.minY, s.model.width, s.model.height))
         }
         return (steps, relaxed, failing)
+    }
+
+    /// Whether the bar's progress moves the other way from the last sample to this one than in
+    /// its last move before (a held bar's last move counts).
+    private static func turns(_ frames: [Sample], at index: Int) -> Bool {
+        let now = frames[index].progress - frames[index - 1].progress
+        guard abs(now) > 0.000_1 else { return false }
+        for k in stride(from: index - 1, to: 0, by: -1) {
+            let before = frames[k].progress - frames[k - 1].progress
+            if abs(before) > 0.000_1 { return (before > 0) != (now > 0) }
+        }
+        return false
     }
 
     /// The probe's tick: the median time between two samples.

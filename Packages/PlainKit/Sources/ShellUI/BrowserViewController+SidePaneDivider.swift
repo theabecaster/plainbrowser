@@ -794,6 +794,7 @@ extension BrowserViewController {
             return
         }
         if ask != .post {
+            messagesNewerPageAsked()
             dismissPostViewer()
             if isMessagesSurfaceOpen { hideMessagesSurface(animated: animated) }
         }

@@ -1355,6 +1355,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
         // bar acts on the page the pane serves (state rules).
         dismissPostViewer()
+        messagesNewerPageAsked()
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()

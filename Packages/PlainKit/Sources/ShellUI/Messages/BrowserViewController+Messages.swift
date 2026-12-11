@@ -136,6 +136,9 @@ final class MessagesShellState {
     /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
     /// tap meanwhile does nothing.
     var isOfferingCardToApp = false
+    /// Moves on when a page is asked for (`messagesNewerPageAsked`): a card's post still
+    /// waiting on iOS's answer then does not open over that page (second round 16).
+    var cardOfferGeneration = 0
     var openInterval: OSSignpostIntervalState?
     /// Messages was connected to this window (`startMessagesIfNeeded`), once.
     var didStart = false
@@ -832,14 +835,23 @@ extension BrowserViewController {
             return messagesOpenPostInPlain(post, from: controller)
         }
         state.isOfferingCardToApp = true
+        let offer = state.cardOfferGeneration
         let scene = view.window?.windowScene
         Task { [weak self, weak controller] in
             let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
             guard let self else { return }
             self.messagesUI.isOfferingCardToApp = false
-            guard !opened, let controller else { return }
+            // A page asked for meanwhile (a tab picked, an address, a page from outside) is the
+            // newer intent: the post does not open over it.
+            guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer else { return }
             self.messagesOpenPostInPlain(post, from: controller)
         }
+    }
+
+    /// A page was asked for: a card's post still waiting on iOS's answer does not open (its
+    /// tap was the older intent).
+    func messagesNewerPageAsked() {
+        messagesUI.cardOfferGeneration += 1
     }
 
     /// A card's post opens in Plain: no app took its link.
@@ -1035,10 +1047,18 @@ extension BrowserViewController {
             surface.didMove(toParent: self)
             state.surface = surface
         }
-        // A move of the surface still running (Messages leaving after Done) ends now, its end
-        // with it: Back takes the surface (second round 15: the leave's end hid it after Back
-        // had shown it, and Messages ended open with nothing on screen).
-        settleMessagesSurface()
+        // A move of the surface still running (Messages leaving after Done) stops now, and its
+        // end with it: Back takes the surface (second round 15: the leave's end hid it after
+        // Back had shown it, and Messages ended open with nothing on screen). The bar stays
+        // where the move left it: Back's own run takes it from there (Codex r51: a settle
+        // snapped it home first).
+        if state.surfaceDriver.isRunning || surface.view.layer.animation(forKey: "opacity") != nil {
+            state.surfaceGeneration += 1
+            _ = state.surfaceDriver.stop()
+            surface.view.layer.removeAnimation(forKey: "opacity")
+            Self.offsetMessagesSurface(surface.view, by: 0)
+            state.surfaceShield.removeFromSuperview()
+        }
         surface.view.isHidden = false
         surface.view.alpha = 1
         surface.view.transform = .identity

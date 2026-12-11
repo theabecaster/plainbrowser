@@ -9292,7 +9292,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las pestañas privadas aparecen aquí, y Plain no guarda su historial."
+            "value" : "Las pestañas privadas aparecen aquí y Plain no guarda su historial."
           }
         }
       }

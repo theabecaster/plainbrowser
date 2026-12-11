@@ -716,11 +716,14 @@ final class PageSheetController: UIViewController {
         return .preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
     }
 
-    /// The short caption a tile or chip shows; VoiceOver keeps the full name. Keyed by the
-    /// action's title as shown, so in the person's language; two titles that read the same there
-    /// keep the first caption rather than trap.
-    private static func caption(_ title: String) -> String {
-        let captions = Dictionary([
+    /// The short caption a tile or chip shows; VoiceOver keeps the full name.
+    private static func caption(_ title: String) -> String { captions[title] ?? title }
+
+    /// Keyed by the action's title as shown, as on English-only builds, so in the person's
+    /// language (the Spanish titles are distinct too; two that ever read the same keep the first
+    /// caption rather than trap). Made once: a change of language relaunches the app, and the
+    /// sheet's layout asks for a caption per cell.
+    private static let captions: [String: String] = Dictionary([
             (String(localized: "Find on Page"), String(localized: "Find")),
             (String(localized: "Translate Page"), String(localized: "Translate")),
             (String(localized: "Show Original"), String(localized: "Translated")),
@@ -738,8 +741,6 @@ final class PageSheetController: UIViewController {
             (String(localized: "Hide Side Pane"), String(localized: "Side Pane")),
             (String(localized: "Other Windows"), String(localized: "Windows")),
         ], uniquingKeysWith: { first, _ in first })
-        return captions[title] ?? title
-    }
 
     private static func identify(_ button: UIButton, as action: UIAction) {
         button.accessibilityIdentifier = action.accessibilityIdentifier

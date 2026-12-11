@@ -64,6 +64,8 @@ type env struct {
 	mu     sync.Mutex
 	addrN  int
 	mode   string
+	// warned holds what the operator commands wrote to stderr.
+	warned bytes.Buffer
 }
 
 func newEnv(t *testing.T) *env { return newEnvMode(t, "all") }
@@ -258,7 +260,7 @@ func (e *env) ops(args ...string) (string, error) {
 	e.t.Helper()
 	e.clock.Advance(time.Second) // each command a second later, so stored times order
 	var out bytes.Buffer
-	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &e.warned, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
 	err := env.Run(context.Background(), args)
 	return out.String(), err
 }

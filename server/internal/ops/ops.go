@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -36,6 +37,9 @@ type Env struct {
 	Clock  clock.Clock
 	Auth   *auth.Service
 	Out    io.Writer
+	// Warn is where warnings go (stderr; nil: os.Stderr), never into Out,
+	// which a script or the moderation tool reads.
+	Warn io.Writer
 	// ReadOnly: the database is another one (--database): nothing is
 	// written anywhere.
 	ReadOnly bool
@@ -298,6 +302,15 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 }
 
 func (e *Env) printf(format string, args ...any) { fmt.Fprintf(e.Out, format, args...) }
+
+// warnf writes a warning to Warn (stderr), apart from the command's output.
+func (e *Env) warnf(format string, args ...any) {
+	w := e.Warn
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, format, args...)
+}
 
 // account resolves an account id or an @handle. For a handle the account
 // must exist; an id may name a deleted account.

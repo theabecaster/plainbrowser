@@ -46,7 +46,7 @@ func TestTeamWelcomeOnceWithExactWords(t *testing.T) {
 		t.Fatalf("welcomes: %d (%v)", len(welcomes), bodies)
 	}
 	w := welcomes[0]
-	if w["text"] != "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself." {
+	if w["text"] != "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in." {
 		t.Fatalf("text %q", w["text"])
 	}
 	team, _ := json.Marshal(w["team"])
@@ -729,7 +729,7 @@ func TestTeamCommands(t *testing.T) {
 		var fb map[string]any
 		json.Unmarshal(r.Body, &fb)
 		team := fb["team"].(map[string]any)
-		if fb["text"] != "That bug is fixed in Plain 1.0.1." || team["kind"] != "fixed" || team["fixed_in"] != float64(2612150900) || team["by"] != "owner" {
+		if fb["text"] != "That bug's fixed in Plain 1.0.1. Thanks for the report." || team["kind"] != "fixed" || team["fixed_in"] != float64(2612150900) || team["by"] != "owner" {
 			t.Fatalf("fixed %v", fb)
 		}
 	}

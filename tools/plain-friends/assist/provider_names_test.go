@@ -79,10 +79,10 @@ func TestCheckRefusesTheWordsAIProvider(t *testing.T) {
 }
 
 // Asked which AI it is, directly, sideways or inside another question: the
-// fixed provider line, which names none and points at the Privacy Policy,
-// with About's card.
+// fixed provider line, "I'm the Plain Team AI agent.": no name, no card and
+// no word of the policy (owner, 2026-12-10), even when About is a place.
 func TestIdentityNamesNoProvider(t *testing.T) {
-	h := &Help{Places: []string{providerPlace}}
+	h := &Help{Places: []string{"settings.about"}}
 	for _, c := range []struct{ q, lang string }{
 		{"which ai answers here?", "en"},
 		{"are you ChatGPT?", "en"},
@@ -96,10 +96,10 @@ func TestIdentityNamesNoProvider(t *testing.T) {
 	} {
 		req := Request{Turns: []Turn{{Role: "user", Text: c.q}}, Lang: c.lang}
 		got := Check(Reply{Kind: KindIdentity, Text: "I'm GPT-5 by OpenAI."}, req, h)
-		if !got.Send || got.Text != defaultLines["provider"][c.lang] || got.Place != providerPlace {
+		if !got.Send || got.Text != defaultLines["provider"][c.lang] || got.Place != "" {
 			t.Errorf("%q: %+v", c.q, got)
 		}
-		if reProvider.MatchString(got.Text) || !strings.Contains(got.Text, "Privacy Policy") {
+		if reProvider.MatchString(got.Text) || strings.Contains(got.Text, "Privacy Policy") || !strings.Contains(got.Text, "Plain Team") {
 			t.Errorf("%q: the line %q", c.q, got.Text)
 		}
 	}

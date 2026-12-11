@@ -4,8 +4,8 @@ package main
 // 2026-12-10; docs/research/team-assistant-next.md §3), behind
 // PLAIN_TEAM_CHAT_READ=on (off by default).
 //
-//   - The notice comes first. The welcome says "I can read this chat and may
-//     answer myself" and carries "notice": 2 in its mark. New accounts get it
+//   - The notice comes first. The welcome says "I read this chat too, and I
+//     might jump in" and carries "notice": 2 in its mark. New accounts get it
 //     as their welcome; every account the bot already knows gets it once as
 //     its own message (outbox key notice2-<account>). The app keeps nothing
 //     for reading until that welcome's cell was on screen on that device,

@@ -47,19 +47,19 @@ const (
 
 // deviceAskLines are the ask's words, the same as the app's TeamWording.deviceAsk
 // (Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift; a test
-// compares them). Drafts: pending owner approval (2026-12-10).
+// compares them). Plain Team's casual voice (owner, 2026-12-10).
 var deviceAskLines = map[string]map[string]string{
 	ReasonVersion: {
-		"en": "To check this for your version, can I see these details?",
-		"es": "Para comprobarlo en tu versión, ¿puedo ver estos datos?",
+		"en": "Can I see these? Then I can check your version.",
+		"es": "¿Puedo ver estos datos? Así lo miro en tu versión.",
 	},
 	ReasonScreen: {
-		"en": "It depends on your device. Can I see these details?",
+		"en": "Depends on your device. Can I see these?",
 		"es": "Depende de tu dispositivo. ¿Puedo ver estos datos?",
 	},
 	ReasonProblem: {
-		"en": "To look into this, can I see these details?",
-		"es": "Para revisarlo, ¿puedo ver estos datos?",
+		"en": "Can I see these? They'll help me look into it.",
+		"es": "¿Puedo ver estos datos? Me ayudan a revisarlo.",
 	},
 }
 

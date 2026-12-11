@@ -72,27 +72,23 @@ func Check(r Reply, req Request, h *Help) Checked {
 		return Checked{Send: true, Kind: KindDevice, Text: line, DeviceReason: r.Reason}
 	case KindIdentity:
 		// Who it is is never left to the model: the fixed lines say it. Asked
-		// which AI it is, the line says Plain's AI writes the answers and the
-		// Privacy Policy says who processes the questions, with About's card,
-		// where the policy is (owner, 2026-12-10: no provider's name and not
-		// the words "AI provider" in the app).
-		name, place := "who", ""
+		// which AI it is, the line is "I'm the Plain Team AI agent.", with no
+		// card and no word of the policy (owner, 2026-12-10: "no need for so
+		// much mention of the policy").
+		name := "who"
 		if len(req.Turns) > 0 {
 			switch q := req.Turns[len(req.Turns)-1].Text; {
 			case asksProvider(q):
 				name = "provider"
-				if h != nil && contains(h.Places, providerPlace) {
-					place = providerPlace
-				}
-			case asksIfPerson(q):
-				name = "person"
+			case personLine(q) != "":
+				name = personLine(q)
 			}
 		}
 		line := h.Line(name, req.Lang)
 		if line == "" {
 			return Checked{Reason: "no fixed line for " + name}
 		}
-		return Checked{Send: true, Kind: KindIdentity, Text: line, Place: place}
+		return Checked{Send: true, Kind: KindIdentity, Text: line}
 	}
 	if !validKind(r.Kind) {
 		return Checked{Reason: "unknown kind " + r.Kind}
@@ -120,20 +116,25 @@ func Check(r Reply, req Request, h *Help) Checked {
 
 func validKind(k string) bool { return contains(Kinds, k) }
 
-// providerPlace is the card the provider line carries: About, where the
-// Privacy Policy is, when the build's help has the place.
-const providerPlace = "settings.about"
-
-// asksIfPerson reports whether a question is about being a person or a bot
-// (the "person" line) rather than who this is (the "who" line).
-func asksIfPerson(q string) bool {
+// personLine picks the line for a question about being a person or a bot:
+// "person" ("Nope, I'm the Plain Team AI.") when it asks about a human, Abe
+// or a real person, "bot" ("Yep, ...") when it asks only about a bot or an AI,
+// "" when it asks neither (the "who" line). Never a "Yep" to "are you human?"
+// (owner, 2026-12-10: never pretend to be a human).
+func personLine(q string) string {
+	bot := false
 	for _, w := range phraseFold(q) {
 		switch w {
-		case "person", "human", "real", "bot", "robot", "ai", "persona", "humano", "humana", "maquina":
-			return true
+		case "person", "human", "real", "persona", "humano", "humana", "abe":
+			return "person"
+		case "bot", "robot", "chatbot", "ai", "ia", "maquina":
+			bot = true
 		}
 	}
-	return false
+	if bot {
+		return "bot"
+	}
+	return ""
 }
 
 func contains(list []string, s string) bool {

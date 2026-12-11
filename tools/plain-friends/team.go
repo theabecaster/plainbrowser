@@ -67,12 +67,13 @@ type TeamConfig struct {
 	ChatRead bool
 }
 
-// The fixed lines (§2.2, §9.6). The welcome is the owner's own words.
+// The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the
+// welcome and the limits are the same words as docs/help/lines.json.
 const (
-	teamWelcome   = "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
-	linePerPerson = "You've sent a lot today. Try again tomorrow."
-	lineTotal     = "Abe has a lot to read today. Try again tomorrow."
-	lineFixed     = "That bug is fixed in Plain %s."
+	teamWelcome   = "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in."
+	linePerPerson = "That's a lot for today. Try again tomorrow?"
+	lineTotal     = "Abe's got a lot to read today. Try again tomorrow?"
+	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."
 )
 
 // Limits (§7.2, §9.6).

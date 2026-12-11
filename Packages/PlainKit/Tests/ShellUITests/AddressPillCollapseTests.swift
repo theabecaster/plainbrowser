@@ -261,6 +261,9 @@ struct AddressPillCollapseTests {
         }
 
         func render(_ mode: Mode = .asShown, scale: CGFloat = 3) -> UIImage {
+            // As a frame's commit does: the layout a change asked for, before the layers draw (a
+            // glass that narrowed lays its content out again only then).
+            content.window?.layoutIfNeeded()
             let labels = content.subviews.compactMap { $0 as? HostLabel }
             let saved = labels.map { ($0.isHidden, $0.alpha, $0.part, $0.contentScaleFactor, $0.transform, $0.headFade, $0.center, $0.plainLineForTest) }
             func alone(_ only: HostLabel) {
@@ -719,66 +722,79 @@ struct AddressPillCollapseTests {
         #expect(failing.isEmpty, "\(failing)")
     }
 
-    /// The other way round: a resting host drawn whole (behind the warning's symbol) whose small
-    /// pill's drawing, the warning in words before it, has room for it only with its head faded.
-    /// The head turns from whole to that fade over the crossover, and is never faded at its start.
+    /// The other way round: a private search drawn whole at rest whose small pill, a little
+    /// wider, brings the word Private back and has room for the words only with their head
+    /// faded (the word takes more than the glass gains). The head turns from whole to that fade
+    /// over the crossover, and is never faded at its start.
     @Test func aHeadTheSmallPillFadesTurnsToItsFade() throws {
         var cases = 0, failing: [String] = [], seen: [String] = []
-        for count in stride(from: 8, through: 40, by: 4) {
-            let host = String(repeating: "m", count: count) + ".com"
-            for extra: CGFloat in [24, 60, 100] {
-                let width: CGFloat = 226, wideWidth = width + extra
-                let pill = pill(width: width, url: URL(string: "http://\(host)/"), notSecure: true)
-                let rest = try #require(pill.hostLabelView as? HostLabel)
-                func note(_ why: String) {
-                    let shown = (pill.wideHostView as? HostLabel).map { "wide \($0.bounds.width) scale \($0.drawing?.scale ?? -1) fades \($0.drawing?.fades ?? false)" } ?? "no wide"
-                    seen.append("\(count) m, +\(extra): \(why); rest \(rest.bounds.width) scale \(rest.drawing?.scale ?? -1) fades \(pill.restingHostFades); \(shown); tail \(pill.wideHostTailView != nil)")
-                }
-                guard !pill.restingHostFades else { note("rest fades"); continue }
-                let content = try #require(rest.superview)
-                let renderer = Renderer(content: content)
-                pill.setCollapse(0.5)
-                pill.setCollapseOutset(1, widening: 0.001, wideWidth: wideWidth)
-                guard let wide = pill.wideHostView as? HostLabel, wide.drawing?.fades == true, pill.wideHostTailView != nil else { note("skipped"); continue }
-                note("case")
-                cases += 1
-                for e: CGFloat in [0.001, 0.3, 0.5, 0.8, 1] {
-                    pill.setCollapseOutset(1 + e * extra / 2, widening: e, wideWidth: wideWidth)
+        for count in stride(from: 8, through: 24, by: 2) where cases < 6 {
+            let words = String(repeating: "m", count: count)
+            for width in stride(from: CGFloat(150), through: 260, by: 10) where cases < 6 {
+                for extra: CGFloat in [16, 40, 80] where cases < 6 {
+                    let wideWidth = width + extra
+                    let pill = AddressPill(frame: CGRect(x: 100, y: 80, width: width, height: ChromeGeometry.pillHeight))
+                    window.addSubview(pill)
+                    defer { pill.removeFromSuperview() }
+                    pill.isPrivateTint = true
+                    pill.setPrivate(true)
+                    pill.fitsNarrowRow = true
+                    pill.searchQuery = { _ in words }
+                    pill.display(url: URL(string: "https://www.google.com/search?q=\(words)"))
+                    pill.setReload(.reload)
+                    pill.setNeedsLayout()
+                    pill.layoutIfNeeded()
+                    let rest = try #require(pill.hostLabelView as? HostLabel)
+                    let name = "\(count) m at \(width) in \(wideWidth)"
+                    guard !pill.restingHostFades else { continue }
+                    let content = try #require(rest.superview)
+                    let renderer = Renderer(content: content)
+                    pill.setCollapse(0.5)
+                    pill.setCollapseOutset(1, widening: 0.001, wideWidth: wideWidth)
+                    let shown = (pill.wideHostView as? HostLabel).map { "'\($0.attributedText?.string ?? "")' fades \($0.drawing?.fades ?? false)" } ?? "none"
+                    seen.append("\(name): rest '\(rest.attributedText?.string ?? "")', small pill \(shown), shared \(pill.wideHostTailView != nil)")
+                    guard let wide = pill.wideHostView as? HostLabel, wide.drawing?.fades == true, pill.wideHostTailView != nil else { continue }
+                    cases += 1
+                    for e: CGFloat in [0.001, 0.3, 0.5, 0.8, 1] {
+                        pill.setCollapseOutset(1 + e * extra / 2, widening: e, wideWidth: wideWidth)
+                        let frame = renderer.render()
+                        guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, wideWidth: wideWidth) else {
+                            failing.append("\(name) at \(e): not shared")
+                            continue
+                        }
+                        if !check.holds {
+                            if failing.count < 3 { check.record(frame, named: String(format: "head-turns-%d-%d-%d-e%03d", count, Int(width), Int(wideWidth), Int((e * 100).rounded()))) }
+                            failing.append("\(name) at \(e): \(check.description)")
+                        }
+                        guard e == 0.001 || e == 1 else { continue }
+                        // The ends, against each drawing alone, closer than the drawing to itself a
+                        // pixel off. At the start from the resting text's first shared letter: its
+                        // head is whole there, under where the word Private will come in.
+                        let alone = renderer.render(.only(e == 1 ? wide : rest))
+                        var from = check.start
+                        if e < 1, let stand = pill.restingHostDrawingView as? HostLabel, case .before(let index) = stand.part,
+                           let caret = rest.caretX(index) {
+                            from = min(from, rest.convert(CGPoint(x: caret, y: 0), to: content).x)
+                        }
+                        let region = CGRect(x: from, y: 0, width: wide.frame.maxX - from, height: content.bounds.height)
+                        let soft = Self.inkDifference(frame, alone, in: region)
+                        let moved = [(1, 0), (-1, 0)].map { Self.inkDifference(alone, alone, in: region, shift: $0) }
+                        if !moved.allSatisfy({ soft < $0 }) { failing.append("\(name) at \(e): \(soft) from the drawing alone, a pixel off \(moved)") }
+                    }
+                    // Its fade taken on early (the crossover's start shown with the small pill's own
+                    // fade) fails the check.
+                    pill.setCollapseOutset(1 + 0.5 * extra / 2, widening: 0.5, wideWidth: wideWidth)
                     let frame = renderer.render()
-                    let name = "\(host) in \(wideWidth) at \(e)"
-                    guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, wideWidth: wideWidth) else {
-                        failing.append("\(name): not shared")
-                        continue
+                    if let good = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth),
+                       good.crossover >= 0.15, good.crossover <= 0.85 {
+                        let early = try #require(HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth, crossoverError: 0.15))
+                        if early.most <= 0.05 { failing.append("\(name): the check passed a fade taken on early: \(early.description)") }
                     }
-                    if !check.holds { failing.append("\(name): \(check.description)") }
-                    guard e == 0.001 || e == 1 else { continue }
-                    // The ends, against each drawing alone, closer than the drawing to itself a
-                    // pixel off. At the start from the resting host's first shared letter: its
-                    // head is whole there, under where the small pill's words will come in.
-                    let alone = renderer.render(.only(e == 1 ? wide : rest))
-                    var from = check.start
-                    if e < 1, let stand = pill.restingHostDrawingView as? HostLabel, case .before(let index) = stand.part,
-                       let caret = rest.caretX(index) {
-                        from = min(from, rest.convert(CGPoint(x: caret, y: 0), to: content).x)
-                    }
-                    let region = CGRect(x: from, y: 0, width: wide.frame.maxX - from, height: content.bounds.height)
-                    let soft = Self.inkDifference(frame, alone, in: region)
-                    let moved = [(1, 0), (-1, 0)].map { Self.inkDifference(alone, alone, in: region, shift: $0) }
-                    if !moved.allSatisfy({ soft < $0 }) { failing.append("\(name): \(soft) from the drawing alone, a pixel off \(moved)") }
-                }
-                // Its fade taken on early (the crossover's start shown with the small pill's own
-                // fade) fails the check.
-                pill.setCollapseOutset(1 + 0.5 * extra / 2, widening: 0.5, wideWidth: wideWidth)
-                let frame = renderer.render()
-                if let good = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth),
-                   good.crossover >= 0.15, good.crossover <= 0.85 {
-                    let early = try #require(HostCheck(pill: pill, renderer: renderer, frame: frame, widening: 0.5, wideWidth: wideWidth, crossoverError: 0.15))
-                    if early.most <= 0.05 { failing.append("\(host) in \(wideWidth): the check passed a fade taken on early: \(early.description)") }
                 }
             }
         }
-        Attachment.record(seen.joined(separator: "\n"), named: "head-turns-cases.txt")
-        try #require(cases > 0, "no resting host drawn whole had a small pill that fades it")
+        if cases == 0 { Attachment.record(seen.joined(separator: "\n"), named: "head-turns-cases.txt") }
+        try #require(cases > 0, "no private search drawn whole at rest had a small pill that fades it")
         #expect(failing.isEmpty, "\(failing)")
     }
 

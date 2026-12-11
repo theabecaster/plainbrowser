@@ -2701,6 +2701,7 @@ final class HostLabel: UILabel {
         let views = (rest: HeadUnwindView(owner: self, look: .resting), own: HeadUnwindView(owner: self, look: .own))
         for view in [views.rest, views.own] {
             view.contentScaleFactor = contentScaleFactor
+            view.contentMode = contentMode
             addSubview(view)
         }
         headUnwindViews = views
@@ -2709,18 +2710,22 @@ final class HostLabel: UILabel {
     }
 
     /// The head, from the label's start to a whole point past `headFade.end`.
-    private var headRect: CGRect? {
+    fileprivate var headRect: CGRect? {
         headFade.map { CGRect(x: 0, y: 0, width: min(bounds.width, max(0, ceil($0.end) + 1)), height: bounds.height) }
     }
 
+    /// Each unwinding drawing covers the label exactly, the same size and content mode, so its
+    /// pixels lie on the label's own: a label a fraction of a pixel tall (20.33 points at 2x)
+    /// has its drawing placed in its bounds as the content mode says, and a drawing of another
+    /// size would be placed a fraction of a pixel apart. It draws over the head only.
     private func placeHeadUnwind() {
         guard let views = headUnwindViews else { return }
         for view in [views.rest, views.own] {
-            guard let frame = headRect else {
+            guard headRect != nil else {
                 if !view.isHidden { view.isHidden = true }
                 continue
             }
-            if view.frame != frame { view.frame = frame }
+            if view.frame != bounds { view.frame = bounds }
             if view.isHidden { view.isHidden = false }
         }
     }
@@ -2729,6 +2734,13 @@ final class HostLabel: UILabel {
         didSet {
             headUnwindViews?.rest.contentScaleFactor = contentScaleFactor
             headUnwindViews?.own.contentScaleFactor = contentScaleFactor
+        }
+    }
+
+    override var contentMode: UIView.ContentMode {
+        didSet {
+            headUnwindViews?.rest.contentMode = contentMode
+            headUnwindViews?.own.contentMode = contentMode
         }
     }
 
@@ -2751,13 +2763,13 @@ final class HostLabel: UILabel {
         if let partText, partText.whole === text { return partText.shown }
         let result = NSMutableAttributedString(attributedString: text)
         result.addAttribute(.foregroundColor, value: UIColor.clear, range: hidden)
-        // An attachment (a lead's symbol) keeps its image's colours: the same image drawn clear,
-        // so its size, baseline and bounds, and the line, stay as they are.
+        // An attachment (a lead's symbol) keeps its image's colours whatever the text's colour:
+        // one laid out by the attachment itself and drawn clear, so its size, its baseline and
+        // the line stay exactly as they are. (A copy of a symbol's image drawn clear was set
+        // narrower than the symbol, which moved the rest of the line.)
         result.enumerateAttribute(.attachment, in: hidden) { value, range, _ in
-            guard let attachment = value as? NSTextAttachment, let image = attachment.image else { return }
-            let clear = NSTextAttachment(image: image.withTintColor(.clear, renderingMode: .alwaysOriginal))
-            clear.bounds = attachment.bounds
-            result.addAttribute(.attachment, value: clear, range: range)
+            guard let attachment = value as? NSTextAttachment else { return }
+            result.addAttribute(.attachment, value: HiddenAttachment(attachment), range: range)
         }
         partText = (text, result)
         return result
@@ -2817,10 +2829,24 @@ final class HostLabel: UILabel {
     }
 
     /// Where, in the label's own points, the drawn line's character `index` starts (its caret in
-    /// the line as set, ligatures and kerning included).
+    /// the line as drawn, ligatures, kerning and a symbol's width included: the text system's
+    /// own layout, which draws it; Core Text sets an attachment with no width).
     func caretX(_ index: Int) -> CGFloat? {
-        guard let drawing, let shape = lineShape else { return nil }
-        return lineOrigin + CTLineGetOffsetForStringIndex(shape.line, index, nil) * drawing.scale
+        guard let drawing, index >= 0, index <= drawing.text.length else { return nil }
+        let storage = NSTextStorage(attributedString: drawing.text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let x: CGFloat
+        if index == drawing.text.length {
+            x = layout.usedRect(for: container).maxX
+        } else {
+            x = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: index)).x
+        }
+        return lineOrigin + x * drawing.scale
     }
 
     /// Whether the label's line can be split before character `index` between two labels
@@ -3080,8 +3106,57 @@ final class HostLabel: UILabel {
     }
 }
 
+/// An attachment laid out exactly as another (its bounds asked of it) and drawn clear: the part
+/// of a line a host label does not draw (`HostLabel.Part`).
+nonisolated private final class HiddenAttachment: NSTextAttachment {
+    private let original: NSTextAttachment
+
+    init(_ original: NSTextAttachment) {
+        self.original = original
+        super.init(data: nil, ofType: nil)
+        image = original.image
+        bounds = original.bounds
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func attachmentBounds(
+        for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, glyphPosition position: CGPoint, characterIndex charIndex: Int
+    ) -> CGRect {
+        original.attachmentBounds(for: textContainer, proposedLineFragment: lineFrag, glyphPosition: position, characterIndex: charIndex)
+    }
+
+    override func attachmentBounds(
+        for attributes: [NSAttributedString.Key: Any], location: any NSTextLocation, textContainer: NSTextContainer?,
+        proposedLineFragment: CGRect, position: CGPoint
+    ) -> CGRect {
+        original.attachmentBounds(
+            for: attributes, location: location, textContainer: textContainer, proposedLineFragment: proposedLineFragment, position: position
+        )
+    }
+
+    override func image(forBounds imageBounds: CGRect, textContainer: NSTextContainer?, characterIndex charIndex: Int) -> UIImage? {
+        Self.clear()
+    }
+
+    override func image(
+        forBounds bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: any NSTextLocation, textContainer: NSTextContainer?
+    ) -> UIImage? {
+        Self.clear()
+    }
+
+    /// One clear pixel: drawn into the attachment's bounds, nothing.
+    private static func clear() -> UIImage? {
+        guard let context = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let image = context.makeImage() else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
+
 /// What one look of a host label's head has more than the other (`HostLabel.headUnwound`),
-/// drawn once over the head: the label draws the lesser look `b`, pixel by pixel, and this
+/// drawn once over the head, in a view laid exactly on the label: the label draws the lesser look `b`, pixel by pixel, and this
 /// drawing `u = (look − b) / (1 − b.alpha)` (each premultiplied channel) where its look is the
 /// greater, clear elsewhere. Over `b` at opacity `t`, `u` gives `b + t·(u − u.alpha·b)`, which is
 /// `b + t·(look − b)`: exactly `t` of the way to that look, pixel for pixel. The two drawings
@@ -3106,7 +3181,8 @@ private final class HeadUnwindView: UIView {
         isOpaque = false
         backgroundColor = nil
         isUserInteractionEnabled = false
-        contentMode = .redraw
+        // As its label's (`HostLabel.placeHeadUnwind`); it draws again when the label does.
+        contentMode = owner.contentMode
         alpha = 0
     }
 
@@ -3117,7 +3193,7 @@ private final class HeadUnwindView: UIView {
         drawCountForTest += 1
         #endif
         let scale = contentScaleFactor
-        guard let owner, let looks = owner.headLooks(bounds, scale: scale) else { return }
+        guard let owner, let head = owner.headRect, let looks = owner.headLooks(head, scale: scale) else { return }
         Self.image(Self.more(looks, resting: look == .resting), looks.size, scale: scale)?.draw(in: looks.rect)
     }
 

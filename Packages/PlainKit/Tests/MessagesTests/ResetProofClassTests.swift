@@ -6,7 +6,7 @@ import Testing
 /// The class Codex rounds 14 and 15 found one case of each: an older build left a token the
 /// server will take as a reset proof somewhere this build does not look, and a later step
 /// destroyed it. Every place an older build can leave one (`ResetProofModelTests.Row`, inventory
-/// rows T1 to T5 in build/new-device-journey-proof/reset-extra-inventory.md) runs against every
+/// rows T1 to T5, T8 and T9 in build/new-device-journey-proof/reset-extra-inventory.md) runs against every
 /// ordered pair of the steps that can destroy one (`steps`, inventory S1 to S6), offline, so no
 /// answer settles it on the way. After each step the token must still be where the phone looks;
 /// once the network is back and the phone has started twice, it must be a proof in the vault.
@@ -36,5 +36,13 @@ struct ResetProofClassTests {
     @Test(arguments: cases) func theProofSurvivesEveryPairOfSteps(_ c: Case) async throws {
         let plan: [Step] = [.offline(true), Self.steps[c.first], Self.steps[c.second]]
         try await ResetProofModelTests.run(plan, row: c.row, stepsWork: true, note: "class case \(c)")
+    }
+
+    /// Row T8 at a launch whose vault cannot take the token (review rx-code16): the list's id
+    /// says the token is pending elsewhere, but its item is gone, so the erase that finishes the
+    /// Sign Out must not run before the vault has it.
+    @Test func anInterruptedCleanupIsNeverErasedBeforeTheVaultHasItsToken() async throws {
+        let plan: [Step] = [.faults(read: [], write: ["vault"], delete: []), .restart, .faults(read: [], write: [], delete: [])]
+        try await ResetProofModelTests.run(plan, row: .interruptedCleanup, note: "T8, vault refused at launch")
     }
 }

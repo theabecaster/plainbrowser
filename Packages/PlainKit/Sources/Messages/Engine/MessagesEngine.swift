@@ -93,6 +93,11 @@ struct StoredSession: Codable, Sendable, Equatable {
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
+    /// The id of the session's token (`PendingSignOuts.id`), written with it at sign-in. The file
+    /// and the Keychain item are written apart, and either can fail, so this file names the
+    /// account of that token only: an older build's file (no id) or one left from another
+    /// session names no token's owner (review rx-adv16).
+    var tokenID: String?
 
     /// The server ended the session that scanned (this device removed, or the key replaced), or
     /// the session is gone without a word: a key a scan brought has nothing left to serve, and
@@ -557,7 +562,13 @@ actor MessagesEngine: MessagesBackend {
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
         if signingOut {
-            eraseLocalNow(deleteAccountKey: false)
+            // An erase the vault cannot back yet erases nothing (review rx-code16): the session
+            // counts as ended, so its token is never used again, and the next start, sign-in or
+            // Sign Out sweeps it and finishes.
+            if !eraseLocalNow(deleteAccountKey: false) {
+                session?.invalid = true
+                saveSession()
+            }
             return
         }
         // An ended session's token is never used again (a reset proof may still sit there).
@@ -775,7 +786,10 @@ actor MessagesEngine: MessagesBackend {
             if let token, let raw = Base64URL.decode(token), raw.count == 32 {
                 do {
                     try sweepTokens()
-                    try vault.record(raw, verdictHere(error, account: session.flatMap { ID16(uuidString: $0.accountID) }, token: raw), nowMs: nowMs)
+                    // Whose it is, only when the session's file names this token; otherwise the
+                    // server's to say (review rx-adv16).
+                    let owner = Self.owner(of: raw, in: session) ?? ResetProofVault.unknownAccount
+                    try vault.record(raw, verdictHere(error, account: owner, token: raw), nowMs: nowMs)
                     recorded = true
                 } catch {
                     Self.logFailure("messages.resetProof", error)

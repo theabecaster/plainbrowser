@@ -209,7 +209,9 @@ extension MessagesEngine {
                 pendingSwitch = (signedIn, method)
                 throw MessagesError.differentAccount
             }
-            await eraseLocal(deleteAccountKey: false)
+            // Nothing is erased, and no session adopted, while the vault cannot take the old
+            // session's token: the sign-in can be tried again.
+            guard await eraseLocal(deleteAccountKey: false) else { throw MessagesError.server(code: "keychain") }
         }
         pendingSwitch = nil
         // A joined key an earlier sign-out or removal here could not delete goes before a new
@@ -268,6 +270,7 @@ extension MessagesEngine {
         next.enrollmentPrekeys = nil
         next.keyAsked = nil
         next.ended = nil
+        next.tokenID = PendingSignOuts.id(of: raw)?.hex
         let suggested = Self.cleanName(suggestedName ?? "")
         if (signedIn.created || signedIn.account.handle == nil), next.profileName.isEmpty, next.profilePending == nil, !suggested.isEmpty {
             next.profileName = suggested
@@ -1358,7 +1361,9 @@ extension MessagesEngine {
                 unsaved = settings.isEmpty ? nil : settings
             }
         }
-        await eraseLocal(deleteAccountKey: false)
+        // The vault took the token above; an erase that still cannot be sure of it erases nothing,
+        // and the next start finishes this Sign Out (its token is pending).
+        guard await eraseLocal(deleteAccountKey: false) else { throw MessagesError.server(code: "keychain") }
         let unkept = kept ? nil : held
         var joined: JoinedLeftovers?
         if let joinedKey, let unsaved, let held { joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey) }
@@ -1810,7 +1815,16 @@ extension MessagesEngine {
     /// is the session item's: one it could not write there was never adopted.
     func sweepTokens(ending: Bool = false) throws {
         let live = !ending && session.map { !$0.invalid } == true
-        try vault.sweep(account: session.flatMap { ID16(uuidString: $0.accountID) }, liveSession: live, nowMs: nowMs)
+        let session = session
+        try vault.sweep(owner: { Self.owner(of: $0, in: session) }, liveSession: live, nowMs: nowMs)
+    }
+
+    /// The account a token is this phone's session's, when the session's file names that token:
+    /// a file from an older build (no token id), or one another session left behind (a write
+    /// that failed), names no owner, and the server says whose it is (review rx-adv16).
+    static func owner(of raw: Data, in session: StoredSession?) -> ID16? {
+        guard let session, let bound = session.tokenID, bound == PendingSignOuts.id(of: raw)?.hex else { return nil }
+        return ID16(uuidString: session.accountID)
     }
 
     /// At each start: the ended tokens the vault still has to ask about, and the "Sign in again"
@@ -1899,7 +1913,8 @@ extension MessagesEngine {
     /// the device's Keychain items. The account key stays unless the account itself is deleted
     /// (protocol §4 rule 4: deleting a synchronizable item deletes it on every device).
     /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
-    func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
+    @discardableResult
+    func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async -> Bool {
         eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
     }
 
@@ -1974,8 +1989,24 @@ extension MessagesEngine {
     }
 
     /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
-    /// they just checked (an `account_deleted` answer).
-    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
+    /// they just checked (an `account_deleted` answer). False: nothing was erased, because the
+    /// vault could not take the session's token first.
+    @discardableResult
+    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> Bool {
+        // The sweep before anything goes (auth §7.8, reset-extra-inventory.md): the session ends
+        // here, so its token goes to the vault too, and the session's item goes with the
+        // device's items only once the vault holds it. A caller's own evidence that another copy
+        // exists (a pending sign-out's id) is not enough: a shipped build could leave the id with
+        // no item (review rx-code16). Delete Account keeps nothing.
+        if !deleteAccountKey {
+            do {
+                try sweepTokens(ending: true)
+                if let raw = try config.secrets.read(.session) { try vault.ensureHeld(raw) }
+            } catch {
+                Self.logFailure("messages.resetProof", error)
+                return false
+            }
+        }
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
@@ -1991,12 +2022,6 @@ extension MessagesEngine {
             vaultGeneration += 1
             try? config.secrets.deleteEverything(account: account)
         } else {
-            // The sweep before the session's item goes with the device's items (auth §7.8,
-            // reset-extra-inventory.md): the session ends here, so its token goes to the vault
-            // too. Every caller has swept first and stops before this when the vault cannot take
-            // the token (Sign Out), or erases a session whose token is a pending sign-out (a
-            // launch finishing one) or another account's (a switch, whose proofs go by design).
-            try? sweepTokens(ending: true)
             // A joined key goes first, before the session's token it is recognized by: noted on
             // disk, then deleted, so a stop or a locked phone between the two never leaves it on
             // the phone with nothing to finish the erase (the note is tried again at the next
@@ -2073,6 +2098,7 @@ extension MessagesEngine {
         photoCheckAt = nil
         photosPublished = [:]
         emit(.photos([:]))
+        return true
     }
 
     func banRule() async throws -> Int? {

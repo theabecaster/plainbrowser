@@ -117,18 +117,19 @@ public struct ResetProofVault: Sendable {
     /// item, since the list that names them is a file a reinstall deletes. Every step that can destroy one of those places sweeps first and destroys
     /// nothing when the sweep throws: an older build's token, wherever it waits, is in the vault
     /// before its place goes (reviews rx-adv8, rx-code9, rx-adv14, rx-code15, rx-adv15).
-    /// `account`: whose the session and the check are, when this phone knows. A pending
-    /// sign-out's is the server's to say. Throws when a place could not be read or a token kept.
-    public func sweep(account: ID16?, liveSession: Bool, nowMs: UInt64) throws {
-        let named = account ?? Self.unknownAccount
+    /// `owner`: whose a token in the session's item or the check is, when this phone knows it for
+    /// that very token (a session file can be another session's, review rx-adv16); otherwise,
+    /// and for a pending sign-out's, the server's to say. Throws when a place could not be read
+    /// or a token kept.
+    public func sweep(owner: (Data) -> ID16?, liveSession: Bool, nowMs: UInt64) throws {
         var found: [(Data, ID16)] = []
         for id in try secrets.signOutTokenIDs() {
             if let raw = try secrets.read(.signOutToken(id)) { found.append((raw, Self.unknownAccount)) }
         }
         // The places a step is about to destroy go last, so the newest in the room: a sweep that
         // finds more than the room holds never pushes out the very token its step checks for.
-        if !liveSession, let raw = try secrets.read(.session) { found.append((raw, named)) }
-        if let raw = try check() { found.append((raw, named)) }
+        if !liveSession, let raw = try secrets.read(.session) { found.append((raw, owner(raw) ?? Self.unknownAccount)) }
+        if let raw = try check() { found.append((raw, owner(raw) ?? Self.unknownAccount)) }
         // Only a session's token (32 bytes) can be one: anything else is nothing to keep.
         for (raw, owner) in found where raw.count == 32 {
             try record(raw, .unknown(owner), nowMs: nowMs)

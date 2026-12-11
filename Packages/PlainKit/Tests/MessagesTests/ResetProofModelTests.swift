@@ -33,6 +33,13 @@ struct ResetProofModelTests {
         case pendingListed = "T4"
         /// T5: a pending sign-out's item its list does not name (that, then a reinstall).
         case pendingUnlisted = "T5"
+        /// T8: a shipped build's clean-up stopped part way: the session's item and its live file
+        /// are still there, and the list names the token as pending, though its item went (a
+        /// retry deleted it, then the app stopped before the list changed; review rx-code16).
+        case interruptedCleanup = "T8"
+        /// T9: the session's file names another account than the token's (an older build's
+        /// switch whose file writes failed; review rx-adv16). The file has no token id.
+        case otherAccountFile = "T9"
 
         var description: String { rawValue }
     }
@@ -200,6 +207,13 @@ struct ResetProofModelTests {
                 try store.delete(.session)
                 try FileManager.default.removeItem(at: sessionFile)
                 if row == .pendingListed { try PendingSignOuts.write([id], in: directory) }
+            case .interruptedCleanup:
+                try PendingSignOuts.write([id], in: directory)
+            case .otherAccountFile:
+                var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: sessionFile)) as? [String: Any])
+                json["accountID"] = ID16.random().uuidString
+                json["tokenID"] = nil
+                try JSONSerialization.data(withJSONObject: json).write(to: sessionFile)
             }
             #expect(try store.resetProofNames().isEmpty, "an older build has no vault")
             engine = relaunched()
@@ -213,7 +227,11 @@ struct ResetProofModelTests {
             await engine.boot()
             _ = try? await engine.banRule()
         }
-        @Sendable func signIn(_ engine: MessagesEngine) async { try? await engine.signInForDevelopment(name: "ana") }
+        @Sendable func signIn(_ engine: MessagesEngine) async {
+            try? await engine.signInForDevelopment(name: "ana")
+            // A file that names another account asks first; the person chooses this one.
+            if await engine.pendingSwitch != nil { try? await engine.confirmAccountSwitch() }
+        }
         @Sendable func signOut(_ engine: MessagesEngine) async {
             try? await engine.signOut()
             await engine.leavingTask?.value
@@ -235,7 +253,7 @@ struct ResetProofModelTests {
                 store.refusesWrite = w
                 store.refusesDelete = d
             }
-            // Every place the sweep reads (inventory rows T1 to T5), and the vault.
+            // Every place the sweep reads (inventory rows T1 to T5; T8 and T9 are T1 kept differently), and the vault.
             if try store.read(.session) == proof || store.read(.endedSession) == proof { return true }
             for name in try store.resetProofNames() {
                 if try store.read(.resetProof(name)) == proof { return true }

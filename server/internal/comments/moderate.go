@@ -60,15 +60,26 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 // id ever has; for a comment from before that migration, "t" and its time
 // of posting, which no numbered comment shares.
 func Incarnation(ctx context.Context, q db.Querier, id ids.ID, created time.Time) (string, error) {
-	var n int64
+	var n *int64
 	err := q.QueryRow(ctx, `SELECT n FROM comment_incarnations WHERE comment_id = $1`, id).Scan(&n)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "t" + strconv.FormatInt(created.UnixMicro(), 36), nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
-	return "n" + strconv.FormatInt(n, 36), nil
+	return IncarnationOf(n, created), nil
+}
+
+// IncarnationSQL is a comment's incarnation number, or NULL, for a
+// statement that reads the comment row (alias c) with it: comments show
+// prints the token of the very comment whose text it prints (review 92-1).
+const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id)`
+
+// IncarnationOf is the token of a comment's incarnation number (nil: a
+// comment from before 0031) and its time of posting.
+func IncarnationOf(n *int64, created time.Time) string {
+	if n == nil {
+		return "t" + strconv.FormatInt(created.UnixMicro(), 36)
+	}
+	return "n" + strconv.FormatInt(*n, 36)
 }
 
 // checkIncarnation refuses a move given the token of another comment than

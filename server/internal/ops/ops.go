@@ -822,13 +822,23 @@ func (e *Env) reportsHold(ctx context.Context, id, onOff string, flags map[strin
 // longer needs the report.
 func (e *Env) holdReport(ctx context.Context, table, idColumn string, id ids.ID, onOff, reason string, rev *int) error {
 	now := e.Clock.Now()
+	same := false
 	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var at int
-		if err := tx.QueryRow(ctx, `SELECT rev FROM `+table+` WHERE `+idColumn+` = $1 FOR UPDATE`, id).Scan(&at); err != nil {
+		var held bool
+		var was *string
+		if err := tx.QueryRow(ctx, `SELECT rev, hold, hold_reason FROM `+table+` WHERE `+idColumn+` = $1 FOR UPDATE`, id).Scan(&at, &held, &was); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errors.New("refused: the report is gone (purged since you read it). Nothing changed")
 			}
 			return err
+		}
+		// The hold as asked already (a repeat after a lost answer, whatever
+		// --rev it carries): nothing changes. Every change of the hold moves
+		// the revision (0031), so a release replayed after a new hold is
+		// refused below (review 92-2).
+		if same = (onOff == "on" && held && was != nil && *was == reason) || (onOff == "off" && !held); same {
+			return nil
 		}
 		if rev != nil && *rev != at {
 			return fmt.Errorf("refused: the report is at revision %d, not %d (read it again). Nothing changed", at, *rev)
@@ -845,6 +855,10 @@ func (e *Env) holdReport(ctx context.Context, table, idColumn string, id ids.ID,
 		return e.logRowIn(ctx, tx, "reports hold "+onOff, nil, &id, nil, reason)
 	}); err != nil {
 		return err
+	}
+	if same {
+		e.printf("hold %s (already; nothing changed)\n", onOff)
+		return nil
 	}
 	e.printf("hold %s\n", onOff)
 	return nil

@@ -256,8 +256,10 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		var likes, replies int
 		var created time.Time
 		var expires *time.Time
-		err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at
-			FROM comments WHERE id = $1`, id).Scan(&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires)
+		var n *int64
+		// The incarnation in the same statement as the text (review 92-1).
+		err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
+			FROM comments c WHERE id = $1`, id).Scan(&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires, &n)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, comments.ErrNoComment
 		}
@@ -267,10 +269,7 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		if label != "Parent" {
 			e.afterRead("comment")
 		}
-		inc, err := comments.Incarnation(ctx, e.Pool, id, created)
-		if err != nil {
-			return nil, err
-		}
+		inc := comments.IncarnationOf(n, created)
 		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d  incarnation %s\n", label, id, state, devices.Safe(host), age(now, created), likes, replies, inc)
 		if expires != nil {
 			e.printf("    expires %s\n", expires.UTC().Format(time.RFC3339))

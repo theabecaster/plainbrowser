@@ -125,6 +125,11 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 		if err != nil {
 			return err
 		}
+		// The account as the operator read it (review 88-2), checked under
+		// its lock before any path, a repeat included (review 91-4).
+		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
+			return err
+		}
 		// 2. The tombstone tags, under those locks.
 		var tags [][]byte
 		var handleTag []byte
@@ -183,12 +188,6 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 			}
 			res.Result = "already banned"
 			return nil
-		}
-		// The account as the operator read it (review 88-2): after its
-		// decisions were read (BanRev), so a decision retention deleted
-		// meanwhile shows as a moved floor.
-		if err := modevents.CheckGeneration(ctx, tx, id, gen); err != nil {
-			return err
 		}
 		var reportID *ids.ID
 		if report != nil {
@@ -369,6 +368,11 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		if err != nil {
 			return err
 		}
+		// The account as the operator read it, before any path (reviews
+		// 88-2, 91-4).
+		if err := modevents.CheckGeneration(ctx, tx, id, u.Generation); err != nil {
+			return err
+		}
 		if a != nil && a.Handle != nil {
 			res.Handle = *a.Handle
 		}
@@ -427,9 +431,6 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			return errors.New("refused: that decision is not the account's standing ban (read it again). Nothing changed")
 		}
 		if err := modevents.CheckRev(ev, u.Rev); err != nil {
-			return err
-		}
-		if err := modevents.CheckGeneration(ctx, tx, id, u.Generation); err != nil {
 			return err
 		}
 		// Everything is checked before the object goes (design §6).

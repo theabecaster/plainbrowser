@@ -661,12 +661,18 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 		return err
 	}
 	now := e.Clock.Now()
+	// The generation with the state, in one statement and before every
+	// other read (review 91-2): a change that lands after it leaves the
+	// token stale, so a command given it is refused, never one that agrees
+	// with a state this output does not show.
 	var deleted, banned bool
+	var floor, changes int64
 	if err := e.Pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1),
-		EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND banned_at IS NOT NULL) OR EXISTS (SELECT 1 FROM tombstones WHERE account_id = $1)`,
-		id).Scan(&deleted, &banned); err != nil {
+		EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND banned_at IS NOT NULL) OR EXISTS (SELECT 1 FROM tombstones WHERE account_id = $1),
+		`+modevents.GenerationSQL, id).Scan(&deleted, &banned, &floor, &changes); err != nil {
 		return err
 	}
+	gen := modevents.FormatGeneration(floor, changes)
 	e.afterRead("account")
 	hist, list, err := e.history(ctx, id)
 	if err != nil {
@@ -734,12 +740,6 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 	}
 	rep := repeatMark{Holds12m: c12.Holds, Removals12m: c12.Removals, Bans12m: c12.Bans}
 	banRev, err := modevents.BanRev(ctx, e.Pool, id)
-	if err != nil {
-		return err
-	}
-	// What ban, unban, invite and moderators pass as --generation (review
-	// 88-2).
-	gen, err := modevents.Generation(ctx, e.Pool, id)
 	if err != nil {
 		return err
 	}

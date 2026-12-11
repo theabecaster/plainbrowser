@@ -89,6 +89,7 @@ extension BrowserViewController {
         let action = UIAction(title: title, subtitle: step.title.isEmpty ? nil : host) { [weak self, weak tab] _ in
             guard let self, let tab, tab === currentTab else { return }
             Signposts.signposter.emitEvent(Signposts.historyJump, "\(step.offset)")
+            messagesNewerPageAsked()
             if isShowingReader { closeReader(animated: false) }
             dropLaunchCover(animated: true)
             tab.go(to: step)

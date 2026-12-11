@@ -843,7 +843,8 @@ extension BrowserViewController {
             self.messagesUI.isOfferingCardToApp = false
             // A page asked for meanwhile (a tab picked, an address, a page from outside) is the
             // newer intent: the post does not open over it.
-            guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer else { return }
+            // So does Messages closed or another section in the pane meanwhile (Codex r54).
+            guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen else { return }
             self.messagesOpenPostInPlain(post, from: controller)
         }
     }
@@ -858,8 +859,10 @@ extension BrowserViewController {
     /// finger put down outside Messages (the bar, its menus, the page, its edge, a pull to
     /// reload) or a key is the person's newer intent, whatever it goes on to do, so the post
     /// does not open over it. Each door that changes the page had been found one at a time
-    /// (second round 16, Codex r52 and r53). Inside Messages (its surface, the side pane) a
-    /// touch is the chat's own.
+    /// (second round 16, Codex r52 and r53), and each also says so itself (VoiceOver, a key
+    /// held from before). Inside Messages (its surface, the side pane, its divider) a touch is
+    /// the chat's own; Messages closed or another section meanwhile ends the wait too
+    /// (`messagesOpenPost`, Codex r54).
     func messagesNoteInput(_ event: UIEvent) {
         guard messagesUI.isOfferingCardToApp else { return }
         if let presses = event as? UIPressesEvent {
@@ -867,7 +870,7 @@ extension BrowserViewController {
             return
         }
         guard event.type == .touches, let touches = event.allTouches else { return }
-        let messagesViews = [messagesUI.surface?.view, sidePaneUI.controller?.view].compactMap { $0 }
+        let messagesViews = [messagesUI.surface?.view, sidePaneUI.controller?.view, sidePaneUI.divider?.touchArea].compactMap { $0 }
         for touch in touches where touch.phase == .began {
             guard let hit = touch.view, messagesViews.contains(where: { hit.isDescendant(of: $0) }) else {
                 return messagesNewerPageAsked()

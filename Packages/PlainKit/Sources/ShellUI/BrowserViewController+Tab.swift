@@ -974,7 +974,12 @@ extension BrowserViewController {
                         action: { [weak self, weak tab] in
                             Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
                             guard let tab else { return }
-                            if tab.pageUnderFailedLoad != nil { tab.leaveFailedLoad() } else { self?.performBack() }
+                            if tab.pageUnderFailedLoad != nil {
+                                self?.messagesNewerPageAsked()
+                                tab.leaveFailedLoad()
+                            } else {
+                                self?.performBack()
+                            }
                         },
                         secondary: ("Open Anyway", openAnyway)
                     ))
@@ -1073,6 +1078,7 @@ extension BrowserViewController {
     // MARK: Page commands
 
     func reloadPage() {
+        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         if isShowingReader {
             engineUI.reader.webView?.reload()
@@ -1087,6 +1093,7 @@ extension BrowserViewController {
         guard currentRules().reloadFromOrigin else { return Haptic.nothingThere.play() }
         // On screen it looks like any reload, so `tap` says the stronger one was taken.
         Haptic.tap.play()
+        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         currentTab?.reloadFromOrigin()
     }

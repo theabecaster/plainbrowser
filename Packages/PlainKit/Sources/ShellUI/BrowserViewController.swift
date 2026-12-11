@@ -2023,6 +2023,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     private func refresh() {
         Signposts.signposter.emitEvent(Signposts.pullToRefresh)
+        messagesNewerPageAsked()
         // It spins in its one color until the load ends (`+Tab`, `tabChanged`).
         pullIndicator.beginRefreshing()
         // A pull starts at the page's top, so the page comes back there (`Tab.reloadAtTop`); the

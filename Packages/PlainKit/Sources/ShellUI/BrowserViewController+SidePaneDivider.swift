@@ -26,6 +26,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private weak var pane: SidePaneController?
     /// The strip the divider takes touches and the pointer in, and the handle on the seam.
     private let stripView = SidePaneDividerStrip()
+    /// The divider's own touch area (beside the pane, above it): part of Messages' side for a
+    /// card still waiting on iOS (`messagesNoteInput`).
+    var touchArea: UIView { stripView }
     private let handle = SidePaneDividerHandle()
     /// The page's own background past its frame while the page grows under the finger.
     private let fill = UIView()

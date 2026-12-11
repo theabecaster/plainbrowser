@@ -90,7 +90,7 @@ final class PlainTeamTests: XCTestCase {
         ask("where do I keep my cards", in: app)
         let yes = app.buttons["team.consent.yes"].firstMatch
         XCTAssertTrue(yes.waitFor(timeout: 3), "the consent card")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "An AI provider can answer here")).firstMatch.exists,
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain's AI can answer here")).firstMatch.exists,
                       "the card's words")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.exists, "the Privacy Policy link")
         shot("team-consent")

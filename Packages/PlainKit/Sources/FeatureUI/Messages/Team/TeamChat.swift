@@ -1187,11 +1187,12 @@ nonisolated public enum TeamWording {
         }
     }
 
-    /// The consent card's words (§10.5). No provider's name (owner, 2026-12-10: the provider may
-    /// change): the privacy policy names it and what it keeps, and `consentLink` opens it. The
-    /// device sentence is the owner's (2026-12-10). The rest is a draft: pending owner approval
-    /// (2026-12-10).
-    public static let consentBody = "An AI provider can answer here from Plain's help. Your question goes to it through Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy names the provider and what it keeps."
+    /// The consent card's words (§10.5). Plain's own AI to the person: no provider's name and not
+    /// the words "AI provider" (owner, 2026-12-10: "just our own internal AI agent"). Still true:
+    /// "who processes it" says someone else does, and the privacy policy `consentLink` opens names
+    /// the processor and what it keeps. The device sentence is the owner's (2026-12-10). The rest
+    /// is a draft: pending owner approval (2026-12-10).
+    public static let consentBody = "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept."
     /// The link in `consentBody`: the words that open the privacy policy.
     public static let consentLink = "Privacy Policy"
 

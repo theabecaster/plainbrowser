@@ -1952,7 +1952,7 @@ func PurgeReports(ctx context.Context, pool interface {
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM `+t.Table+` WHERE `+t.ID+` = ANY($1) ORDER BY `+t.ID+` FOR UPDATE`, batch); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `DELETE FROM `+t.Table+` x WHERE x.`+t.ID+` = ANY($4) AND `+cond, append(args, batch)...)
+			_, err := tx.Exec(ctx, `DELETE FROM `+t.Table+` x WHERE x.`+t.ID+` = ANY($5) AND `+cond, append(args, batch)...)
 			return err
 		}); err != nil {
 			return err

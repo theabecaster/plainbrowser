@@ -371,8 +371,7 @@ import Testing
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)
         try await eventually("gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
         // The erase was tried, and is over.
-        for _ in 0..<1500 where cleared.n == 0 || service.teamHelpErasing { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(cleared.n >= 1 && !service.teamHelpErasing, "the erase was never tried")
+        try await eventually("the erase was tried and is over") { await MainActor.run { cleared.n >= 1 && !service.teamHelpErasing } }
         #expect(FileManager.default.fileExists(atPath: file.path), "the setup's removal did not fail")
         #expect(await p.ana.engine.teamHelpEraseOwed() != nil, "a failed removal cleared the erase owed")
 

@@ -137,9 +137,8 @@ struct CompletenessTests {
     /// The window is the pool's, for an iframe's press and the main document's. Presses are
     /// backdated, not waited out: 5 min old counts in a 30 min window (a fixed 2 s or 60 s would
     /// drop it), 45 min old does not (the harness's own 1 h would keep it). Margins of 25 and 15
-    /// min dwarf any delay a loaded simulator adds. The time limit guards the direct WebKit calls
-    /// against a page that never answers.
-    @Test(.timeLimit(.minutes(3))) func thePoolsWindowDecidesWhichPressesCount() async throws {
+    /// min dwarf any delay a loaded simulator adds.
+    @Test func thePoolsWindowDecidesWhichPressesCount() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
         harness.pool.pressRecency = .seconds(1_800)
@@ -159,30 +158,22 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
 
         // The main document's linked image: the page's query reads the window it is given. Asked
-        // directly, an error throws, so the null below is the query's own answer: the proof of
-        // expiry (a menu without the image could also mean the page never answered).
+        // directly (`engineWorldJSON`: an error or no answer throws), so the null below is the
+        // query's own answer: the proof of expiry (a menu without the image could also mean the
+        // page never answered).
         _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
-        let backdate = { (age: Double) async throws in
-            _ = try await webView.callAsyncJavaScript(
-                "globalThis.__plainPressedAt = Date.now() - age; return 0",
-                arguments: ["age": age], in: nil, contentWorld: UserScripts.world
-            )
-        }
-        let query = { () async throws -> Any? in
-            try await webView.callAsyncJavaScript(
-                UserScripts.pressedImageQuery, arguments: ["within": harness.pool.pressRecencyMilliseconds],
-                in: nil, contentWorld: UserScripts.world
-            )
-        }
+        let backdate = "globalThis.__plainPressedAt = Date.now() - age; return 0"
+        let query = { try await engineWorldJSON(
+            UserScripts.pressedImageQuery, ["within": harness.pool.pressRecencyMilliseconds], in: webView
+        ) }
         let image = harness.server.url("/image.png")
-        try await backdate(recent)
-        let answer = try #require(try await query() as? [String: Any])
-        #expect(answer["src"] as? String == image.absoluteString)
+        _ = try await engineWorldJSON(backdate, ["age": recent], in: webView)
+        let answer = try JSONSerialization.jsonObject(with: Data(try await query().utf8)) as? [String: Any]
+        #expect(answer?["src"] as? String == image.absoluteString)
         // The pool passes its window: the menu has the image.
         #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == image)
-        try await backdate(old)
-        let expired = try await query()
-        #expect(expired == nil || expired is NSNull, "the query answers null, not \(String(describing: expired))")
+        _ = try await engineWorldJSON(backdate, ["age": old], in: webView)
+        #expect(try await query() == "null")
         #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == nil)
     }
 
@@ -530,6 +521,33 @@ extension Harness {
         try await load(path, in: tab)
         return tab
     }
+}
+
+/// A script run in the engine's world as a function body (its `arguments` are its variables),
+/// its value as JSON text ("null" for null). Throws when the script throws or WebKit does not
+/// answer within `webKitWait`, so neither passes for a null.
+@MainActor
+func engineWorldJSON(_ script: String, _ arguments: [String: Any], in webView: WKWebView) async throws -> String {
+    enum Reply: Sendable { case json(String), failed(String), none }
+    let wrapped = "return JSON.stringify(await (async () => {\n\(script)\n})()) ?? 'undefined';"
+    let reply = await withWebKitTimeout(fallback: Reply.none, timeout: webKitWait) { done in
+        webView.callAsyncJavaScript(wrapped, arguments: arguments, in: nil, in: UserScripts.world) { result in
+            switch result {
+            case .success(let value): done((value as? String).map(Reply.json) ?? .failed("not text: \(String(describing: value))"))
+            case .failure(let error): done(.failed("\(error)"))
+            }
+        }
+    }
+    switch reply {
+    case .json(let text): return text
+    case .failed(let why): throw ScriptFailure(why: why)
+    case .none: throw ScriptFailure(why: "no answer in \(webKitWait)")
+    }
+}
+
+struct ScriptFailure: Error, CustomStringConvertible {
+    let why: String
+    var description: String { why }
 }
 
 /// Pages for these tests; the rest come from `Pages`.

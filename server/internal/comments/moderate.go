@@ -54,32 +54,49 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 	return t.Log(ctx, tx)
 }
 
-// Incarnation is a comment's token in comments show: the number the
-// database gave the comment when it was inserted (0031's
-// comment_incarnations, by either build), which no other comment under any
-// id ever has; for a comment from before that migration, "t" and its time
-// of posting, which no numbered comment shares.
-func Incarnation(ctx context.Context, q db.Querier, id ids.ID, created time.Time) (string, error) {
-	var n *int64
-	err := q.QueryRow(ctx, `SELECT n FROM comment_incarnations WHERE comment_id = $1`, id).Scan(&n)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+// Incarnation is a comment's token in comments show, opaque to the
+// operator: "this comment in this state" (the lead, 2026-12-11). It joins
+// the number the database gave the comment when it was inserted (0031's
+// comment_incarnations, by either build; no other comment under any id has
+// it; for a comment from before that migration, its time of posting, which
+// no numbered comment shares), the comment's change count (target_changes,
+// every change of its state or text by either build; it never falls while
+// the row exists) and its last decision's revision (it moves with every
+// decision, and falls when retention deletes one). So any change of the
+// comment or of its decisions, retention included, makes a token read
+// before it stale (reviews 89, 96-1).
+func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
+	var t IncarnationParts
+	var created time.Time
+	err := q.QueryRow(ctx, `SELECT created_at, `+IncarnationSQL+` FROM comments c WHERE c.id = $1`, id).Scan(&created, &t.N, &t.Changes, &t.Rev)
+	if err != nil {
 		return "", err
 	}
-	return IncarnationOf(n, created), nil
+	return t.Token(created), nil
 }
 
-// IncarnationSQL is a comment's incarnation number, or NULL, for a
-// statement that reads the comment row (alias c) with it: comments show
-// prints the token of the very comment whose text it prints (review 92-1).
-const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id)`
+// IncarnationSQL is a comment's token columns (IncarnationParts' order),
+// for a statement that reads the comment row (alias c) with them: comments
+// show prints the token of the very comment, in the very state, it prints
+// (review 92-1).
+const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id),
+	coalesce((SELECT t.n FROM target_changes t WHERE t.target = 'c:' || c.id), 0),
+	coalesce((SELECT max(e.rev) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment'), 0)`
 
-// IncarnationOf is the token of a comment's incarnation number (nil: a
-// comment from before 0031) and its time of posting.
-func IncarnationOf(n *int64, created time.Time) string {
-	if n == nil {
-		return "t" + strconv.FormatInt(created.UnixMicro(), 36)
+// IncarnationParts are IncarnationSQL's columns: the incarnation number
+// (nil: a comment from before 0031), the change count, the last revision.
+type IncarnationParts struct {
+	N            *int64
+	Changes, Rev int64
+}
+
+// Token is the parts' opaque token, with the comment's time of posting.
+func (p IncarnationParts) Token(created time.Time) string {
+	head := "t" + strconv.FormatInt(created.UnixMicro(), 36)
+	if p.N != nil {
+		head = "n" + strconv.FormatInt(*p.N, 36)
 	}
-	return "n" + strconv.FormatInt(*n, 36)
+	return head + "." + strconv.FormatInt(p.Changes, 36) + "." + strconv.FormatInt(p.Rev, 36)
 }
 
 // checkIncarnation refuses a move given the token of another comment than
@@ -88,12 +105,12 @@ func checkIncarnation(ctx context.Context, tx pgx.Tx, c *row, t Target) error {
 	if t.Incarnation == nil {
 		return nil
 	}
-	now, err := Incarnation(ctx, tx, c.ID, c.Created)
+	now, err := Incarnation(ctx, tx, c.ID)
 	if err != nil {
 		return err
 	}
 	if *t.Incarnation != now {
-		return errors.New("refused: the comment under this id is not the one you read (it was deleted and posted again); read it again with comments show. Nothing changed")
+		return errors.New("refused: the comment is not the one you read (it changed, or was posted again under its id, since); read it again with comments show. Nothing changed")
 	}
 	return nil
 }

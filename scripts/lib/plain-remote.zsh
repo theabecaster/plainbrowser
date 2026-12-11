@@ -60,8 +60,9 @@
 # not refreshed for 90 s is dead (its job was killed) and removed by the next job that looks. A job
 # removes its tickets when it starts (the one on its host from inside the slot) or ends, on a
 # signal too (SIGALRM from a caller's time limit: exit 142). The slot locks alone decide who runs,
-# so tickets never make a job run twice. A go is used only while the job's ticket is live (a job
-# held up after the answer asks again). Copies of the queue from before 2026-12-10 that are still
+# so tickets never make a job run twice. A go is used only while the job's ticket is live (checked
+# inside the slot; a job held up after the answer asks again). A job suspended while it holds a
+# host's queue lock loses it (gate_lock), so it never stops the line there. Copies of the queue from before 2026-12-10 that are still
 # waiting have no ticket and take any free slot, as they always did.
 # Inside a slot the command's own 75 travels as 76 with a record (inner), so lockf's 75 always
 # means "taken, nothing ran". After a try that ended 75, only the host's "slot taken" record
@@ -219,6 +220,12 @@ parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n
 parse "$me" || exit 1
 mp=$p mw=$w mu=$u mn=$n lane=$l
 now=$(date +%s)
+# Debris of jobs killed outright: marks of this version (with a ticket) nobody wrote again for
+# 5 minutes (written 178 minutes old, so over 183), and "nothing ran"/"exit 75" records over a day
+# old (each is read seconds after it is made). The job records without a suffix stay: queue copies
+# from before 2026-12-10 make them as a job starts.
+find "$t" -maxdepth 1 -name "plain-priority.*" -size +0 -mmin +183 -exec rm -f {} + 2>/dev/null
+find "$t" -maxdepth 1 \( -name "plain-remote-ran.*.busy" -o -name "plain-remote-ran.*.rc" -o -name "plain-remote-ran.*.stale" \) -mmin +1440 -exec rm -f {} + 2>/dev/null
 # A priority job writes its mark here every round (mark_sh, the same, inline).
 if [ "$mp" = 0 ]; then
   echo "$me" >"$t/.plain-priority.$lane.$$" && touch -t "$(date -r $((now - 10680)) +%Y%m%d%H%M.%S)" "$t/.plain-priority.$lane.$$" &&
@@ -265,9 +272,24 @@ if [ $((ahead + mn)) -le $free ]; then echo go; else echo wait; fi'
 mark_sh='f=${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$1 n=${PLAIN_REMOTE_TMP:-/tmp}/.plain-priority.$1.$$
 echo "$2" >"$n" && touch -t "$(date -r $(( $(date +%s) - 10680 )) +%Y%m%d%H%M.%S)" "$n" && mv -f "$n" "$f"; r=$?
 rm -f "$n"; exit $r'
-# Runs the script in $1 (with the rest as its arguments) under the host's queue lock.
+# Runs the script in $1 (with the rest as its arguments) under the host's queue lock. The holder
+# writes its lockf's pid and the time to plain-queue.holder, and removes it when done. A job that
+# cannot get the lock in 10 s looks there: a holder that is stopped (its job was suspended) or has
+# held the lock for over 60 s would keep every job on the host waiting, so its lockf is killed,
+# which frees the lock (the gate it ran just loses its turn). Exit 75: no lock after 2 tries.
 gate_lock='t=${PLAIN_REMOTE_TMP:-/tmp}; mkdir -p "$t/plain-queue" 2>/dev/null; b=$1; shift
-exec /usr/bin/lockf -k -t 10 "$t/plain-queue.lock" /bin/sh -c "$b" gate "$@"'
+h=$t/plain-queue.holder
+for i in 1 2; do
+  /usr/bin/lockf -k -t 10 "$t/plain-queue.lock" /bin/sh -c '\''echo "$PPID $(date +%s)" >"$1"; h=$1 b=$2; shift 2
+    /bin/sh -c "$b" gate "$@"; r=$?; rm -f "$h"; exit $r'\'' holder "$h" "$b" "$@"
+  r=$?; [ $r -ne 75 ] && exit $r
+  read pp since <"$h" 2>/dev/null || continue
+  case $(ps -o command= -p "$pp" 2>/dev/null) in *lockf*plain-queue.lock*) ;; *) continue ;; esac
+  st=$(ps -o stat= -p "$pp" 2>/dev/null | tr -d " ")
+  case $st in T*) ;; *) [ $(( $(date +%s) - since )) -gt 60 ] || continue ;; esac
+  kill -9 "$pp" 2>/dev/null && rm -f "$h"
+done
+exit 75'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
@@ -279,8 +301,14 @@ exec /usr/bin/lockf -k -t 10 "$t/plain-queue.lock" /bin/sh -c "$b" gate "$@"'
 # $7 the host's alias for the log and the last line (never the machine's own name), $8 the job's
 # ticket on this host (removed as the job starts), when it has one.
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6 label=${7:-host} ticket=${8:-}
-rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 case $slot in local|local-2) pool=/local ;; *) pool="" ;; esac
+# The gate said go, but if the ticket of this job ran out since (it was held up, and others
+# may have lined up meanwhile), that answer is stale: nothing runs (<$6>.stale, exit 77), the job asks again.
+if [ -n "$ticket" ]; then
+  m=$(stat -f %m "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null) &&
+    [ $(( $(date +%s) - m )) -le "${stale:-90}" ] || { touch "$ran.stale"; exit 77; }
+fi
+rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
 if [ "$slot" = local ] || [ "$slot" = local-2 ] || [ "$slot" = device ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
@@ -329,11 +357,12 @@ outer='inner=$1 n=$2 ran=${PLAIN_REMOTE_TMP:-/tmp}/$3 label=$4 ticket=$5 t=${PLA
 # Nothing ran: say so with a file of its own ($3.busy), so that only positive evidence ever lets
 # the caller try again; missing evidence (a /tmp cleaner, a reboot) means "may have run".
 busy() { touch "$ran.busy"; exit 75; }
-# The gate said go, but if the ticket of this job ran out since (the job was held up, and others
-# may have lined up meanwhile), that answer is stale: nothing runs, and the job asks again.
-m=$(stat -f %m "$t/plain-queue/$ticket" 2>/dev/null) && [ $(( $(date +%s) - m )) -le "${stale:-90}" ] || busy
-# The command ran and ended $1: pass it on (its own 75 as 75, with $3 for the caller).
-ended() { if [ "$1" = 76 ] && [ -e "$ran.rc" ]; then rm -f "$ran.rc"; touch "$ran"; exit 75; fi; rm -f "$ran.rc"; exit "$1"; }
+# The command ran and ended $1: pass it on (its own 75 as 75, with $3 for the caller). A 77 of inner
+# with its .stale: the go was stale (see inner), nothing ran.
+ended() {
+  if [ "$1" = 77 ] && [ -e "$ran.stale" ]; then rm -f "$ran.stale"; busy; fi
+  if [ "$1" = 76 ] && [ -e "$ran.rc" ]; then rm -f "$ran.rc"; touch "$ran"; exit 75; fi
+  rm -f "$ran.rc" "$ran.stale"; exit "$1"; }
 if [ "$n" = 2 ]; then
   /usr/bin/lockf -s -t 0 -k "$t/plain-sim-1.lock" /usr/bin/lockf -s -t 0 -k "$t/plain-sim-2.lock" /bin/sh -c "$inner" inner 1+2 "$@" "$ran" "$label" "$ticket"
   r=$?; [ $r -eq 75 ] && busy; ended $r
@@ -444,17 +473,17 @@ fi
 run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r lock name
-  # The go of the gate is stale when this job's ticket ran out since (see outer).
-  local m; m=$(stat -f %m $qtmp/plain-queue/local/$ticket 2>/dev/null) && (( EPOCHSECONDS - m <= stale )) || return 75
   for name in local ${${(M)local_slots:#2}:+local-2}; do
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
-    rm -f $ran.rc
+    # 77 with $ran.stale: the go was stale (see inner), nothing ran: ask the gate again.
+    if (( r == 77 )) && [[ -e $ran.stale ]]; then rm -f $ran.stale; return 75; fi
+    rm -f $ran.rc $ran.stale
     (( r != 75 )) && return $r
   done
   return 75

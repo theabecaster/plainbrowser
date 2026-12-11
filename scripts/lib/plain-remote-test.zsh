@@ -45,7 +45,7 @@ while [[ \$1 == -* ]]; do case \$1 in -o) shift 2 ;; *) shift ;; esac; done
 h=\$1; shift
 root=$T/hosts/\$h
 [[ -d \$root && \$h != local && ! -e $T/down.\$h ]] || { sleep 1; print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
-print -r -- "\$h \${\${*//\$'\\n'/ }[1,300]}" >>$T/ssh.log
+print -r -- "\$h \${\${*//\$'\\n'/ }[1,4000]}" >>$T/ssh.log
 cd \$root/home
 # While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life);
 # while stall-sync exists it hangs (its pid in stall.pid) until stall-sync goes.
@@ -190,6 +190,39 @@ test_lost_record() {
   chmod 755 $T/hosts/fake1/tmp
   check "it ran exactly once" eval "[[ \$(ran_count lr) == 1 ]]"
   check "it ends with 76 (its 75, with the record lost), not run again" eval "[[ \$(rc_of lr) == 76 ]]"
+}
+
+# A job stopped (suspended) while it held a host's queue lock does not stop the line there: the
+# next job takes the lock from it and runs.
+test_stopped_gate() {
+  local tq=$T/hosts/fake1/tmp
+  /usr/bin/lockf -k $tq/plain-queue.lock /bin/sh -c "echo \"\$PPID \$(date +%s)\" >$tq/plain-queue.holder; while [ ! -e $T/stop ]; do sleep 0.1; done" &
+  local lp=$! child
+  wait_for "[[ -s $tq/plain-queue.holder ]]" 5
+  child=$(pgrep -P $lp)
+  kill -STOP $lp $child
+  go sg2
+  job sg2 mac1
+  check "the next job runs" wait_for "finished sg2 && [[ \$(rc_of sg2) == 0 ]]" 60
+  check "the stopped holder's lock was taken from it" eval "! kill -0 $lp 2>/dev/null"
+  kill -9 $child $lp 2>/dev/null
+}
+
+# Records of jobs killed outright are removed in time: a mark of this version nobody wrote again,
+# and old "nothing ran"/"exit 75" records. An empty mark (an older queue copy's, under 3 hours old)
+# and an older copy's job record stay.
+test_debris() {
+  local tq=$T/hosts/fake1/tmp old=$(date -v-190M +%Y%m%d%H%M.%S) older=$(date -v-2d +%Y%m%d%H%M.%S)
+  print 1.1.1.1.dead >$tq/plain-priority.dead; touch -t $old $tq/plain-priority.dead
+  : >$tq/plain-priority.oldcopy; touch -t $(date -v-10M +%Y%m%d%H%M.%S) $tq/plain-priority.oldcopy
+  : >$tq/plain-remote-ran.x.1.1.busy; : >$tq/plain-remote-ran.x.1.1.rc; : >$tq/plain-remote-ran.y.1.1
+  touch -t $older $tq/plain-remote-ran.x.1.1.busy $tq/plain-remote-ran.x.1.1.rc $tq/plain-remote-ran.y.1.1
+  go db
+  job db mac1 PLAIN_PRIORITY=1
+  check "the job runs" wait_for "finished db" 20
+  check "the dead mark is gone" eval "[[ ! -e $tq/plain-priority.dead ]]"
+  check "old records are gone" eval "[[ ! -e $tq/plain-remote-ran.x.1.1.busy && ! -e $tq/plain-remote-ran.x.1.1.rc ]]"
+  check "the older copy's mark and job record stay" eval "[[ -e $tq/plain-priority.oldcopy && -e $tq/plain-remote-ran.y.1.1 ]]"
 }
 
 # A go answered before the job was held up (its ticket ran out meanwhile) is not used: the job asks
@@ -447,7 +480,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go stopped_gate debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

@@ -63,7 +63,8 @@ private let mismatchedAnswers: [(Int, String)] = [
 
     @Test func unknownValuesAreKeptAndMarkTheEntryNotUnderstood() throws {
         for (member, value) in [("kind", "strike"), ("phase", "muted"), ("state", "frozen")] {
-            var object: [String: Any] = ["id": "x", "rev": 1, "kind": "comment", "phase": "removed", "at": 0, "state": "active"]
+            var object: [String: Any] = ["id": "x", "rev": 1, "kind": "comment", "phase": "removed", "at": 0, "state": "active",
+                                         "seen": false, "toast": false, "claimed": false]
             object[member] = value
             let wire = try JSONDecoder().decode(NoticesWire.Notice.self, from: JSONSerialization.data(withJSONObject: object))
             #expect(!NoticesWire.value(wire).isUnderstood, "\(member)=\(value)")
@@ -334,14 +335,14 @@ private let mismatchedAnswers: [(Int, String)] = [
         }
     }
 
-    /// `claimed` says which phone's acknowledgment counted the entry; a server that does not say
-    /// leaves every seen entry this phone's, as before.
-    @Test func claimedIsReadAndDefaultsToThisPhone() throws {
+    /// `claimed` says which phone's acknowledgment counted the entry. The server always sends
+    /// it; an entry without it is not read (review 110-3: no default lets a second phone toast).
+    @Test func claimedIsReadAndRequired() throws {
         func decode(_ extra: String) throws -> ModerationNotice {
-            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false"# + extra + "}"
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false"# + extra + "}"
             return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
         }
-        #expect(try decode("").claimed)
+        #expect(throws: DecodingError.self) { try decode("") }
         #expect(try decode(#","claimed":true"#).claimed)
         #expect(try !decode(#","claimed":false"#).claimed)
     }

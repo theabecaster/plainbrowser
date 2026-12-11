@@ -20,8 +20,9 @@ import WebKit
 /// the code calls when its waiters change). A wait that the code under test could leave hanging
 /// (a save that ignores its cancellation, while the test still holds a gate) also ends at a
 /// 30 s guard (`hangGuard`), a timer that only bounds a hang: it records the failure and the test
-/// goes on to open its gates, so the run ends. The suite's time limit stays as a last guard.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct AppTabsLoadTests {
+/// goes on to open its gates, so the run ends. The suite's time limit stays as a last guard, for
+/// a whole test: the longest makes six guarded waits in a row.
+@MainActor @Suite(.timeLimit(.minutes(5))) struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
         let database = try AppDatabase.inMemory()
         let kept = try await savedTab(in: database)

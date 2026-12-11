@@ -212,10 +212,19 @@ public final class AppTabs {
             onFlushWaitersChange()
             return
         }
-        let write = Task { [store] in await store.flush() }
-        lastWrite = write
+        // One task for the write, as `waitUnlessCancelled` makes; kept so a later look can wait
+        // for it (AppTabsLoadTests).
+        let waiter = WaitOnce()
+        lastWrite = Task { [store] in
+            await store.flush()
+            waiter.resume()
+        }
         onWriteStart()
-        await waitUnlessCancelled { await write.value }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter.set($0) }
+        } onCancel: {
+            waiter.resume()
+        }
     }
 
     /// Reads the saved session, off the main thread, and puts it in the store with every tab

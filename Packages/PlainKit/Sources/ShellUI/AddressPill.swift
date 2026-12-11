@@ -3140,7 +3140,7 @@ nonisolated private final class HiddenAttachment: NSTextAttachment {
     }
 
     override func image(
-        forBounds bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: any NSTextLocation, textContainer: NSTextContainer?
+        for bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: any NSTextLocation, textContainer: NSTextContainer?
     ) -> UIImage? {
         Self.clear()
     }
@@ -3164,8 +3164,9 @@ nonisolated private final class HiddenAttachment: NSTextAttachment {
 /// resting look to the label's own. Nothing draws again as `t` changes, and no mask. Moved by a
 /// fraction of a pixel, each layer is resampled on its own, which does not commute with the
 /// product in `u.alpha·b`: at a hard glyph edge a pixel can be off by at most
-/// `t·w·(1 − w)·Δu·Δb` (w the sample's weight), an eighth at the very worst, less on antialiased
-/// text. Any two layers composited by opacity alone share it.
+/// `t·w·(1 − w)·Δu·Δb` (w the sample's weight, so `w·(1 − w)` is at most a quarter): a quarter of
+/// `t` at the very worst, the two drawings together a quarter, less on antialiased text. Any two
+/// layers composited by opacity alone share it.
 private final class HeadUnwindView: UIView {
     private weak var owner: HostLabel?
     private let look: HostLabel.Look

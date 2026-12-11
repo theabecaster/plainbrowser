@@ -15273,9 +15273,10 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   a pixel, so the head is exactly t of the way from the one look to the other, either way round,
   and nothing draws per frame (transform and opacity only, `docs/ui-motion.md`); never the two
   fades multiplied. Moved by a fraction of a pixel, the two layers are each resampled, which does not
-  commute with the composite: at a hard glyph edge in the head a pixel can be off by at most an
-  eighth mid-crossover, less on antialiased text; any opacity-only crossover of two layers shares
-  it, and a drawing per frame is what the rule forbids. The two split a line between them by
+  commute with the composite: at a glyph edge in the head a pixel can be off by `t·w(1 − w)·Δu·Δb`
+  per layer (w the resampling weight), a quarter at the very worst for the two together, less on
+  antialiased text; any opacity-only crossover of two layers shares it, and a drawing per frame is
+  what the rule forbids. The two split a line between them by
   character: each draws the whole line, set the same way, with the other's characters clear (a
   colour does not change how the line is set), so every glyph is drawn once and whole. A split
   is only between whole glyphs, never inside a composed character or a ligature ("fi" set as one

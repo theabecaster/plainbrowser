@@ -324,6 +324,35 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertFalse(waitUntil(timeout: 4) { self.events(log, since: before).contains("hint") }, "retired by the swipe")
     }
 
+    /// A link the person taps that opens a new tab is an act too: once the new tab's page has
+    /// loaded and the screen is quiet, it shows there.
+    func testALinksNewTabShowsItOnceLoaded() throws {
+        let app = try launch(["-PlainSwitcherHint"])
+        app.submit(server.address("/opener"))
+        app.waitForPage("Opener Page")
+        try XCTSkipUnless(app.onPhoneBar, "the Duo's bars and the top bar keep the Tabs button")
+        let log = log(app)
+        let before = count(log)
+        app.webViews.links["Open B in a new tab"].tap()
+        app.waitForPage("Page B")
+        XCTAssertTrue(waitUntil(timeout: 7) { self.events(log, since: before).contains("rest-shown") },
+                      "shown on the new tab: \(events(log, since: before))")
+    }
+
+    /// New Tab is an act, but its field opens with the keyboard: the moment is not quiet, so it
+    /// skips (and never starts once the field closes).
+    func testANewTabWithItsKeyboardUpSkipsIt() throws {
+        let app = try launch(["-PlainSwitcherHint"])
+        try open(app, "/a", "Page A")
+        let log = log(app)
+        let before = count(log)
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5), "New Tab opened its field")
+        XCTAssertTrue(waitUntil(timeout: 4) { self.events(log, since: before).contains("hint-skip-covered") },
+                      "skipped under the keyboard: \(events(log, since: before))")
+        XCTAssertFalse(events(log, since: before).contains("hint"), "never under the keyboard")
+    }
+
     /// A touch between the act and its moment (here a drag on the page) skips it, and it never
     /// starts later on its own; the next tab the person opens is the next try. The settle is
     /// stretched to 3 s so the drag lands before the moment.

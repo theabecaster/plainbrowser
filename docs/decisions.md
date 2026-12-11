@@ -15391,7 +15391,9 @@ the iPad.
      times at a calm moment, the switcher showing behind the page as it lifts (a bare gap taught
      nothing, lead 2026-12-11), never again once a swipe has opened the switcher.
      **Its moment, revised (lead, 2026-12-11):** it may start only right after the person's own
-     act (a tab put behind the page), at one moment, on a quiet screen; otherwise it skips and
+     act (every way they make another tab: Open in Background, Open in New Tab, New Tab, a link
+     their tap opens in a new tab; Open in Background alone would miss the many who never hold a
+     link), at one moment, on a quiet screen; otherwise it skips and
      tries at the next tab they open, never on a later timer. A touch while it plays lands the
      page at rest before the touch is hit-tested, so the touch is the page's. Why: it armed on
      any rise in the tab count and waited up to 10 s for calm, so after a relaunch the restored

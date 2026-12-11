@@ -238,6 +238,8 @@ extension BrowserViewController {
             show(tab)
             beginAddressEditing()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
+            // Another tab the person made (its field open: the moment will see the keyboard).
+            switcherHint.personOpenedTab(.inFront)
         }
     }
 
@@ -505,6 +507,7 @@ extension BrowserViewController {
             let new = session.tabs.newTab(opener: tab)
             new.load(url)
             show(new)
+            switcherHint.personOpenedTab(.inFront)
         case .privateTab:
             // Private before the load, so nothing of it reaches history or the regular store; no
             // opener, since its Back and its close stay in private (a dismissal or a close never
@@ -512,6 +515,7 @@ extension BrowserViewController {
             let new = session.tabs.newTab(isPrivate: true)
             new.load(url)
             show(new)
+            switcherHint.personOpenedTab(.inFront)
         case .backgroundTab:
             let new = session.tabs.newTab(opener: tab, inBackground: true)
             new.load(url)
@@ -520,7 +524,7 @@ extension BrowserViewController {
                 show(new)
             }
             // The person put a tab behind the page: the taught swipe up's one moment.
-            switcherHint.personOpenedTab()
+            switcherHint.personOpenedTab(.behind)
         }
     }
 

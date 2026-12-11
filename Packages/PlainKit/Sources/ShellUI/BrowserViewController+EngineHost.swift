@@ -32,6 +32,9 @@ extension BrowserViewController: EngineHost {
         // The popup takes the screen; Back (or the page's window.close()) returns to the opener.
         if isShowingGallery { dismissGalleryFading() }
         show(child)
+        // A link the person tapped opened it (`target=_blank`): their act, the taught swipe up's
+        // moment. A page's own `window.open` is not.
+        if pool.openedByLinkTap(child) { switcherHint.personOpenedTab(.inFront) }
     }
 
     public func pool(_ pool: WebViewPool, tabRequestsClose tab: Tab) {

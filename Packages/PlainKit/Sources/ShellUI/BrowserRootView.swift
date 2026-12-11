@@ -8,9 +8,12 @@ import UIKit.UIGestureRecognizerSubclass
 /// It changes nothing about where a touch goes.
 final class BrowserRootView: UIView {
     var touchLanding: (() -> Void)?
+    /// On only while something of that kind is waiting or on screen (`SwitcherHint`). Off, every
+    /// hit test costs this one bool check and nothing else: no call, no allocation.
+    var watchesTouches = false
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if event?.type == .touches { touchLanding?() }
+        if watchesTouches, event?.type == .touches { touchLanding?() }
         return super.hitTest(point, with: event)
     }
 }

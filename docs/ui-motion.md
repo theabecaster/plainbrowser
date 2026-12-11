@@ -281,9 +281,13 @@ on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of
 - **Cap:** at most `FixedChoices.switcherHintMaxShows` (3) times in all, once per launch, and never
   again once a swipe up has opened the switcher (`SwitcherHintRecord`).
 - **When (lead, 2026-12-11: never at a moment the person did not choose):** only right after the
-  person's own act, a tab they put behind the page (Open in Background). Tabs restored at launch,
-  synced or opened by a page never arm it. Its one moment is `switcherHintSettle` (0.3 s) after
-  the act's menu has gone (the menu has `switcherHintWindow`, 1.5 s, to go). It starts then only
+  person's own act, every way they make another tab in this launch: Open in Background, Open in
+  New Tab, New Tab (the sheet, the hold menu, the keyboard, the swipe past the last tab) and a link
+  their tap opens in a new tab (`target=_blank`). Tabs restored at launch, synced or opened by a
+  page by itself never arm it. Its one moment is `switcherHintSettle` (0.3 s) after the act's menu
+  has gone (`switcherHintWindow`, 1.5 s, for it to go) and, for a tab the act brought to the
+  front, after that tab settled: Start on screen or its page loaded (`switcherHintLoadWindow`,
+  5 s). A New Tab opens its field, so its moment has the keyboard up and skips. It starts then only
   on a quiet screen (`SwitcherHintMoment`): no finger anywhere on the screen, no scroll or glide,
   no sheet, menu, keyboard or switcher, the bar expanded and still, the page loaded. Otherwise it
   skips, and never waits to start later: the next tab the person opens is the next try. A touch

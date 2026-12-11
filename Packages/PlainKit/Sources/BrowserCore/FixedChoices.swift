@@ -1530,12 +1530,17 @@ public enum FixedChoices {
     /// The lift's rise, from rest to the top, on an ease out: a finger's pace, not a jump.
     public static let switcherHintRise: Double = 0.32
     /// The taught motion's one moment: this long after the menu that carried the act (Open in
-    /// Background) has gone, so the page is alone and still for a beat first and the motion reads
-    /// as the answer to that act (lead, 2026-12-11: right after the act, never on a later timer).
+    /// Background) has gone, or the tab the act brought to the front has settled, so the screen is
+    /// still for a beat first and the motion reads as the answer to that act (lead, 2026-12-11:
+    /// right after the act, never on a later timer).
     public static let switcherHintSettle: Double = 0.3
     /// The longest the act's menu may take to go before the moment is lost (its dismissal takes
     /// about 0.4 s): later than this the motion would come from nowhere, so it skips.
     public static let switcherHintWindow: Double = 1.5
+    /// The longest a tab brought to the front (New Tab, a link's new tab) may take to settle, Start
+    /// on screen or its page loaded, before the moment is lost: a page slower than this has the
+    /// person reading or waiting, and a motion then would come from nowhere.
+    public static let switcherHintLoadWindow: Double = 5
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

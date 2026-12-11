@@ -377,7 +377,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let tab, let pool else { return nil }
-        return pool.openChild(configuration: configuration, from: tab)
+        return pool.openChild(
+            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated
+        )
     }
 
     func webViewDidClose(_ webView: WKWebView) {

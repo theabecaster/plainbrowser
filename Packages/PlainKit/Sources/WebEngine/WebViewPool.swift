@@ -26,6 +26,12 @@ import WebKit
 public final class WebViewPool {
     /// The shell. Without one, popups are refused, dialogs dismissed and permissions denied.
     public weak var host: (any EngineHost)?
+    /// The child tab being handed to the host, when a link the person tapped opened it.
+    private var childByLinkTap: UUID?
+
+    /// While the host takes a new child tab (`TabPresenter.pool(_:didOpen:from:)`): whether a link
+    /// the person tapped opened it (`target=_blank`), rather than a script's `window.open`.
+    public func openedByLinkTap(_ tab: Tab) -> Bool { childByLinkTap == tab.id }
     /// Called on a memory warning, before hidden tabs are discarded: the shell drops what it keeps
     /// for them (swipe previews).
     public var onMemoryWarning: (() -> Void)?
@@ -2048,7 +2054,9 @@ public final class WebViewPool {
 
     /// `createWebViewWith`: a popup, `window.open` or `target=_blank`. The new web view must use
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
-    func openChild(configuration: WKWebViewConfiguration, from opener: Tab) -> WKWebView? {
+    /// - Parameter byLinkTap: a link the person tapped asked for the new window (`target=_blank`),
+    ///   not a script's `window.open` (`openedByLinkTap`).
+    func openChild(configuration: WKWebViewConfiguration, from opener: Tab, byLinkTap: Bool = false) -> WKWebView? {
         // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its gate).
         let gate = mayOpenChild(from: opener)
         guard let host, gate.allowed, gate.replaying || popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
@@ -2064,7 +2072,9 @@ public final class WebViewPool {
         slot.lastUse = tick()
         slots[child.id] = slot
         child.tier = .live
+        childByLinkTap = byLinkTap ? child.id : nil
         host.pool(self, didOpen: child, from: opener)
+        childByLinkTap = nil
         enforceTiers()
         return webView
     }

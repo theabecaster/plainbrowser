@@ -17,25 +17,31 @@ import UIKit
     /// from a fast typist's to a slow one's.
     nonisolated static let gaps: [Int] = [-1, 0, 1, 2, 5, 10, 20, 50, 100, 150, 250]
 
+    /// Typings per gap: a lost key depends on where the editor's updates fall between keys.
+    static let typings = 5
+
     @Test(arguments: gaps) func theExpiryKeepsEveryKey(gap: Int) async throws {
-        let (window, field) = try await editorField(.creditCardExpiration)
-        defer { window.isHidden = true }
-        try await type("0329", into: field, gap: gap)
-        let text = await settled(field, to: "03/29")
-        report("expiry, gap \(gap) ms: \(text)")
-        #expect(text == "03/29", "gap \(gap) ms: \"\(text)\"")
+        try await typeRepeatedly("0329", into: .creditCardExpiration, gap: gap, expecting: "03/29")
     }
 
     @Test(arguments: gaps) func theNumberKeepsEveryKey(gap: Int) async throws {
-        let (window, field) = try await editorField(.creditCardNumber)
-        defer { window.isHidden = true }
-        try await type("4242424242424242", into: field, gap: gap)
-        let text = await settled(field, to: "4242 4242 4242 4242")
-        report("number, gap \(gap) ms: \(text)")
-        #expect(text == "4242 4242 4242 4242", "gap \(gap) ms: \"\(text)\"")
+        try await typeRepeatedly("4242424242424242", into: .creditCardNumber, gap: gap, expecting: "4242 4242 4242 4242")
     }
 
     // MARK: Helpers
+
+    private func typeRepeatedly(_ keys: String, into content: UITextContentType, gap: Int, expecting expected: String) async throws {
+        var lost: [String] = []
+        for _ in 0..<Self.typings {
+            let (window, field) = try await editorField(content)
+            try await type(keys, into: field, gap: gap)
+            let text = await settled(field, to: expected)
+            window.isHidden = true
+            if text != expected { lost.append(text) }
+        }
+        report("\(content == .creditCardNumber ? "number" : "expiry"), gap \(gap) ms: \(lost.count)/\(Self.typings) lost a key \(lost)")
+        #expect(lost.isEmpty, "gap \(gap) ms: \(lost)")
+    }
 
     /// A new card's editor on screen, and its field for `content` (the number or the expiry),
     /// focused.
@@ -82,8 +88,26 @@ import UIKit
                 // updates get between them.
                 if gap > 0 { try await Task.sleep(for: .milliseconds(gap)) } else if gap == 0 { await Task.yield() }
             }
-            field.insertText(String(key))
+            press(String(key), on: field)
         }
+    }
+
+    /// A key as the keyboard types it. A text view's `insertText` asks its delegate and reports the
+    /// change itself; a single-line field's does neither (its text changed under SwiftUI unseen, and
+    /// SwiftUI wrote the old text back), so the delegate is asked first and the change reported after.
+    private func press(_ key: String, on field: UIView & UIKeyInput) {
+        guard let field = field as? UITextField else { return field.insertText(key) }
+        let range: NSRange
+        if let selected = field.selectedTextRange {
+            let start = field.offset(from: field.beginningOfDocument, to: selected.start)
+            range = NSRange(location: start, length: field.offset(from: selected.start, to: selected.end))
+        } else {
+            range = NSRange(location: (field.text ?? "").utf16.count, length: 0)
+        }
+        if field.delegate?.textField?(field, shouldChangeCharactersIn: range, replacementString: key) == false { return }
+        field.insertText(key)
+        field.sendActions(for: .editingChanged)
+        NotificationCenter.default.post(name: UITextField.textDidChangeNotification, object: field)
     }
 
     /// The field's text once it reads `expected`, or what it reads after 3 s without it (a guard

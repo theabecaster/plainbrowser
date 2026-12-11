@@ -251,7 +251,7 @@ extension XCUIApplication {
     func barTabCount() -> String {
         if hasPhoneBar() {
             let value = buttons["addressPill"].firstMatch.value as? String ?? ""
-            return value.firstMatch(of: /\d+ tabs?(, [^,]+)?$/).map { String($0.output.0) } ?? ""
+            return value.range(of: #"\d+ tabs?(, [^,]+)?$"#, options: .regularExpression).map { String(value[$0]) } ?? ""
         }
         return tabsButton.value as? String ?? ""
     }

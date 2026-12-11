@@ -184,20 +184,6 @@ final class BarScrollMotionTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(end - returns), 0.001, "\(name): the bar rests at \(end), not \(returns)")
         }
         attachFrames(frames, name: name)
-    }
-
-    /// Every probe frame of a run, kept with the result.
-    private func attachFrames(_ frames: [Sample], name: String) {
-        let report = XCTAttachment(string: frames.map { s in
-            String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@'",
-                   s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                   s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
-                   s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText)
-        }.joined(separator: "\n"))
-        report.name = "bar frames: \(name)"
-        report.lifetime = .keepAlways
-        add(report)
-
         var steps: [String] = []
         var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
         var pops = 0
@@ -311,6 +297,19 @@ final class BarScrollMotionTests: XCTestCase {
         summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d",
                                 name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, largest, largestTracking, largestFinger, pops))
         XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
+    }
+
+    /// Every probe frame of a run, kept with the result.
+    private func attachFrames(_ frames: [Sample], name: String) {
+        let report = XCTAttachment(string: frames.map { s in
+            String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@'",
+                   s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                   s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
+                   s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText)
+        }.joined(separator: "\n"))
+        report.name = "bar frames: \(name)"
+        report.lifetime = .keepAlways
+        add(report)
     }
 
     /// The largest move of any edge between two rects.

@@ -352,7 +352,11 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
         XCTAssertTrue(forward.waitForStableFrame(), "Forward settled")
         XCTAssertEqual(back.frame, rest.back, "Back never moves")
-        XCTAssertEqual(tabs.frame, restGrabber, "the grabber never moves")
+        // The capsule never moves: its centre line and its band stay; the band's width follows
+        // the pill's (its touch zone, never over the pill's neighbours' tops).
+        XCTAssertEqual(tabs.frame.midX, restGrabber.midX, accuracy: 0.5, "the grabber never moves")
+        XCTAssertEqual(tabs.frame.minY, restGrabber.minY, accuracy: 0.5, "the grabber never moves")
+        XCTAssertEqual(tabs.frame.height, restGrabber.height, accuracy: 0.5, "the grabber never moves")
         XCTAssertEqual(more.frame, rest.more, "More never moves")
         XCTAssertEqual(forward.frame.minX, rest.back.maxX, accuracy: 1, "Forward sits beside Back")
         XCTAssertGreaterThanOrEqual(forward.frame.width, 44)

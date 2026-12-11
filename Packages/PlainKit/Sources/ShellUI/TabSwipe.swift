@@ -63,7 +63,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         let link: CADisplayLink
         let start: CFTimeInterval
         let interval: OSSignpostIntervalState
+        let transition: TabGalleryTransition
         let ended: (Bool) -> Void
+        /// Why the lift let go (its top reached, a touch, the run cut short); nil while it rises.
+        var released: StaticString?
     }
 
     /// One swipe from a tab toward a neighbour, kept while the page settles so a finger can grab it.
@@ -241,7 +244,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     func barTouchDown(_ touch: UITouch) {
         guard let browser else { return }
         // A finger ends the taught motion at once: the page goes back to its place, the finger's next.
-        if hint != nil { return endHint(reason: "touch") }
+        if hint != nil { return hintTouched() }
         endPreLift(animated: false, reason: "down")
         guard preLiftAllowed(browser) else { return }
         preLift = PreLift(start: touch.location(in: browser.view))
@@ -349,11 +352,12 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     /// The swipe up shown with no finger (`SwitcherHint`; lead, 2026-12-11): the swipe's own
     /// transition opens interactively, so the switcher is built behind the page and its ground and
-    /// the cards' edges show as the page goes `FixedChoices.switcherHintProgress` toward its card, then
-    /// the release that falls short of the commit line carries it back, as a swipe let go early
-    /// does. The same code a finger drives (`trackGallery`, `releaseGallery`), never a copy of it.
-    /// False when a swipe up could not start now. `ended` says whether it ran to its top (else a
-    /// finger, the bar or a sheet cut it short).
+    /// the cards' edges show as the page goes `FixedChoices.switcherHintProgress` toward its card,
+    /// then the release that falls short of the commit line carries it back, as a swipe let go
+    /// early does. The same code a finger drives (`trackGallery`, `releaseGallery`), never a copy
+    /// of it. False when a swipe up could not start now. `ended` runs once the page is back and
+    /// the switcher gone, and says whether the lift reached its top (else a finger, the bar or a
+    /// sheet cut it short).
     func playHint(ended: @escaping (Bool) -> Void) -> Bool {
         guard let browser, hint == nil, preLift == nil, mode == .none, preLiftAllowed(browser),
               browser.view.window != nil else { return false }
@@ -365,16 +369,22 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         galleryTransition = transition
         galleryLatch.reset()
         transition.onProgress = { [weak browser] in browser?.setChromeGalleryProgress($0) }
+        // A tap on the moving page is a touch that ends the lesson, never a way into the switcher.
+        transition.onTapWhileMoving = { [weak self] in self?.hintTouched() }
         mode = .gallery
         BarLog.record("hint")
         let link = CADisplayLink(target: self, selector: #selector(hintFrame(_:)))
-        hint = Hint(link: link, start: CACurrentMediaTime(), interval: interval, ended: ended)
+        hint = Hint(link: link, start: CACurrentMediaTime(), interval: interval, transition: transition, ended: ended)
         link.add(to: .main, forMode: .common)
         return true
     }
 
     @objc private func hintFrame(_ link: CADisplayLink) {
         guard let hint else { return link.invalidate() }
+        // The run ended (back at the page, or something took the screen): the lesson is over.
+        if hint.transition.isFinished { return finishHint() }
+        // Letting go: the transition carries the page back; wait for it to land.
+        if hint.released != nil { return }
         let t = min(1, max(0, (link.targetTimestamp - hint.start) / FixedChoices.switcherHintRise))
         // An ease out, as a finger's lift slows to its height.
         let eased = 1 - pow(1 - t, 3)
@@ -382,17 +392,39 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         trackGallery(CGPoint(x: 0, y: SwitcherPreview.translationY(
             forProgress: CGFloat(FixedChoices.switcherHintProgress) * eased, pageHeight: height
         )))
-        if t >= 1 { endHint(reason: "shown") }
+        if t >= 1 { releaseHint(reason: "shown") }
     }
 
     /// The lift lets go: short of the commit line, the transition carries the page back to its
     /// place and the switcher away, on the swipe's own return.
-    private func endHint(reason: StaticString) {
+    private func releaseHint(reason: StaticString) {
+        guard var hint, hint.released == nil else { return }
+        hint.released = reason
+        self.hint = hint
+        if mode == .gallery { mode = .none }
+        releaseGallery(velocity: .zero)
+    }
+
+    /// A finger during the lesson: the lift lets go at once, and a touch on the way back lands
+    /// the page where it is going, at once, so the touch after it is the page's.
+    private func hintTouched() {
+        guard let hint else { return }
+        if hint.released == nil {
+            releaseHint(reason: "touch")
+        } else {
+            hint.transition.cancel()
+        }
+    }
+
+    /// The page is back and the switcher gone: the lesson's end, logged and signposted here.
+    private func finishHint() {
         guard let hint else { return }
         self.hint = nil
         hint.link.invalidate()
         if mode == .gallery { mode = .none }
-        releaseGallery(velocity: .zero)
+        // Cut short before it let go (the screen taken): the swipe holds no run that ended.
+        if galleryTransition === hint.transition { galleryTransition = nil }
+        let reason = hint.released ?? "cut"
         Signposts.signposter.endInterval(Signposts.switcherHint, hint.interval, "\(reason)")
         BarLog.record("rest-\(reason)")
         hint.ended(reason.description == "shown")

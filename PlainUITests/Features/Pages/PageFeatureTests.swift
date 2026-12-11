@@ -226,7 +226,8 @@ final class PageFeatureTests: XCTestCase {
 
     /// The tabs' items live with the tabs: More has none of New Private Tab, Reopen Closed Tab or
     /// Archived Tabs, even with a closed tab and an archive; the tabs menu has them. On the phone
-    /// bar, which has no "+", New Tab leads the places.
+    /// bar, which has no "+" and no Tabs button, New Tab and Show All Tabs make a row of their own
+    /// above the places; where only New Tab is on the sheet, it leads the places.
     func testPageSheetLeavesTheTabItemsToTheTabs() throws {
         let app = try launch(["-PlainSeedArchive"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -241,7 +242,14 @@ final class PageFeatureTests: XCTestCase {
             XCTAssertFalse(sheet.buttons[id].exists, "\(id) is not on the page sheet's face")
         }
         let newTab = sheet.buttons["more.newTab"]
-        if newTab.exists {
+        let allTabs = sheet.buttons["more.allTabs"]
+        if newTab.exists, allTabs.exists {
+            // The phone bar's grabber stands for Tabs (lead, 2026-12-11): New Tab and Show All
+            // Tabs are a row of their own, New Tab first, above the places.
+            XCTAssertLessThan(newTab.frame.minX, allTabs.frame.minX, "New Tab leads the tabs' row")
+            XCTAssertEqual(newTab.frame.midY, allTabs.frame.midY, accuracy: 2, "one row")
+            XCTAssertLessThan(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, "above the places")
+        } else if newTab.exists {
             XCTAssertLessThan(newTab.frame.minX, sheet.buttons["menu.history"].frame.minX, "New Tab leads the places")
             XCTAssertEqual(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, accuracy: 2, "in the places' row")
         }

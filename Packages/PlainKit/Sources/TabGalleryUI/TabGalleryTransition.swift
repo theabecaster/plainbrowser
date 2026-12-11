@@ -121,6 +121,10 @@ public final class TabGalleryTransition {
     /// the given end. The shell starts its bar's handoff here, with the page, not after it lands.
     /// `staggered`: a button or a tap drives the run, so the bars hand over apart in time.
     public var onReverse: ((_ end: End, _ staggered: Bool) -> Void)?
+    /// Set by an owner whose run no finger drives (the phone bar's taught swipe up): a tap on the
+    /// moving page goes to it instead of turning the run around, so a tap never opens the
+    /// switcher the user did not ask for.
+    public var onTapWhileMoving: (() -> Void)?
     /// How the wait for the page's first moved frame ended: true once it moved, false when the
     /// run ended (or crossfades) without the page moving; nil while still waiting.
     private(set) var firstFrameMoved: Bool?
@@ -358,6 +362,7 @@ public final class TabGalleryTransition {
     // MARK: Private
 
     @objc private func tapped() {
+        if let onTapWhileMoving { return onTapWhileMoving() }
         reverse()
     }
 

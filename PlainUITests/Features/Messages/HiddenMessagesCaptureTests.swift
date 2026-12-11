@@ -207,9 +207,12 @@ final class HiddenMessagesCaptureTests: XCTestCase {
 
     private func covers(_ app: XCUIApplication) -> [XCUIElement] {
         _ = app.descendants(matching: .any)["chat.cover"].firstMatch.waitFor(timeout: 5)
-        let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
+        // Whole inside the history as it is drawn: in the Duo inner screen's pane the history
+        // starts lower than a phone's, and a cover cut by its top edge was picked (duo-inner,
+        // 2026-12-11, 2 of 2: the press showed that message instead of opening its menu).
+        let history = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
         return app.descendants(matching: .any).matching(identifier: "chat.cover").allElementsBoundByIndex
-            .filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) }
+            .filter { $0.exists && !$0.frame.isEmpty && history.contains($0.frame) }
     }
 
     private func shot(_ name: String, screens: Int = .max) {

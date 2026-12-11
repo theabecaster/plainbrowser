@@ -34,7 +34,9 @@ struct BarMotionCheck {
         // fail it there, so neither a bar that lags nor one drawn off its own path is passed by
         // the allowance after a missed tick.
         let tick = Self.tick(frames)
-        let (drawnSteps, relaxed, _) = drawnAsSet(frames)
+        let (drawnSteps, relaxedFrames, _) = drawnAsSet(frames)
+        let relaxed = relaxedFrames.count
+        var lateFrames: Set<Int> = []
         var steps = drawnSteps
         if Self.moves(frames) {
             let (laggedSteps, _, _) = drawnAsSet(Self.laggingAFrame(frames))
@@ -47,7 +49,7 @@ struct BarMotionCheck {
             if !passed.isEmpty { steps.append("the check passed the bar drawn 2 pt off its curve after a missed tick (frames \(passed))") }
         }
         var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
-        var pops = 0, lateSteps = 0
+        var pops = 0
         for (index, s) in frames.enumerated() {
             if s.animations > 0 { steps.append("frame \(index): animation on the bar (\(s.keys))") }
             guard index > 0 else { continue }
@@ -85,7 +87,7 @@ struct BarMotionCheck {
                 let movedSpan = max(moved, abs(s.progress - before.progress))
                 let spanUnderFinger = s.tracking && last.tracking && movedSpan <= fingerSpan / 56 + 0.01
                 let spanAllowed = spanUnderFinger ? fingerSpan * 3.5 + 2 * ticks : movedSpan * 220 + 2 * ticks
-                if step > allowed, step <= spanAllowed { lateSteps += 1 }
+                if step > allowed, step <= spanAllowed { lateFrames.insert(index) }
                 allowed = max(allowed, spanAllowed)
             }
             if step > allowed {
@@ -126,6 +128,13 @@ struct BarMotionCheck {
                 steps.append(String(format: "frame %d: the pill's width turned (%.1f to %.1f)", index, last.drawn.width, s.drawn.width))
             }
         }
+        // Either allowance after a missed tick, on more than a tenth of the frames, fails: a bar
+        // that lags or skips is never hidden as missed ticks.
+        let helped = relaxedFrames.union(lateFrames)
+        if helped.count * 10 > frames.count {
+            steps.append("\(helped.count) of \(frames.count) frames passed by an allowance after a missed tick: more than a tenth")
+        }
+        let lateSteps = lateFrames.count
         return Judgement(steps: steps, relaxed: relaxed, lateSteps: lateSteps, pops: pops,
                          largest: largest, largestTracking: largestTracking, largestFinger: largestFinger)
     }
@@ -149,28 +158,28 @@ struct BarMotionCheck {
     /// (the drawn rect is a frame behind its model): in those two frames only, a drawn rect on the
     /// bar's own curve (`setModels`, the models it set) at a progress strictly between this
     /// frame's sample and the last one's, every edge within half a point, is a model the bar set.
-    /// More than a tenth of the frames needing it fails: a bar that lags is never hidden as missed
-    /// ticks. Returns the frames that fail (described, and their indices), and how many needed the
-    /// allowance.
-    private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Int, failing: Set<Int>) {
+    /// Never a model the probe sampled one or two frames before the last (a bar drawn late). The
+    /// cap on the frames that need it is the gesture's (`judge`). Returns the frames that fail
+    /// (described, and their indices), and the frames the allowance passed.
+    private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Set<Int>, failing: Set<Int>) {
         let tick = Self.tick(frames)
-        var steps: [String] = [], relaxed = 0, failing: Set<Int> = []
+        var steps: [String] = [], relaxed: Set<Int> = [], failing: Set<Int> = []
         for (index, s) in frames.enumerated() {
             let previousModel = index > 0 ? frames[index - 1].model : s.model
             guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previousModel) > 1.5 else { continue }
             let late = index > 0 && s.time - frames[index - 1].time > 1.5 * tick
             let afterLate = index > 1 && frames[index - 1].time - frames[index - 2].time > 1.5 * tick
-            if late || afterLate, onCurve(s.drawn, between: frames[index - 1], and: s) {
-                relaxed += 1
+            // A model the probe did sample, one or two frames before the last, is a bar drawn late,
+            // never an unsampled one (a turn can put an old model between the two samples).
+            let sampledBefore = (2...3).contains { back in index >= back && Self.distance(s.drawn, frames[index - back].model) <= 0.5 }
+            if late || afterLate, !sampledBefore, onCurve(s.drawn, between: frames[index - 1], and: s) {
+                relaxed.insert(index)
                 continue
             }
             failing.insert(index)
             steps.append(String(format: "frame %d: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", index,
                                 s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                                 s.model.minX, s.model.minY, s.model.width, s.model.height))
-        }
-        if relaxed * 10 > frames.count {
-            steps.append("\(relaxed) of \(frames.count) frames drawn between two samples around a missed tick: more than a tenth")
         }
         return (steps, relaxed, failing)
     }
@@ -272,7 +281,7 @@ struct BarMotionCheck {
     /// A frame as one line of text: what the live test attaches for reading a failure, and what
     /// `sample(fromReport:)` reads back (the recorded stalls are such lines).
     static func report(_ s: Sample) -> String {
-        String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@' morph %d",
+        String(format: "%.4f off %.2f trk %d p %.4f drawn %.2f %.2f %.2f %.2f model %.2f %.2f %.2f %.2f bar %.2f/%.2f anim %d %@ inset %.2f host %.2f %.2f %.2f wide %.2f %.2f %.2f '%@' '%@' morph %d",
                s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
                s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText,

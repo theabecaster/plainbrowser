@@ -2361,8 +2361,10 @@ final class AddressPill: UIView {
     /// The host's width while the pill morphs to a narrower rest: the rest's own room, so the
     /// host is cut as it will rest from the morph's first frame instead of changing at its end.
     /// The search sheet's morph scales the pill now (`setMorphScale`): the chrome probe notes it,
-    /// so a frame of the morph is never read as the bar at rest.
+    /// so a frame of the morph is never read as the bar at rest. Debug builds only (the probe's).
+    #if DEBUG
     private(set) var isSheetMorphing = false
+    #endif
 
     private lazy var hostMorphRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
@@ -2379,7 +2381,9 @@ final class AddressPill: UIView {
     /// the scale is still 1: the host is laid out as it will rest from then on.
     func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false) {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
+        #if DEBUG
         isSheetMorphing = morphing
+        #endif
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
         // The completion sits over the glass, outside the content's counter-scale and clip: it

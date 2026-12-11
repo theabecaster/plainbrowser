@@ -264,28 +264,30 @@ import Testing
         #expect(urls == ["four.example.com"])
     }
 
-    /// A member named like a site ("robin.dev") mentioned in a message is the person, as the
+    /// A member named like a site ("www.robin.org") mentioned in a message is the person, as the
     /// bubble draws it, never a link; the same words with no mention are a link. A change of
-    /// the mentions alone (a caption's ranges trimmed to fit) reads the message again.
+    /// the mentions alone (a caption's ranges trimmed to fit) reads the message again. The name
+    /// starts with www.: the system's detector does not take "robin.dev" alone (tier 1,
+    /// 2026-12-11), so a mention could not cover it.
     @Test func aMentionNamedLikeASiteIsNoLink() async throws {
         var world = try World()
         try await world.setUp()
-        let body = "thanks robin.dev see https://apple.com"
+        let body = "thanks www.robin.org see https://apple.com"
         let mentioned = try await world.message(kind: .text, body: body)
         let ana = world.ana
-        let start = (body as NSString).range(of: "robin.dev").location
-        let stored = try #require(StoredMentions.bind([MentionRange(account: ana, start: start, length: 9)], to: body))
+        let start = (body as NSString).range(of: "www.robin.org").location
+        let stored = try #require(StoredMentions.bind([MentionRange(account: ana, start: start, length: 13)], to: body))
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [stored, mentioned.row])
         }
-        try await world.message(kind: .text, body: "robin.dev is a site")
+        try await world.message(kind: .text, body: "www.robin.org is a site")
         try await world.findLinks()
         let found = try await world.all(.links).map { item -> String in
             guard case .link(let l) = item.content else { return "" }
             return item.messageID + " " + (l.url.host() ?? "")
         }
         #expect(found.filter { $0.hasPrefix(mentioned.client.uuidString) } == [mentioned.client.uuidString + " apple.com"])
-        #expect(found.contains { $0.hasSuffix(" robin.dev") }, "unmentioned, the words are a link")
+        #expect(found.contains { $0.hasSuffix(" www.robin.org") }, "unmentioned, the words are a link")
         // The mention taken away (the ranges alone change): the next pass finds the address.
         try await world.store.write { db in
             try db.execute(sql: "UPDATE message SET mentions = NULL WHERE id = ?", arguments: [mentioned.row])

@@ -32,6 +32,31 @@ final class ChatGalleryUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "chat.gallery.tile")
     }
 
+    /// The tabs dragged up to the top of Info, so the gallery's first rows are on screen: on an
+    /// iPhone Info opens with the tabs low (the header grew with the group's Add Photo, dev
+    /// 2026-12-11), and a row below them was not there to find (tier 1 at da39565f5). Dragged
+    /// from just above the tabs and held at the end, so the list moves by the drag and no more.
+    private func raiseTabs(_ app: XCUIApplication) {
+        let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
+        let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
+        guard tabs.waitFor(timeout: 5), list.exists else { return }
+        let from = tabs.frame.minY - list.frame.minY - 24
+        let to: CGFloat = 40
+        guard from - to > 40 else { return }
+        let origin = list.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: 40, dy: from))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 40, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        pause(0.6)
+    }
+
+    /// A tile with no pin whose whole frame is inside Info's list.
+    private func unpinnedTile(_ app: XCUIApplication) -> XCUIElement? {
+        let area = app.descendants(matching: .any)["chat.info.list"].firstMatch.frame
+        return tiles(app).allElementsBoundByIndex.first {
+            $0.isHittable && ($0.value as? String ?? "").isEmpty && area.contains($0.frame)
+        }
+    }
+
     private func pick(_ app: XCUIApplication, _ name: String) {
         let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
         XCTAssertTrue(tabs.waitFor(timeout: 5))
@@ -73,9 +98,9 @@ final class ChatGalleryUITests: XCTestCase {
         let app = launch()
         openInfo(app)
         XCTAssertTrue(tiles(app).firstMatch.waitFor(timeout: 10))
+        raiseTabs(app)
         // The first tiles are the pinned ones; a tile further down is not.
-        let candidates = tiles(app).allElementsBoundByIndex.filter { $0.isHittable && ($0.value as? String ?? "").isEmpty }
-        let tile = try XCTUnwrap(candidates.first, "an unpinned tile on screen")
+        let tile = try XCTUnwrap(unpinnedTile(app), "an unpinned tile on screen")
         let label = tile.label
         tile.press(forDuration: 0.8)
         let pin = app.buttons["chat.gallery.pin"].firstMatch
@@ -154,7 +179,11 @@ final class ChatGalleryUITests: XCTestCase {
             _ = title.waitFor(timeout: 5)
         }
         XCTAssertTrue(title.exists, "Quick Look shows the file")
-        app.navigationBars.buttons["Done"].firstMatch.tap()
+        // iOS 27's Quick Look closes with a glyph button ("close"), not a "Done" word (tier 1 at
+        // da39565f5): found by its identifier, or either label.
+        app.navigationBars.buttons.matching(NSPredicate(
+            format: "identifier == 'QLOverlayDoneButtonAccessibilityIdentifier' OR label == 'Done' OR label == 'close'"
+        )).firstMatch.tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 5), "Quick Look closes")
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "Info is still there")
     }
@@ -183,6 +212,7 @@ final class ChatGalleryUITests: XCTestCase {
         let app = launch()
         openInfo(app)
         pick(app, "Links")
+        raiseTabs(app)
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.link")
             .matching(NSPredicate(format: "label CONTAINS %@", "Building a cabin")).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 10), "the chat's card is listed")
@@ -197,9 +227,8 @@ final class ChatGalleryUITests: XCTestCase {
         var app = launch(extra: keep + ["-PlainResetStore"])
         openInfo(app)
         XCTAssertTrue(tiles(app).firstMatch.waitFor(timeout: 10))
-        let tile = try XCTUnwrap(
-            tiles(app).allElementsBoundByIndex.first { $0.isHittable && ($0.value as? String ?? "").isEmpty }, "an unpinned tile on screen"
-        )
+        raiseTabs(app)
+        let tile = try XCTUnwrap(unpinnedTile(app), "an unpinned tile on screen")
         let label = tile.label
         tile.press(forDuration: 0.8)
         let pin = app.buttons["chat.gallery.pin"].firstMatch

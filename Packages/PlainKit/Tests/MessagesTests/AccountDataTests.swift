@@ -694,10 +694,13 @@ import Testing
         let benNew = try await Pair.replaceKey(of: "ben", on: server)
         let benID = await benNew.accountID
         let benAccount = try #require(ID16(uuidString: benID))
-        for d in [ana1, ana3] {
-            try await eventually("Ana sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
-            await d.engine.acceptKeyChange(accountID: benID, devicesOnly: false)
+        // Both phones hold the change before either accepts: an Accept on one reaches the other
+        // through the account's settings and accepts there too, which clears its candidate before
+        // the wait could see it (flaky on loaded Macs, 2026-12-11).
+        for (name, d) in [("ana1", ana1), ("ana3", ana3)] {
+            try await eventually("\(name) sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
         }
+        for d in [ana1, ana3] { await d.engine.acceptKeyChange(accountID: benID, devicesOnly: false) }
         try await eventually("benNew can write") { await benNew.probe.conversations.contains { $0.id == chat } }
         ids.append(await benNew.send("b3: from my new phone", in: chat))
         try await eventually("ana1 has b3") { await ana1.texts(in: chat).contains("b3: from my new phone") }

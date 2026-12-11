@@ -595,6 +595,46 @@ struct ResetProofTests {
         #expect(Set(sent) == Set(newer), "an older proof came back over a newer one")
     }
 
+    /// A token asked about, then named a proof after newer proofs were kept (review rx-code10):
+    /// it keeps its place, the oldest, so it is the one the next proof pushes out.
+    @Test func aPromotedTokenKeepsItsPlace() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let asked = Crypto.random32()
+        try vault.record(asked, .unknown(account), nowMs: 1_000)
+        let later = (0..<7).map { _ in Crypto.random32() }
+        for (i, t) in later.enumerated() { try vault.record(t, .proof(account), nowMs: 2_000 + UInt64(i)) }
+        try vault.record(asked, .proof(account), nowMs: 3_000)
+        #expect(try vault.proofs(account, nowMs: 3_000) == Array(later.reversed()) + [asked], "promoting made it the newest")
+        let newest = Crypto.random32()
+        try vault.record(newest, .proof(account), nowMs: 4_000)
+        #expect(try vault.proofs(account, nowMs: 4_000) == [newest] + Array(later.reversed()), "a newer proof went in its place")
+    }
+
+    /// An eviction a failed delete left unfinished (review rx-adv10): the next read of the vault
+    /// finishes it, the oldest of each kind past the room going.
+    @Test func theNextReadFinishesAnInterruptedEviction() throws {
+        for verdict in ["proof", "unknown"] {
+            let store = InMemorySecretStore()
+            let vault = ResetProofVault(store)
+            let account = ID16.random()
+            func kept(_ t: Data, at ms: UInt64) throws {
+                try vault.record(t, verdict == "proof" ? .proof(account) : .unknown(account), nowMs: ms)
+            }
+            let tokens = (0..<9).map { _ in Crypto.random32() }
+            for (i, t) in tokens.prefix(8).enumerated() { try kept(t, at: 1_000 + UInt64(i)) }
+            store.refusesDelete = { if case .resetProof = $0 { true } else { false } }
+            try kept(tokens[8], at: 2_000)
+            store.refusesDelete = nil
+            #expect(try store.resetProofNames().count == 9, "\(verdict): the delete was meant to fail")
+            _ = try vault.toCheck(nowMs: 3_000)
+            #expect(try store.resetProofNames().count == ResetProofName.limit, "\(verdict): the read left the room over full")
+            #expect(try !vault.holds(tokens[0]), "\(verdict): the oldest stayed")
+            #expect(try tokens.dropFirst().allSatisfy { try vault.holds($0) }, "\(verdict): a newer one went")
+        }
+    }
+
     /// An older build's check is a token's only copy; the server says "proof" without a reason
     /// and the vault cannot write (review rx-adv10): the check stays.
     @Test func aCheckIsKeptWhenTheVaultCannotTakeItsAnswer() async throws {

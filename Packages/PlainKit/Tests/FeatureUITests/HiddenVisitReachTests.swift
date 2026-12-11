@@ -76,9 +76,9 @@ import Testing
         #expect(media.apply([photo] + loaded, hidesMedia: true).map(\.isCovered) == [false, false])
     }
 
-    /// A message whose hiding ended since it showed (the store's marks lost it, however stale the
-    /// loaded copy; Hide Media off), shown by Show All or by a tap, then hidden again: the Hide is
-    /// new, so it covers where it is read (Codex rounds 32, 33, 35).
+    /// A message of the reach whose hiding ended since the tap (the store's marks lost it; Hide
+    /// Media off), then hidden again: the Hide is new, so it covers where it is read (Codex rounds
+    /// 32, 33, 35). Loaded ones shown at the tap keep their own grant.
     @Test func aHidingThatEndedLeavesTheVisit() {
         let loaded = [Self.text("b", row: 100), Self.text("c", row: 150)]
         let older = Self.text("a", row: 50), photo = Self.photo(row: 40)
@@ -89,7 +89,7 @@ import Testing
         // goes off; then all come back.
         visit.noteHiding(marks: [loaded[0].id], in: loaded, hidesMedia: false)
         visit.noteHiding(marks: [loaded[0].id, loaded[1].id, older.id], in: loaded, hidesMedia: true)
-        #expect(visit.apply([photo, older] + loaded, hidesMedia: true).map(\.isCovered) == [true, true, false, true])
+        #expect(visit.apply([photo, older] + loaded, hidesMedia: true).map(\.isCovered) == [true, true, false, false])
     }
 
     /// A Show All whose ask is still open: its reach, taken at the tap, follows the marks until

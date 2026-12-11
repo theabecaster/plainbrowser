@@ -241,10 +241,10 @@ final class HiddenMessagesTests: XCTestCase {
     /// A cover cut by the history's top edge, only a sliver of it drawn below the header: a long
     /// press on that sliver opens its menu or does nothing; it never shows the message. A press
     /// taken for a tap would show it: with no ask once two are shown, or after the first ask, which
-    /// answers yes. On the Duo's inner screen a cover is cut at the launch already, and the stills'
-    /// press on it showed it (duo-inner, 2 of 2, 2026-12-11).
+    /// answers yes. On the Duo's inner screen a cover can be cut at launch, and the stills' press on
+    /// one showed it (duo-inner, 2 of 2, 2026-12-11).
     func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
-        executionTimeAllowance = 300
+        executionTimeAllowance = 420
         let app = launch(answer: "unlock,fail")
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch
         func cut() -> XCUIElement? {
@@ -252,26 +252,37 @@ final class HiddenMessagesTests: XCTestCase {
             return covers(app).allElementsBoundByIndex.first { $0.exists && $0.frame.minY < top - 6 && $0.frame.maxY > top + 12 }
         }
         var cover = cut()
-        if cover == nil {
-            // The lowest two shown (the first asks, the second shows at once): the history grows
-            // below the covers at its top, so scrolling on takes them past the top edge (shown at
-            // the top, the history ended before any cover got there on an iPhone 17).
-            // Only covers drawn whole in the history: one under the composer takes no tap.
-            func lowest() -> XCUIElement? {
-                let frame = history.frame
-                return visibleCovers(app).filter { frame.contains($0.frame) }.max { $0.frame.minY < $1.frame.minY }
+        // Up a little at a time, held before letting go so nothing flings.
+        func scrollUntilCut(_ tries: Int) {
+            for _ in 0..<tries where cover == nil {
+                let area = history.frame
+                let from = windowPoint(app, CGPoint(x: area.midX, y: area.minY + area.height * 0.7))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -26)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                pause(0.5)
+                cover = cut()
             }
-            XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest()), inWindow: true), "the first show asks and shows")
-            XCTAssertTrue(try tapAndWaitForShown(app, XCTUnwrap(lowest()), inWindow: true), "the second shows at once")
-            cover = cut()
         }
-        // Up a little at a time, held before letting go so nothing flings, until a cover is cut.
-        for _ in 0..<40 where cover == nil {
-            let area = history.frame
-            let from = windowPoint(app, CGPoint(x: area.midX, y: area.minY + area.height * 0.7))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -26)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            pause(0.5)
+        // None cut at launch: the lowest covers shown, one at a time (the first asks, the rest show
+        // at once), so the history grows below the covers at its top and scrolling on takes them
+        // past the top edge. Two at least (shown at the top, the history ended before any cover got
+        // there on an iPhone 17), more where the history is short (the Duo's inner screen in
+        // landscape: 40 drags after two cut none, 2026-12-11). Two covers always stay. Only covers
+        // drawn whole in the history: one under the composer takes no tap.
+        func lowest() -> XCUIElement? {
+            let frame = history.frame
+            return visibleCovers(app).filter { frame.contains($0.frame) }.max { $0.frame.minY < $1.frame.minY }
+        }
+        var shows = 0
+        while cover == nil, shows < 5, covers(app).count > 2 {
+            guard let next = lowest() else { break }
+            XCTAssertTrue(tapAndWaitForShown(app, next, inWindow: true), shows == 0 ? "the first show asks and shows" : "the next shows at once")
+            shows += 1
             cover = cut()
+            if shows >= 2 { scrollUntilCut(20) }
+        }
+        if cover == nil {
+            let frames = covers(app).allElementsBoundByIndex.filter(\.exists).map { "\($0.frame)" }.joined(separator: " ")
+            print("SLIVER-NONE history=\(history.frame) shows=\(shows) covers=\(frames)")
         }
         guard let cover else { return XCTFail("a cover cut by the history's top edge") }
         let frame = cover.frame, top = history.frame.minY

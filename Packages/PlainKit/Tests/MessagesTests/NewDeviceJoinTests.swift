@@ -1999,16 +1999,25 @@ struct NewDeviceJoinTests {
     /// (review final26): no session starts that could use the key again. Unlocked, the sign-in
     /// works and the key is gone first.
     @Test func aSignInWaitsUntilANotedJoinedKeyIsGone() async throws {
-        try await signInWaits(unreadableNotes: false)
+        try await signInWaits(unreadable: nil)
     }
 
     /// The same, but the notes cannot be read when the sign-in comes (review final29): nothing is
     /// taken as clear, and the sign-in waits until they can be.
     @Test func aSignInWaitsWhileTheNotesCannotBeRead() async throws {
-        try await signInWaits(unreadableNotes: true)
+        try await signInWaits(unreadable: .file)
     }
 
-    private func signInWaits(unreadableNotes: Bool) async throws {
+    /// The same, but it is the notes' folder that cannot be searched (review final32): asking
+    /// whether the file exists would say no, so the notes are read, and only a file that surely
+    /// is not there means none.
+    @Test func aSignInWaitsWhileTheNotesFolderCannotBeSearched() async throws {
+        try await signInWaits(unreadable: .folder)
+    }
+
+    private enum Unreadable { case file, folder }
+
+    private func signInWaits(unreadable: Unreadable?) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-removed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
@@ -2024,20 +2033,91 @@ struct NewDeviceJoinTests {
         let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
         await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
         let notes = directory.appending(path: "forget-joined-key")
-        if unreadableNotes {
-            // Unlocked, but the notes cannot be read.
+        #expect(FileManager.default.fileExists(atPath: notes.path), "no note was written")
+        // Unlocked, but the notes cannot be read: the file itself, or its folder.
+        let locked: (path: String, mode: Int)? = switch unreadable {
+        case .file?: (notes.path, 0o644)
+        case .folder?: (directory.path, 0o755)
+        case nil: nil
+        }
+        if let locked {
             new.secrets.refusesRead = nil
             new.secrets.refusesDelete = nil
-            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: notes.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
         }
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: notes.path) }
+        defer { if let locked { try? FileManager.default.setAttributes([.posixPermissions: locked.mode], ofItemAtPath: locked.path) } }
         await #expect(throws: (any Error).self) { try await new.engine.signInForDevelopment(name: "ana") }
-        if unreadableNotes { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: notes.path) }
+        if let locked { try FileManager.default.setAttributes([.posixPermissions: locked.mode], ofItemAtPath: locked.path) }
         new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil
         #expect(try new.secrets.read(item) != nil)
         try await new.engine.signInForDevelopment(name: "ana")
         #expect(try new.secrets.read(item) == nil, "a session started beside the removed phone's key")
+    }
+
+    /// The owner removes a phone a scan let in while that phone is locked and its disk is full
+    /// (review adv24): the key cannot go, nor can the note that deletes it, nor the session's end.
+    /// Signed in again once unlocked, before any restart: the scan's checkpoint went with the
+    /// session's end, so the key is never taken up again; it goes, and the phone asks for the key.
+    @Test func aRemovalThatCannotBeNotedNeverServesTheKeyToTheNextSignIn() async throws {
+        try await removalThatCannotBeNoted(restartFirst: false)
+    }
+
+    /// The same, then Plain starts again before any sign-in: the token stayed beside the session
+    /// as it was, so the start hears the removal again and finishes it.
+    @Test func aRemovalThatCannotBeNotedIsFinishedAtTheNextStart() async throws {
+        try await removalThatCannotBeNoted(restartFirst: true)
+    }
+
+    private func removalThatCannotBeNoted(restartFirst: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-full-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let device = try #require(await new.engine.session?.deviceID.flatMap(ID16.init(uuidString:)))
+        let item = SecretItem.localAccountKey(account)
+        // The owner removes it; the phone hears it locked, with nothing writable on its disk.
+        await server.endSessions(of: [device], except: nil, reason: "device_removed")
+        new.secrets.refusesRead = { $0 == item }
+        new.secrets.refusesDelete = { $0 == item }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        try await eventually("sign in again") { await new.probe.account == .signInAgain }
+        // Unlocked, with room again.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        new.secrets.refusesRead = nil
+        new.secrets.refusesDelete = nil
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "forget-joined-key").path), "a note was written")
+        #expect(try new.secrets.read(.session) != nil, "the token went before the session's end was on disk")
+        #expect(try new.secrets.read(item) != nil)
+
+        if restartFirst {
+            await new.engine.setActive(false)
+            await new.probe.stop()
+            let again = await TestDevice.make(
+                transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory,
+                cloud: InMemorySecretStore(), keyWait: 0.1
+            )
+            await again.engine.boot()
+            await again.engine.setActive(true)
+            try await eventually("the removal heard again") { await again.probe.account == .signInAgain }
+            #expect(try new.secrets.read(item) == nil, "the removed phone kept the joined key")
+            await again.probe.stop()
+        } else {
+            try await new.engine.signInForDevelopment(name: "ana")
+            try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+            #expect(await !new.probe.account.isReady, "a session set up on the removed phone's key")
+            #expect(try new.secrets.read(item) == nil, "the removed phone kept the joined key")
+        }
     }
 
     /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement

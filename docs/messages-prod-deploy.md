@@ -229,15 +229,18 @@ row. It lets every insert through until 0032's tables exist, then guards from 00
 with no gap. Its locks last until it commits, a few statements. While it waits for a lock,
 writes to that table queue behind it; it gives up any one wait after 3 seconds, rolls back and
 is tried again, like 0018, which lets them through. 0032 (`mod_notices`) alters no existing
-table; its backfill takes row locks only (the held and removed comments' rows, then the
-reports'; the log is read once per kind, not once per comment). The old build knows nothing of
+table; its backfill takes row locks only (the banned accounts' rows, the held and removed
+comments' rows, then the reports'; the log is read once per kind, not once per comment): a ban,
+unban or comment change the old build has under way is waited for, so each decision notes the
+count of the very state it records. The old build knows nothing of
 decisions: a ban, unban, hold, removal, deletion or expiry it makes in the overlap has none.
 Each decision notes its target's count when it is made and at each new revision, so one the old
 build changed since no longer agrees with its target: every command and answer on it is refused
 (`the target changed since this decision`), and its pending push or email is cancelled
 (`moved_on`), until the backfill decides it again from what the target is. The daily
 `expire_mod_events` job runs the backfill, which gives each its decision or repairs it (and tells
-the person as the live command would) within a day; `plain-server notices backfill` does the
+the person as the live command would; a ban the old build lifted and gave again ends its old
+decision without a toast, push or email, since the account is still closed) within a day; `plain-server notices backfill` does the
 same at once and is safe to run at any time, beside every live command (each target under the
 locks the live paths take). The old build's `expire_reports` cannot delete a report a decision
 rests on: the new build moves that report's `hold_released_at` to 7 days before the decision's

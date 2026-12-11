@@ -419,7 +419,8 @@ Nothing changed` on stderr with exit 1. Every change below:
   its author deleted it), the decision alone is reversed and the line says so. On a ban it is
   `unban` (and logs both).
 - `--note`: shown to the person. The command prints "Shown to the person. Never name anyone or
-  quote anyone else." before its line. Cleaned (line breaks to spaces, control, format and bidi
+  quote anyone else." before its line, once the answer went through (a refused command prints
+  nothing on stdout). Cleaned (line breaks to spaces, control, format and bidi
   characters dropped, trimmed), then refused when over 280 characters, when it holds a link or
   anything shaped like a domain, or an `@handle` other than the person's own.
 - `reports close` needs `--rev`: the report's `rev` as read (`reports list|show --json`, or the

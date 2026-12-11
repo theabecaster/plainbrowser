@@ -15528,7 +15528,9 @@ and performant bad message scrolling shows bad quality right off the bat."
   newer messages counts them all as come in (Codex review on 7e097947e). A finger resting on the
   history owns it from the touch, before UIKit calls it a drag (`ChatTouchWatch`: sees the touch
   and the lift, never recognizes or delays anything); a lift without a drag decides the place as
-  a drag's end does (Codex review on 32adceb57). What
+  a drag's end does (Codex review on 32adceb57). The hold, like a drag, puts off a quote still
+  looked for and a grid's reveal, and keeps the history under the finger where the content
+  shrinks; the lift springs it back within its ends (Codex review on 565049aa6). What
   stays proportional on the main thread: a conversation with something hidden, shown or covered
   walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release

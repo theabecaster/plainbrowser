@@ -968,9 +968,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 guard let index = plan.indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
                 let kept = frame.minY + anchor.offset
                 let limit = max(0, layout.contentHeight - collectionView.bounds.height)
-                // A still finger (no drag yet) never leaves the view past its ends: UIKit springs back
-                // only from a drag.
-                setOffset(userScrolls && !heldByTouch ? kept : min(limit, max(0, kept)))
+                setOffset(userScrolls ? kept : min(limit, max(0, kept)))
                 return
             }
         }
@@ -1513,6 +1511,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         drag.under = lastRowUnder(drag) ?? 0
         mover = .person(drag)
         heldByTouch = true
+        // As for a drag: a quote still looked for further back and a grid's reveal waiting on its
+        // measure give way to the person's own hold (Codex review on 565049aa6: the search's jump
+        // moved the history from under the finger; a reveal held back never came after the lift).
+        intents += 1
+        pending = nil
     }
 
     /// The last finger lifted (or UIKit took the touch for a menu): a touch that never became a
@@ -1521,6 +1524,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard heldByTouch else { return }
         heldByTouch = false
         endUserScroll()
+        // Under the still finger the history kept its place even where the content shrank below
+        // it (Codex review on 565049aa6); UIKit springs back only from a drag, so this does.
+        guard case .none = mover else { return }
+        let limit = max(0, layout.contentHeight - collectionView.bounds.height)
+        let offset = collectionView.contentOffset.y
+        if offset > limit + 0.5 || offset < -0.5 {
+            collectionView.setContentOffset(CGPoint(x: 0, y: min(limit, max(0, offset))), animated: true)
+        }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

@@ -8840,6 +8840,24 @@
     "i sent my son a message",
     "how do i bookmark a self harm prevention website",
     "my teacher said the site is threatening my grade average"
+   ],
+   "wrong": [
+    "that's wrong",
+    "that is wrong",
+    "you're wrong",
+    "you are wrong",
+    "wrong answer",
+    "not what i asked",
+    "not what i meant",
+    "that's not right",
+    "that's not true",
+    "not correct",
+    "incorrect",
+    "that's not it",
+    "not how it works",
+    "didn't help",
+    "doesn't exist",
+    "isn't there"
    ]
   },
   "es": {
@@ -9126,6 +9144,22 @@
     "me pide fotos para subir un archivo",
     "quiero borrar el historial de una pagina sobre el suicidio",
     "le mande un enlace a mi hijo y no abre"
+   ],
+   "wrong": [
+    "eso no es",
+    "no es eso",
+    "está mal",
+    "te equivocas",
+    "estás equivocado",
+    "respuesta incorrecta",
+    "incorrecto",
+    "no es correcto",
+    "no es lo que pregunté",
+    "no funciona así",
+    "no me sirvió",
+    "no existe",
+    "no está ahí",
+    "no aparece"
    ]
   }
  },

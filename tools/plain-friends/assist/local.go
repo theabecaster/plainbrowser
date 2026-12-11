@@ -117,6 +117,10 @@ var defaultPhrases = map[string][]string{
 	"bot":     {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
 	"rough":   {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
 	"problem": {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
+	// Not a local answer: the bot reads it only to flag the AI answer before
+	// it (PhraseWrong, flags.go).
+	"wrong": {"that's wrong", "that is wrong", "you're wrong", "wrong answer", "not what i asked", "that's not right", "incorrect",
+		"eso no es", "no es eso", "está mal", "te equivocas", "incorrecto", "no funciona así"},
 }
 
 // phrases returns a group's phrases in every language, folded.

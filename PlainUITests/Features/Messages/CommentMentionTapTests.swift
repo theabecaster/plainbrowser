@@ -117,13 +117,17 @@ final class CommentMentionTapTests: XCTestCase {
         }
         XCTAssertTrue(list.waitFor(timeout: 10), "the list; carriers: [\(carriers("siteComments.list"))]")
         XCTAssertTrue(field.waitFor(timeout: 10), "the composer; carriers: [\(carriers("siteComments.field"))]")
-        // After the scroll: all of the row between the list's top and the composer.
+        // After the scroll: all of the row between the list's top and the composer, or its top at
+        // the list's top when it is taller than that.
         XCTAssertTrue(
             waitUntil(timeout: 10) {
                 // Half a point of give: a row at the list's very top can sit a rounding error
                 // (1e-13) above it.
                 let row = opened.frame.insetBy(dx: 0, dy: 0.5)
-                return row.minY >= list.frame.minY && row.maxY <= min(list.frame.maxY, field.frame.minY)
+                let bottom = min(list.frame.maxY, field.frame.minY)
+                // A comment taller than the room (the largest text sizes) shows from its top.
+                if opened.frame.height > bottom - list.frame.minY { return abs(opened.frame.minY - list.frame.minY) < 1 }
+                return row.minY >= list.frame.minY && row.maxY <= bottom
             },
             "the comment is fully in view: \(opened.frame) in \(list.frame), composer at \(field.frame.minY)"
         )

@@ -2,10 +2,14 @@
 # Runs this checkout's committed state on GitHub's hosted runners (.github/workflows/ci.yml) and
 # waits for the result: swift test, the Smoke plan sharded over several runners on the iPhone Duo
 # and iPhone 17 simulators, and, when asked, matrix rows (one runner each). Free (public
-# repository, standard runners), and nothing is left behind: the ci branch and the run are
-# deleted afterwards (--keep keeps them). A run that did not pass, or had a flaky test, is saved
-# first, logs, failing tests and artifacts, to build/ci-runs/<lane>-<run>/ (the path is printed);
-# if that fails, the run is kept. Flaky tests are added to build/flaky.log, as check.sh does.
+# repository, standard runners). A run that passed is deleted afterwards with its ci branch
+# (--keep keeps them); one that passed with a flaky test is saved first, and kept if that fails.
+# A run that did not pass (failed, cancelled, interrupted, or its result unknown) is kept, so its
+# logs can be read: the last lines give its URL and the commands that delete it and its branch.
+# The branch is the lane's: its next ci.sh run replaces it; the run stays. Any run that did not
+# pass or had a flaky test is also saved here, logs, failing tests and artifacts, to
+# build/ci-runs/<lane>-<run>/ (the path is printed). Flaky tests are added to build/flaky.log,
+# as check.sh does.
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
@@ -51,7 +55,7 @@ while (( $# )); do
     --out) out=$2; shift ;;
     --keep) keep=1 ;;
     --tier2) tier2=1 ;;
-    -h|--help) sed -n '2,30p' $0; exit 0 ;;
+    -h|--help) sed -n '2,37p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -238,12 +242,29 @@ prune_caches() {
 cleanup_remote() {
   (( pushed )) || return 0
   prune_caches
-  # --keep keeps the branch and the run; its flaky tests and verdict are still recorded.
+  # --keep (or a run not found, or not done in 7 h) keeps the branch and the run, never cancelling
+  # it; its flaky tests and verdict are still recorded.
   if (( keep )); then
     if [[ -n ${run:-} ]]; then
       note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
       record_tier2 || print -u2 "ci: could not record run $run in plain-check.log"
     fi
+    return 0
+  fi
+  (( passed )) || { keep_failed; return 0; }
+  # Passed: its flaky tests and verdict recorded, saved first when it had a flaky test, then
+  # deleted with its branch. Kept whenever one of those steps fails.
+  local flaky=0
+  if ! flaky=$(note_flaky); then
+    print -u2 "ci: kept run $run: its log could not be read (https://github.com/$repo/actions/runs/$run)"
+    return 0
+  fi
+  if ! record_tier2; then
+    print -u2 "ci: kept run $run: it could not be recorded in plain-check.log (https://github.com/$repo/actions/runs/$run)"
+    return 0
+  fi
+  if (( flaky )) && ! save_run; then
+    print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
   # Only while the branch is still this run's commit: a newer scripts/ci.sh for the lane keeps its own.
@@ -254,43 +275,36 @@ cleanup_remote() {
   elif [[ ${left%%[[:space:]]*} == $commit ]]; then
     print -u2 "ci: could not delete $branch; delete it with: git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
   fi
-  # Interrupted before the run was found: look for it once more.
+  gh run delete $run -R $repo >/dev/null 2>&1 \
+    || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
+}
+# A run that did not pass is never deleted: a failure's logs are the only record of its cause.
+# One still going (ci.sh interrupted) is cancelled, so it does not hold the runners for nothing,
+# and kept too. Its flaky tests are recorded and its logs and artifacts saved here when they can
+# be; the run and its branch stay either way, and the commands that delete them are printed.
+keep_failed() {
   [[ -n ${run:-} ]] || find_run 6 || true
   if [[ -z $run ]]; then
-    print -u2 "ci: no run found for ${commit:0:10} to clean up; check: gh run list -R $repo --branch $branch"
+    print -u2 "ci: no run found for ${commit:0:10}; kept $branch (check: gh run list -R $repo --branch $branch)"
     return 0
   fi
-  # A run still going (ci.sh interrupted) can't be deleted: cancel it and wait for it to stop.
   if [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) != completed ]]; then
     gh run cancel $run -R $repo >/dev/null 2>&1 || true
     for i in {1..30}; do
       [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) == completed ]] && break
-      sleep 10
+      zselect -t 1000 || true
     done
   fi
-  # Saved first when it did not pass or had a flaky test; kept when that could not be done.
-  local conclusion flaky=0
-  conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) || conclusion=unknown
-  if ! flaky=$(note_flaky); then
-    print -u2 "ci: kept run $run: its log could not be read (https://github.com/$repo/actions/runs/$run)"
-    return 0
-  fi
-  if ! record_tier2; then
-    print -u2 "ci: kept run $run: it could not be recorded in plain-check.log (https://github.com/$repo/actions/runs/$run)"
-    return 0
-  fi
-  if [[ $conclusion != success ]] || (( flaky )); then
-    if ! save_run; then
-      print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
-      return 0
-    fi
-  fi
-  gh run delete $run -R $repo >/dev/null 2>&1 \
-    || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
+  note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
+  save_run || print -u2 "ci: could not save run $run's logs or artifacts here; they are on its page"
+  print -u2 "ci: the run did not pass; kept: https://github.com/$repo/actions/runs/$run"
+  print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
 }
 trap 'cleanup_remote; rm -rf $tmp' EXIT
 trap 'exit 130' INT TERM
 
+# Set at the very end, once the run passed and its results are here: until then cleanup keeps it.
+passed=0
 run=""
 pushed=1
 git push -q -f origin "${commit}:refs/heads/${branch}"
@@ -329,8 +343,8 @@ if [[ $run_status == completed ]]; then
     sleep 10
   done
 fi
-rc=0
-[[ $conclusion == success ]] || rc=1
+rc=0 run_ok=0
+if [[ $conclusion == success ]]; then run_ok=1; else rc=1; fi
 gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
 # Each test job's scripts/test.sh summary lines (PASS, FLAKY, FAIL and their test ids), and the
@@ -357,10 +371,18 @@ if [[ $(jq -r '.matrix // "none"' <<<$request) != none ]]; then
       [[ -f $d/summary.txt ]] && cat $d/summary.txt >> $tmp/summary.txt
     done
     [[ -f $tmp/summary.txt ]] && mv $tmp/summary.txt $out/summary.txt
-    scripts/matrix.sh --sheets-only --out $out || true
+    # The results are here only with their contact sheets: without them the run is kept.
+    sheets=()
+    scripts/matrix.sh --sheets-only --out $out && sheets=($out/sheets/*.png(N)) || true
+    if (( ${#sheets} == 0 )); then
+      print -u2 "ci: could not make the contact sheets here; the run is kept"
+      run_ok=0; (( rc )) || rc=1
+    fi
     print "ci: matrix results in $out"
   else
-    print -u2 "ci: could not download the matrix rows"
+    print -u2 "ci: could not download the matrix rows; the run is kept"
+    run_ok=0; (( rc )) || rc=1
   fi
 fi
+passed=$run_ok
 exit $rc

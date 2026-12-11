@@ -1,6 +1,6 @@
 #!/bin/zsh
 # People Nearby end to end on two simulators at once (docs/research/nearby.md, "Two-simulator
-# test"): builds Plain for testing, makes two iPhone 17 simulators (plain-nearby-a, plain-nearby-b),
+# test"): builds Plain for testing, makes two iPhone 17 simulators (plain-nearby-<lane>-a and -b),
 # and runs PlainUITests/NearbyPairTests on both in parallel against the dev server. Two fresh
 # accounts sign up, open People Nearby, find each other; a adds b, and b accepts in place.
 #
@@ -42,18 +42,20 @@ if ! xcodebuild -project Plain.xcodeproj -scheme Plain -configuration $config \
 fi
 
 type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
+# Per lane: two lanes' jobs can run at once on this Mac, and each deletes only its own.
+pair=plain-nearby-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}
 typeset -A udids
 cleanup() {
   (( keep )) && return
   for r in a b; do
-    local u=$(sim_udid plain-nearby-$r)
+    local u=$(sim_udid $pair-$r)
     [[ -n $u ]] && { xcrun simctl shutdown $u 2>/dev/null || true; xcrun simctl delete $u 2>/dev/null || true; }
   done
 }
 trap cleanup EXIT
 for r in a b; do
-  u=$(sim_udid plain-nearby-$r)
-  [[ -z $u ]] && u=$(sim_new plain-nearby-$r $type $runtime)
+  u=$(sim_udid $pair-$r)
+  [[ -z $u ]] && u=$(sim_new $pair-$r $type $runtime)
   udids[$r]=$u
   sim_boot $u
 done

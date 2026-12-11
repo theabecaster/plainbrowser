@@ -259,7 +259,7 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		var tok comments.IncarnationParts
 		// The token in the same statement as the text (review 92-1).
 		err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
-			FROM comments c WHERE id = $1`, id).Scan(&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires, &tok.N, &tok.Changes, &tok.Rev)
+			FROM comments c WHERE id = $1`, id).Scan(append([]any{&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires}, tok.Dest()...)...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, comments.ErrNoComment
 		}

@@ -18,8 +18,8 @@
 //     its reporters' rows here, before anything below; comments' moves
 //     check, once the comment is locked, that no reporter joined since, and
 //     start over when one did.
-//     Then the revision floor's lock (LockFloor), on every path that writes
-//     mod_floor (a decision deleted, a ban count forgotten), before
+//     Then the revision floor's lock (LockFloor), on every path that adds
+//     a floor row (a decision deleted, a ban count forgotten), before
 //     anything below (review 95-1).
 //  3. pending_cases, then account_guard (the author's guard for comment
 //     writes and moves).
@@ -39,6 +39,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strconv"
 	"strings"
@@ -482,14 +483,17 @@ func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
 // and falls when retention deletes one. So a later token equals an earlier
 // one only when nothing changed the account's ban or its decisions between
 // them, and a command read before any change is refused (CheckGeneration).
-// The parts are kept apart, never added: a sum repeats when one falls as
+// The token also names the account (another account's never matches) and
+// whether its row exists (Delete Account changes it, review 97-2). The
+// parts are kept apart, never added: a sum repeats when one falls as
 // another rises.
 func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
 	var floor, n, rev int64
-	if err := q.QueryRow(ctx, `SELECT `+GenerationSQL, account).Scan(&floor, &n, &rev); err != nil {
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1::uuid), `+GenerationSQL, account).Scan(&exists, &floor, &n, &rev); err != nil {
 		return "", err
 	}
-	return FormatGeneration(floor, n, rev), nil
+	return FormatGeneration(account, exists, floor, n, rev), nil
 }
 
 // GenerationSQL is a generation's columns for the account $1 (the floor,
@@ -499,9 +503,17 @@ const GenerationSQL = `coalesce((SELECT max(rev) FROM mod_floor), 0),
 	coalesce((SELECT n FROM target_changes WHERE target = 'b:' || ($1::uuid)::text), 0),
 	coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1::uuid AND kind = 'ban'), 0)`
 
-// FormatGeneration is the opaque token of GenerationSQL's columns.
-func FormatGeneration(floor, n, rev int64) string {
-	return "g" + strconv.FormatInt(floor, 36) + "." + strconv.FormatInt(n, 36) + "." + strconv.FormatInt(rev, 36)
+// FormatGeneration is the opaque token of an account, whether its row
+// exists, and GenerationSQL's columns.
+func FormatGeneration(account ids.ID, exists bool, floor, n, rev int64) string {
+	h := fnv.New32a()
+	h.Write(account[:])
+	state := "a"
+	if !exists {
+		state = "d"
+	}
+	return "g" + strconv.FormatUint(uint64(h.Sum32()), 36) + state + "." + strconv.FormatInt(floor, 36) + "." +
+		strconv.FormatInt(n, 36) + "." + strconv.FormatInt(rev, 36)
 }
 
 // CheckGeneration refuses a command given another generation than the
@@ -1323,7 +1335,9 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 const floorLock = 31032
 
 // LockFloor takes the revision floor's lock for the transaction. Every
-// write of mod_floor takes it first (after its accounts rows, before any
+// write that adds a floor row takes it first (compaction only deletes rows
+// under the highest, which never moves the floor, and takes none; review
+// 97-5) (after its accounts rows, before any
 // decision or count row: the package's order, after 2), so writes of the floor
 // run one at a time and each lands above every one before it: a generation
 // read while one was uncommitted never comes back (review 95-1). 0032's
@@ -1963,14 +1977,17 @@ func restrictionWaits(t ReportTable, since string) string {
 
 // commentWaits is true of a comment report (row x) whose comment is held or
 // removed with its text and has no active decision that is its own, while
-// the keep 0031's comments_kept gave the report lasts (now is the time
-// parameter): a hold or removal the previous build made, which the
-// backfill has not decided yet (review 96-2). Bounded by the keep's end,
-// so a restriction the backfill never decides (its author gone, a removal
-// past 90 days) keeps its reports no longer than a decision would.
+// the keep 0031's comments_kept made for that restriction lasts (now is the
+// time parameter; waits_since: no decision of the comment since, review
+// 97-3): a hold or removal the previous build made, which the backfill has
+// not decided yet (review 96-2). A keep another decision made (a ban's) never
+// waits. Bounded by the keep's end, so a restriction the backfill never
+// decides (its author gone, a removal past 90 days) keeps its reports no
+// longer than a decision would.
 func commentWaits(now string) string {
 	return `EXISTS (SELECT 1 FROM comments c WHERE c.id = x.comment_id AND c.state IN ('held', 'removed') AND c.body IS NOT NULL
-		AND EXISTS (SELECT 1 FROM report_keeps kk WHERE kk.kind = 'comment' AND kk.report_id = x.id AND kk.kept_until > ` + now + `)
+		AND EXISTS (SELECT 1 FROM report_keeps kk WHERE kk.kind = 'comment' AND kk.report_id = x.id AND kk.waits_since IS NOT NULL
+			AND kk.kept_until > ` + now + `)
 		AND NOT EXISTS (SELECT 1` + fromTarget + `WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active' AND ` + currentSQL + `))`
 }
 

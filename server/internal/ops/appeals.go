@@ -672,7 +672,7 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 		`+modevents.GenerationSQL, id).Scan(&deleted, &banned, &floor, &changes, &banRevAt); err != nil {
 		return err
 	}
-	gen := modevents.FormatGeneration(floor, changes, banRevAt)
+	gen := modevents.FormatGeneration(id, !deleted, floor, changes, banRevAt)
 	e.afterRead("account")
 	hist, list, err := e.history(ctx, id)
 	if err != nil {

@@ -399,7 +399,7 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 	var inc comments.IncarnationParts
 	// The token in the same statement as the text (review 92-1).
 	err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
-		FROM comments c WHERE id = $1`, id).Scan(&c.Host, &c.ParentID, &author, &body, &c.State, &c.Likes, &c.Replies, &created, &expires, &inc.N, &inc.Changes, &inc.Rev)
+		FROM comments c WHERE id = $1`, id).Scan(append([]any{&c.Host, &c.ParentID, &author, &body, &c.State, &c.Likes, &c.Replies, &created, &expires}, inc.Dest()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, comments.ErrNoComment
 	}

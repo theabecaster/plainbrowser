@@ -61,14 +61,16 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 // it; for a comment from before that migration, its time of posting, which
 // no numbered comment shares), the comment's change count (target_changes,
 // every change of its state or text by either build; it never falls while
-// the row exists) and its last decision's revision (it moves with every
-// decision, and falls when retention deletes one). So any change of the
-// comment or of its decisions, retention included, makes a token read
-// before it stale (reviews 89, 96-1).
+// the row exists), its last decision's revision (it moves with every
+// decision, and falls when retention deletes one) and the revision floor
+// (it never falls, and a decision deleted after a read leaves it above
+// what was read: every decision starts past the floor). So any change of
+// the comment or of its decisions, retention included, makes a token read
+// before it stale, and no token comes back (reviews 89, 96-1, 97-1).
 func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 	var t IncarnationParts
 	var created time.Time
-	err := q.QueryRow(ctx, `SELECT created_at, `+IncarnationSQL+` FROM comments c WHERE c.id = $1`, id).Scan(&created, &t.N, &t.Changes, &t.Rev)
+	err := q.QueryRow(ctx, `SELECT created_at, `+IncarnationSQL+` FROM comments c WHERE c.id = $1`, id).Scan(append([]any{&created}, t.Dest()...)...)
 	if err != nil {
 		return "", err
 	}
@@ -81,14 +83,19 @@ func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 // (review 92-1).
 const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id),
 	coalesce((SELECT t.n FROM target_changes t WHERE t.target = 'c:' || c.id), 0),
-	coalesce((SELECT max(e.rev) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment'), 0)`
+	coalesce((SELECT max(e.rev) FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment'), 0),
+	coalesce((SELECT max(f.rev) FROM mod_floor f), 0)`
 
 // IncarnationParts are IncarnationSQL's columns: the incarnation number
-// (nil: a comment from before 0031), the change count, the last revision.
+// (nil: a comment from before 0031), the change count, the last revision,
+// the floor.
 type IncarnationParts struct {
-	N            *int64
-	Changes, Rev int64
+	N                   *int64
+	Changes, Rev, Floor int64
 }
+
+// Dest is the parts' scan destinations, in IncarnationSQL's order.
+func (p *IncarnationParts) Dest() []any { return []any{&p.N, &p.Changes, &p.Rev, &p.Floor} }
 
 // Token is the parts' opaque token, with the comment's time of posting.
 func (p IncarnationParts) Token(created time.Time) string {
@@ -96,7 +103,7 @@ func (p IncarnationParts) Token(created time.Time) string {
 	if p.N != nil {
 		head = "n" + strconv.FormatInt(*p.N, 36)
 	}
-	return head + "." + strconv.FormatInt(p.Changes, 36) + "." + strconv.FormatInt(p.Rev, 36)
+	return head + "." + strconv.FormatInt(p.Changes, 36) + "." + strconv.FormatInt(p.Rev, 36) + "." + strconv.FormatInt(p.Floor, 36)
 }
 
 // checkIncarnation refuses a move given the token of another comment than

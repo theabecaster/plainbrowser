@@ -253,7 +253,11 @@ report. The old build's `reports hold <id> off` writes now over it: 0031's `repo
 0032's `report_keeps` exists) records that release, whatever its value, as the one put back and
 keeps the later of it and the moved time (only the keep's own writes, marked in their
 transaction, pass unrecorded),
-so neither build's purge deletes the report while a decision rests on it. An appeal of a decision
+so neither build's purge deletes the report while a decision rests on it. A ban the old build
+makes keeps its report from its own transaction: 0031's `sanctions_kept` trigger (on `sanctions`,
+on the same locks; idle until 0032's `report_keeps` exists) gives the report a keep and moves its
+release time, so the old purge skips it, and the new build's purge and release of keeps leave it
+until the backfill gives the ban its decision, which holds the report. An appeal of a decision
 the old build changed is answered 409 `moved` until the backfill decides again, and an unseen
 reversal whose ban was given again asks for no toast. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
 build against an older revision is refused.
@@ -295,6 +299,12 @@ scripts/test.sh -v -run 'TestUpgradeFromProduction|TestProductionMigrationsUncha
 #    migrating anyway, so this only saves a failed deploy. Required for section 10's step 2.
 railway run --environment production --service plain-server -- go run ./cmd/plain-server check-config
 cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
+# 6. During the overlap (from the push until the old deployment stops), run no moderation command
+#    (ban, unban, comments, reports, appeals, invite, moderators) on either build. A second guard
+#    beside 0031's triggers, which keep what the old build does consistent anyway.
+# 7. At promotion, read-only, on production's database: the bans the old build logged with a
+#    note (free text this build no longer writes). The lead decides what to do with any rows.
+#    SELECT count(*) FROM ops_log WHERE command = 'ban' AND note IS NOT NULL;
 ```
 
 The tests pin production at 0015 (`prodVersion` and `productionSums` in

@@ -255,7 +255,7 @@ the `comments` commands: `report-alerts`' contract and `mod-tui` must follow.
   `rule`: "This broke the rule named above."; `context`: "Plain looked at the comments around
   it."), plus an optional note of at most 280 characters, trimmed, with control, format and bidi
   characters dropped. The tools print "Shown to the person. Never name anyone or quote anyone
-  else." before sending; the server refuses a note holding an `@handle` other than the person's
+  else." and the note as the person will read it, on stderr, before sending (review 90-1); the server refuses a note holding an `@handle` other than the person's
   own, or a link.
 - **One person.** Plain has one moderator. The same person who decided reads the appeal. Every
   event and answer records who (`decided_by`, `answered_by`, from `PLAIN_OPERATOR`), the terms
@@ -937,6 +937,16 @@ Where the build differs from the text above, and why:
   from what the target is, and takes a gone comment's decision as it stands. A model test
   (`TestOverlapModel`) runs random schedules of both builds and checks four invariants after
   every step.
+- Rounds 88 to 90 (lead's rulings, 2026-12-11). A ban keeps the report it rests on in its own
+  transaction, whichever build bans (0031's `sanctions_kept` on `sanctions`: a keep and the moved
+  release time, the report matched as the backfill does); the daily release of keeps and this
+  build's purge leave such a report while no ban decision made at or after the ban exists, so a
+  previous build's ban during the overlap never loses its evidence before the backfill holds it
+  (88-1). Every operator verb that changes a target names what was read, so a command replayed
+  after the target changed, or after retention forgot it, is refused: a comment's `--incarnation`
+  (hold, remove, restore), a decision's or report's `--rev`, and an account's `--generation`
+  (`account history`: the revision floor and the account's ban change count, kept apart; ban,
+  unban, invite hold and release, moderators add and remove) (88-2 and the sweep).
 
 ## 16. Sources
 

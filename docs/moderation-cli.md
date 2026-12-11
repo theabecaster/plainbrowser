@@ -18,6 +18,13 @@ target had a decision before: `comments show --json`'s `target_rev`, `account hi
 `ban_rev` (capability `target_rev`); `notices backfill` also gives reporters the entries of
 reports a previous build closed during a deploy.
 
+Changes for a client after the ninetieth code review (2026-12-11, capability `generation`):
+`account history` gives the account's `generation`, and `ban`, `unban`, `invite hold|release`
+and `moderators add|remove` take `--generation <token>`; `comments restore` takes
+`--incarnation`; `reports hold` takes `--rev`. Each refuses a stale value and, without it, acts
+and warns on stderr. An appeal answer with `--note` writes the note's warning and the note as
+the person will read it to stderr before it is sent, no longer to stdout.
+
 ## Rules
 
 - `--json` is a flag without a value, anywhere on the command line. With it the command prints
@@ -64,7 +71,7 @@ never removed within `v` 1.
 
 ```json
 {"v": 1, "version": "<commit or dev>", "env": "prod" | "dev",
- "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "notices"],
+ "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation", "notices"],
  "tells": ["app", "push", "email"]}
 ```
 
@@ -82,6 +89,7 @@ never removed within `v` 1.
 | `report_kind` | `reports show`, `close` and `hold` take `--kind message\|comment\|ai` (the `Report`'s `kind`), and refuse an id that names reports of two kinds without it. Send it always; without the capability (an older server) send none |
 | `target_rev` | `comments show --json` has `target_rev`, `account history --json` has `ban_rev`: a target's last decision's revision (0: never had one). A `comments hold` or `comments remove` with no active decision, and a `ban` of an account not banned now, pass it as `--rev` when it is above 0; without the capability (an older server) send none |
 | `incarnation` | `comments show` (and its `--json` `comment.incarnation`) gives the comment's incarnation token (a number the database gives each comment it inserts, which no other comment under any id has); `comments hold` and `remove` take `--incarnation <token>` and refuse (`the comment under this id is not the one you read`, nothing changed) when its author deleted it and posted again under the id since. Without the flag they act and warn on stderr; pass it always (it becomes required) |
+| `generation` | `account history` (and its `--json` `generation`) gives the account's generation token (the revision floor and the account's ban change count: it moves with every ban and unban, by either build, and when retention forgets the account's records); `ban`, `unban`, `invite hold\|release` and `moderators add\|remove` take `--generation <token>` and refuse (`the account is not as you read it`, nothing changed) a stale one. With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -344,6 +352,7 @@ keeps getting these so I can ban them"). It informs; nothing acts on it.
 ```json
 {"v": 1, "now": "<time>", "account": Account, "deleted": false, "banned": true,
  "ban_rev": 2,                        // the last ban decision's revision, 0 if none: --rev for a ban
+ "generation": "g1k.3",               // the account as read: --generation for ban, unban, invite, moderators
  "counts": {"holds": 0, "removals": 3, "silent_removals": 0, "bans": 1, "unbans": 0,
             "appeals": {"waiting": 1, "upheld": 0, "reversed": 0, "withdrawn": 0}},
  "counts_12m": {"holds": 2, "removals": 3, "bans": 1, "unbans": 0},
@@ -371,6 +380,15 @@ Nothing changed` on stderr with exit 1. Every change below:
   target's last decision's revision (`target_rev`, `ban_rev`) when it had one: a delayed command
   never decides again after a reversal it did not see. A wrong account, a missing `--rev` where a
   decision exists or existed, a `--rev` where none ever existed, or a stale one changes nothing;
+- **names what was read** (the sweep, 2026-12-11), so a command replayed after its target
+  changed, was used again or was forgotten by retention is refused: a comment by its
+  `--incarnation` (hold, remove, restore; unsilence needs `--rev`, of a decision that keeps the
+  id from being used again), a decision or a report by its `--rev` (appeals, `reports close`,
+  `reports hold`), an account by its `--generation` (`ban`, `unban`, `invite hold|release`,
+  `moderators add|remove`). Settings keyed by a site or global (`comments host|optout|mode`,
+  `away`, `gate off`, `accounts cap`) name the state they set, decide nothing about a person and
+  tell nobody; `invite mint`, `testers`, `review setup|unlock` and `notices backfill` read what
+  they act on in their own transaction;
 - runs in **one transaction** with its decision: no hold, removal, restore, ban or unban commits
   without its decision, and no decision without its action;
 - prints `<id>: <what>` first (the lines below), then the handle, site, time, the first 80
@@ -381,13 +399,15 @@ Nothing changed` on stderr with exit 1. Every change below:
 | Command | Line | A repeat |
 |---|---|---|
 | `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
-| `reports hold <id> on\|off --reason <text>` | `hold on\|off` | sets the same. `off` on a report a decision still rests on keeps it until that decision's hold ends |
+| `reports hold <id> on\|off --reason <text> [--rev <n>]` | `hold on\|off` | sets the same; a stale `--rev` (a report purged and sent again under its id, or closed since) is refused. `off` on a report a decision still rests on keeps it until that decision's hold ends |
 | `comments hold <id> --account <a> [--rev <n>] [--incarnation <token>]` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
 | `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
-| `comments restore <id> --account <a> [--rev <n>] [--mistake]` | `<id>: visible …` | refused: `it is visible` |
+| `comments restore <id> --account <a> [--rev <n>] [--incarnation <token>] [--mistake]` | `<id>: visible …` | refused: `it is visible` |
 | `comments unsilence <id> --account <a> --rev <n>` | `<id>: unsilenced …` | refused: `only an active silent removal` |
-| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments) [--rev <n>]` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first. A report purged or sent again since it was read: refused |
-| `unban <account_id\|@handle> [--rev <n>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments) [--rev <n>] [--generation <token>]` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first. A report purged or sent again since it was read: refused |
+| `unban <account_id\|@handle> [--rev <n>] [--generation <token>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
+| `invite hold\|release <@handle> [--generation <token>]` | `@handle: invite_hold = true\|false` | sets the same |
+| `moderators add\|remove <@handle> [--generation <token>]` | `moderators add\|remove @handle` | the same again changes nothing |
 | `appeals uphold <event_id> --account <a> --rev <n> [--answer kept\|rule\|context] [--note <text>] [--rule <1-11>]` | `<event_id>: upheld …` | refused: `no appeal of the current decision waits` |
 | `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `no appeal of the current decision waits` |
 | `notices backfill` | the counts | changes nothing the second time; safe at any time (each target under its own locks); the daily `expire_mod_events` job runs it too |
@@ -422,9 +442,10 @@ Nothing changed` on stderr with exit 1. Every change below:
   `unban`). On a comment it brings it back when it can; when it cannot (its thread expired,
   its author deleted it), the decision alone is reversed and the line says so. On a ban it is
   `unban` (and logs both).
-- `--note`: shown to the person. The command prints "Shown to the person. Never name anyone or
-  quote anyone else." before its line, once the answer went through (a refused command prints
-  nothing on stdout). Cleaned (line breaks to spaces, control, format and bidi
+- `--note`: shown to the person. The command writes "Shown to the person. Never name anyone or
+  quote anyone else." and `Note as the person will read it: <note>` to stderr before the answer
+  is sent, so they show on a refusal too; stdout holds only the answer's line (a refused command
+  prints nothing on stdout). Cleaned (line breaks to spaces, control, format and bidi
   characters dropped, trimmed), then refused when over 280 characters, when it holds a link or
   anything shaped like a domain (in any script, with its marks and any script's dots), an IP
   address (v4 or v6) or a scheme that reaches someone such as `tel:` or `mailto:`, or an

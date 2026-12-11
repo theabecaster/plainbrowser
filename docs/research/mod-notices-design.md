@@ -946,7 +946,13 @@ Where the build differs from the text above, and why:
   after the target changed, or after retention forgot it, is refused: a comment's `--incarnation`
   (hold, remove, restore), a decision's or report's `--rev`, and an account's `--generation`
   (`account history`: the revision floor and the account's ban change count, kept apart; ban,
-  unban, invite hold and release, moderators add and remove) (88-2 and the sweep).
+  unban, invite hold and release, moderators add and remove) (88-2 and the sweep). The floor
+  also rises by one whenever retention forgets an account's ban count (unbanned with no decision
+  left, or the account gone), and a deleted account's sanctions count as changes of its ban, so a
+  generation never repeats (91-1, 93-1); each retention run leaves one floor row (93-2). Account
+  history and comments show read the token in the same statement as what they print (91-2,
+  92-1); a report's `rev` moves with its hold (92-2). A late log row of the previous build
+  decides again a decision the backfill inferred from an older row (94-1).
 
 ## 16. Sources
 

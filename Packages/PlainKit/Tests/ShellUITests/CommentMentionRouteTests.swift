@@ -31,6 +31,11 @@ import UIKit
         }
     }
 
+    /// The tasks a test holds back (`within`'s `start`).
+    @MainActor final class Held {
+        var tasks: [Task<Void, Never>] = []
+    }
+
     /// The window: ready or not, what the person is doing, what it opened.
     @MainActor final class Window: CommentMentionWindow {
         /// Its ready turn runs what waits for it, in that turn, as the app's window does.
@@ -445,26 +450,68 @@ import UIKit
 
     /// The 2026-12-11 tier 1: a catch-up's task got its first turn after its route had ended
     /// (a cancelled task still runs its body) and started the catch-up anyway. A route cancelled
-    /// in the turn it was taken starts none, and a race already over starts no work.
+    /// in the turn it was taken starts none.
     @Test func test31e_aRouteCancelledBeforeItsCatchUpBeginsStartsNone() async throws {
         let script = Script()
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
         route.cancel()
         #expect(!route.isPending)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(!script.log.contains("catchUp"), "\(script.log)")
-        let started = Script()
+        await route.lastTask?.value
+        #expect(script.log.isEmpty, "\(script.log)")
+        #expect(script.window?.opened.isEmpty == true)
+        #expect(script.chats.isEmpty)
+    }
+
+    /// Codex code round 31, item 1: a signed-out or other-account tap with the window ready goes
+    /// to the chat path without waiting on anything. Cancelled in the turn it was taken, it hands
+    /// nothing to the window and opens no chat.
+    @Test func test31e_c31_1_aChatPathCancelledInTheTurnItWasTakenOpensNothing() async throws {
+        for account: CommentMentionRoute.Environment.Account in [.elsewhere, .ready("00000000-0000-7000-8000-00000000000b")] {
+            let script = Script()
+            script.account = account
+            let window = try #require(script.window)
+            window.isReadyForCommentMention = true
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            route.cancel()
+            await route.lastTask?.value
+            #expect(window.chatChecks.isEmpty, "\(account): nothing handed to the window")
+            #expect(script.chats.isEmpty, "\(account)")
+            #expect(!route.isPending, "\(account)")
+        }
+    }
+
+    /// Codex code round 31, item 2: the race is over (its wait ran first) before the work's task
+    /// gets its first turn. The work never starts. The two tasks are held back and released in
+    /// that order, so nothing here rests on the scheduler.
+    @Test func test31e_c31_2_aRaceOverBeforeTheWorksFirstTurnStartsNoWork() async throws {
+        let log = Script()
+        let gates = (work: Gate(), wait: Gate())
+        let held = Held()
         let race = Task { @MainActor in
-            await CommentMentionRoute.within(.seconds(5), wait: { _ in }) {
-                started.log.append("work")
+            await CommentMentionRoute.within(
+                .seconds(5), wait: { _ in },
+                start: { job in
+                    let gate = held.tasks.isEmpty ? gates.work : gates.wait
+                    let task = Task { @MainActor in
+                        await gate.wait()
+                        await job()
+                    }
+                    held.tasks.append(task)
+                    return task
+                }
+            ) {
+                log.log.append("work")
                 return true
             }
         }
-        race.cancel()
-        #expect(await race.value == false)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(started.log.isEmpty, "a cancelled wait starts no work")
+        try await eventually("both tasks started") { held.tasks.count == 2 }
+        gates.wait.open()
+        #expect(await race.value == false, "the wait answered first")
+        gates.work.open()
+        await held.tasks[0].value
+        #expect(log.log.isEmpty, "the work never started")
     }
 
     /// Codex code round 3, item 2: following a link or going Back in the same tab during the

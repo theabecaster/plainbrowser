@@ -145,6 +145,8 @@ import UIKit
 
     private let environment: Environment
     private var task: Task<Void, Never>?
+    /// The last task started, kept past a cancel so a test can await its end.
+    private(set) var lastTask: Task<Void, Never>?
     /// Which `task` is the current one, so an earlier one never clears a later one's handle.
     private var taskRun = 0
     /// The route a tap started: what it handed to the window is its own only while it is current.
@@ -189,11 +191,16 @@ import UIKit
     private func startTask(_ work: @escaping @MainActor @Sendable (CommentMentionRoute) async -> Void) {
         taskRun += 1
         let run = taskRun
-        task = Task { [weak self] in
-            guard let self else { return }
+        // A task cancelled before its first turn still runs its body: a route cancelled in the
+        // turn it was taken does nothing at all (Codex code round 31, item 1: a signed-out or
+        // other-account tap went straight to the chat path).
+        let task = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
             await work(self)
             if self.taskRun == run { self.task = nil }
         }
+        self.task = task
+        lastTask = task
     }
 
     /// Plain went to the background, or the person did something else first: nothing opens,
@@ -455,8 +462,12 @@ import UIKit
     /// cancelled first starts no work, and neither does a race already over when the work's task
     /// gets its first turn (a cancelled task still runs its body: the 2026-12-11 tier 1 saw a
     /// catch-up start after its route had ended).
+    ///
+    /// `start` runs each of the two as a task (a test holds them back to order their turns).
     static func within(
-        _ limit: Duration, wait: @escaping @MainActor (Duration) async -> Void, _ work: @escaping @MainActor () async -> Bool
+        _ limit: Duration, wait: @escaping @MainActor (Duration) async -> Void,
+        start: @MainActor (@escaping @MainActor () async -> Void) -> Task<Void, Never> = { job in Task { @MainActor in await job() } },
+        _ work: @escaping @MainActor () async -> Bool
     ) async -> Bool {
         guard !Task.isCancelled else { return false }
         let race = Race()
@@ -464,11 +475,11 @@ import UIKit
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 race.start(continuation)
                 // `add` runs in this turn, before the task's first: an answer by then cancels it.
-                race.add(Task { @MainActor in
+                race.add(start {
                     guard !Task.isCancelled else { return }
                     race.finish(await work())
                 })
-                race.add(Task { @MainActor in
+                race.add(start {
                     await wait(limit)
                     race.finish(false)
                 })

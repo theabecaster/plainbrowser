@@ -487,6 +487,69 @@ struct TierTests {
         #expect(!restored.isAwaitingResubmit)
     }
 
+    @Test func forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        harness.pool.heldPageSettleTimeout = .seconds(60)
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        for (sent, path) in ["/b?first", "/b?second"].enumerated() {
+            _ = try await harness.evaluate(
+                "var f = document.createElement('form'); f.method = 'post'; f.action = '\(path)'; document.body.appendChild(f); f.submit(); 0",
+                in: tab
+            )
+            try await waitUntil("form result \(path)") { posts(harness) == sent + 1 && tab.title == "B" && !tab.isLoading }
+        }
+        // Back to the first result (WebKit may send it again, or show it from its cache), so the
+        // second is Forward.
+        tab.goBack()
+        try await waitUntil("back") { tab.url == harness.server.url("/b?first") && !tab.isLoading && tab.canGoForward }
+        let first = posts(harness, to: "/b?first")
+        let state = await tab.restorationState()
+        harness.pool.close(tab)
+
+        let restored = harness.pool.makeTab(restoring: state)
+        harness.pool.attach(restored, to: harness.container)
+        try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
+        let webView = try #require(harness.pool.existingWebView(for: restored))
+        restored.goForward()
+        try await waitUntil("forward (\(harness.server.requests.map { "\($0.method) \($0.path)" }))") {
+            webView.url == harness.server.url("/b?second") && !webView.isLoading && !restored.isAwaitingResubmit
+        }
+        _ = try await harness.evaluate("0", in: restored)
+        #expect(posts(harness, to: "/b?first") == first)
+        #expect(posts(harness, to: "/b?second") == 2)
+    }
+
+    @Test func reloadOfASavedFormResultBeforeItIsReadSendsItWithoutAsking() async throws {
+        let harness = try await Harness(tabStates: true)
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        harness.pool.heldPageSettleTimeout = .seconds(60)
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
+        try await waitUntil("form result") { posts(harness) == 1 && tab.title == "B" && !tab.isLoading }
+        let id = tab.id
+        harness.pool.close(tab, keepingSavedState: true)
+        try await waitUntil("state written on close") { FileManager.default.fileExists(atPath: states.fileURL(for: id).path) }
+
+        // A saved tab knows only its address until its file is read: Reload before that is still
+        // the user's answer.
+        let saved = harness.pool.makeSavedTab(id: id, url: harness.server.url("/b"), title: "B")
+        saved.reload()
+        harness.pool.attach(saved, to: harness.container)
+        let webView = try #require(harness.pool.existingWebView(for: saved))
+        try await waitUntil("sent (posts \(posts(harness)))") {
+            posts(harness) == 2 && !webView.isLoading && webView.url == harness.server.url("/b") && !saved.isAwaitingResubmit
+        }
+        _ = try await harness.evaluate("0", in: saved)
+        #expect(posts(harness) == 2)
+        #expect(harness.host.resubmitAsks == 0)
+    }
+
     @Test func historyPickOnAHeldFormResultSendsThePagePicked() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

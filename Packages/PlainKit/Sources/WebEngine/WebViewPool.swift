@@ -1182,7 +1182,9 @@ public final class WebViewPool {
         // A discarded tab's restore is its reload; a form's result's sends the form, as the user
         // asked, once (`performUserLoad`).
         guard slots[tab.id] != nil || tab.isFormResult || tab.isAwaitingResubmit else {
-            ensureSlot(for: tab)
+            // Its saved file, still to be read, may show a form's result: then this Reload is the
+            // answer to the restore (`restore`).
+            ensureSlot(for: tab).reloadAsked = true
             enforceTiers()
             return
         }
@@ -1665,10 +1667,12 @@ public final class WebViewPool {
             // A Reload, Back or Forward of the user's waiting behind the restore is their answer, and
             // the page loads by it (`performUserLoad`): history comes back without loading.
             var resubmit = !state.isFormResult
-            if state.isFormResult, let self, let slot, slot.userLoadsWaiting == 0, let tab = slot.tab, let host = self.host {
+            let reloadAsked = slot?.reloadAsked == true
+            slot?.reloadAsked = false
+            if state.isFormResult, !reloadAsked, let self, let slot, slot.userLoadsWaiting == 0, let tab = slot.tab, let host = self.host {
                 resubmit = await Signposts.prompt("resubmit") { await host.pool(self, shouldResubmitFormIn: tab) }
             }
-            if state.isFormResult, (slot?.userLoadsWaiting ?? 0) > 0 { resubmit = false }
+            if state.isFormResult, reloadAsked || (slot?.userLoadsWaiting ?? 0) > 0 { resubmit = false }
             if !resubmit, state.interactionState != nil {
                 // The page's process first: with none, WebKit keeps the page's load and makes it
                 // whenever the process starts (measured 2026-12-10: after Don't Send, 40 times in
@@ -1680,6 +1684,8 @@ public final class WebViewPool {
             guard let slot, slot.pendingRestore != nil else { return }
             Self.apply(state, to: webView, slot: slot, resubmit: resubmit)
             if slot.settlesHeldPage { self?.expireSettling(slot) }
+            // The Reload given before the saved form result was read: it sends it, once.
+            if state.isFormResult, reloadAsked, let tab = slot.tab { self?.reload(tab) }
             // The restored page is not a new visit: history already has it.
             slot.markCurrentItemVisited()
             slot.pendingRestore = nil
@@ -2334,6 +2340,9 @@ extension WebViewPool {
         var noCrashReload = false
         /// The user's loads waiting in `afterRestore` (`WebViewPool.performUserLoad`).
         var userLoadsWaiting = 0
+        /// Reload of a discarded tab, whose restore is the reload unless its state shows a form's
+        /// result (read from its file later): then that restore asks nothing and the Reload sends it.
+        var reloadAsked = false
         /// Commands run now: no restore, cookie wait or held page settling (before its deadline).
         var isReady: Bool { !isRestoring && !waitsForCookies && !(settlesHeldPage && !settleExpired) }
 

@@ -352,4 +352,37 @@ import Testing
         service = nil
         await stop(p, back, ana2)
     }
+
+    /// Review r21: the help log cannot be removed (here a folder the phone may not write; on a
+    /// phone, a file-system error). The erase stays owed, and once the removal can work, the next
+    /// try erases the log.
+    @MainActor @Test func aFailedHelpLogRemovalStaysOwed() async throws {
+        let p = try await phones()
+        let ana2 = try await secondPhone(p)
+        let (folder, file) = try await helpLog(p)
+        let service = MessagesService(backend: p.ana.engine)
+        service.teamHelpDirectory = folder
+        let cleared = ClearCount()
+        service.onTeamChatCleared = { cleared.n += 1 }
+        _ = await p.ana.send("hello", in: p.teamChat)
+        try await eventually("the second phone has the chat") { await ana2.probe.conversations.contains { $0.id == p.teamChat } }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        try await ana2.engine.deleteConversation(conversationID: p.teamChat)
+        try await eventually("gone on the first phone") { await p.ana.probe.conversations.contains { $0.id == p.teamChat } == false }
+        // The erase was tried, and is over.
+        for _ in 0..<1500 where cleared.n == 0 || service.teamHelpErasing { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cleared.n >= 1 && !service.teamHelpErasing, "the erase was never tried")
+        #expect(FileManager.default.fileExists(atPath: file.path), "the setup's removal did not fail")
+        #expect(await p.ana.engine.teamHelpEraseOwed() != nil, "a failed removal cleared the erase owed")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        service.eraseTeamHelpIfOwed()
+        try await eventually("the help log is erased on the next try", seconds: 15) { !FileManager.default.fileExists(atPath: file.path) }
+        try await eventually("no erase is owed any more") { await p.ana.engine.teamHelpEraseOwed() == nil }
+        await stop(p, p.ana, ana2)
+    }
 }
+
+/// How often the service ended the help chats held open.
+@MainActor final class ClearCount { var n = 0 }

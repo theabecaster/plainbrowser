@@ -73,7 +73,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
         buttons.element(boundBy: 0).tap()
         pause(1.2)
         shot("menu")
-        app.buttons["Copy Text"].firstMatch.tap()
+        app.buttons[L("Copy Text")].firstMatch.tap()
         pause(0.8)
         buttons.element(boundBy: 1).tap()
         pause(1.2)
@@ -87,28 +87,28 @@ final class SiteCommentsCaptureTests: XCTestCase {
         XCTAssertTrue(sheet(in: app).waitFor(timeout: 30))
         pause(2)
         // The username is its own element (a button where it opens the person), then the comment.
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "@ana, commenter")).firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", LF("@%@, commenter", "ana"))).firstMatch.exists)
         let comment = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label BEGINSWITH %@", "4 hours ago, The crossword page")
+            NSPredicate(format: "label BEGINSWITH %@", spokenAge(hours: 4) + ", The crossword page")
         ).firstMatch
         XCTAssertTrue(comment.exists, "a comment reads its age and text")
-        XCTAssertTrue(comment.label.hasSuffix("12 likes, 2 replies"), comment.label)
+        XCTAssertTrue(comment.label.hasSuffix(LF("%lld likes", 12) + ", " + LF("%lld replies", 2)), comment.label)
         let like = app.buttons.matching(identifier: "siteComment.like").element(boundBy: 0)
-        XCTAssertEqual(like.label, "Like")
+        XCTAssertEqual(like.label, L("Like"))
         XCTAssertEqual(like.value as? String, "12")
         XCTAssertFalse(like.isSelected)
         let liked = app.buttons.matching(identifier: "siteComment.like").element(boundBy: 1)
         XCTAssertTrue(liked.isSelected, "a liked comment's heart is selected")
         let replies = app.buttons.matching(identifier: "siteComment.replies").element(boundBy: 0)
-        XCTAssertEqual(replies.label, "2 Replies")
+        XCTAssertEqual(replies.label, LF("%lld Replies", 2))
         XCTAssertEqual(replies.value as? String, "collapsed")
         replies.tap()
         pause(1)
         XCTAssertEqual(replies.value as? String, "expanded")
         let link = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Link, nytimes.com")
+            NSPredicate(format: "label CONTAINS %@", LF("Link, %@", "nytimes.com"))
         ).firstMatch
-        XCTAssertTrue(app.staticTexts["Public comments from people who use Plain. Not run by nytimes.com."].exists)
+        XCTAssertTrue(app.staticTexts[LF("Public comments from people who use Plain. Not run by %@.", "nytimes.com")].exists)
         // At a large text size the second comment is below the fold.
         if !link.exists { sheet(in: app).swipeUp() }
         XCTAssertTrue(link.waitFor(timeout: 5), "a link reads as its host")
@@ -153,3 +153,13 @@ final class SiteCommentsCaptureTests: XCTestCase {
     }
 }
 #endif
+
+/// A comment's age as VoiceOver reads it ("4 hours ago", "hace 4 horas"): the system's relative
+/// formatter in the run's language, as the app makes it (`SiteCommentsWording.spokenAge`). The
+/// double-length run keeps English: the formatter does not go through the catalog.
+private func spokenAge(hours: Int) -> String {
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .full
+    formatter.locale = Locale(identifier: testLanguage == "es" ? "es" : "en")
+    return formatter.localizedString(fromTimeInterval: -Double(hours) * 3600)
+}

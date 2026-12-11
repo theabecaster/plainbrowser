@@ -30,9 +30,9 @@ final class SwipeBackCaptureTests: XCTestCase {
             row.tap()
             pause(1.5)
             app.descendants(matching: .any).matching(identifier: "chat.title").allElementsBoundByIndex.first { $0.isHittable }?.tap()
-            XCTAssertTrue(app.staticTexts["Info"].firstMatch.waitFor(timeout: 5), "Info opened")
+            XCTAssertTrue(app.staticTexts[L("Info")].firstMatch.waitFor(timeout: 5), "Info opened")
             pause(1.5)
-            let title = app.staticTexts["Info"].firstMatch.frame
+            let title = app.staticTexts[L("Info")].firstMatch.frame
             let window = app.windows.firstMatch.frame
             slowDrag(app, "info", from: CGVector(dx: 0.5, dy: title.midY / window.height), to: CGVector(dx: 0.5, dy: 0.98), edge: false)
             pause(1.5)
@@ -43,7 +43,7 @@ final class SwipeBackCaptureTests: XCTestCase {
         app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "add-pushed"]
         app.launch()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch.waitFor(timeout: 25), "Add Friends shows")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", L("Back"))).firstMatch.waitFor(timeout: 25), "Add Friends shows")
         pause(2)
         // From the sheet's own edge (centered beside the page on a wide screen).
         let window = app.windows.firstMatch.frame

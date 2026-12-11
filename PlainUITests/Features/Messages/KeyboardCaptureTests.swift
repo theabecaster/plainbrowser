@@ -127,7 +127,7 @@ final class KeyboardCaptureTests: XCTestCase {
             let app = launchMessages("delivery", open: "list")
             XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
             pause(1.5)
-            let cancel = app.buttons["Cancel"].firstMatch
+            let cancel = app.buttons[L("Cancel")].firstMatch
             if cancel.exists, cancel.isHittable { cancel.tap(); pause(1) }
             let row = app.descendants(matching: .any).matching(identifier: "messages.row")
                 .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch

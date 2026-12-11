@@ -91,7 +91,7 @@ final class MessagesCaptureTests: XCTestCase {
         shot("group-info-medium")
         // On a short screen the members are under the medium sheet's fold: the sheet goes up by
         // its title (a swipe on the app can land on the page beside it).
-        let infoTitle = app.staticTexts["Info"].firstMatch
+        let infoTitle = app.staticTexts[L("Info")].firstMatch
         if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
             infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.1, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.08)))
@@ -100,7 +100,7 @@ final class MessagesCaptureTests: XCTestCase {
         for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
             // On the sheet's own list (a swipe on the app went sideways in landscape, on the
             // Duo's inner screen, and Add People stayed under the fold).
-            let inSheet = app.staticTexts["Members"].firstMatch
+            let inSheet = app.staticTexts[L("Members")].firstMatch
             (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
             pause(0.6)
         }
@@ -112,7 +112,7 @@ final class MessagesCaptureTests: XCTestCase {
         shot("group-add-people")
         app.buttons["messages.people.cancel"].firstMatch.tap()
         pause(0.8)
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
         pause(0.8)
         app.buttons["chat.back"].firstMatch.tap()
         pause(1)
@@ -238,7 +238,7 @@ final class MessagesCaptureTests: XCTestCase {
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1.2)
         // The sheet opens at its medium height: drag it up by its title to see every row.
-        let title = app.staticTexts["Info"].firstMatch
+        let title = app.staticTexts[L("Info")].firstMatch
         if title.waitFor(timeout: 5) {
             let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
@@ -287,7 +287,7 @@ final class MessagesCaptureTests: XCTestCase {
         shot("delivery-list")
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
         // Beside the page (a wide screen) the new tab's address field takes the focus first.
-        let cancel = app.buttons["Cancel"].firstMatch
+        let cancel = app.buttons[L("Cancel")].firstMatch
         if cancel.exists, cancel.isHittable {
             cancel.tap()
             pause(1)
@@ -348,7 +348,7 @@ final class MessagesCaptureTests: XCTestCase {
         let app = launch(scenario: "delivery", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
-        let cancel = app.buttons["Cancel"].firstMatch
+        let cancel = app.buttons[L("Cancel")].firstMatch
         if cancel.exists, cancel.isHittable {
             cancel.tap()
             pause(1)
@@ -362,20 +362,20 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 10), "Dad")
         row.tap()
         let bubble = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
-            .matching(NSPredicate(format: "label CONTAINS %@", "Not sent")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", L("Not sent"))).firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 10), "the failed message")
         pause(1)
         shot("retry-not-sent")
         bubble.press(forDuration: 0.6)
-        let retry = app.buttons["Retry"].firstMatch
+        let retry = app.buttons[L("Retry")].firstMatch
         XCTAssertTrue(retry.waitFor(timeout: 5), "Retry in the menu")
         retry.tap()
         let sending = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
-            .matching(NSPredicate(format: "label CONTAINS %@", "Sending…")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", L("Sending…"))).firstMatch
         XCTAssertTrue(sending.waitFor(timeout: 2), "Sending… at once")
         shot("retry-sending")
         let again = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
-            .matching(NSPredicate(format: "label CONTAINS %@", "Couldn't send")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", L("Couldn't send"))).firstMatch
         XCTAssertTrue(again.waitFor(timeout: 10), "failed again says so")
         pause(0.5)
         shot("retry-failed-again")
@@ -390,7 +390,7 @@ final class MessagesCaptureTests: XCTestCase {
         let app = launch(scenario: "pending", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
-        let cancel = app.buttons["Cancel"].firstMatch
+        let cancel = app.buttons[L("Cancel")].firstMatch
         if cancel.exists, cancel.isHittable {
             cancel.tap()
             pause(1)
@@ -410,7 +410,7 @@ final class MessagesCaptureTests: XCTestCase {
         let held = own.matching(NSPredicate(format: "label CONTAINS %@", LF("Sends when %@ accepts", "Gabriela")))
         XCTAssertTrue(held.firstMatch.waitFor(timeout: 10), "what waits says so")
         XCTAssertEqual(held.count, 2, "the text and the photo both wait")
-        XCTAssertEqual(own.matching(NSPredicate(format: "label CONTAINS %@", "Not sent")).count, 0, "nothing reads as failed")
+        XCTAssertEqual(own.matching(NSPredicate(format: "label CONTAINS %@", L("Not sent"))).count, 0, "nothing reads as failed")
         pause(1.5)
         shot("pending-request")
 
@@ -427,7 +427,7 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(held.element(boundBy: 2).waitFor(timeout: 5), "a new message waits as well")
         shot("pending-request-sent")
         // She accepts: the line under her name goes and the messages go.
-        let delivered = own.matching(NSPredicate(format: "label CONTAINS %@", "Delivered")).firstMatch
+        let delivered = own.matching(NSPredicate(format: "label CONTAINS %@", L("Delivered"))).firstMatch
         XCTAssertTrue(delivered.waitFor(timeout: 10), "accepted: what waited went")
         XCTAssertEqual(held.count, 0, "nothing waits any more")
         XCTAssertFalse(title.label.contains(L("Hasn't accepted yet")), "the header's line is gone: \(title.label)")
@@ -441,7 +441,7 @@ final class MessagesCaptureTests: XCTestCase {
         let app = launch(scenario: "delivery", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
-        let cancel = app.buttons["Cancel"].firstMatch
+        let cancel = app.buttons[L("Cancel")].firstMatch
         if cancel.exists, cancel.isHittable {
             cancel.tap()
             pause(1)
@@ -455,14 +455,14 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 10), "Dad")
         row.tap()
         let failed = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
-            .matching(NSPredicate(format: "label CONTAINS %@", "Not sent"))
+            .matching(NSPredicate(format: "label CONTAINS %@", L("Not sent")))
         XCTAssertTrue(failed.firstMatch.waitFor(timeout: 10), "the failed message")
         let before = failed.count
         pause(1)
         // The bubble's text, away from its footer (whose Retry is one tap).
         failed.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.25)).tap()
-        let retry = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Retry")).firstMatch
-        let delete = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Delete")).firstMatch
+        let retry = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", L("Retry"))).firstMatch
+        let delete = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", L("Delete"))).firstMatch
         XCTAssertTrue(retry.waitFor(timeout: 5), "a tap offers Retry")
         XCTAssertTrue(delete.exists, "and Delete")
         pause(0.6)
@@ -480,7 +480,7 @@ final class MessagesCaptureTests: XCTestCase {
         let app = launch(scenario: "keychange", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
-        let cancel = app.buttons["Cancel"].firstMatch
+        let cancel = app.buttons[L("Cancel")].firstMatch
         if cancel.exists, cancel.isHittable {
             cancel.tap()
             pause(1)
@@ -509,7 +509,7 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(accept.waitFor(timeout: 5), "the row offers Accept")
         XCTAssertTrue(app.buttons["chat.keyChange.check"].firstMatch.exists, "and Check Code")
         let field = app.textViews["chat.composer.field"].firstMatch
-        XCTAssertEqual(field.label, "Waiting for you to accept Leo Park's new key", "the composer says what sending waits for")
+        XCTAssertEqual(field.label, LF("Waiting for you to accept %@'s new key", "Leo Park"), "the composer says what sending waits for")
         shot("keychange-dm")
         accept.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.settled"].firstMatch.waitFor(timeout: 5), "the row settles")
@@ -522,7 +522,7 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.quiet"].firstMatch.waitFor(timeout: 5), "the quiet notice")
         XCTAssertTrue(app.buttons["chat.keyChange.quietCheck"].firstMatch.exists, "with Check Code")
         XCTAssertFalse(app.buttons["chat.keyChange.accept"].firstMatch.exists, "and nothing to accept")
-        XCTAssertEqual(app.textViews["chat.composer.field"].firstMatch.label, "Message", "nothing waits")
+        XCTAssertEqual(app.textViews["chat.composer.field"].firstMatch.label, L("Message"), "nothing waits")
         shot("keychange-quiet")
         back()
         app.terminate()
@@ -531,7 +531,7 @@ final class MessagesCaptureTests: XCTestCase {
         let again = launch(scenario: "keychange", open: "list")
         XCTAssertTrue(again.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
-        let cancelAgain = again.buttons["Cancel"].firstMatch
+        let cancelAgain = again.buttons[L("Cancel")].firstMatch
         if cancelAgain.exists, cancelAgain.isHittable {
             cancelAgain.tap()
             pause(1)

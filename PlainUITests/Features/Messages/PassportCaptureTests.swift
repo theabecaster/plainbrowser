@@ -138,7 +138,7 @@ final class PassportCaptureTests: XCTestCase {
         guard button.isHittable else { return }
         button.tap()
         pause(1)
-        let confirm = email.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Delete Account", "passportDelete")).firstMatch
+        let confirm = email.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", L("Delete Account"), "passportDelete")).firstMatch
         guard confirm.waitFor(timeout: 3) else { return }
         confirm.tap()
         let alert = email.alerts.firstMatch
@@ -148,7 +148,7 @@ final class PassportCaptureTests: XCTestCase {
         let field = alert.textFields.firstMatch
         field.tap()
         field.typeText("000000")
-        alert.buttons["Delete Account"].tap()
+        alert.buttons[L("Delete Account")].tap()
         // The alert goes, then comes back with why.
         _ = alert.waitForNonExistence(timeout: 3)
         _ = email.alerts.firstMatch.waitFor(timeout: 5)

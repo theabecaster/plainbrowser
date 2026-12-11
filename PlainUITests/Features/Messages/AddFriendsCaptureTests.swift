@@ -164,14 +164,14 @@ final class AddFriendsCaptureTests: XCTestCase {
             pause(1.5)
             onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
             pause(1.2)
-            let infoTitle = app.staticTexts["Info"].firstMatch
+            let infoTitle = app.staticTexts[L("Info")].firstMatch
             if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
                 infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                     .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
                 pause(1)
             }
             for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
-                let inSheet = app.staticTexts["Members"].firstMatch
+                let inSheet = app.staticTexts[L("Members")].firstMatch
                 (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
                 pause(0.6)
             }

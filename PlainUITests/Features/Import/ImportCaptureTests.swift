@@ -76,12 +76,12 @@ final class ImportCaptureTests: XCTestCase {
         XCTAssertTrue(again.waitFor(timeout: 10))
         XCTAssertTrue(again.label.contains(L("Everything in this file is already in Plain.")), again.label)
         app.buttons["BackButton"].tap()
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
 
         openMenu(app, "menu.history")
         XCTAssertTrue(app.staticTexts["Lighthouse Keepers"].waitFor(timeout: 5), "imported history shows")
         // A sheet on a phone; beside the page in the side pane on wide screens.
-        if app.otherElements["historySheet"].exists { app.otherElements["historySheet"].buttons["Done"].tap() }
+        if app.otherElements["historySheet"].exists { app.otherElements["historySheet"].buttons[L("Done")].tap() }
         openMenu(app, "menu.editFavorites")
         XCTAssertTrue(app.staticTexts["Tide Tables"].waitFor(timeout: 5), "imported favorites show")
         XCTAssertTrue(app.staticTexts["Harbor Notes"].exists)
@@ -97,7 +97,7 @@ final class ImportCaptureTests: XCTestCase {
         offer.tap()
         XCTAssertTrue(app.otherElements["importSheet"].waitFor(timeout: 3))
         runImport(app, prefix: "import-sheet")
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
         closeField(app)
         XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 3))
         XCTAssertFalse(app.buttons["start.import"].exists, "gone once the profile keeps something")

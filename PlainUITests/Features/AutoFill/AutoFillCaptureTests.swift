@@ -119,16 +119,17 @@ final class AutoFillCaptureTests: XCTestCase {
         // On a short, wide screen the keyboard covers the button.
         let pay = app.webViews.buttons["Pay $42.00"]
         if !pay.isHittable {
-            let done = app.buttons["Done"].firstMatch
+            // The keyboard's Done is WebKit's (its own words, in the app's language).
+            let done = app.buttons.matching(NSPredicate(format: "label IN %@", [L("Done"), "OK", "Aceptar"])).firstMatch
             if done.waitFor(timeout: 2) { done.tap() }
             _ = app.keyboards.firstMatch.waitForAbsence(timeout: 5)
         }
         pay.tap()
-        XCTAssertTrue(app.staticTexts["Save Visa •••• 4242?"].waitFor(timeout: 20))
+        XCTAssertTrue(app.staticTexts[LF("Save %@?", "Visa •••• 4242")].waitFor(timeout: 20))
         pause(0.6)
         attachEveryScreen("autofill-save-offer")
         app.buttons["toastButton"].tap()
-        XCTAssertTrue(app.staticTexts["Saved to AutoFill"].waitFor(timeout: 5))
+        XCTAssertTrue(app.staticTexts[L("Saved to AutoFill")].waitFor(timeout: 5))
         pause(0.5)
         attachEveryScreen("autofill-saved")
     }
@@ -238,7 +239,7 @@ final class AutoFillCaptureTests: XCTestCase {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitFor(timeout: 5))
         tabs.press(forDuration: 1.0)
-        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
         // The matrix's folded Duo row does not open the tabs button's menu on a press; the bar
         // in a private tab is the same view on every row, and the other rows capture it.
         guard action.waitFor(timeout: 3) else { throw XCTSkip("the tabs menu did not open on this row") }

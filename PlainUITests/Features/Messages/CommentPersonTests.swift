@@ -23,13 +23,13 @@ final class CommentPersonTests: XCTestCase {
     func testAFriendsCardOffersMessage() throws {
         let app = CommentPersonScene.launch(server: server)
         let author = CommentPersonScene.author("ana", in: app)
-        XCTAssertEqual(author.label, "@ana, commenter")
+        XCTAssertEqual(author.label, LF("@%@, commenter", "ana"))
         author.tap()
         let card = CommentPersonScene.card(in: app)
         XCTAssertTrue(card.waitFor(timeout: 10), "the username opens the person card")
         XCTAssertTrue(CommentPersonScene.person(in: app).hasPrefix("Ana"), "a friend's card shows their name")
         let action = app.buttons["foundAction"]
-        XCTAssertEqual(action.label, "Message")
+        XCTAssertEqual(action.label, L("Message"))
         action.tap()
         XCTAssertTrue(CommentPersonScene.sheet(in: app).waitForNonExistence(timeout: 10), "Message leaves the thread")
         app.terminate()
@@ -41,10 +41,10 @@ final class CommentPersonTests: XCTestCase {
         CommentPersonScene.author("jules", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
         let action = app.buttons["foundAction"]
-        XCTAssertEqual(action.label, "Add")
+        XCTAssertEqual(action.label, L("Add"))
         action.tap()
         XCTAssertTrue(CommentPersonScene.waitForPerson(containing: "Requested", in: app), "the card says Requested")
-        XCTAssertEqual(action.label, "Message")
+        XCTAssertEqual(action.label, L("Message"))
         app.terminate()
     }
 
@@ -55,14 +55,14 @@ final class CommentPersonTests: XCTestCase {
         CommentPersonScene.author("leo", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
         let action = app.buttons["foundAction"]
-        XCTAssertEqual(action.label, "Accept")
+        XCTAssertEqual(action.label, L("Accept"))
         action.tap()
         XCTAssertTrue(CommentPersonScene.waitForPerson(containing: "Friends", in: app), "the card says Friends")
         CommentPersonScene.close(app)
         CommentPersonScene.author("mira", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
-        XCTAssertTrue(CommentPersonScene.person(in: app).contains("Requested"))
-        XCTAssertEqual(app.buttons["foundAction"].label, "Message")
+        XCTAssertTrue(CommentPersonScene.person(in: app).contains(L("Requested")))
+        XCTAssertEqual(app.buttons["foundAction"].label, L("Message"))
         app.terminate()
     }
 
@@ -71,8 +71,8 @@ final class CommentPersonTests: XCTestCase {
         let app = CommentPersonScene.launch(server: server)
         CommentPersonScene.author("nadia", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
-        XCTAssertEqual(app.buttons["foundAction"].label, "Unblock")
-        XCTAssertTrue(app.staticTexts["You blocked @nadia."].exists)
+        XCTAssertEqual(app.buttons["foundAction"].label, L("Unblock"))
+        XCTAssertTrue(app.staticTexts[LF("You blocked @%@.", "nadia")].exists)
         XCTAssertFalse(app.buttons["foundMore"].exists)
         app.terminate()
     }
@@ -83,8 +83,8 @@ final class CommentPersonTests: XCTestCase {
         CommentPersonScene.author("jules", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
         app.buttons["foundMore"].tap()
-        XCTAssertTrue(app.buttons["Block @jules"].waitFor(timeout: 5))
-        app.buttons["Report…"].tap()
+        XCTAssertTrue(app.buttons[LF("Block @%@", "jules")].waitFor(timeout: 5))
+        app.buttons[L("Report…")].tap()
         XCTAssertTrue(app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch.waitFor(timeout: 10),
                       "Report… opens the comment's report once the card has gone")
         app.terminate()
@@ -135,11 +135,11 @@ final class CommentPersonCaptureTests: XCTestCase {
                 pause(1)
                 shot("comment-person-menu")
                 // Report… closes the card and opens the comment's report.
-                app.buttons["Report…"].tap()
+                app.buttons[L("Report…")].tap()
                 XCTAssertTrue(app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch.waitFor(timeout: 10))
                 pause(1)
                 shot("comment-person-report")
-                app.buttons["Cancel"].firstMatch.tap()
+                app.buttons[L("Cancel")].firstMatch.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch.waitForNonExistence(timeout: 10))
                 pause(1)
                 continue
@@ -239,12 +239,12 @@ enum CommentPersonScene {
 
     /// The username's button, scrolled into view.
     static func author(_ handle: String, in app: XCUIApplication) -> XCUIElement {
-        reveal(app.buttons.matching(NSPredicate(format: "label == %@", "@\(handle), commenter")).firstMatch, in: app)
+        reveal(app.buttons.matching(NSPredicate(format: "label == %@", LF("@%@, commenter", handle))).firstMatch, in: app)
     }
 
     /// Ana's "2 Replies" (Leo and Mira under it), scrolled into view.
     static func anasReplies(in app: XCUIApplication) -> XCUIElement {
-        reveal(app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "siteComment.replies", "2 Replies")).firstMatch, in: app)
+        reveal(app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "siteComment.replies", LF("%lld Replies", 2))).firstMatch, in: app)
     }
 
     /// `element` on screen: the list dragged from its lower part (not the header, which only
@@ -260,7 +260,7 @@ enum CommentPersonScene {
             guard element.exists, element.isHittable else { return false }
             let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
             let bottom = field.exists ? field.frame.minY : list.frame.maxY
-            let dones = app.buttons.matching(identifier: "Done").allElementsBoundByIndex.filter(\.exists)
+            let dones = app.buttons.matching(identifier: L("Done")).allElementsBoundByIndex.filter(\.exists)
             let top = dones.map(\.frame.maxY).min() ?? list.frame.minY
             return element.frame.minY >= top && element.frame.maxY <= bottom
         }
@@ -271,7 +271,7 @@ enum CommentPersonScene {
         if onScreen() { return element }
         // The thread's first comment on screen: the list is at its top, and a drag down there
         // would pull the sheet down instead.
-        let first = app.buttons.matching(NSPredicate(format: "label == %@", "@ana, commenter")).firstMatch
+        let first = app.buttons.matching(NSPredicate(format: "label == %@", LF("@%@, commenter", "ana"))).firstMatch
         let authors = app.buttons.matching(identifier: "siteComment.author")
         func shown() -> [String] { authors.allElementsBoundByIndex.filter(\.isHittable).map { "\($0.label)@\(Int($0.frame.minY))" } }
         var downward = true
@@ -312,7 +312,7 @@ enum CommentPersonScene {
     /// to the thread.
     static func close(_ app: XCUIApplication, waits: Bool = true) {
         let card = card(in: app)
-        let dones = app.buttons.matching(identifier: "Done").allElementsBoundByIndex.filter(\.exists)
+        let dones = app.buttons.matching(identifier: L("Done")).allElementsBoundByIndex.filter(\.exists)
         dones.max { $0.frame.minY < $1.frame.minY }?.tap()
         if waits { XCTAssertTrue(card.waitForNonExistence(timeout: 10)) }
     }

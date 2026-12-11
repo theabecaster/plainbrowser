@@ -654,7 +654,7 @@ final class CaptureTests: XCTestCase {
         app.typeText("\n")
         pause(1.5)
         attachEveryScreen("p4-find-keyboard-down")
-        let close = app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", [L("Done"), L("Close")])).firstMatch
         if close.exists { close.tap() }
         pause(1.5)
         attachEveryScreen("p5-find-closed")
@@ -911,7 +911,7 @@ final class CaptureTests: XCTestCase {
             pause(1.5)
             attachEveryScreen("h2-history-searching")
             // Out of search (its close button).
-            let close = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close', 'close'}")).firstMatch
+            let close = app.buttons.matching(NSPredicate(format: "label IN %@", [L("Cancel"), L("Close"), "close"])).firstMatch
             if close.exists { close.tap() }
             pause(1)
         }

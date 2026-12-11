@@ -21,15 +21,15 @@ final class BlockedPageCaptureTests: XCTestCase {
 
         // A fresh simulator compiles the lists at first launch: until the pages list is in, the
         // page still opens, so try again until it is blocked.
-        let message = app.staticTexts["Plain's ad and tracker blocking stopped this page."]
+        let message = app.staticTexts[L("Plain's ad and tracker blocking stopped this page.")]
         for _ in 0..<8 where !message.exists {
             type(server.address("/_meetups/r.php?click_id=1"), in: app)
             if message.waitFor(timeout: 6) { break }
             Thread.sleep(forTimeInterval: 3)
         }
         XCTAssertTrue(message.exists)
-        XCTAssertEqual(app.buttons["pageState.button"].label, "Go Back")
-        XCTAssertEqual(app.buttons["pageState.secondary"].label, "Open Anyway")
+        XCTAssertEqual(app.buttons["pageState.button"].label, L("Go Back"))
+        XCTAssertEqual(app.buttons["pageState.secondary"].label, L("Open Anyway"))
         Thread.sleep(forTimeInterval: 1)
         shot("blocked-page")
 

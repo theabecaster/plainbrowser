@@ -621,6 +621,21 @@ struct ResetProofTests {
         #expect(try vault.proofs(account, nowMs: 4_000) == [newest] + Array(later.reversed()), "a newer proof went in its place")
     }
 
+    /// The same with the room already full of newer proofs (review rx-code11, rx-adv11): the
+    /// promoted token is the oldest, so it is the one that goes, and all eight newer proofs stay.
+    @Test func aPromotedTokenOlderThanAFullRoomGoesItself() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let asked = Crypto.random32()
+        try vault.record(asked, .unknown(account), nowMs: 1_000)
+        let later = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
+        for (i, t) in later.enumerated() { try vault.record(t, .proof(account), nowMs: 2_000 + UInt64(i)) }
+        try vault.record(asked, .proof(account), nowMs: 3_000)
+        #expect(try vault.proofs(account, nowMs: 3_000) == Array(later.reversed()), "a newer proof went for an older one")
+        #expect(try store.resetProofNames().count == ResetProofName.limit, "the room holds more than its eight")
+    }
+
     /// An eviction a failed delete left unfinished (review rx-adv10): the next read of the vault
     /// finishes it, the oldest of each kind past the room going.
     @Test func theNextReadFinishesAnInterruptedEviction() throws {

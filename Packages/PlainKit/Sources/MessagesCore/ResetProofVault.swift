@@ -151,12 +151,15 @@ public struct ResetProofVault: Sendable {
         return names
     }
 
-    /// Writes a name's token, the oldest of its kind going first when the room is full. The
-    /// write comes first: a full room never costs the new token.
+    /// Writes a name's token, the oldest of its kind going first when the room is full, the new
+    /// name counted in its place: a promoted token older than the eight kept is the one that goes,
+    /// never a newer proof (review rx-code11, rx-adv11). The write comes first, so a full room
+    /// never costs a newer token. The eviction is best effort: the next read finishes it (`live`),
+    /// and a delete the Keychain keeps refusing never stops a sign-out from keeping its token.
     private func add(_ token: Data, _ name: ResetProofName, among names: [ResetProofName]) throws {
         try secrets.write(.resetProof(name), token)
-        let same = names.filter { $0.kind == name.kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-        for old in same.prefix(max(0, same.count + 1 - ResetProofName.limit)) { try? secrets.delete(.resetProof(old)) }
+        let same = (names.filter { $0.kind == name.kind } + [name]).sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
+        for old in same.prefix(max(0, same.count - ResetProofName.limit)) { try? secrets.delete(.resetProof(old)) }
     }
 
     /// Each name's token, newest first, checked against its name.

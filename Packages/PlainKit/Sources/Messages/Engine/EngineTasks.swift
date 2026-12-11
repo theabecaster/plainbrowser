@@ -54,8 +54,8 @@ final class EngineTasks: @unchecked Sendable {
     private var closes = 0
     private var next = 0
     private var entries: [Int: Entry] = [:]
-    /// Waits for no task to be left (`close`), each with the task it leaves out (its caller's).
-    private var idleWaiters: [(except: Int?, done: CheckedContinuation<Void, Never>)] = []
+    /// Waits for no task to be left and no erase owed or running (`close`).
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     /// Work owed once every task now registered has ended (`closeThen`), in order.
     private var afterIdle: [@Sendable () -> Void] = []
     /// Owed work taken out of `afterIdle` and running now: the owner stays closed until it ran.
@@ -90,26 +90,23 @@ final class EngineTasks: @unchecked Sendable {
         var owed: [@Sendable () -> Void] = []
         lock.withLock {
             entries[id] = nil
-            idleWaiters.removeAll { waiter in
-                guard isIdle(except: waiter.except) else { return false }
-                resume.append(waiter.done)
-                return true
-            }
             if entries.isEmpty, !afterIdle.isEmpty {
                 owed = afterIdle
                 afterIdle = []
                 releasing += owed.count
             }
+            resume = takeIdleWaiters()
         }
         for c in resume { c.resume() }
         if !owed.isEmpty { runOwed(owed) }
     }
 
-    /// Steps (1) to (3): closed, every task cancelled, then a wait until none is left. Returns
-    /// with the owner still closed: `open` lifts this close. A caller that is itself a task of
-    /// this owner is left out of the wait (it would wait for itself).
+    /// Steps (1) to (3): closed, every task cancelled, then a wait until none is left and no
+    /// erase waits to let its store go or is letting it go (`closeThen`). Returns with the owner
+    /// still closed: `open` lifts this close. Never from one of this owner's tasks: it would
+    /// wait for itself (`closeThen` is the way there).
     func close() async {
-        let me = Self.current.flatMap { $0.owner == ObjectIdentifier(self) ? $0.id : nil }
+        precondition(!isRunningInOwnTask, "EngineTasks.close() from one of its own tasks would wait for itself")
         let cancels = lock.withLock { () -> [@Sendable () -> Void] in
             closes += 1
             return entries.values.compactMap(\.cancel)
@@ -117,12 +114,18 @@ final class EngineTasks: @unchecked Sendable {
         for cancel in cancels { cancel() }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let now = lock.withLock { () -> Bool in
-                if isIdle(except: me) { return true }
-                idleWaiters.append((except: me, done: done))
+                if isIdle { return true }
+                idleWaiters.append(done)
                 return false
             }
             if now { done.resume() }
         }
+    }
+
+    /// The caller is one of this owner's tasks.
+    var isRunningInOwnTask: Bool {
+        guard let me = Self.current, me.owner == ObjectIdentifier(self) else { return false }
+        return lock.withLock { entries[me.id] != nil }
     }
 
     /// Steps (1) and (2) now, without waiting: `work` runs once every task registered now has
@@ -146,10 +149,9 @@ final class EngineTasks: @unchecked Sendable {
     /// Returns once no `closeThen` waits for its tasks. Throws when the caller is one of the
     /// tasks it waits for: it would wait for itself; it is cancelled work of a session that ended.
     func whenReleased() async throws {
-        let me = Self.current.flatMap { $0.owner == ObjectIdentifier(self) ? $0.id : nil }
         let pending = lock.withLock { !afterIdle.isEmpty || releasing > 0 }
         guard pending else { return }
-        if let me, lock.withLock({ entries[me] != nil }) { throw CancellationError() }
+        if isRunningInOwnTask { throw CancellationError() }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let now = lock.withLock { () -> Bool in
                 if afterIdle.isEmpty, releasing == 0 { return true }
@@ -176,8 +178,14 @@ final class EngineTasks: @unchecked Sendable {
     /// Under the lock.
     private var closed: Bool { closes > 0 || !afterIdle.isEmpty || releasing > 0 }
 
-    private func isIdle(except: Int?) -> Bool {
-        entries.isEmpty || (entries.count == 1 && except.map { entries[$0] != nil } == true)
+    /// Under the lock: no task, and no erase owed or running.
+    private var isIdle: Bool { entries.isEmpty && afterIdle.isEmpty && releasing == 0 }
+
+    /// Under the lock: the close waiters to resume, when idle.
+    private func takeIdleWaiters() -> [CheckedContinuation<Void, Never>] {
+        guard isIdle else { return [] }
+        defer { idleWaiters = [] }
+        return idleWaiters
     }
 
     /// The owed work of `closeThen` (counted in `releasing`, which keeps the owner closed until
@@ -188,7 +196,7 @@ final class EngineTasks: @unchecked Sendable {
             releasing -= owed.count
             guard afterIdle.isEmpty, releasing == 0 else { return [] }
             defer { releaseWaiters = [] }
-            return releaseWaiters
+            return releaseWaiters + takeIdleWaiters()
         }
         for c in waiters { c.resume() }
     }

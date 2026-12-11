@@ -334,6 +334,10 @@ extension MessagesEngine {
         // The session this was asked under: a sign-out or another sign-in while it waits its
         // turn ends it, so a Start Fresh chosen for one session never runs under the next.
         let epoch = sessionEpoch, asking = token
+        // An erase that waits for the old session's tasks before it lets its store go: the new
+        // store opens after (`EngineTasks.closeThen`). First, so the checks below, which keep
+        // one enrollment at a time, run after it with no wait between them and the start.
+        try await tasks.whenReleased()
         // A reinstall's old session signs out first, so its entry reads as signed out and this
         // enrollment removes it instead of counting it (review, account minors).
         if !pendingSignOutIDs().isEmpty { await retryPendingSignOut() }
@@ -344,10 +348,6 @@ extension MessagesEngine {
         // Ready, by this call's own earlier run or by the enrollment it waited for (the key came
         // while the person was deciding): a ready device never enrolls again, and never replaces.
         if session?.enrolled == true, store != nil { return }
-        guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
-        // An erase that waits for the old session's tasks before it lets its store go: the new
-        // store opens after (`EngineTasks.closeThen`).
-        try await tasks.whenReleased()
         guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
         // Closed (Plain shut, or a Sign Out under way): no enrollment starts.
         guard let task = spawnThrowing(.work, { engine in
@@ -662,6 +662,8 @@ extension MessagesEngine {
             }
             guard nowMs < deadline else { return nil }
             await config.sleep(config.accountKeyPoll)
+            // Cancelled (a close, a Sign Out): the wait ends now, not at its deadline.
+            try Task.checkCancellation()
             try stillCurrent(epoch, token)
         }
     }
@@ -1422,6 +1424,9 @@ extension MessagesEngine {
     /// Every task the engine started is cancelled and has ended before the store is closed and
     /// its files removed (`close`): none of the old session's work still uses them.
     func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
+        // From one of the engine's own tasks, a wait for every task would wait for itself: the
+        // erase that does not wait lets the store go once that task ended too.
+        guard !tasks.isRunningInOwnTask else { return eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice) }
         await tasks.close()
         eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
         tasks.open()

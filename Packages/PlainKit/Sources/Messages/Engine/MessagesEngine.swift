@@ -797,6 +797,9 @@ actor MessagesEngine: MessagesBackend {
         active = false
         await tasks.close()
         stopLoops()
+        // Ended with the rest: a reopen may start them again.
+        keyWatch = nil
+        enrollRetry = nil
     }
 
     /// Lifts `close`: tasks start again (`setActive(true)` starts the loops).

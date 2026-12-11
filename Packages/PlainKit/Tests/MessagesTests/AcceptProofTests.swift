@@ -60,11 +60,9 @@ extension MessagesEngine {
         try #require(await d.close())
     }
 
+    /// Each phone shut down: every task its engine started ended, its store closed.
     private func stop(_ devices: TestDevice...) async {
-        for d in devices {
-            await d.engine.setActive(false)
-            await d.probe.stop()
-        }
+        for d in devices { #expect(await d.shutDown()) }
     }
 
     private func name(_ d: TestDevice, of account: String) async -> String? {

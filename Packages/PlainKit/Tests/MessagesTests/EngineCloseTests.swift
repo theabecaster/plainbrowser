@@ -38,8 +38,8 @@ import Testing
     /// whose upload failed and waits for its retry (a wake); a settings sync held by the server
     /// (one-shot work); a photo's upload held by the server (a transfer); a publish round held
     /// before its read (the pump).
-    private func everyKindUnderWay() async throws -> (ana: TestDevice, ben: TestDevice, gate: PumpGate, picks: MediaTests.Picks) {
-        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+    private func everyKindUnderWay(in directory: URL? = nil) async throws -> (ana: TestDevice, ben: TestDevice, gate: PumpGate, picks: MediaTests.Picks) {
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
         let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
         try await ana.signUp(name: "ana", handle: "ana")
         try await ben.signUp(name: "ben", handle: "ben")
@@ -108,12 +108,21 @@ import Testing
     }
 
     /// Sign Out erases only once every task the engine started has ended: while a publish round
-    /// is held, the store is still there; once it ends, Sign Out erases and returns, and the next
-    /// session's work starts again (its leaving task).
+    /// is held, the store and its file are still there; once it ends, Sign Out closes the store,
+    /// removes its file and returns, and the next session's work starts again (its leaving task).
     @Test func signOutLetsTheStoreGoOnlyAfterEveryTaskEnded() async throws {
-        let (ana, ben, gate, picks) = try await everyKindUnderWay()
+        let folder = StoreFolder("plain-engine-close")
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        let file = folder.url.appending(path: "messages.sqlite")
+        try await folder.run { try await signOutWaits(folder, file) }
+    }
+
+    private func signOutWaits(_ folder: StoreFolder, _ file: URL) async throws {
+        let (ana, ben, gate, picks) = try await everyKindUnderWay(in: folder.url)
+        _ = folder.add(ana)
         _ = picks
         let tasks = ana.engine.tasks
+        #expect(FileManager.default.fileExists(atPath: file.path))
         let signedOut = Flag()
         Task {
             await ana.engine.signOut()
@@ -123,14 +132,57 @@ import Testing
         try await eventually("everything but the held round ended", seconds: 30) { tasks.isClosed && tasks.running == [.pump: 1] }
         #expect(!signedOut.isSet, "Sign Out returned while a publish round was still under way")
         #expect(await ana.engine.store != nil)
+        #expect(FileManager.default.fileExists(atPath: file.path), "the store's file went while a task could still use it")
         await gate.release()
         try await eventually("Sign Out returned") { signedOut.isSet }
         #expect(await ana.engine.store == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(!tasks.isClosed)
         await ana.engine.leavingTask?.value
         await server.release("/v1/attachments")
         await server.release("/v1/account/settings")
         #expect(await ana.shutDown())
         #expect(await ben.shutDown())
+    }
+
+    /// The owner itself, one task of every kind that does not end when it is cancelled: close
+    /// returns only after the last of them ended, whichever order they end in.
+    @Test func closeWaitsForEveryKindThatIgnoresItsCancel() async throws {
+        let d = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let engine = d.engine, tasks = engine.tasks
+        let log = Log()
+        var gates: [EngineTasks.Kind: PumpGate] = [:]
+        for kind in EngineTasks.Kind.allCases {
+            let gate = PumpGate()
+            gates[kind] = gate
+            let started = await engine.spawn(kind) { _ in
+                await gate.pass()
+                await log.add("ended \(kind.rawValue)")
+            }
+            #expect(started != nil)
+        }
+        try await eventually("every kind under way") { Set(tasks.running.keys) == Set(EngineTasks.Kind.allCases) }
+        Task {
+            await engine.close()
+            await log.add("closed")
+        }
+        try await eventually("closed to new tasks") { tasks.isClosed }
+        // Refused once closed: it never starts.
+        #expect(await engine.spawn(.work) { _ in await log.add("started after close") } == nil)
+        for kind in EngineTasks.Kind.allCases.reversed() {
+            #expect(!(await log.all.contains("closed")), "close returned while a task of kind \(kind.rawValue) still ran")
+            await gates[kind]?.release()
+            try await eventually("\(kind.rawValue) ended") { tasks.running[kind] == nil }
+        }
+        try await eventually("close returned") { await log.all.contains("closed") }
+        #expect(await log.all.last == "closed")
+        #expect(!(await log.all.contains("started after close")))
+        #expect(tasks.running.isEmpty)
+        #expect(await d.shutDown())
+    }
+
+    private actor Log {
+        private(set) var all: [String] = []
+        func add(_ line: String) { all.append(line) }
     }
 }

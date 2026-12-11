@@ -55,10 +55,10 @@ ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" b
   (`reports show`, `comments show`, `appeals show`) on the service's own database, with or
   without `--json`: who looked at what is part of the record. The others write nothing.
 - Flags: `--json`, `--silent` and `--mistake` take no value; every other flag takes one. A flag
-  given twice is refused (exit 1, nothing runs). A value never starts with `--` (`--database`'s
-  included): `--note --json` is refused (`--note needs a value`), so a switch is never taken for
-  a value. Free text that
-  starts with `--` goes as `--note-b64` or `--reason-b64`.
+  given twice is refused (exit 1, nothing runs). With `--json` a value never starts with `--`
+  (`--database`'s included): `--note --json` is refused (`--note needs a value`), so a switch
+  is never taken for a value; free text that starts with `--` goes as `--note-b64` or
+  `--reason-b64`. Without `--json` values are read as they always were.
 - Free text (a note, a reason) may be sent as base64url of UTF-8, padded or not:
   `--note-b64 <b64>` for `--note`, `--reason-b64 <b64>` for `--reason`. Only these two. Giving
   one both ways, bad base64, text that is not UTF-8 or that holds a NUL, or any other `--*-b64`
@@ -303,7 +303,7 @@ Whether an op ran (read only; also with `--database`). Not with `--limit` or `--
 
 ```json
 {"v": 1, "op": "<token>",
- "status": "done" | "cancelled" | "pending" | "unknown",   // cancelled: ops cancel took the token first
+ "status": "done" | "cancelled" | "pending" | "unknown",   // cancelled: ops cancel took the token first, or a bucket write was refused after its claim (note "abandoned: <command>")
  "row": null | Entry + {"op_id": "<token>", "changed": true | false | null}}   // Entry: one of log's entries
 ```
 
@@ -544,9 +544,18 @@ the command prints and behaves exactly as above.
   Right before each bucket change (a repair of a missing `banned/` object and a leftover's removal
   included) an attempt commits a mark on its claim, only while the claim is still pending;
   without one it is refused `op_used` and leaves the bucket alone. So a claim made final or
-  removed never gets a bucket change after it. Their transaction then makes the row final, only
-  while it is still pending. A refusal removes the claim only when it is pending and no attempt
-  marked it; a failure after a bucket change leaves the row pending for good, whatever becomes
+  abandoned never gets a bucket change after it. Their transaction then makes the row final, only
+  while it is still pending. Every check, mark and final write names the claim whole: its row,
+  token, command, argument digest and the account it was claimed for. That account is bound to
+  the claim (committed) once the command resolves it, before any bucket change; a resume whose
+  handle now names another account is refused `invalid` (`the account the op was claimed for is
+  no longer what @handle names`) and the claim stays pending. A claim row is never deleted. A
+  refusal after the claim abandons it, only when it is pending and no attempt marked it: the row
+  becomes an `ops cancel` row, `changed` false, note `abandoned: <command>`. `log --op` says
+  `cancelled`, rightly: the missing mark proves no attempt touched the bucket, and the write's
+  database change never committed. Its token is used up: a later write with it gets `op_used`
+  (its error object carries the row's `log_id`), and `ops cancel` says `cancelled`. A failure
+  after a bucket change leaves the row pending for good, whatever becomes
   of the command or its lock (two attempts that overlap after a lost lock included): the error
   says `"changed": null`. The same command sent again with the same token and the same arguments
   resumes it: the bucket change is made again (writing or removing the `banned/` object twice is

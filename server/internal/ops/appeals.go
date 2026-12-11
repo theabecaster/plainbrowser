@@ -522,6 +522,9 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if account == nil {
 		return errors.New("--account none: a decision always has an account")
 	}
+	if err := e.bindAccount(ctx, *account, flags["account"]); err != nil {
+		return err
+	}
 	rev, err := optRev(flags)
 	if err != nil {
 		return err

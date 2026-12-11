@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"plainbrowser.com/server/internal/ops"
 )
 
@@ -25,19 +27,29 @@ type opPath struct {
 	setup func() (args []string, applied func() bool)
 }
 
-// world is every moderation row and every bucket object.
+// world is every row of every table, whole, and every bucket object with
+// its contents: "nothing changed" means nothing.
 func (e *env) world() string {
 	e.t.Helper()
-	objs, err := e.bucket.List(context.Background(), "")
+	ctx := context.Background()
+	var b strings.Builder
+	for _, table := range strings.Split(e.str(`SELECT string_agg(table_name, ',' ORDER BY table_name) FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`), ",") {
+		b.WriteString(table + ":" + e.str(`SELECT coalesce(string_agg(t::text, ',' ORDER BY t::text), '') FROM `+pgx.Identifier{table}.Sanitize()+` t`) + "\n")
+	}
+	objs, err := e.bucket.List(ctx, "")
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	var keys []string
+	sort.Slice(objs, func(i, j int) bool { return objs[i].Key < objs[j].Key })
 	for _, o := range objs {
-		keys = append(keys, o.Key)
+		body, err := e.bucket.Get(ctx, o.Key)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		b.WriteString(o.Key + "=" + string(body) + "\n")
 	}
-	sort.Strings(keys)
-	return e.snapshot() + "|" + strings.Join(keys, ",")
+	return b.String()
 }
 
 // runOps runs one command on an Env of its own (safe beside another), with

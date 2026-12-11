@@ -75,11 +75,12 @@ func TestOpPendingResumes(t *testing.T) {
 	e := newEnv(t)
 	killLock := func(env *ops.Env) {
 		// The lock's connection dies mid-write (as with the process).
-		env.AfterClaim = func() {
+		env.AfterClaim = func() error {
 			if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
 				SELECT count(*) FROM l WHERE pg_terminate_backend(pid)`); n != 1 {
 				t.Errorf("the lock's connection: %d killed", n)
 			}
+			return nil
 		}
 	}
 	for i, w := range e.bucketWrites() {
@@ -135,7 +136,7 @@ func TestOpClaimNoLongerPending(t *testing.T) {
 		token := e.tok("taken" + itoa(i))
 		before := e.world()
 		out, err := e.runEnv(func(env *ops.Env) {
-			env.AfterClaim = func() { e.exec(`UPDATE ops_log SET changed = false WHERE op_id = $1`, token) }
+			env.AfterClaim = func() error { e.exec(`UPDATE ops_log SET changed = false WHERE op_id = $1`, token); return nil }
 		}, withOp(args, token)...)
 		m := decode(t, out)
 		if !errors.Is(err, ops.ErrReported) || m["code"] != "op_used" || m["changed"] != false || done() {
@@ -146,36 +147,48 @@ func TestOpClaimNoLongerPending(t *testing.T) {
 			t.Fatalf("%s: a refused write changed something", w.name)
 		}
 	}
-	// A write refused before the bucket (a stale revision) leaves no claim.
+	// A write refused before the bucket (a stale revision) abandons its
+	// claim: cancelled, the token used up.
 	ana := e.user("ana")
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
-	e.opFails("stale_rev", "unban", "@ana", "--rev", "9", "--json", "--op", e.tok("stale"))
-	if e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, e.tok("stale")) != 0 || !e.bucket.Has("banned/"+ana.id.String()+".json") {
-		t.Fatal("a refused unban left its claim")
+	before := e.world()
+	e.opAbandons("stale_rev", "unban", "@ana", "--rev", "9", "--json", "--op", e.tok("stale"))
+	e.exec(`DELETE FROM ops_log WHERE op_id = $1`, e.tok("stale"))
+	if e.world() != before || !e.bucket.Has("banned/"+ana.id.String()+".json") {
+		t.Fatal("a refused unban changed something")
+	}
+	if c := e.opsJSON("ops", "cancel", "--op", e.tok("stale2"), "--json"); c["status"] != "cancelled" {
+		t.Fatalf("cancel: %v", c)
 	}
 }
 
-// No flag's value starts with "--", in either mode; with --json the error
-// is the object.
+// With --json no flag's value starts with "--"; without it, a value is
+// parsed as it always was.
 func TestFlagValuesNeverFlags(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
 	c := e.post(ana, "x")
 	r := e.report(ben, c)
-	for _, args := range [][]string{
-		{"reports", "close", r.String(), "--outcome", "no_action", "--note", "--rev", "1"},
+	for i, args := range [][]string{
+		{"reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)), "--note", "-- follow-up"},
 		{"ban", "@ana", "--rule", "--reason", "account"},
 		{"comments", "hold", c.String(), "--account", "--rev", "1"},
-		{"log", "--op", "--json"},
+		{"ops", "cancel", "--op"},
 		{"comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "--mistake"},
 	} {
 		before := e.snapshot()
-		if _, err := e.ops(args...); err == nil || !strings.Contains(err.Error(), "needs a value") {
-			t.Fatalf("%v: %v", args, err)
+		token := e.tok("dash" + itoa(i))
+		m := e.opFails("invalid", append(append([]string{}, args...), "--json", "--op", token)...)
+		if !strings.HasSuffix(m["message"].(string), "needs a value") || m["op"] != token {
+			t.Fatalf("%v --json: %v", args, m)
 		}
 		if e.snapshot() != before {
 			t.Fatalf("%v changed something", args)
 		}
+	}
+	// Without --json: as before, the value is taken.
+	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)), "--note", "-- follow-up"); !strings.HasPrefix(out, "closed: no_action") {
+		t.Fatalf("a note starting with --: %q", out)
 	}
 	// --note swallowing --json: JSON mode all the same.
 	m := e.opFails("invalid", "reports", "close", r.String(), "--outcome", "no_action", "--rev", "1", "--note", "--json", "--op", e.tok("swallow"))
@@ -263,7 +276,7 @@ func TestOpOverlappingAttempts(t *testing.T) {
 	lift := e.failFinal()
 	var b string
 	out, err := e.runEnv(func(env *ops.Env) {
-		env.AfterClaim = func() {
+		env.AfterClaim = func() error {
 			if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
 				SELECT count(*) FROM l WHERE pg_terminate_backend(pid)`); n != 1 {
 				t.Errorf("A's lock: %d killed", n)
@@ -271,6 +284,7 @@ func TestOpOverlappingAttempts(t *testing.T) {
 			b, _ = e.runOps(nil, args...)
 			// A is refused next: the handle is gone.
 			e.exec(`UPDATE accounts SET handle = 'renamed' WHERE id = $1`, ana.id)
+			return nil
 		}
 	}, args...)
 	lift()
@@ -312,5 +326,87 @@ func TestOpFenceRefuses(t *testing.T) {
 				t.Fatalf("%s (%s): the fenced attempt changed something", w.name, how)
 			}
 		}
+	}
+}
+
+// A claims and loses its lock's connection; B resumes and stops right
+// before its fence; A is refused and abandons the claim; C sends the token
+// with other arguments. C gets op_used (the row holds the token for good)
+// and B's fence finds no pending claim: B never touches the bucket.
+func TestOpClaimIdentity(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	token := e.tok("abc")
+	args := withOp([]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, token)
+	atFence, goOn := make(chan struct{}), make(chan struct{})
+	bDone := make(chan string)
+	out, err := e.runEnv(func(env *ops.Env) {
+		env.AfterClaim = func() error {
+			if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
+				SELECT count(*) FROM l WHERE pg_terminate_backend(pid)`); n != 1 {
+				t.Errorf("A's lock: %d killed", n)
+			}
+			go func() {
+				b, _ := e.runEnv(func(env *ops.Env) {
+					env.BeforeFence = func() {
+						close(atFence)
+						<-goOn
+					}
+				}, args...)
+				bDone <- b
+			}()
+			<-atFence
+			// A is refused next. (Renaming the account would wait for B's
+			// transaction, which holds its row.)
+			return errors.New("refused: a refusal after the claim. Nothing changed")
+		}
+	}, args...)
+	if m := decode(t, out); !errors.Is(err, ops.ErrReported) || m["code"] != "refused" || m["changed"] != false {
+		t.Fatalf("A: %v %s", err, out)
+	}
+	if e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: ban" {
+		t.Fatal("A did not abandon its claim")
+	}
+	close(goOn)
+	if m := decode(t, <-bDone); m["code"] != "op_used" {
+		t.Fatalf("B: %v", m)
+	}
+	if c := e.opsJSON("ban", "@ben", "--rule", "3", "--reason", "account", "--json", "--op", token); c["code"] != "op_used" {
+		t.Fatalf("C: %v", c)
+	}
+	for _, u := range []*user{ana, ben} {
+		if e.bucket.Has("banned/"+u.id.String()+".json") || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, u.id) != 0 {
+			t.Fatalf("%s was banned", u.handle)
+		}
+	}
+	if l := decode(t, e.mustOps("log", "--op", token, "--json")); l["status"] != "cancelled" {
+		t.Fatalf("log --op: %v", l)
+	}
+}
+
+// A resume acts on the account the op was claimed for: once its handle
+// names another account, the resume is refused and the claim stays pending.
+func TestOpClaimBindsTheAccount(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	token := e.tok("bound")
+	args := withOp([]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, token)
+	lift := e.failFinal()
+	if m := e.opsJSON(args...); m["changed"] != nil {
+		t.Fatalf("the first attempt: %v", m)
+	}
+	lift()
+	e.exec(`UPDATE accounts SET handle = 'anna' WHERE id = $1`, ana.id)
+	e.exec(`UPDATE accounts SET handle = 'ana' WHERE id = $1`, ben.id)
+	before := e.world()
+	m := e.opsJSON(args...)
+	if m["code"] != "invalid" || m["message"] != "refused: the account the op was claimed for is no longer what @ana names. Nothing changed" || m["changed"] != nil {
+		t.Fatalf("the resume: %v", m)
+	}
+	if e.world() != before || e.bucket.Has("banned/"+ben.id.String()+".json") {
+		t.Fatal("the resume changed something")
+	}
+	if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || op_account::text FROM ops_log WHERE op_id = $1`, token) != "pending "+ana.id.String() {
+		t.Fatal("the claim")
 	}
 }

@@ -83,8 +83,9 @@ type Env struct {
 	// after the write's commit.
 	AfterWrite func()
 	// AfterClaim, when set, is called once a bucket write's op is claimed
+	// (an error from it is the write's refusal)
 	// (or resumed), before the write runs: a test seam.
-	AfterClaim func()
+	AfterClaim func() error
 	// BeforeFence, when set, is called right before each fence (a test
 	// seam).
 	BeforeFence func()
@@ -140,10 +141,10 @@ plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: 
 plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran or is pending is said, not changed)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
-No flag's value starts with "--". Free text (any that does) may be given as --note-b64 or --reason-b64 <base64url of UTF-8>.
+Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8> (with --json, text that starts with "--" must be).
 reports close, comments hold|remove|restore, ban, unban and appeals uphold|reverse take
     --json --op <token> [--expect-env <env>] [--expect-tells <app,push,email|none>]: one JSON object on stdout,
-    errors included. The token is YYYYMMDD-<16 to 48 of a-z, 0-9>, dated 30 days before to 1 day after the
+    errors included; with it no flag's value starts with "--". The token is YYYYMMDD-<16 to 48 of a-z, 0-9>, dated 30 days before to 1 day after the
     server's date (UTC); it is recorded with the write and used once. ban, unban and appeals reverse sent
     again with a pending op's token and the same arguments resume it.
 `
@@ -179,6 +180,17 @@ var switches = map[string]bool{"json": true, "silent": true, "mistake": true}
 // twice is refused: a repeated word must never pick one of two values.
 // Free text may come as --note-b64 or --reason-b64 (decodeB64Flags).
 func parse(args []string) (pos []string, flags map[string]string, err error) {
+	return parseArgs(args, false)
+}
+
+// parseStrict is parse for a write with --json: a value never starts with
+// "--", so a switch (--json) is never taken for a flag's value. Free text
+// that does goes as --note-b64 or --reason-b64.
+func parseStrict(args []string) (pos []string, flags map[string]string, err error) {
+	return parseArgs(args, true)
+}
+
+func parseArgs(args []string, strict bool) (pos []string, flags map[string]string, err error) {
 	flags = map[string]string{}
 	set := func(name, value string) error {
 		if _, dup := flags[name]; dup {
@@ -199,9 +211,7 @@ func parse(args []string) (pos []string, flags map[string]string, err error) {
 			}
 			continue
 		}
-		// A value is never a flag: free text that starts with "--" goes as
-		// --note-b64 or --reason-b64.
-		if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
+		if i+1 >= len(args) || (strict && strings.HasPrefix(args[i+1], "--")) {
 			return nil, nil, fmt.Errorf("--%s needs a value", name)
 		}
 		if err := set(name, args[i+1]); err != nil {
@@ -692,10 +702,11 @@ func (e *Env) insertLog(ctx context.Context, q db.Querier, accountSQL, command s
 	var id int64
 	var err error
 	if e.op.claim {
-		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $1::timestamptz, command = $2::text, account_id = `+accountSQL+`,
-			report_id = $4::uuid, rule = $5::integer, note = $6::text, changed = true FROM own
-			WHERE op_id = $7::text AND changed IS NULL RETURNING ops_log.id`,
-			e.Clock.Now(), command, account, report, rule, note, op).Scan(&id)
+		// The claim, named whole (claimIs: $1 to $5), made final.
+		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $6::timestamptz, command = $7::text, account_id = `+strings.ReplaceAll(accountSQL, "$3", "$8")+`,
+			report_id = $9::uuid, rule = $10::integer, note = $11::text, changed = true, op_account = NULL FROM own
+			WHERE `+claimIs+` RETURNING ops_log.id`,
+			e.op.claimArgs(e.Clock.Now(), command, account, report, rule, note)...).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errOpUsed
 		}
@@ -1002,6 +1013,9 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if err != nil {
 		return err
 	}
+	if err := e.bindAccount(ctx, id, who); err != nil {
+		return err
+	}
 	var reportID *auth.Evidence
 	if report != "" {
 		if rule > maxMessagesRule {
@@ -1119,6 +1133,9 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	}
 	id, err := e.account(ctx, who)
 	if err != nil {
+		return err
+	}
+	if err := e.bindAccount(ctx, id, who); err != nil {
 		return err
 	}
 	rev, err := optRev(flags)

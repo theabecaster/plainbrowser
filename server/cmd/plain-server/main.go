@@ -160,7 +160,7 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "plain-server:", err)
 		return 1
 	}
-	if badDatabase {
+	if badDatabase && jsonWrite {
 		return fail(errors.New("--database needs a value"))
 	}
 	cfg, err := config.Load(getenv)

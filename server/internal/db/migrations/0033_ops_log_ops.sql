@@ -28,6 +28,11 @@ ALTER TABLE ops_log ADD COLUMN op_args text;
 -- with it is never removed, and its op never records "no change". NULL on
 -- every other row.
 ALTER TABLE ops_log ADD COLUMN op_bucket boolean;
+-- On a pending claim: the account its op resolved to, bound before any
+-- bucket change, so a run of it again acts on that account or on none.
+-- NULL once the claim is final (account_id says it then) and on every
+-- other row; cleared with the account's log entries when it is deleted.
+ALTER TABLE ops_log ADD COLUMN op_account uuid;
 
 -- The token's unique index is 0034, a migration of its own: this one holds
 -- the table's lock only for the column adds.

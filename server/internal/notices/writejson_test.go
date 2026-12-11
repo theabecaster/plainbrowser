@@ -38,6 +38,30 @@ func (e *env) opsJSON(args ...string) map[string]any {
 
 // opFails runs a write with --json that must fail with code and change
 // nothing that snapshot reads.
+// opAbandons runs a bucket write that is refused after its op was claimed:
+// nothing changes but its claim, now an abandoned ops cancel row, and the
+// token is used up (log --op: cancelled; a rerun: op_used).
+func (e *env) opAbandons(code string, args ...string) map[string]any {
+	e.t.Helper()
+	before := e.rows()
+	m := e.opsJSON(args...)
+	token := args[len(args)-1]
+	if m["ok"] != false || m["code"] != code || m["changed"] != false || m["log_id"] != e.opLogID(token) || e.rows() != before {
+		e.t.Fatalf("%v: %v", args, m)
+	}
+	if e.str(`SELECT command || ' ' || note || ' ' || changed::text FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+args[0]+
+		map[bool]string{true: " " + args[1], false: ""}[args[0] == "appeals"]+" false" {
+		e.t.Fatalf("%v: the claim is not abandoned", args)
+	}
+	if l := decode(e.t, e.mustOps("log", "--op", token, "--json")); l["status"] != "cancelled" {
+		e.t.Fatalf("%v: log --op: %v", args, l)
+	}
+	if r := e.opsJSON(args...); r["code"] != "op_used" {
+		e.t.Fatalf("%v: a rerun: %v", args, r)
+	}
+	return m
+}
+
 func (e *env) opFails(code string, args ...string) map[string]any {
 	e.t.Helper()
 	before := e.snapshot()
@@ -199,9 +223,9 @@ func TestWriteJSONBanUnban(t *testing.T) {
 		"log_id": e.opLogID(e.tok("ban2")), "tells": allTells,
 		"account": map[string]any{"id": ana.id, "handle": "ana"}, "result": "already_banned", "rule": 3, "report": nil,
 		"decision": map[string]any{"id": ev.ID, "rev": ev.Rev, "state": "active"}, "generation": gen()})
-	e.opFails("refused", "ban", "@ana", "--rule", "4", "--reason", "account", "--json", "--op", e.tok("ban3"))
-	e.opFails("invalid", "ban", "@ana", "--rule", "3", "--json", "--op", e.tok("ban3"))
-	e.opFails("stale_rev", "unban", "@ana", "--rev", "9", "--json", "--op", e.tok("unban1"))
+	e.opAbandons("refused", "ban", "@ana", "--rule", "4", "--reason", "account", "--json", "--op", e.tok("ban3"))
+	e.opAbandons("invalid", "ban", "@ana", "--rule", "3", "--json", "--op", e.tok("ban4"))
+	e.opAbandons("stale_rev", "unban", "@ana", "--rev", "9", "--json", "--op", e.tok("unban0"))
 	e.opFails("op_used", "unban", "@ana", "--rev", itoa(ev.Rev), "--json", "--op", e.tok("ban1"))
 	m = e.opsJSON("unban", "@ana", "--rev", itoa(ev.Rev), "--json", "--op", e.tok("unban1"))
 	ev = e.banEvent(ana)

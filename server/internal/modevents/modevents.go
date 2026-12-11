@@ -1076,7 +1076,11 @@ func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, logLock, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account)
+	if _, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account); err != nil {
+		return err
+	}
+	// A pending appeal answer's claim (ops op_account) forgets it too.
+	_, err := tx.Exec(ctx, `UPDATE ops_log SET op_account = NULL WHERE op_account = $1 AND command LIKE 'appeals %'`, account)
 	return err
 }
 

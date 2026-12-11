@@ -138,9 +138,9 @@ func TestWordsEncode(t *testing.T) {
 	}
 }
 
-// --database never takes a flag as its URL: with --json anywhere, the
-// refusal is the JSON error object; without, a line on stderr. Neither
-// reaches the configuration or a database.
+// With --json anywhere, --database never takes a flag as its URL: the
+// refusal is the JSON error object, before the configuration or a
+// database.
 func TestDatabaseValueIsNeverAFlag(t *testing.T) {
 	token := time.Now().UTC().Format("20060102") + "-database00000000"
 	none := func(string) string { return "" }
@@ -152,8 +152,10 @@ func TestDatabaseValueIsNeverAFlag(t *testing.T) {
 	}
 	out.Reset()
 	errOut.Reset()
+	// Without --json, --database takes its value as it always did (here the
+	// configuration fails first).
 	code = command([]string{"log", "--database", "--limit", "3"}, none, &out, &errOut)
-	if code != 1 || out.Len() != 0 || errOut.String() != "plain-server: --database needs a value\n" {
+	if code != 1 || out.Len() != 0 || strings.Contains(errOut.String(), "needs a value") || !strings.HasPrefix(errOut.String(), "plain-server: ") {
 		t.Fatalf("plain: %d %q %q", code, out.String(), errOut.String())
 	}
 }

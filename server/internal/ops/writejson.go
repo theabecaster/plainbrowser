@@ -42,7 +42,11 @@ import (
 // changed leaves the row pending: what stands is not known, and the row
 // says so for good, whatever becomes of the process or its lock. The same
 // command with the same token and arguments resumes it: the bucket effect
-// is repeated (it is idempotent) and the row made final.
+// is repeated (it is idempotent) and the row made final. A claim row is
+// never deleted: a refused write marks its claim abandoned (an ops cancel
+// row), so its token is used up for good. Every statement on a claim names
+// it whole (claimIs): its row, token, command, arguments and the account
+// it resolved to.
 
 // ErrReported is Run's error once it printed the command's error as a
 // JSON object (--json): the caller exits non-zero and prints nothing more.
@@ -258,6 +262,18 @@ type opRun struct {
 	// the arguments.
 	claim, created bool
 	args           string
+	// claimID is the claim's row; account the account bound to it
+	// (bindAccount), nil before.
+	claimID int64
+	account *ids.ID
+}
+
+// claimIs names an attempt's claim whole, still pending: $1 to $5 are
+// claimArgs.
+const claimIs = `id = $1 AND op_id = $2 AND command = $3 AND op_args = $4 AND op_account IS NOT DISTINCT FROM $5::uuid AND changed IS NULL`
+
+func (r *opRun) claimArgs(more ...any) []any {
+	return append([]any{r.claimID, r.token, r.command, r.args, r.account}, more...)
 }
 
 // primary reports whether a log row of command is the op's own row: the
@@ -296,10 +312,10 @@ func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, accoun
 	if e.op.claim {
 		// Changed, too, when an attempt of the op may have changed the
 		// bucket (op_bucket): a resume never says "no change" after one.
-		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $1::timestamptz, command = $2::text, account_id = $3::uuid, report_id = $4::uuid,
-			changed = $6::boolean OR coalesce(op_bucket, false) FROM own WHERE op_id = $5::text AND changed IS NULL
+		err = q.QueryRow(ctx, ownLog+`UPDATE ops_log SET at = $6::timestamptz, command = $7::text, account_id = $8::uuid, report_id = $9::uuid,
+			changed = $10::boolean OR coalesce(op_bucket, false), op_account = NULL FROM own WHERE `+claimIs+`
 			RETURNING ops_log.id, ops_log.changed`,
-			e.Clock.Now(), command, account, report, e.op.token, changed).Scan(&id, &changed)
+			e.op.claimArgs(e.Clock.Now(), command, account, report, changed)...).Scan(&id, &changed)
 	} else {
 		err = q.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, op_id, changed)
 			SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::text, $6::boolean FROM own RETURNING id`,
@@ -323,12 +339,44 @@ func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
 	if e.op == nil || !e.op.claim {
 		return nil
 	}
-	var pending bool
-	err := tx.QueryRow(ctx, `SELECT changed IS NULL FROM ops_log WHERE op_id = $1`, e.op.token).Scan(&pending)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !pending) {
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE `+claimIs+`)`, e.op.claimArgs()...).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
 		return errOpUsed
 	}
-	return err
+	return nil
+}
+
+// bindAccount binds the account a claimed op resolved to (who) to its
+// claim, committed before any bucket change. A claim bound to another
+// account (a handle that names another account since) is refused: a
+// resume acts on the account the op was claimed for, or on none.
+func (e *Env) bindAccount(ctx context.Context, id ids.ID, who string) error {
+	if e.op == nil || !e.op.claim {
+		return nil
+	}
+	r := e.op
+	tag, err := e.Pool.Exec(ctx, `UPDATE ops_log SET op_account = $5 WHERE id = $1 AND op_id = $2 AND command = $3 AND op_args = $4
+		AND changed IS NULL AND (op_account IS NULL OR op_account = $5)`, r.claimID, r.token, r.command, r.args, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		r.account = &id
+		return nil
+	}
+	var pending bool
+	var bound *ids.ID
+	err = e.Pool.QueryRow(ctx, `SELECT changed IS NULL, op_account FROM ops_log WHERE id = $1 AND op_id = $2`, r.claimID, r.token).Scan(&pending, &bound)
+	if err == nil && pending && bound != nil && *bound != id {
+		return coded("invalid", fmt.Sprintf("refused: the account the op was claimed for is no longer what %s names. Nothing changed", who))
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return errOpUsed
 }
 
 // fence runs right before every bucket change of a claimed op (a repair and
@@ -342,7 +390,7 @@ func (e *Env) fence(ctx context.Context) error {
 	if e.BeforeFence != nil {
 		e.BeforeFence()
 	}
-	tag, err := e.Pool.Exec(ctx, `UPDATE ops_log SET op_bucket = true WHERE op_id = $1 AND changed IS NULL`, e.op.token)
+	tag, err := e.Pool.Exec(ctx, `UPDATE ops_log SET op_bucket = true WHERE `+claimIs, e.op.claimArgs()...)
 	if err != nil {
 		return err
 	}
@@ -353,21 +401,27 @@ func (e *Env) fence(ctx context.Context) error {
 	return nil
 }
 
-// dropClaim removes a claim this run made, after a refusal, only while it
+// abandonClaim ends a claim this run made, after a refusal, only while it
 // is pending and no attempt marked it op_bucket: under FOR UPDATE, so an
-// attempt's fence either comes first (and the claim stays) or finds no
-// claim (and leaves the bucket alone).
-func (e *Env) dropClaim(ctx context.Context, token string) error {
+// attempt's fence either comes first (and the claim stays pending) or
+// finds no pending claim (and leaves the bucket alone). The row stays, an
+// `ops cancel` row with the note "abandoned: <command>": log --op says
+// cancelled, rightly so, as no bucket change was ever made under it and
+// its database change never committed; the token is used up for good.
+func (e *Env) abandonClaim(ctx context.Context) error {
+	r := e.op
 	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var untouched bool
-		err := tx.QueryRow(ctx, `SELECT changed IS NULL AND op_bucket IS NOT TRUE FROM ops_log WHERE op_id = $1 FOR UPDATE`, token).Scan(&untouched)
+		err := tx.QueryRow(ctx, `SELECT changed IS NULL AND op_bucket IS NOT TRUE FROM ops_log WHERE id = $1 AND op_id = $2 FOR UPDATE`,
+			r.claimID, r.token).Scan(&untouched)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !untouched) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM ops_log WHERE op_id = $1`, token)
+		_, err = tx.Exec(ctx, `UPDATE ops_log SET command = 'ops cancel', note = 'abandoned: ' || command, changed = false, op_account = NULL
+			WHERE id = $1`, r.claimID)
 		return err
 	})
 }
@@ -651,7 +705,7 @@ func errorObject(token string, err error) map[string]any {
 // jsonWrite checks the --json flags, runs the write under withOp and
 // builds its success object from what the write's transaction captured.
 func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[string]any, error) {
-	pos, flags, err := parse(args)
+	pos, flags, err := parseStrict(args)
 	if err != nil {
 		return nil, coded("invalid", err.Error())
 	}
@@ -717,24 +771,29 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 			if row.args == nil || *row.args != r.args {
 				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
 			}
-			r.claim = true
+			r.claim, r.claimID = true, row.ID
 		} else if claims[r.command] {
-			if _, err := e.Pool.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args)
-				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text FROM own`, e.Clock.Now(), r.command, token, r.args); err != nil {
+			if err := e.Pool.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args)
+				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text FROM own RETURNING id`,
+				e.Clock.Now(), r.command, token, r.args).Scan(&r.claimID); err != nil {
 				return err
 			}
 			r.claim, r.created = true, true
 		}
+		err := error(nil)
 		if e.AfterClaim != nil {
-			e.AfterClaim()
+			err = e.AfterClaim()
 		}
-		if err := e.dispatch(ctx, pos, flags); err != nil {
+		if err == nil {
+			err = e.dispatch(ctx, pos, flags)
+		}
+		if err != nil {
 			if r.created {
-				// When no attempt may have changed the bucket, the claim goes,
-				// as if the write never ran (a failure here leaves it pending).
+				// When no attempt may have changed the bucket, the claim is
+				// abandoned (a failure here leaves it pending).
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				_ = e.dropClaim(dctx, token)
+				_ = e.abandonClaim(dctx)
 			}
 			return err
 		}

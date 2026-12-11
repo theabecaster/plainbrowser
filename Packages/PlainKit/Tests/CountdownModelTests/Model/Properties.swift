@@ -56,6 +56,18 @@ extension World {
                     out.append(Failure(property: "noCardAfterCant", phone: p, detail: "card \(c.id) is live, not being ended, after the Can't"))
                 }
             }
+            // The answer shown follows history in every state, before any reconnect (T, round 4).
+            if ph.account == .r, !ph.signOutOpen, let want = expectedSelection(p, cfg), selection(p, cfg).0 != want {
+                out.append(Failure(property: "answerCorrect", phone: p, detail: "shows \(selection(p, cfg).0), the history says \(want)"))
+            }
+            // An action that turned out to answer nothing never reached the server (V, round 4).
+            for m in ph.tapLog where fate(m, cfg) == .notMade && ph.sentLcs.contains(m.lc) {
+                out.append(Failure(property: "ignoredAnswerNeverSent", phone: p, detail: "action \(m.lc) answered nothing and was sent"))
+            }
+            // A card drawn at or after its stale date shows no buttons (the view reads `isStale`).
+            for c in ph.cards where c.drawn.buttons && c.drawnWall >= c.staleWall {
+                out.append(Failure(property: "staleHidesButtons", phone: p, detail: "card \(c.id) was drawn stale with buttons"))
+            }
             if ph.unmatchedEndedEarly {
                 out.append(Failure(property: "unmatchedKeptUntilRead", phone: p, detail: "an unmatched pushed card was ended before a qualifying read (row 8)"))
             }
@@ -190,6 +202,13 @@ extension World {
         } else if armable(p, cfg) && !ph.nseMark {
             fail("reminderWhileWanted", "Armable holds and no request is pending")
         }
+        // The stop and the reminder against history (independent of the reducer's predicates).
+        if stopActive(p) != expectedStop(p, cfg) {
+            fail("stopMatchesHistory", "the stop is \(stopActive(p)), the history says \(expectedStop(p, cfg))")
+        }
+        if ph.request != nil, historyWants(p, cfg) == false {
+            fail("reminderMatchesHistory", "a reminder is pending while the history says none is wanted")
+        }
         // A newer local In or Late always lifts an older stop (§13.7), read or not.
         if let s = ph.stopLc, ph.actions.contains(where: { $0.lc > s && $0.value.isInOrLate && $0.sent != .ignored }) {
             fail("stopLiftedByNewerIn", "an In or Late after the stop (lc \(s)) left the stop in place")
@@ -231,7 +250,7 @@ extension World {
         // What the cards draw equals the record, and the record equals the selection.
         if f.held, !mine.isEmpty {
             if !recordMatches(p, cfg) { fail("recordFollowsFacts", "the App Group record is stale") }
-            for c in mine where c.drawn != render(p) {
+            for c in mine where c.drawn != renderCard(p, staleWall: c.staleWall) {
                 fail("cardDrawsRecord", "card \(c.id) draws \(c.drawn), the record is \(String(describing: ph.record))")
             }
         }
@@ -425,16 +444,17 @@ extension World {
         return j.signedIn && r.held && r.running && !j.blocked && r.member && !r.deleted && !cfg.voidCountdown && !j.gap
     }
 
-    enum Fate: Equatable { case waiting, notMade, made(postEnd: Bool) }
+    enum Fate: Equatable { case waiting, unread, notMade, made(postEnd: Bool) }
 
     /// What a tap became (§13.2, §13.7), from what was read when it was judged: nothing (not an
     /// answer when judged, or a moment at or after the end), an answer action, or a plain reaction
-    /// after the end. `waiting`: not judged yet.
+    /// after the end. `waiting`: still in the journal; `unread`: drained before its countdown was
+    /// held, not promoted yet (an action that counts at once for the selection).
     func fate(_ m: TapRecord, _ cfg: Config) -> Fate {
         guard let j = m.drained else { return .waiting }
         guard j.signedIn else { return .notMade }
         if m.unreadAtDrain {
-            guard let pj = m.promoted else { return .waiting }
+            guard let pj = m.promoted else { return .unread }
             return answerableFrom(pj, cfg) ? .made(postEnd: false) : .notMade
         }
         let r = replay(j.stored, cfg)
@@ -448,42 +468,77 @@ extension World {
         server.log.firstIndex { if case .answer(_, let q, let l) = $0.kind { q == p && l == lc } else { false } }
     }
 
-    /// The answer a phone shows (§13.2, §13.7), from history: its newest unsettled tap; else, on a
-    /// cut countdown still running without a lift (G11), none; else the effective answer: its own
-    /// latest action, unless the server counted it or refused it (then the latest answer the server
-    /// counted), or it was dropped or accepted after the end (then it stands only with a moment
-    /// before the end, and no other phone's counted answer after that moment). Nil when no surface
-    /// shows an answer: never accepted, void, unsent, under a Delete Conversation.
+    /// The answer a phone shows now (§13.2, §13.7), from history and from what this phone has
+    /// stored, in every state (not only after a reconnect): its newest tap still in the journal;
+    /// else, on a cut countdown still running without a lift (G11), none; else the effective
+    /// answer: its own latest action while it is pending (queued, unread, or sent with its copy not
+    /// read yet), unless the server counted or refused it (then the latest answer the server
+    /// counted, as stored here), or it was dropped or accepted after the end (then it stands only
+    /// with a moment before the end, and no other phone's counted answer after that moment). Nil
+    /// when no surface shows an answer: never accepted, void, unsent, under a Delete Conversation.
     func expectedSelection(_ p: Int, _ cfg: Config) -> Ans? { expectedAnswer(p, cfg)?.sel }
 
     /// The selection, the effective answer and whether it lifts the latest cut (G11), from history.
     func expectedAnswer(_ p: Int, _ cfg: Config) -> (sel: Ans, eff: Ans, lifted: Bool)? {
         guard server.accepted, !cfg.voidCountdown else { return nil }
         let ph = phones[p]
-        let all: UInt64 = (1 << UInt64(server.log.count)) - 1
-        let full = replay(all, cfg)
-        guard !full.gone else { return nil }
+        let rep = replay(ph.stored, cfg)
+        guard !rep.gone else { return nil }
         let taps = ph.tapLog.filter { $0.acct == .r }.sorted { $0.lc > $1.lc }
         let waiting = taps.first(where: { fate($0, cfg) == .waiting })
-        let counted = full.answer
+        let counted = rep.answer
         var eff: (v: Ans, ownLc: Int?) = (counted?.v ?? Ans.none, counted.flatMap { $0.phone == p ? $0.lc : nil })
-        for m in taps {
-            guard case .made(let postEnd) = fate(m, cfg) else { continue }
-            if m.refusedBy(ph) { break }
-            if let i = serverIndex(p, m.lc), full.counted.contains(i) { break }
-            if postEnd { continue }
-            guard let mo = m.moment, mo < full.end else { continue }
-            if let a = counted, a.phone != p, a.at > mo { break }
-            eff = (m.value, m.lc)
-            break
+        /// A late action (dropped, or accepted at or after the end): it stands only with a moment
+        /// before the end and no other phone's counted answer after that moment.
+        enum Late { case stands, skip, fold }
+        func late(_ m: TapRecord) -> Late {
+            guard let mo = m.moment, mo < rep.end else { return .skip }
+            if let a = counted, a.phone != p, a.at > mo { return .fold }
+            return .stands
+        }
+        scan: for m in taps {
+            var postEnd = false
+            switch fate(m, cfg) {
+            case .waiting, .notMade: continue scan
+            case .unread: eff = (m.value, m.lc); break scan
+            case .made(let pe): postEnd = pe
+            }
+            if m.refusedBy(ph) { break scan }
+            if let k = serverIndex(p, m.lc), ph.stored & (1 << UInt64(k)) != 0 {
+                if rep.counted.contains(k) { break scan }
+                if postEnd { continue scan }
+                switch late(m) {
+                case .stands: eff = (m.value, m.lc); break scan
+                case .skip: continue scan
+                case .fold: break scan
+                }
+            }
+            // No copy stored here: pending, unless the outbox dropped it after the end as it read
+            // the end at its dispatch.
+            var dropped = false
+            if !postEnd, serverIndex(p, m.lc) == nil, let n = m.dispatchNow {
+                let r = replay(m.dispatchStored, cfg)
+                dropped = r.held && n >= r.end
+            }
+            if !dropped {
+                if postEnd { continue scan }
+                eff = (m.value, m.lc)
+                break scan
+            }
+            switch late(m) {
+            case .stands: eff = (m.value, m.lc); break scan
+            case .skip: continue scan
+            case .fold: break scan
+            }
         }
         // G11: a cut (a block, a leave) suppresses the answer while the countdown runs, until an
-        // In or Late made here after the cut.
+        // In or Late made here after the cut. Only a cut the queue has drained counts.
         var lifted = true
         var sel = eff.v
-        if let cut = ph.cutLcs.max() {
+        let journaled = Set(ph.journal.map(\.lc))
+        if let cut = ph.cutLcs.filter({ !journaled.contains($0) }).max() {
             lifted = eff.v.isInOrLate && (eff.ownLc.map { $0 > cut } ?? false)
-            let notEnded = full.held && full.running && (now(p).map { $0 < full.end } ?? true)
+            let notEnded = rep.held && rep.running && (now(p).map { $0 < rep.end } ?? true)
             if !lifted && notEnded { sel = Ans.none }
         }
         // The newest tap not yet judged shows first (§13.7, "computed, never patched").

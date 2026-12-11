@@ -53,6 +53,14 @@ extension World {
 
     /// An action's outcome, derived from what it did and what the fold holds.
     func outcome(_ p: Int, _ a: Action, _ f: Fold) -> Outcome {
+        // Its self copy, matched by `lc`, settles it whatever the outbox recorded (a lost reply,
+        // a local drop after the server took it).
+        if a.sent != .refused, a.sent != .ignored,
+           let k = server.log.firstIndex(where: { if case .answer(_, let q, let l) = $0.kind { q == p && l == a.lc } else { false } }),
+           phones[p].stored & (1 << UInt64(k)) != 0 {
+            if f.counted & (1 << UInt64(k)) != 0 { return .landed }
+            return a.postEnd ? .ignored : .late
+        }
         switch a.sent {
         case .queued: return .pending
         case .refused: return .refused
@@ -212,6 +220,15 @@ extension World {
     func recordMatches(_ p: Int, _ cfg: Config) -> Bool {
         guard let r = phones[p].record else { return false }
         return r == computeRecord(p, cfg, rev: r.rev)
+    }
+
+    /// What a card's view draws when it is drawn now: the record, and no buttons once the card
+    /// is stale (`isStale`: the wall clock at or past its `staleDate`, §13.9). The system does not
+    /// redraw at the stale date by itself (P2c); any draw after it hides the buttons.
+    func renderCard(_ p: Int, staleWall: Int) -> Drawn {
+        var d = render(p)
+        if server.now + phones[p].wallOffset >= staleWall { d.buttons = false }
+        return d
     }
 
     func render(_ p: Int) -> Drawn {

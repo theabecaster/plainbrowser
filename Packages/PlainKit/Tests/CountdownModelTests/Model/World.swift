@@ -156,6 +156,8 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
     case senderLeave, senderRejoin  // S leaves (or is removed from) the chat, S rejoins
     case sBlock                     // S blocks R
     case dispatch(Int, Bool)        // the outbox dispatches its oldest queued action; accepted?
+    case dispatchLost(Int)          // the server takes the action, its reply is lost: the outbox retries it
+    case takeTap(Int)               // Plain takes the oldest tap that waited for a local start (design b)
     case fire(Int)                  // iOS fires the pending reminder
     case swipe(Int, Int)            // the person (or iOS) removes a card: phone, card id
     case dropRequest(Int)           // iOS drops the pending request
@@ -203,6 +205,8 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .nseKill: .crash
         case .nApply, .aApply, .nseApply: .tick
         case .readTimeout: .deliver
+        case .dispatchLost: .fail
+        case .takeTap: .appStep
         case .deliverStray: .start
         case .senderLeave, .senderRejoin, .sBlock: .sender
         case .dispatch(_, let accepted): accepted ? .dispatch : .refuse
@@ -237,7 +241,7 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         switch self {
         case .nseStep, .nseDeadline, .signIn, .unblock, .unhide, .settled, .sendAccepted, .sendFailed,
              .sStep, .sFire, .sLaunch, .sRead, .chatOpen, .nApply, .aApply, .nseApply, .readTimeout,
-             .deliverStray: false
+             .deliverStray, .takeTap: false
         default: true
         }
     }
@@ -266,6 +270,8 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .aApply(let p): "p\(p) ActivityKit applies the oldest card call"
         case .nseApply(let p): "p\(p) iOS applies the NSE's removal"
         case .readTimeout(let p): "p\(p) queue read times out (offline)"
+        case .dispatchLost(let p): "p\(p) outbox dispatch, the server took it, the reply was lost"
+        case .takeTap(let p): "p\(p) takes a tap that waited for a card start"
         case .deliverStray(let p): "p\(p) push-to-start for an unknown countdown arrives"
         case .senderLeave: "S leaves the chat"
         case .senderRejoin: "S rejoins the chat"
@@ -491,6 +497,8 @@ struct Card: Hashable, Sendable {
     /// The newest stamp ActivityKit applied (a write with an older stamp is ignored).
     var stamp: Int
     var drawn: Drawn
+    /// Ghost: the wall-clock time of the last draw (for `staleHidesButtons`).
+    var drawnWall = 0
     /// The wall-clock moment the system marks the card stale (`staleDate`): the view then hides
     /// the answer buttons with no process running. The server sets the end itself; Plain sets the
     /// end converted with its server-to-wall offset.
@@ -514,7 +522,7 @@ enum NCall: Hashable, Sendable {
     /// An add: the interval Plain computed from its clock at the call; iOS counts it from when it
     /// applies the add, so an add applied late fires late (the pass then replaces it, §13.3).
     /// `by`: the continuation waiting for its callback (nil once its process died).
-    case add(interval: Int, redacted: Bool, by: Holder?)
+    case add(interval: Int, redacted: Bool, by: Holder?, at: Int)
     /// A removal of the request (pending), submitted at server time `at`.
     case remove(at: Int)
 }
@@ -547,6 +555,15 @@ enum ACall: Hashable, Sendable {
 /// The NSE's run (§13.3, the extension's removals), one step at a time; it can be killed between
 /// any two: received (record read), first removal made, mark written (waiting for the lock).
 enum NSEStage: Hashable, Sendable { case received, removed, marked }
+
+/// A tap that arrived while a local card start was in flight (design (b)): its order and the
+/// moment Plain's clock gave it at arrival.
+struct WaitingTap: Hashable, Sendable {
+    var lc: Int
+    var value: Ans
+    var moment: Int?
+    var at: Int
+}
 
 /// What the drain (or the promotion of an unread action) read when it judged a tap: the durable
 /// facts `Answerable` reads, recorded by the event for the answer oracle (never its decision).
@@ -696,6 +713,11 @@ struct Phone: Hashable, Sendable {
     /// Ghost: a card of the countdown appeared while a Can't's stop held (how), for
     /// `noCardAfterCant`; and the cards live when the stop was taken.
     var cardAfterCant: String?
+    /// Design (b): taps that arrived while a local card start was in flight, after one Can't
+    /// arrived that way, in arrival order (memory only: a killed process loses them).
+    var waiting: [WaitingTap] = []
+    /// Ghost: every action lc that reached the server's log from this phone (never rewritten).
+    var sentLcs: [Int] = []
     /// The person opened the chat since the delivered row appeared (§13.3 "Delivered rows").
     var chatOpened = false
     /// Ghosts for the stated residuals: rings with a witness of R1 ordering (1), a removal that
@@ -794,9 +816,15 @@ extension Op.Kind {
 
 extension NCall {
     var isAdd: Bool { if case .add = self { true } else { false } }
-    var by: Holder? { if case .add(_, _, let b) = self { b } else { nil } }
+    var by: Holder? { if case .add(_, _, let b, _) = self { b } else { nil } }
+    /// The server time the call was made: every notification call reaches iOS within one tick.
+    var at: Int {
+        switch self {
+        case .add(_, _, _, let a), .remove(let a): a
+        }
+    }
     func orphaned() -> NCall {
-        if case .add(let i, let r, _) = self { return .add(interval: i, redacted: r, by: nil) }
+        if case .add(let i, let r, _, let at) = self { return .add(interval: i, redacted: r, by: nil, at: at) }
         return self
     }
 }

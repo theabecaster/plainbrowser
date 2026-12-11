@@ -560,13 +560,14 @@ test_sync_cancel() {
 
 # A signal that comes while a gate is on its way (that gate refreshes the ticket and, for a
 # priority job, the mark) ends the job only once the gate has answered: the job's cleanup never
-# runs before it, so no ticket or mark comes back after the job ended.
+# runs before it, so no ticket or mark comes back after the job ended. Here the job's first gate,
+# the one that writes its first mark on the host.
 test_signal_gate() {
   hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  : >$T/stall-gate
   job sg mac1 PLAIN_PRIORITY=1
   check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 40
-  : >$T/stall-gate
-  check "a gate of it is on its way" wait_for "[[ -s $T/gate.pid ]]" 40
+  check "its first gate is on its way" wait_for "[[ -s $T/gate.pid ]]" 40
   kill -ALRM $(<$T/pid.sg)
   # A job that ends at once removes its ticket now, while its gate still hangs. Bounded only to give
   # that fault time to show; the fixed queue waits here the whole 3 s.

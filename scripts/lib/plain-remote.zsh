@@ -589,9 +589,11 @@ cleanup() {
 asking=0 pending=0
 on_signal() { (( asking )) && { pending=$1; return 0; }; exit $1; }
 waiting_traps() { trap 'on_signal 129' HUP; trap 'on_signal 130' INT; trap 'on_signal 142' ALRM; trap 'on_signal 143' TERM; }
-# Asks the gate on a host (on_host's arguments) and sets v to its answer; a signal that came
-# meanwhile ends the job now.
-ask_gate() { asking=1; v=$(on_host "$@"); asking=0; (( pending )) && exit $pending; return 0; }
+# Asks the gate on a host (on_host's arguments) and sets v to its answer. A signal that came
+# meanwhile ends the job at signalled, once the caller has counted what the gate did (its host
+# answers again, a priority job's mark there), so cleanup removes that too.
+ask_gate() { asking=1; v=$(on_host "$@"); asking=0; return 0; }
+signalled() { (( pending )) && exit $pending; return 0; }
 running_traps() { trap - HUP INT ALRM TERM; }
 # The pause between polling rounds; a signal ends it at once. After a lost race (the gate said go
 # but the slot was taken, often by another job's brief slot check) the next round comes in 2 s.
@@ -706,6 +708,7 @@ while true; do
     # The gate of a priority job writes its mark there: it is cleaned up with the others.
     (( prio )) && [[ -n $v ]] && ! (( ${marked[(Ie)$h]} )) && marked+=($h)
     if [[ $v == (held|busy) ]]; then (( ${withdrawn[(Ie)$h]} )) || withdrawn+=($h); else withdrawn=(${withdrawn:#$h}); fi
+    signalled
     [[ $v == go ]] || continue
     # PLAIN_REMOTE_WAIT is the latest start: a go after it starts nothing (give_up says so).
     (( wait_limit && EPOCHSECONDS - queued >= wait_limit )) && break
@@ -748,6 +751,7 @@ while true; do
       put_tickets
       remark
       ask_gate $h "$gate" $ticket sim $stale "" ${cap[$h]}
+      signalled
       [[ $v == go ]] || continue
     fi
     drop_tickets_bg $h

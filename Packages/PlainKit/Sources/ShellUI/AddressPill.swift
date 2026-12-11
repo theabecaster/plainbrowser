@@ -2745,6 +2745,8 @@ final class HostLabel: UILabel {
     }
 
     #if DEBUG
+    /// Each head drawing's mapping, for the tests.
+    var headMappingsForTest: [String] = []
     var headUnwindDrawCountForTest: Int { (headUnwindViews?.rest.drawCountForTest ?? 0) + (headUnwindViews?.own.drawCountForTest ?? 0) }
     /// Draws the line plain: its host from the end, whole, with no cut or fade (the tests'
     /// reference for a head).
@@ -3050,6 +3052,9 @@ final class HostLabel: UILabel {
     fileprivate func headLooks(_ head: CGRect, in target: CGContext) -> HeadLooks? {
         let device = target.userSpaceToDeviceSpaceTransform
         let box = head.applying(device).integral
+        #if DEBUG
+        headMappingsForTest.append("head \(head) ctm \(target.ctm) device \(device) box \(box) bounds \(bounds) scale \(contentScaleFactor)")
+        #endif
         let width = Int(box.width), height = Int(box.height)
         guard width > 0, height > 0, let resting = headPixels(box, device, look: .resting),
               let own = headPixels(box, device, look: .own) else { return nil }

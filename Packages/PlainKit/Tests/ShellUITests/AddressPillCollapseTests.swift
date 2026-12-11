@@ -543,6 +543,8 @@ struct AddressPillCollapseTests {
             let endFrame = renderer.render(scale: scale), endAlone = renderer.render(.only(wide), scale: scale)
             let endMiss = Self.inkDifference(endFrame, endAlone, in: now, most: true)
             if endMiss > Self.same {
+                let mappings = content.subviews.compactMap { $0 as? HostLabel }.flatMap { $0.headMappingsForTest.suffix(6) }
+                Attachment.record(mappings.joined(separator: "\n"), named: "\(name)-end-\(Int(scale))x-mappings.txt")
                 Attachment.record(try #require(endFrame.pngData()), named: "\(name)-end-\(Int(scale))x-frame.png")
                 Attachment.record(try #require(endAlone.pngData()), named: "\(name)-end-\(Int(scale))x-alone.png")
                 Attachment.record(Self.layers(content), named: "\(name)-end-\(Int(scale))x-layers.txt")

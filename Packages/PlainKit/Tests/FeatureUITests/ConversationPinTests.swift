@@ -742,8 +742,9 @@ import UIKit
         let deadline = ContinuousClock.now + .seconds(30)
         while controller.measuredMessages.last?.id != theirs.id, ContinuousClock.now < deadline { await Task.yield() }
         hidden = true
+        let before = "may show \(controller.hiddenVisit.mayShow), shown \(controller.hiddenVisit.shown.contains(hiddenID)), row \(controller.indexByMessage[hiddenID].map(String.init) ?? "none") of \(controller.rows.count), model hides it \(screen.model.messages(in: conversation).first { $0.id == hiddenID }?.isHidden == true)"
         controller.endHiddenVisit("again")
-        #expect(covered(), "Hide Again covers at once")
+        #expect(covered(), "Hide Again covers at once (before: \(before); after: covered \(controller.lastCovered.contains(hiddenID)))")
         if gallery { #expect(!(controller.presentedViewController is MediaViewerController), "the gallery closes with Hide Again") }
         try await settle(screen, until: lastRowIs(theirs.id))
         #expect(covered() && !exposedAfterHide, "the hidden message showed again after Hide Again")

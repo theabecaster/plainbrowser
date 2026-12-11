@@ -15328,3 +15328,30 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Messages engine: one owner for every task; Sign Out waits behind the screen, 2 s bound (2026-12-11, fix-accept-proof-waits)
+
+- **What broke.** Tests removed a store's folder while engine work still ran (1,713 "vnode
+  unlinked while in use" lines from 16 suites in one CI run), and Sign Out closed the store and
+  removed its files the same way in the app. Ten review rounds of a barrier that listed tasks by
+  name each found one more task it missed.
+- **Chosen.** Every task the engine starts registers with one owner, `EngineTasks`, in the step
+  that starts it: loops, wakes, one-shot work, transfers, the publish pump, file and crypto work
+  off the engine (`tasks.detached`), and every request a caller makes (`OwnedMessagesEngine`,
+  the engine as `MessagesService.live` reaches it). Only `EngineTasks.swift` creates a task;
+  `scripts/lib/engine_tasks.py` (run by `check.sh`) fails on any other. The transport starts no
+  task of its own: the event stream is read in its reader's task, an upload's progress stops
+  with the upload. `close()` works in a fixed order: closed (nothing new starts), every task
+  cancelled, then a wait until none is left. Tests call only that close.
+- **Sign Out (owner: state is never unclear).** The tap takes effect on screen at once: the
+  signed-out state goes out first, the loops stop, events that would show the account are held
+  back and the app's requests wait until the erase is done (they then run on no account). The
+  token is kept as pending first, so a crash from that instant on finishes the erase at the next
+  start. Behind the screen: the flush of what the account lacks (`messagesSignOutFlushWait`),
+  then the wait for the engine's tasks, at most `messagesSignOutTaskWait` (2 s), then the erase.
+  A task still running at the bound is let go: its kind is logged (never its content), it holds
+  nothing up and can start nothing, and the store is closed under it. Delete Account and the
+  confirmed account switch erase the same way.
+- **Rejected.** Listing tasks by name in the barrier (did not converge); waiting without a bound
+  (one stuck task would keep an account on the phone); refusing the app's requests during Sign
+  Out (a sign-in tapped on the signed-out screen would fail).

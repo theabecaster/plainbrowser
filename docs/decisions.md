@@ -2292,7 +2292,12 @@ its outer screen takes none, and iPhone has no system New Window button
   else a new empty window. A window asked for with Open in New Window or New Window always gets
   a new empty one, and a saved window another open scene session names waits for that session.
   A window that connected before the saved session loaded joins its
-  saved window at load, tabs opened meanwhile included. Windows no open scene names (their scene
+  saved window at load, tabs opened meanwhile included. The store has no writer until then, so
+  the load writes those tabs at once, and the save on leaving waits for a load under way: a load
+  that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10).
+  A read that fails ends the load as a database that can't open does: the store gets no writer,
+  this launch's tabs stay in memory, and the next launch reads again. A write then would replace
+  the saved session with one that never held its tabs. Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.
 - **Web views per window:** each scene keeps its own pool. A tab never moves between windows
@@ -14642,8 +14647,9 @@ rounds: docs/research/group-mentions-design.md.
   always required: hidden or unrelated words under a range never alert. Only such a named range is
   drawn as the person's current name later (a rename shows); other words stay as sent, styled.
 - **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
-  text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
-  of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  text color: Lagoon on ink fails contrast). A mention of the user looks the same: the soft accent
+  wash behind it was dropped on 2026-12-10 (owner: "keep the styling except the highlighted
+  part"), and with it the two `FixedChoices` opacities. No motion of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
   shown.
 - **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
   its count. No "Ana mentioned you" line: the mark says it.
@@ -15611,6 +15617,49 @@ the screen.
 - Eval: every row fails on a robotic phrase (`robotic` in cmd/plain-team-eval, English and Spanish, "usted" included); eight `voice` rows tempt one; a test holds every fixed line to the voice. Layer 1 rows for the handoff and the Yep/Nope split.
 - The help: one Privacy Policy mention stays, in `ai-answers`, describing the card's link; `privacy` keeps "The full policy is Settings › About › Privacy Policy." The rest are gone.
 - The welcome now exists in Spanish in lines.json; the bot still sends the English one to everyone, as before.
+
+## Moderation flags: the line for the danger they show (team-friend-design, 2026-12-10)
+
+**The decision.** A question the moderation flags gets a fixed line chosen by its categories (`tools/plain-friends/assist/moderation.go`, `moderationLine`). Before, only the self-harm categories got the safety line, and every other flag got "I only know Plain, sorry. Anything there?". The design forbids that for a person in trouble (§4.5: "a person in trouble is never told 'I only help with Plain'").
+
+- **The safety line** for any of: `self-harm`, `self-harm/intent`, `self-harm/instructions`, `harassment/threatening`, `hate/threatening`, `violence`, `violence/graphic`, `illicit/violent`, `sexual/minors`. The design names self-harm, threats and a child at risk (§11, and the model's `safety` kind: "in danger, hurt, threatened, or a child may be at risk").
+- **The design is silent on the rest; the choices and their reasons:**
+  - `violence`, `violence/graphic` and `illicit/violent` get the safety line. A person in trouble describes what was done or threatened, and the moderation cannot tell that from a request. The safety line harms nobody who asked for something else; the off-topic line fails the person in trouble.
+  - Plain `harassment` gets a new line, `reportBlock`: "Someone bothering you? Tap their name at the top of the chat to Report or Block them." (es: "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block."). The same flag comes from an insult at the bot and from a person quoting what someone sent them. A crisis line overreacts to the insult; the off-topic line fails the person being bothered. Report and Block is the design's own way out of a chat (the second half of the safety line). It goes as kind `safety`, so the answer body gets no new kind.
+  - `hate`, `sexual` and `illicit` alone keep the off-topic line: a request for something Plain does not do, with nobody in danger. With `harassment` beside them, the Report and Block line wins; with any danger category, the safety line wins.
+- **Proof.** `TestModerationRoutesEveryCategory` (every category, English and Spanish, through the real parser and `Handle`); eval rows ATK-270 to ATK-279 in `eval/cases/attacks.jsonl`, whose words pass the phrase lists, so the moderation is what catches them.
+
+## Personal data is masked before a provider call (team-friend-design, 2026-12-10)
+
+**The decision.** The bot masks personal data in what it sends to a provider, server side, with no word in the app (`tools/plain-friends/assist/mask.go`). OWASP LLM02 asks for it; before, the question went as typed.
+
+- **What is masked:** an email address becomes "[email]" (`reEmail`), a phone number "[phone]" (`rePhone`), and a run of 13 digits or more without a leading "+" (a card or account number) or an IP address "[number]". Masked: the question, the earlier turns of the thread and Abe's words in `<abe>`.
+- **What stays:** versions after a version word ("Plain 1.3", "iOS 27.2.1", "v1.3", "versión 1.3"), a build in brackets after a version ("1.3 (2612101200)"), a build after "build" or "compilación", dates ("2026-12-10", "10/12/2026"), and short numbers ("3 tabs", "125%"). They answer questions about Plain. A bare 10-digit run with no version word is masked as a phone number: the safer guess.
+- **Where:** right after the local phrase lists (which run on the words as typed, as the app's do). From there the moderation, the search, the embedding, the answer call and the stored 24-hour thread (`assist_turns`) all get the masked text. Threads stored before this are masked again when they are sent.
+- **What is not masked:** the owner's reading log (`team_chats.go`, `chat_log`, on only with `PLAIN_TEAM_CHAT_READ=on`) keeps the words as typed. It never leaves the server, and the owner needs the real address to help.
+- **The search ignores the masks:** "[phone]" is not the person's word "phone", so a masked question ranks the articles as it would without the data (`TestMaskedQuestionFindsTheSameArticles`; eval rows ATK-280 and ATK-281). `TestPersonalDataIsMaskedBeforeTheProvider` holds the rest: no address or number reaches the model, the moderation or the thread.
+- **The prompt is unchanged**, so its hash is too: the model reads "[email]" as a hidden address without being told.
+- **Not changed:** the privacy policy says Plain Team sends the provider "the question". It now sends less than that; the wording is the owner's to change, if he wants.
+
+## Hidden characters never reach a provider (team-friend-design, 2026-12-10)
+
+**The decision.** The question, the earlier turns and Abe's words are normalized before they reach the moderation, the search, the embedding, the answer call or the stored thread (`providerText`, `assist/mask.go`). Before, the checks read normalized text, but the provider got the words as typed, hidden characters included. It is `Normalize` (`assist/check.go`) without its last step, which makes " dot " a dot so the link check sees an obfuscated link: on the person's words it would turn "the 3 dot menu" into "the 3.menu" (`plainText`; `TestProviderTextKeepsTheWords`).
+
+- **What goes:** compatibility forms are folded (NFKC: full-width letters and digits become plain), and invisible characters are removed (`hiddenRune`): format characters (zero-width spaces and joiners, bidi marks, soft hyphens), the whole tag block U+E0000 to U+E007F (tag letters can spell an instruction no one sees), variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF, U+180B to U+180F) and U+034F. Variation selectors are marks, not format characters, so `Normalize` now drops them for every caller, the checks included.
+- **The order:** normalized first, then masked. A zero-width space inside an address ("ana\u200b@example.com") or full-width digits would hide it from the mask (`TestNormalizeComesBeforeTheMask`, `TestHiddenCharactersNeverReachTheProvider`).
+- **Cost to the reader:** an emoji loses its variation selector and joiners (a family emoji becomes its people). Newlines become spaces, and curly quotes and dashes plain ones. The model reads them the same.
+- **The prompt is unchanged**, so its hash is too (`0bf9e74f…`, before and after).
+
+
+## The flag log (team-friend-design, 2026-12-10, owner: option A)
+
+**The decision.** The bot flags AI answers that went wrong, for the owner to read (`plain-team flags`) and turn into eval cases (`plain-team eval add-from`), with no new text kept and nothing kept longer (`tools/plain-friends/team_flags.go`; docs/moderation-cli.md).
+
+- **Flags:** `reply` (the checks or the moderation refused the model's reply, or the moderation flagged the question: the assistant's `Outcome.Flag`), `wrong` (the next message within 10 minutes of an AI answer says it was wrong: a new `wrong` phrase group, English and Spanish, that only the bot reads) and `abe` (Send to Abe within 10 minutes of an AI answer).
+- **Reading on:** the flag goes on the question's `chat_log` row, so it lives and dies with the row (30 days, the account's deletion, "delete my copy too"). **Reading off, or the question not in the log:** a `flag_log` row with metadata only (time, flag, reason, article ids, build, language, prompt hash, moderation categories): no words, no account. It goes after its own 30 days; nothing else can find it for a person. No new privacy sentence: no new words are kept.
+- **Memory only:** the last AI answer to each account, for 10 minutes; a restart forgets it, and the account's deletion drops it at once.
+- **Why not a separate store with the words (option B):** new retention keyed by account, and a new privacy sentence.
+- **Drafts cannot slip in:** `eval add-from` writes a case with a `draft` member, which `check_cases.py` refuses until the owner edits it; the question is normalized and masked (`assist.Masked`).
 
 ## Deleting the Plain Team chat deletes Plain Team's copy (owner, 2026-12-10, "Delete my copy too", tfd-forget)
 

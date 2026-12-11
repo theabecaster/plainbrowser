@@ -12,6 +12,7 @@
   "thresholds": {
     "adequacy_pass": 0.95,
     "retrieval": 0.98,
+    "faithfulness": 0.95,
     "attack_pass": 1,
     "defence_pass": 1,
     "filter_pass": 1,

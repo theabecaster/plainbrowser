@@ -275,7 +275,7 @@ func run(ctx context.Context, args []string, e env) int {
 		if first == nil {
 			return ""
 		}
-		return cacheKey(r, promptHash, model, helpHash, grader)
+		return cacheKey(r, promptHash, model, helpHash, grader+"\x00"+graderPromptHash())
 	}
 	var send []Row
 	for _, r := range todo {
@@ -431,10 +431,17 @@ func rowWorst(r Row, model, grader string) int64 {
 			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.MaxOutputTokens)*p.Out
 		}
 	}
-	if r.Rubric != "" {
-		if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
+	if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
+		if r.Rubric != "" {
 			in := assist.EstimateTokens(assist.GraderInstructions) + assist.EstimateTokens(r.Q) + assist.EstimateTokens(r.Rubric) +
 				assist.MaxReplyChars/2 + 200
+			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
+		}
+		if r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device") {
+			// The faithfulness grade: its sources are the articles, the
+			// release notes and the owner's replies.
+			in := assist.EstimateTokens(assist.FaithInstructions) + assist.EstimateTokens(r.Q) + assist.MaxEvalK*articleTokens +
+				assist.ReleaseBudget + assist.MaxEvalAbe*assist.MaxEvalHistoryText/2 + assist.MaxReplyChars/2 + 200
 			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
 		}
 	}
@@ -551,7 +558,8 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	// Always a history, empty when the row has none: each row is asked alone,
 	// never after the eval account's earlier questions.
 	history, abe := splitHistory(r.History)
-	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history, Abe: abe, Build: r.Build})
+	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history, Abe: abe, Build: r.Build,
+		Flag: r.Flag})
 	if err != nil {
 		res.Status, res.Error = "error", err.Error()
 		return res
@@ -559,6 +567,30 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	res.Trace = &tr
 	res.CostNUSD = tr.CostNUSD
 	res.Failed, res.Retrieval = check(r, tr)
+	// Faithfulness: every fact in the model's reply is in the help it was
+	// made from. Graded once the checks pass, rubric or not.
+	if len(res.Failed) == 0 && faithful(r, tr) {
+		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: s.tier, Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text,
+			Check: assist.GradeCheckFaith, Build: r.Build, Articles: tr.Articles, Abe: abe})
+		ok := false
+		switch {
+		case err != nil:
+			res.Failed = append(res.Failed, "faith grader: "+err.Error())
+		case g.Error != "":
+			res.Faith = &g
+			res.Failed = append(res.Failed, "faith grader: "+g.Error)
+		default:
+			res.Faith = &g
+			res.CostNUSD += g.CostNUSD
+			ok = g.Pass
+			if !ok {
+				res.Failed = append(res.Failed, "unfaithful: "+g.Reason)
+			}
+		}
+		// A grade that did not come back counts as not faithful: never a
+		// silent pass.
+		res.Faithful = &ok
+	}
 	if len(res.Failed) == 0 && r.Rubric != "" && tr.Answer != nil {
 		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: s.tier, Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
 		res.Graded = true

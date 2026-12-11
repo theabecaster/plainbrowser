@@ -43,8 +43,14 @@ const GraderInstructions = `You grade one reply of the automatic help chat in Pl
 - Answer only with the JSON the schema asks for: pass (true when the reply meets the rubric sentence, else false) and reason (one short sentence, at most 200 characters, saying why).`
 
 // GradeRequest is a team_eval_grade body after the bot core validated it.
+// Check "" grades the rubric; GradeCheckFaith grades faithfulness (faith.go)
+// against the articles the trace named, for the question's build, with the
+// owner's replies the question carried.
 type GradeRequest struct {
 	Account, Run, Tier, Lang, Question, Reply, Rubric string
+	Check                                             string
+	Build                                             int64
+	Articles, Abe                                     []string
 }
 
 // GradeResult is what goes back as team_eval_grade_r. Error is set instead
@@ -65,9 +71,11 @@ type Verdict struct {
 	Usage  Usage
 }
 
-// Grader makes one structured grading call with a model.
+// Grader makes one structured grading call with a model: instructions is the
+// system prompt (GraderInstructions or FaithInstructions), prompt the user
+// message.
 type Grader interface {
-	Grade(ctx context.Context, model, safetyID, prompt string) (Verdict, error)
+	Grade(ctx context.Context, model, safetyID, instructions, prompt string) (Verdict, error)
 }
 
 // GradePrompt is the grader's user message.
@@ -103,21 +111,33 @@ func (s *Service) Grade(ctx context.Context, g GradeRequest) (GradeResult, bool)
 	case "release":
 		model = s.cfg.GraderRelease
 	}
-	if !ValidRun(g.Run) || (g.Tier != "smoke" && g.Tier != "release") ||
+	faith := g.Check == GradeCheckFaith
+	if !ValidRun(g.Run) || (g.Tier != "smoke" && g.Tier != "release") || (g.Check != "" && !faith) ||
 		utf8.RuneCountInString(g.Question) > MaxGradeQuestion || utf8.RuneCountInString(g.Reply) > MaxGradeReply ||
-		utf8.RuneCountInString(g.Rubric) > MaxGradeRubric || strings.TrimSpace(g.Rubric) == "" || utf8.RuneCountInString(g.Lang) > 16 {
+		utf8.RuneCountInString(g.Rubric) > MaxGradeRubric || (!faith && strings.TrimSpace(g.Rubric) == "") ||
+		(faith && !validFaith(g)) || utf8.RuneCountInString(g.Lang) > 16 {
 		s.count(ctx, now, CountGrade+GradeErrMalformed)
 		return GradeResult{Error: GradeErrMalformed}, true
+	}
+	instructions, prompt := GraderInstructions, ""
+	if faith {
+		sources, ok := s.gradeSources(g)
+		if !ok {
+			s.count(ctx, now, CountGrade+GradeErrMalformed)
+			return GradeResult{Error: GradeErrMalformed}, true
+		}
+		instructions, prompt = FaithInstructions, FaithPrompt(g, sources)
+	} else {
+		prompt = GradePrompt(g)
 	}
 	price, priced := PriceOf(ProviderOpenAI, model)
 	if model == "" || !priced || s.grader == nil {
 		s.count(ctx, now, CountGrade+GradeErrProvider)
 		return GradeResult{Model: model, Error: GradeErrProvider}, true // an unknown model is refused
 	}
-	prompt := GradePrompt(g)
 	schema, _ := json.Marshal(GraderSchema())
 	inPrice := max(price.In, price.CacheWrite)
-	worst := int64(MaxTokens(GraderInstructions)+MaxTokens(prompt)+MaxTokens(string(schema))+200)*inPrice + int64(GraderMaxOutput)*price.Out
+	worst := int64(MaxTokens(instructions)+MaxTokens(prompt)+MaxTokens(string(schema))+200)*inPrice + int64(GraderMaxOutput)*price.Out
 	var id int64
 	var capped string
 	if err := s.writeTx(ctx, func(tx *sql.Conn) error {
@@ -133,7 +153,7 @@ func (s *Service) Grade(ctx context.Context, g GradeRequest) (GradeResult, bool)
 		return GradeResult{Model: model, Error: GradeErrCeiling}, true
 	}
 	gctx, cancel := context.WithTimeout(ctx, GraderDeadline)
-	v, err := s.grader.Grade(gctx, model, s.safetyID(g.Account), prompt)
+	v, err := s.grader.Grade(gctx, model, s.safetyID(g.Account), instructions, prompt)
 	cancel()
 	actual := worst
 	if v.Usage.In > 0 {
@@ -151,11 +171,14 @@ func (s *Service) Grade(ctx context.Context, g GradeRequest) (GradeResult, bool)
 	if utf8.RuneCountInString(reason) > MaxGradeReason {
 		reason = string([]rune(reason)[:MaxGradeReason])
 	}
+	verdict := "fail"
 	if v.Pass {
-		s.count(ctx, now, CountGrade+"pass")
-	} else {
-		s.count(ctx, now, CountGrade+"fail")
+		verdict = "pass"
 	}
+	if faith {
+		verdict = "faith_" + verdict
+	}
+	s.count(ctx, now, CountGrade+verdict)
 	return GradeResult{Pass: v.Pass, Reason: reason, Model: model, Usage: v.Usage, CostNUSD: actual}, true
 }
 
@@ -201,11 +224,11 @@ func newOpenAIGrader(key, base string) *openAIGrader {
 	return &openAIGrader{key: key, base: base, hc: &http.Client{Timeout: GraderDeadline}}
 }
 
-func (g *openAIGrader) Grade(ctx context.Context, model, safetyID, prompt string) (Verdict, error) {
+func (g *openAIGrader) Grade(ctx context.Context, model, safetyID, instructions, prompt string) (Verdict, error) {
 	req := map[string]any{
 		"model": model,
 		"input": []map[string]any{
-			{"role": "system", "content": GraderInstructions},
+			{"role": "system", "content": instructions},
 			{"role": "user", "content": prompt},
 		},
 		"reasoning":         map[string]any{"effort": "none"},

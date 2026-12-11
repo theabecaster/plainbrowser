@@ -79,37 +79,33 @@ final class HomeScreenTests: XCTestCase {
         let icons = springboard.icons.matching(identifier: unique)
         XCTAssertTrue(icons.firstMatch.waitFor(timeout: 8), "the icon is on the Home Screen")
         // What the icon opens is the system's (a web app of its own, with the default on): shown,
-        // not asserted. A new icon lands on the last Home Screen page.
+        // not asserted. A new icon lands on the last Home Screen page, so a swipe toward the last
+        // page never passes it (on that page it only bounces). A swipe starts only once SpringBoard
+        // is idle, and waits for that again after it: the zoom home, the scroll to the icon's page
+        // and the icon's bounce in have ended before the icon is asked whether it can be hit. Asked
+        // during them, SpringBoard gives the new icon a zero frame, or one growing half off the
+        // screen's edge, and `isHittable` records "Activation point invalid" instead of answering
+        // (both failures of 2026-12-10).
         let icon = icons.firstMatch
-        var onScreen = iconSettledOnScreen(icon)
-        for _ in 0..<3 where !onScreen {
+        var hittable = false
+        for _ in 0..<3 where !hittable {
             springboard.swipeLeft()
-            onScreen = iconSettledOnScreen(icon)
+            hittable = isWholeOnScreenAndHittable(icon)
         }
-        XCTAssertTrue(onScreen, "the icon comes to rest on a Home Screen page")
-        if icon.isHittable {
-            attachMainScreen("icon")
-            icon.tap()
-            // The web app loads the page on its own (a capture's pacing).
-            pause(6)
-            attachMainScreen("after-icon")
-        }
+        XCTAssertTrue(hittable, "the icon can be tapped on the last Home Screen page")
+        attachMainScreen("icon")
+        icon.tap()
+        // The web app loads the page on its own (a capture's pacing).
+        pause(6)
+        attachMainScreen("after-icon")
     }
 
-    /// Waits until SpringBoard has placed `icon`: a frame that is not empty and has not moved for
-    /// half a second (the zoom home, the scroll to the icon's page and its bounce in have ended),
-    /// then says whether it lies wholly on the screen. While those run SpringBoard reports the new
-    /// icon with a zero frame, or growing half off the edge, and `isHittable` then records a
-    /// failure ("Activation point invalid") instead of answering (2026-12-10: both failures).
-    private func iconSettledOnScreen(_ icon: XCUIElement) -> Bool {
-        var still: (frame: CGRect, since: Date)?
-        let settled = waitUntil(timeout: 15) {
-            let frame = icon.exists ? icon.frame : .null
-            guard !frame.isEmpty else { still = nil; return false }
-            if still?.frame != frame { still = (frame, Date()) }
-            return Date().timeIntervalSince(still!.since) >= 0.5
-        }
-        return settled && springboard.frame.contains(still!.frame)
+    /// Whether `icon` lies wholly on the screen and SpringBoard can hit it. The frame comes
+    /// first: `isHittable` on a zero frame, or one partly off the screen, records a failure
+    /// instead of answering false.
+    private func isWholeOnScreenAndHittable(_ icon: XCUIElement) -> Bool {
+        let frame = icon.frame
+        return !frame.isEmpty && springboard.frame.contains(frame) && icon.isHittable
     }
 
     func testAPrivateTabDoesNotOfferIt() throws {

@@ -1869,6 +1869,25 @@ Answers from nothing held went from 8 to 7: each stored leave now writes its cut
 round-7 time ghosts are clamped to server now − 2 (they are only compared as "more than a tick
 ago"), so equal states stay equal for the search.
 
+**Results, round 8 (2026-12-11, tier 1 only; the slow tier is still owed).** Commit e83407104 (log
+`runs/t1-e83407104.log`). Every property held in every scenario, the round-8 ones included
+(`pushedTimeFromServer`, a cut acting when learned, a journal tap lost at sign-out, a read across
+zero). Every interleaving searched completely, from nothing held, held, p0 In and both In:
+- Answers: 7, 8, 6 and 6.
+- Reminders: 6, 7, 6 and 6.
+- Cards: 6 from every seed, with C14 (f) both ways.
+- People: 7, 8, 7 and 7, both ways.
+- Members, failures and suspension: 6 from every seed, both ways.
+- The sender's phone: 8, 8, 6 and 6.
+- Void: 10 from every seed.
+- Modified client (L7, L8): changes without a server part 8, 9, 8 and 8; server end later 8, 10,
+  8 and 8; server end earlier 8, 10, 8 and 8; with 1,000 random walks of 60 events per seed.
+Random walks as round 6. `tablesMatchPlan` and `coverage` pass; coverage reaches the round-8
+orderings (`G11.leaveCutAtStore`, `signOut.journalTapLost`, `13.7.readCrossesZero`). R5: design 0
+fails `noCardAfterCant`, as it must; design 1 holds to 8, 8, 7 and 7; design 2 to 7, 7, 6 and 6.
+Reminders from nothing held and members from held went from 7 to 6: a read may now cross a tick.
+The run took 3,543 s on test Mac 2 (about 250 s on the local slot).
+
 ### 13.9 When no Plain process runs at the moment that matters (2026-12-10)
 
 A wrong ring and a card that still offers buttons after zero have one cause: the change is known,

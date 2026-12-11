@@ -282,7 +282,7 @@ cleanup_remote() {
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
 }
-trap '{ [[ -n ${sleeper:-} ]] && kill $sleeper; } 2>/dev/null || true; cleanup_remote; rm -rf $tmp' EXIT
+trap 'cleanup_remote; rm -rf $tmp' EXIT
 trap 'exit 130' INT TERM
 
 run=""
@@ -297,18 +297,18 @@ print "ci: run https://github.com/$repo/actions/runs/$run"
 # 600). Every lane shares the account's 5,000 API calls an hour, and `gh run watch --interval 30`
 # spent them fast enough to run them out (2026-12-10, 20:55). A failed call (an API error, a 503)
 # is only a missed look: the next poll tries again. The verdict is the run's conclusion.
-# The sleep runs in the background and is waited for, so an interrupt ends the script at once
-# (zsh runs a trap only after a foreground command ends). The watch stops 7 h after it began
-# (by the clock, each sleep cut to what is left): a run still not completed then may only be
+# The pause is zsh's own `zselect` (no child process to leave behind), which an interrupt ends
+# at once: an external `sleep` held zsh's trap until it ended. The watch stops 7 h after it began
+# (by the clock, each pause cut to what is left): a run still not completed then may only be
 # queued, not stuck, so it and its branch are kept, never cancelled, and the script fails.
 # (`run_status`: zsh's own `status` is read-only.)
-zmodload zsh/datetime
-run_status="" sleeper="" deadline=$(( EPOCHSECONDS + 25200 ))
-while (( EPOCHSECONDS < deadline )); do
-  sleep $(( poll < deadline - EPOCHSECONDS ? poll : deadline - EPOCHSECONDS )) &
-  sleeper=$!
-  wait $sleeper
-  sleeper=""
+zmodload zsh/datetime zsh/zselect
+run_status="" deadline=$(( EPOCHSECONDS + 25200 ))
+while true; do
+  left=$(( deadline - EPOCHSECONDS ))
+  (( left > 0 )) || break
+  # In hundredths of a second; it returns 1 when the time is up, the normal end.
+  zselect -t $(( (poll < left ? poll : left) * 100 )) || true
   run_status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || run_status=""
   [[ $run_status == completed ]] && break
 done

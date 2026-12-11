@@ -405,9 +405,9 @@ final class MessagesCaptureTests: XCTestCase {
         row.tap()
         let title = app.descendants(matching: .any)["chat.title"].firstMatch
         XCTAssertTrue(title.waitFor(timeout: 10))
-        XCTAssertTrue(title.label.contains("Hasn't accepted yet"), "the header says the request waits: \(title.label)")
+        XCTAssertTrue(title.label.contains(L("Hasn't accepted yet")), "the header says the request waits: \(title.label)")
         let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
-        let held = own.matching(NSPredicate(format: "label CONTAINS %@", "Sends when Gabriela accepts"))
+        let held = own.matching(NSPredicate(format: "label CONTAINS %@", LF("Sends when %@ accepts", "Gabriela")))
         XCTAssertTrue(held.firstMatch.waitFor(timeout: 10), "what waits says so")
         XCTAssertEqual(held.count, 2, "the text and the photo both wait")
         XCTAssertEqual(own.matching(NSPredicate(format: "label CONTAINS %@", "Not sent")).count, 0, "nothing reads as failed")
@@ -430,7 +430,7 @@ final class MessagesCaptureTests: XCTestCase {
         let delivered = own.matching(NSPredicate(format: "label CONTAINS %@", "Delivered")).firstMatch
         XCTAssertTrue(delivered.waitFor(timeout: 10), "accepted: what waited went")
         XCTAssertEqual(held.count, 0, "nothing waits any more")
-        XCTAssertFalse(title.label.contains("Hasn't accepted yet"), "the header's line is gone: \(title.label)")
+        XCTAssertFalse(title.label.contains(L("Hasn't accepted yet")), "the header's line is gone: \(title.label)")
         pause(1)
         shot("pending-request-accepted")
         app.terminate()

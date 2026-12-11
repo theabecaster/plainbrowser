@@ -49,7 +49,10 @@ final class ImportCaptureTests: XCTestCase {
         app.buttons["import.start"].tap()
         let result = app.descendants(matching: .any).matching(identifier: "import.result").firstMatch
         XCTAssertTrue(result.waitFor(timeout: 10))
-        XCTAssertTrue(result.label.contains("Added 2 favorites, 3 history pages, and 1 reading list page."), result.label)
+        XCTAssertTrue(
+            testLanguage.isEmpty ? result.label.contains("Added 2 favorites, 3 history pages, and 1 reading list page.") : result.label.contains(LPrefix("Added %@.")),
+            result.label
+        )
         attachEveryScreen("\(prefix)-done")
     }
 
@@ -71,7 +74,7 @@ final class ImportCaptureTests: XCTestCase {
         app.buttons["import.start"].tap()
         let again = app.descendants(matching: .any).matching(identifier: "import.result").firstMatch
         XCTAssertTrue(again.waitFor(timeout: 10))
-        XCTAssertTrue(again.label.contains("Everything in this file is already in Plain."), again.label)
+        XCTAssertTrue(again.label.contains(L("Everything in this file is already in Plain.")), again.label)
         app.buttons["BackButton"].tap()
         app.buttons["Done"].firstMatch.tap()
 

@@ -200,7 +200,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         app.closeSearchSheet()
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 3))
-        XCTAssertTrue(pill.label.hasPrefix("Private"), "a private tab opened: \(pill.label)")
+        XCTAssertTrue(pill.label.hasPrefix(L("Private Address")), "a private tab opened: \(pill.label)")
     }
 
     /// More's open, ten times on an ordinary page: `pageSheet.show` (the tap to the sheet at rest)

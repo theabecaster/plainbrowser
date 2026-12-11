@@ -197,7 +197,7 @@ final class CaptureTests: XCTestCase {
         app.launch()
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/b") + "\n")
-        let allow = app.alerts.buttons["Allow"]
+        let allow = app.alerts.buttons[L("Allow")]
         if allow.waitFor(timeout: 8) {
             pause(1)
             attachEveryScreen("e4-permission")
@@ -1733,7 +1733,7 @@ extension CaptureTests {
 
     /// Taps the close button at the trailing end of the tab on screen.
     private func stripOnBandCloseFocused(_ app: XCUIApplication) {
-        guard let tab = stripOnBandStripTabs(app).first(where: { ($0.value as? String) == "Selected" }) else { return }
+        guard let tab = stripOnBandStripTabs(app).first(where: { ($0.value as? String) == L("Selected") }) else { return }
         tab.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -20, dy: 0)).tap()
     }
 

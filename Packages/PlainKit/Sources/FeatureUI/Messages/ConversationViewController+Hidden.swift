@@ -173,17 +173,26 @@ extension ConversationViewController {
         withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor, all: true, elsewhere: alsoLoaded) }
     }
 
-    /// The chat's gallery tells how each hidden-or-not item it has loaded stands now (`isHidden`:
-    /// its mark as the store has it, or `ChatSummary.hiddenMessageIDs`; `carriesMedia`): one this
-    /// visit showed that was hidden again since covers again, and one no longer hidden stops
-    /// keeping the chat open. Call it whenever the gallery reads its items.
+    /// The chat's gallery tells how every item it has loaded stands now (`isHidden`: its mark as
+    /// the store has it, or `ChatSummary.hiddenMessageIDs`; `carriesMedia`), the whole set each
+    /// time it reads them, and an empty one when it closes: one this visit showed that was hidden
+    /// again since, or that is gone, covers again with its quotes here, and one no longer hidden
+    /// stops keeping the chat open.
     func noteGalleryItems(_ items: [(id: UUID, isHidden: Bool, carriesMedia: Bool)]) {
         let hides = hidesMedia
+        let raw = model.messages(in: conversationID)
         // Those loaded here are the history's own to judge (`coverRehidden`).
-        let loaded = Set(model.messages(in: conversationID).lazy.map(\.id))
-        hiddenVisit.noteElsewhere(items.filter { !loaded.contains($0.id) }.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) })
-        if !hiddenAsking { hiddenVisit.closeIfNothingShows(model.messages(in: conversationID), hidesMedia: hides) }
-        updateHiddenHeader()
+        let loaded = Set(raw.lazy.map(\.id))
+        let gone = hiddenVisit.noteElsewhere(
+            items.filter { !loaded.contains($0.id) }.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) }, loadedHere: loaded
+        )
+        if !gone.isEmpty {
+            // Quotes of them here read "Hidden message" again, and anything open of them closes.
+            revoke(gone, quoting: gone, animated: isShowing && view.window != nil)
+            measure(shownMessages(), width: columnWidth)
+        }
+        if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
+        updateHiddenHeader(raw)
     }
 
     /// Hide: covered at once, here and on the account's other devices. No ask: covering never

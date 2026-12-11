@@ -68,6 +68,23 @@ import Testing
         #expect(!visit.mayShow, "nothing hidden shows any more")
     }
 
+    /// A gallery item shown by Show All that is gone (unsent, deleted, the gallery closed) is
+    /// shown no more and keeps nothing open; the header says Hide Again while a gallery item
+    /// shows, even with nothing hidden loaded here (Codex rounds 41 and 42).
+    @Test func aGoneGalleryItemEndsItsGrantAndTheHeaderFollowsTheGallery() {
+        var visit = HiddenVisit()
+        visit.confirm()
+        let item = UUID(), other = UUID()
+        visit.showElsewhere([item])
+        visit.noteElsewhere([(item, false, true), (other, false, false)])
+        #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .hideAgain)
+        #expect(visit.noteElsewhere([(other, false, false)]) == [item])
+        #expect(!visit.shown.contains(item))
+        visit.closeIfNothingShows([], hidesMedia: true)
+        #expect(!visit.mayShow, "nothing hidden shows: the next show asks")
+        #expect(visit.headerAction([Self.text("plain", hidden: false)], hidesMedia: true) == .none)
+    }
+
     @Test func eachChangeIsSignalledOnceWithWhatItWas() {
         let loaded = [Self.text("b"), Self.text("c")]
         let state = HiddenVisitState()

@@ -146,14 +146,17 @@ nonisolated struct HiddenVisit: Equatable {
         shownElsewhere.formUnion(ids)
     }
 
-    /// What reads messages outside this history (the gallery) tells how each it has loaded is
-    /// hidden now (`marked`: its mark as the store has it; `byChat`: carrying media under Hide
-    /// Media). A shown one hidden since it was first told (a Hide on another device after an
-    /// Unhide, Hide Media turned on) covers again, as `coverRehidden` does here; one no longer
-    /// hidden stops keeping the chat open. Returns those covered again (Codex round 39).
+    /// What reads messages outside this history (the gallery) tells how every item it has
+    /// loaded and that is not loaded here is hidden now (`marked`: its mark as the store has it;
+    /// `byChat`: carrying media under Hide Media); the whole set each time. A shown one hidden
+    /// since it was first told (a Hide on another device after an Unhide, Hide Media turned on)
+    /// covers again, as `coverRehidden` does here; one no longer hidden stops keeping the chat
+    /// open; one shown from there and no longer among them (unsent, deleted, the gallery closed)
+    /// is shown no more. Returns those no longer shown (Codex rounds 39, 41, 42).
     @discardableResult
-    mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)]) -> Set<UUID> {
-        var again = Set<UUID>()
+    mutating func noteElsewhere(_ items: [(id: UUID, marked: Bool, byChat: Bool)], loadedHere: Set<UUID> = []) -> Set<UUID> {
+        let told = Set(items.map(\.id))
+        var again = shownElsewhere.subtracting(told).subtracting(loadedHere)
         for item in items where shown.contains(item.id) {
             let marked = marks[item.id] ?? item.marked
             if let was = shownWasHidden[item.id], (marked && !was.marked) || (item.byChat && !was.byChat) {
@@ -164,7 +167,9 @@ nonisolated struct HiddenVisit: Equatable {
             if marked || item.byChat { shownElsewhere.insert(item.id) } else { shownElsewhere.remove(item.id) }
         }
         shown.subtract(again)
+        // Paged into the history since: the history judges them from now on.
         shownElsewhere.subtract(again)
+        shownElsewhere.subtract(loadedHere)
         for id in again { shownWasHidden[id] = nil }
         return again
     }
@@ -253,8 +258,9 @@ nonisolated struct HiddenVisit: Equatable {
     }
 
     func headerAction(_ messages: [ChatMessage], hidesMedia: Bool) -> HeaderAction {
-        guard messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) else { return .none }
-        return showsHidden(messages, hidesMedia: hidesMedia) ? .hideAgain : .showAll
+        // Something hidden shows, here or in the chat's gallery: Hide Again (Codex round 41).
+        if showsHidden(messages, hidesMedia: hidesMedia) { return .hideAgain }
+        return messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) ? .showAll : .none
     }
 }
 

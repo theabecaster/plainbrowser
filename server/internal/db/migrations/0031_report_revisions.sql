@@ -216,16 +216,18 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER ops_log_moved AFTER INSERT ON ops_log FOR EACH ROW EXECUTE FUNCTION ops_log_moved();
 CREATE TRIGGER accounts_ban_changed AFTER UPDATE OF banned_at, ban_rule ON accounts FOR EACH ROW
     WHEN (OLD.banned_at IS DISTINCT FROM NEW.banned_at OR OLD.ban_rule IS DISTINCT FROM NEW.ban_rule) EXECUTE FUNCTION target_changed();
--- A ban or unban of an account whose row is gone (deleted: its tombstones
--- and the bucket's object are its ban) is a change of its ban too, by
--- either build (review 93-1), so the account's generation moves with it;
--- a live account's row counts its own (accounts_ban_changed).
+-- Every ban or unban record is a change of the account's ban, by either
+-- build, so the account's generation moves with it: of an account whose row
+-- is gone (deleted: its tombstones and the bucket's object are its ban,
+-- review 93-1), and of a live one too, whose row may not change (the
+-- previous build bans a banned account again on another report with the
+-- same rule: the same banned_at and ban_rule, a new record and object,
+-- review 112-1). This build writes the record before the decision, so its
+-- own decision notes the count after it.
 CREATE FUNCTION sanction_counted() RETURNS trigger AS $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = NEW.account_id) THEN
-        INSERT INTO target_changes (target, n, last) VALUES ('b:' || NEW.account_id, 1, 'update')
-        ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = 'update';
-    END IF;
+    INSERT INTO target_changes (target, n, last) VALUES ('b:' || NEW.account_id, 1, 'update')
+    ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = 'update';
     RETURN NULL;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER sanctions_counted AFTER INSERT ON sanctions FOR EACH ROW EXECUTE FUNCTION sanction_counted();

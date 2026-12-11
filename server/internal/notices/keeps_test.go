@@ -81,6 +81,10 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 			oldWrite := func(state string) {
 				e.oldState(c, state)
 				if state == "visible" {
+					// The previous build's restore closes the open reports
+					// with no_action and logs it (review 112-3).
+					e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE comment_id = $1 AND state = 'open'`, c, e.clock.Now())
+					e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now(), c.String())
 					wrote = time.Time{}
 					return
 				}

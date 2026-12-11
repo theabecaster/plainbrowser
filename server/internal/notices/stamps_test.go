@@ -118,6 +118,13 @@ func TestATokenMovesWithEveryWrite(t *testing.T) {
 					}
 					return true
 				}},
+				// The previous build's ban of a banned account, on another
+				// report with the same rule: a new record, no change to the
+				// row (review 112-1).
+				{"the previous build bans the banned account again", isBanned, func() bool {
+					e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) SELECT id, 'ban', ban_rule, $2 FROM accounts WHERE id = $1`, ana.id, e.clock.Now())
+					return true
+				}},
 				{"a ban decision's state is written alone", func() bool { return ended(ofBan, ana.id) }, func() bool { return flip(ofBan, ana.id) }},
 				{"retention deletes an ended ban decision", func() bool { return ended(ofBan, ana.id) }, func() bool { return drop(ofBan, ana.id) }},
 				// Only once there is something to forget: a count or a decision.

@@ -88,6 +88,17 @@ func BackfillDecisions(ctx context.Context, pool interface {
 			if err != nil {
 				return err
 			}
+			// The account's row first (FOR SHARE, as a report takes it):
+			// one Delete Account removed meanwhile took its decisions with
+			// it, and gets no guard back (review 112-2).
+			var one int
+			err = tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, account).Scan(&one)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 			if err := guard(ctx, tx, account); err != nil {
 				return err
 			}

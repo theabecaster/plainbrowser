@@ -791,8 +791,12 @@ public final class TabStore {
     /// (rule 3 of `settleSplits` still brings it when one of them is on screen). Refused (false)
     /// when the two can't be a split (one tab, another window, another mode or profile: D9), one
     /// of them is in a split already, or they are another profile's than the window's (F14).
+    /// `id`: the split's identity, kept when a split moves to another store (`adoptPrivateTabs`),
+    /// so a menu opened on it still acts on it.
     @discardableResult
-    public func pair(_ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool) -> Bool {
+    public func pair(
+        _ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool, id: UUID = UUID()
+    ) -> Bool {
         guard let index = windowIndex(window), canPair(left, right, in: window), let entry = tabs[left], let other = tabs[right],
               windows[index].split(of: left) == nil, windows[index].split(of: right) == nil,
               entry.isPrivate || entry.profileID == windows[index].profileID else { return false }
@@ -812,7 +816,7 @@ public final class TabStore {
         fallbackTabIDs.remove(left)
         fallbackTabIDs.remove(right)
         let half = focused == 1 ? 1 : 0
-        let split = TabSplit(tabs: [left, right], focused: half)
+        let split = TabSplit(id: id, tabs: [left, right], focused: half)
         windows[index].splits.append(split)
         if show {
             let focusedTab = half == 1 ? right : left
@@ -845,7 +849,7 @@ public final class TabStore {
             restorePrivateTabs([entry], in: home ?? window)
         }
         for split in earlyWindow.splits where split.tabs.count == 2 && split.tabs.allSatisfy({ early.tabs[$0]?.isPrivate == true }) {
-            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false)
+            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false, id: split.id)
         }
         if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
     }

@@ -321,9 +321,11 @@ public final class AppTabs {
         }
         let madeProfiles = before.profiles.filter { profile in !session.profiles.contains { $0.id == profile.id } }
         session.profiles += madeProfiles
-        // A profile renamed meanwhile keeps its new name: the user's latest word.
+        // A profile renamed meanwhile keeps its new name: the user's latest word. So does one that
+        // came while unread (iCloud sync, then perhaps renamed here): its name is newer than the
+        // saved one, written by an earlier launch.
         var renamedProfiles = false
-        for profile in before.profiles where freshProfileNames[profile.id].map({ $0 != profile.name }) ?? false {
+        for profile in before.profiles where freshProfileNames[profile.id].map({ $0 != profile.name }) ?? true {
             guard let index = session.profiles.firstIndex(where: { $0.id == profile.id }),
                   session.profiles[index].name != profile.name else { continue }
             session.profiles[index].name = profile.name

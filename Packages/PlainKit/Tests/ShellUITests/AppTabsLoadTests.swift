@@ -547,6 +547,54 @@ import WebKit
         #expect(saved.profiles.first { $0.id == Profile.defaultID }?.name == "Home")
     }
 
+    @Test func aSavedProfileNamedWhileUnreadKeepsItsNewName() async throws {
+        let database = try AppDatabase.inMemory()
+        let earlier = AppTabs(database: { database })
+        _ = earlier.claim(saved: nil)
+        await earlier.load()
+        let work = try #require(earlier.store.addProfile(named: "Work"))
+        let school = try #require(earlier.store.addProfile(named: "School"))
+        await earlier.flush()
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        _ = app.claim(saved: nil)
+        await app.load()
+        // iCloud brings both saved profiles under newer names; the user then renames one here.
+        app.applyRemoteProfiles([Profile(id: work, name: "Office"), Profile(id: school, name: "Class")])
+        #expect(app.store.renameProfile(school, to: "Study"))
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        let names = Dictionary(uniqueKeysWithValues: app.store.profiles.map { ($0.id, $0.name) })
+        #expect(names[work] == "Office", "the synced name stays")
+        #expect(names[school] == "Study", "the user's rename stays")
+        await app.store.flush()
+        let saved = try await database.loadTabSession()
+        let savedNames = Dictionary(uniqueKeysWithValues: saved.profiles.map { ($0.id, $0.name) })
+        #expect(savedNames[work] == "Office")
+        #expect(savedNames[school] == "Study")
+    }
+
+    @Test func aPrivateSplitKeepsItsIdentityOnALateRead() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        let left = app.store.open(URL(string: "https://example.com/a"), in: window, isPrivate: true)
+        let right = app.store.open(URL(string: "https://example.com/b"), in: window, isPrivate: true)
+        #expect(app.store.pair(left, right, focused: 0, in: window, show: false))
+        // A menu opened on the split now holds its id (`separateSplit`, `swapSplit`).
+        let split = try #require(app.store.window(window)?.split(of: left))
+        try await makeSessionReadable(database)
+        await app.retryLoad()
+        #expect(app.isLoaded)
+        #expect(app.store.window(window)?.split(of: left)?.id == split.id, "the menu's split is still this one")
+        app.store.separate(split.id, in: window)
+        #expect(app.store.window(window)?.split(of: left) == nil, "Separate Tabs from that menu works")
+    }
+
     @Test func aSaveWhoseTimeRanOutStopsWaitingForASlowWrite() async throws {
         let database = try AppDatabase.inMemory()
         let app = AppTabs(database: { database })

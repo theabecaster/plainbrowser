@@ -290,7 +290,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = MessagesServiceModel(service: .preview(), defaults: defaults)
-        #expect(await model.removeMyName(fromComment: Self.comment))
+        #expect(await model.removeMyName(fromComment: Self.comment, as: model.me.id))
     }
 
     // MARK: Finding 2: the sheet's ties to Messages and to its tab

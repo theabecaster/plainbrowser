@@ -419,11 +419,16 @@ actor MessagesEngine: MessagesBackend {
     /// leaves it alone, so two requests never settle one row against each other.
     var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
     var commentDeleteRun = 0
-    /// Moves on as each Clear History and Data begins, before it suspends: a DELETE whose claim
-    /// was read before it is not sent (`mayDispatchCommentDelete`).
-    var commentClearGeneration = 0
+    /// The Clears of comment mentions (`CommentClearFence`): read by the actor before a request
+    /// leaves, and inside a write's own transaction, so neither can come after a Clear began.
+    let commentClearFence = CommentClearFence()
+    /// Moves on as each Clear History and Data begins, before it removes anything.
+    var commentClearGeneration: Int { commentClearFence.generation }
     /// Clears begun and not yet ended: no DELETE leaves while one runs.
-    var commentClearsRunning = 0
+    var commentClearsRunning: Int { commentClearFence.running }
+    /// Tests run something after a Remove My Name was answered, before its mark is written.
+    var commentRemovalBeforeWrite: (@Sendable () async -> Void)?
+    func setCommentRemovalBeforeWrite(_ work: (@Sendable () async -> Void)?) { commentRemovalBeforeWrite = work }
     /// Deletes that wait for the running Clears to end before they claim their row.
     var commentClearWaiters: [CheckedContinuation<Void, Never>] = []
     /// Tests run something after a Delete's claim committed, before its request may leave.

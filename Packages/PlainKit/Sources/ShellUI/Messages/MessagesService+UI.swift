@@ -150,12 +150,11 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Remove My Name from an incoming mention card (comment mentions, design §1.4): Messages
     /// sends `DELETE /v1/comments/{id}/mention` and, on the server's yes, marks the card, so its
     /// menu no longer offers it. False on any failure: the menu says so and keeps the item.
-    func removeMyName(fromComment comment: UUID) async -> Bool {
-        // The account whose card was tapped, read in the main-actor turn the menu's task starts:
-        // the request goes only while it is still the one signed in.
-        let account = service.account.account?.id
+    func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
         do {
-            try await service.removeMyName(fromComment: comment, as: account)
+            // `account` is the tap's (`me.id`, read in the menu action's own turn): Messages
+            // sends the request only while it is still the one signed in.
+            try await service.removeMyName(fromComment: comment, as: account.uuidString.lowercased())
             return true
         } catch {
             return false

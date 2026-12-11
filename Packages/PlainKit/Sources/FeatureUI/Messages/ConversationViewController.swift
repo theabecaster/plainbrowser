@@ -1513,9 +1513,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let self else { return }
             let signposter = Signposts.signposter
             let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
+            // The account whose card was tapped, read in the tap's own turn: the request goes
+            // only while it is still the one signed in.
+            let account = self.model.me.id
             Task { [weak self] in
                 guard let self else { return }
-                let removed = await self.model.removeMyName(fromComment: mention.comment)
+                let removed = await self.model.removeMyName(fromComment: mention.comment, as: account)
                 signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(removed ? "removed" : "failed", privacy: .public)")
                 guard !removed, self.view.window != nil else { return }
                 let alert = UIAlertController(title: SiteCommentsWording.couldNotRemoveName, message: nil, preferredStyle: .alert)

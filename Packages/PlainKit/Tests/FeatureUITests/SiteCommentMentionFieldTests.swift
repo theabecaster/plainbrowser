@@ -837,6 +837,36 @@ import UIKit
         #expect(client.posts[0].mentioning?.page == nil, "never sent unseen")
     }
 
+    /// Independent round 11 item 1: closing the sheet while Post waited on the daily counts
+    /// cancelled the post: neither the comment nor its cards went. The post is the person's from
+    /// the tap; it goes, a friend at the limit as plain `@handle`.
+    @Test(arguments: [false, true])
+    func row17c_i11_1_closingTheSheetWhilePostWaitsStillPosts(robinAtLimit: Bool) async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        let hold = Hold(), asked = Hold()
+        model.mentionCounts = { _, _ in
+            await asked.open()
+            await hold.wait()
+            return robinAtLimit ? [Self.robinID: FixedChoices.commentMentionsPerFriendPerDay] : [:]
+        }
+        model.post()
+        await asked.wait()
+        model.close()
+        await hold.open()
+        await until { client.posts.count == 1 }
+        #expect(client.accounts == [Self.me.lowercased()], "as the account that tapped")
+        if robinAtLimit {
+            #expect(client.posts[0].mentioning == nil, "the limit took the only name")
+            #expect(client.posts[0].body == "hi @robin")
+        } else {
+            #expect(client.posts[0].mentioning?.recipients == [Self.robinID])
+        }
+    }
+
     /// Review C12 item 2: the page's approval was bound to its address only, so a Post waiting
     /// on the daily counts could send an address measured at a wider composer or a smaller text
     /// size, which may run past 3 lines as the composer is now. A new width, a text size the
@@ -1132,7 +1162,7 @@ import UIKit
         var ordinary = incoming
         ordinary.commentMention = nil
         #expect(controller.removeMyNameAction(for: ordinary) == nil, "row 51c: an ordinary comment card (a group, a request)")
-        #expect(await model.removeMyName(fromComment: comment), "the fixture's server says yes while online")
+        #expect(await model.removeMyName(fromComment: comment, as: model.me.id), "the fixture's server says yes while online")
     }
 
     // MARK: Delete within the window (D5)

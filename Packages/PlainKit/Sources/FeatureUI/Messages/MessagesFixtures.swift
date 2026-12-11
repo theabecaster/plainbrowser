@@ -176,7 +176,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Remove My Name on a mention card (comment mentions, design §1.4): it goes through while
     /// online, and the card's menu stops offering it; offline it fails.
-    public func removeMyName(fromComment comment: UUID) async -> Bool {
+    public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
         guard connection == .online else { return false }
         for (conversation, messages) in history {
             for message in messages where message.commentMention?.comment == comment {

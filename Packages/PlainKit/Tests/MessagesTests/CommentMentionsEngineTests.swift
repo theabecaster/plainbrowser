@@ -1654,6 +1654,32 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C14 item 2: the check against a Clear came before the mark's write was submitted,
+    /// so a Clear that committed in between was overtaken by the write. The check is inside the
+    /// write: a Clear between the answer and the write leaves no mark.
+    @Test func test51k_c14_2_aClearBetweenTheAnswerAndTheWriteLeavesNoMark() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        await ben.device.engine.setCommentsRemote(Remote())
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let engine = ben.device.engine
+        let cleared = Counter()
+        await engine.setCommentRemovalBeforeWrite {
+            if await engine.clearCommentMentions() { await cleared.add() }
+        }
+        #expect((try? await engine.removeMyName(fromComment: id, account: ben.id).get()) != nil)
+        #expect(await cleared.value == 1)
+        #expect(await removedMarks(ben.device).isEmpty, "no mark outlives the Clear")
+        // Without a Clear, the mark is kept.
+        await engine.setCommentRemovalBeforeWrite(nil)
+        #expect((try? await engine.removeMyName(fromComment: id, account: ben.id).get()) != nil)
+        #expect(await removedMarks(ben.device) == [id.uuidString.lowercased()])
+        await stop([ana, ben.device])
+    }
+
     /// Review C11 item 1: the upkeep read its pending Deletes once, then repeated each across
     /// suspensions; a Clear while the first was on its way removed the rest, yet their claims
     /// (an update of no row) still sent DELETEs. A repeat needs its row still pending.

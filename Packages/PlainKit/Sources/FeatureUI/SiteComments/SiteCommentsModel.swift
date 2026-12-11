@@ -945,10 +945,11 @@ public struct SiteCommentPerson: Identifiable {
         let own = failedPost.flatMap { $0.text == posted.body && $0.mentions == posted.mentions ? $0.id : nil }
         let asker = accountKey
         isPosting = true
-        run { [weak self] in
-            guard let self else { return }
+        // The post is the person's from the tap: the wait is not the sheet's work, so closing
+        // the sheet meanwhile neither cancels it nor stops the post (it goes with nobody to show
+        // its answer to). The model is held only until the counts are read.
+        Task { @MainActor in
             let counts = await self.mentionCounts(accounts, own)
-            guard !self.isClosed else { return }
             // Another account (or none) since the tap: the draft was that account's, so nothing
             // is sent. The field still holds it, its names as the new account's friends allow.
             guard self.accountKey == asker else {
@@ -958,6 +959,12 @@ public struct SiteCommentPerson: Identifiable {
             self.mentionCountsRead.merge(counts) { _, new in new }
             self.isPosting = false
             let over = Set(accounts.filter { counts[$0, default: 0] >= FixedChoices.commentMentionsPerFriendPerDay })
+            guard !self.isClosed else {
+                // Closed: the words as tapped, a friend at the limit as `@handle` (as the field
+                // would have shown), sent from here.
+                self.send(as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over)
+                return
+            }
             self.fieldStore?.unname(over)
             let fresh = self.fieldStore?.snapshot() ?? snapshot
             self.send(as: handle, account: poster, text: fresh.text, tokens: fresh.tokens)
@@ -966,8 +973,11 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// The post itself: the words with every name as `@handle`, shown at once, faded.
-    private func send(as handle: String, account poster: String?, text raw: String, tokens: [CommentToken]) {
-        let sent = SiteCommentMentions.posted(raw, tokens: tokens)
+    /// `unnamed`: friends whose names go as plain `@handle` (the daily limit, read at Post, when
+    /// the field is no longer there to turn them back into words).
+    private func send(as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = []) {
+        var sent = SiteCommentMentions.posted(raw, tokens: tokens)
+        sent.mentions.removeAll { unnamed.contains($0.accountID) }
         let text = sent.body
         guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else { return }
         let target = replyTarget.flatMap { target in threads.contains { $0.id == target.thread } ? target : nil }
@@ -998,6 +1008,18 @@ public struct SiteCommentPerson: Identifiable {
             id: retried ?? client.makeID(), handle: handle, isOwn: true, replyTo: replyTo, body: text, created: now(), isPending: true,
             mentions: shownMentions
         )
+        guard !isClosed else {
+            // The sheet closed while Post waited on the daily counts: the post still goes, owned
+            // by Messages from here (the engine's own task), with nothing on screen to update.
+            // Its words stay the kept draft, as for any post still on its way at close.
+            let (client, host, parent) = (client, host, target?.thread)
+            Task {
+                let interval = Signposts.signposter.beginInterval(Signposts.commentsPost, id: Signposts.signposter.makeSignpostID())
+                _ = try? await client.post(pending, host: host, parent: parent, replyTo: replyToAccount, mentioning: mentioning, as: poster)
+                Signposts.signposter.endInterval(Signposts.commentsPost, interval)
+            }
+            return
+        }
         withAnimation(SiteCommentsMotion.reflow) {
             if let target, let index = threads.firstIndex(where: { $0.id == target.thread }) {
                 threads[index].replies.append(pending)

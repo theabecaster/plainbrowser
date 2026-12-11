@@ -83,6 +83,28 @@ struct CommentWorkSession: Sendable {
     let store: MessagesStore
 }
 
+/// The Clears of comment mentions, readable from any queue: a Clear moves `generation` and
+/// counts itself `running` before it submits the removal of the rows. A write that must not
+/// outlive a Clear begun after a point checks `unchanged(since:)` inside its own transaction:
+/// the store runs one write at a time, so it either commits before the Clear's removal (which
+/// then takes it) or sees the Clear and writes nothing.
+final class CommentClearFence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _generation = 0
+    private var _running = 0
+
+    var generation: Int { lock.withLock { _generation } }
+    var running: Int { lock.withLock { _running } }
+
+    func begin() { lock.withLock { _generation += 1; _running += 1 } }
+
+    /// True when no other Clear is running.
+    func end() -> Bool { lock.withLock { _running -= 1; return _running == 0 } }
+
+    /// No Clear has begun since `generation` was read, and none is running.
+    func unchanged(since generation: Int) -> Bool { lock.withLock { _generation == generation && _running == 0 } }
+}
+
 /// The account a request of comment work must be signed as, by its store (`MessagesEngine
 /// .sending(as:_:)`). The work holds that store for as long as its requests run, so the store
 /// is never freed and its identifier never reused meanwhile.
@@ -669,7 +691,7 @@ extension MessagesEngine {
     /// and a Clear moves `commentClearGeneration` before it suspends, so no request leaves once
     /// a Clear may have removed its row.
     func mayDispatchCommentDelete(_ session: CommentWorkSession, clears: Int) -> Bool {
-        isCurrent(session) && clears == commentClearGeneration && commentClearsRunning == 0
+        isCurrent(session) && commentClearFence.unchanged(since: clears)
     }
 
     /// Returns once no Clear History and Data is running.
@@ -1130,11 +1152,9 @@ extension MessagesEngine {
         // From here no DELETE leaves (`mayDispatchCommentDelete`): one whose claim was read
         // before now, or claims while this runs, could find its row gone. Moved in the turn that
         // asks for the removal, so no request can start between the rows' removal and this mark.
-        commentClearGeneration += 1
-        commentClearsRunning += 1
+        commentClearFence.begin()
         defer {
-            commentClearsRunning -= 1
-            if commentClearsRunning == 0 {
+            if commentClearFence.end() {
                 let waiters = commentClearWaiters
                 commentClearWaiters = []
                 for waiter in waiters { waiter.resume() }
@@ -1176,11 +1196,14 @@ extension MessagesEngine {
         let result = await sendRemoveMention(id)
         guard isCurrent(session) else { return .failure(.notSignedIn) }
         guard case .success = result else { return result }
-        guard clears == commentClearGeneration, commentClearsRunning == 0 else { return result }
+        if let work = commentRemovalBeforeWrite { await work() }
         let store = session.store
         let key = Self.commentKey(id)
         let now = nowMs
-        let conversations = await store.attempt("messages.commentMentionRemoved") { db -> [String] in
+        let fence = commentClearFence
+        let written = await store.attempt("messages.commentMentionRemoved") { db -> [String]? in
+            // Checked in the write itself: a Clear begun since the request leaves no mark.
+            guard fence.unchanged(since: clears) else { return nil }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO comment_mention_removed (comment_id, removed_at) VALUES (?, ?)", arguments: [key, Int64(now)]
             )
@@ -1193,7 +1216,9 @@ extension MessagesEngine {
         // The server removed the name, but this phone could not keep that: a failure the person
         // can try again (the server's removal answers the same every time), never a success the
         // card would not show.
-        guard let conversations else { return .failure(.server) }
+        guard let written else { return .failure(.server) }
+        // A Clear came first: no mark (the card offers it again; a repeat is a harmless 204).
+        guard let conversations = written else { return result }
         for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }
         return result
     }

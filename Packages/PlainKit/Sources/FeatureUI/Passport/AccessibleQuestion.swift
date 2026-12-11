@@ -22,6 +22,10 @@ struct AccessibleQuestion<Actions: View>: ViewModifier {
     @ViewBuilder var actions: () -> Actions
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The answer tapped in Plain's own sheet, run once the sheet has gone: run while it was
+    /// still going, an answer that changes the screen under it (Sign Out, Delete Account) took
+    /// the Passport down with it (matrix-t2, se-ax3).
+    @State private var answer: (() -> Void)?
 
     func body(content: Content) -> some View {
         content
@@ -30,8 +34,13 @@ struct AccessibleQuestion<Actions: View>: ViewModifier {
             } message: {
                 if let message { Text(message) }
             }
-            .sheet(isPresented: shown(asAlert: true)) {
-                PlainQuestionSheet(title: title, message: message, close: { isPresented = false }, actions: actions)
+            .sheet(isPresented: shown(asAlert: true), onDismiss: {
+                let run = answer
+                answer = nil
+                run?()
+            }) {
+                PlainQuestionSheet(title: title, message: message, close: { isPresented = false },
+                                   answer: { run in answer = run; isPresented = false }, actions: actions)
             }
             .onChange(of: isPresented, initial: true) { _, up in
                 asAlert = up ? typeSize.isAccessibilitySize : nil
@@ -56,8 +65,17 @@ struct AccessibleQuestion<Actions: View>: ViewModifier {
 struct PlainQuestionSheet<Actions: View>: View {
     let title: String
     let message: String?
+    /// Cancel.
     let close: () -> Void
+    /// An answer: what it does, to run once the sheet has gone.
+    let answer: (@escaping () -> Void) -> Void
     @ViewBuilder var actions: () -> Actions
+
+    /// The words' and the answers' own heights: the sheet is as tall as they are, never taller
+    /// than the window (then the words scroll).
+    @State private var wordsHeight: CGFloat = 0
+    @State private var answersHeight: CGFloat = 0
+    private var height: CGFloat { wordsHeight + answersHeight }
 
     var body: some View {
         ScrollView {
@@ -77,12 +95,13 @@ struct PlainQuestionSheet<Actions: View>: View {
             .padding(.horizontal, Spacing.xl)
             .padding(.top, Spacing.xl)
             .padding(.bottom, Spacing.l)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { wordsHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: Spacing.s) {
                 actions()
-                    .buttonStyle(PlainQuestionAnswerStyle(close: close))
+                    .buttonStyle(PlainQuestionAnswerStyle(answer: answer))
                 Button(role: .cancel, action: close) {
                     Text("Cancel")
                         .font(.headline)
@@ -94,22 +113,26 @@ struct PlainQuestionSheet<Actions: View>: View {
             .padding(.top, Spacing.m)
             .padding(.bottom, Spacing.l)
             .background(.background)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { answersHeight = $0 }
         }
-        .presentationSizing(.form)
+        // As tall as the words and answers: a bottom sheet on a phone (it can grow to large), a
+        // form sheet fitted to them on a wide window.
+        .frame(idealHeight: height > 0 ? height : nil)
+        .presentationDetents(height > 0 ? [.height(height), .large] : [.large])
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plainQuestion")
     }
 }
 
 /// An answer in `PlainQuestionSheet`: across the sheet, in its role's color; a tap closes the
-/// question, then does what the answer says (as an alert's button does).
+/// question, then, once it has gone, does what the answer says (as an alert's button does).
 private struct PlainQuestionAnswerStyle: PrimitiveButtonStyle {
-    let close: () -> Void
+    let answer: (@escaping () -> Void) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
         Button(role: configuration.role) {
-            close()
-            configuration.trigger()
+            answer(configuration.trigger)
         } label: {
             configuration.label
                 .font(.headline)

@@ -120,17 +120,27 @@ import UIKit
         await Task.yield()
     }
 
-    /// The main thread's time for the last change: the model's change, and the rows shown when
-    /// they were measured off the main thread.
+    /// The main thread's time for the last change: the model's change, the look at uploads and
+    /// downloads, and the rows shown when they were measured off the main thread.
     private func mainTime(_ screen: Screen, count: Int) -> Double {
         let change = Self.milliseconds(screen.controller.lastModelChange)
         let apply = Self.milliseconds(screen.controller.lastApply)
+        let transfers = Self.milliseconds(screen.controller.lastTransfers)
         // A short history is measured and shown inside the change; a long one shows later.
-        return count > FixedChoices.messagesMeasureWindow ? change + apply : change
+        return (count > FixedChoices.messagesMeasureWindow ? change + apply : change) + transfers
+    }
+
+    /// The shape the owner asked for (lead, 2026-12-10): a message that comes in costs the main
+    /// thread what it changed, not the history loaded. At 3,000 messages read, within twice the
+    /// cost at 60 (or 2 ms over it, for a fast machine's noise).
+    private static func expectFlat(_ name: String, _ medians: [Int: Double]) {
+        guard let small = medians[60], let large = medians[3000] else { return }
+        #expect(large <= max(2 * small, small + 2), "\(name): \(large) ms at 3,000 messages against \(small) ms at 60")
     }
 
     /// One message comes in while the person reads: the store's window slides (its oldest leaves).
     @Test func aMessageComingIn() async throws {
+        var medians: [Int: Double] = [:]
         for count in Self.sizes {
             let all = Self.history(count + 5)
             var shown = Array(all.prefix(count))
@@ -147,10 +157,12 @@ import UIKit
                 apply.append(Self.milliseconds(screen.controller.lastApply))
             }
             Self.report("arrival.main", count, main)
+            medians[count] = Self.median(main)
             Self.report("arrival.change", count, change)
             Self.report("arrival.apply", count, apply)
             Self.report("arrival.shown", count, wait)
         }
+        Self.expectFlat("a message coming in", medians)
     }
 
     /// Near the top, an earlier page comes in: the window grows by 60 above what is on screen.

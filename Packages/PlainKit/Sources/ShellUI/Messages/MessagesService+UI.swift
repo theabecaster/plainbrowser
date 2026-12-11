@@ -25,7 +25,11 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Each thread's last window and its bubbles' messages: a screen asks again on every change of
     /// the model (someone typing, another chat's message), and the window is the same array then,
     /// so its messages are not made again (chat-send-scroll lane: 4 ms at 3,000, Debug).
-    @ObservationIgnored private var converted: [UUID: (items: [MessageItem], messages: [ChatMessage])] = [:]
+    /// Also each item's message in the items' order (nil: not a bubble), so a window that slid or
+    /// changed converts only the items that are new or changed: they are matched by place, from
+    /// where the last window's first item went, with no hashing (chat-send-scroll lane: a message
+    /// that comes in costs the main thread what it changed, not the 3,000 messages read).
+    @ObservationIgnored private var converted: [UUID: (items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?])] = [:]
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
     /// Members by group, as last read from the engine.
@@ -209,9 +213,10 @@ final class MessagesServiceModel: MessagesUIModel {
         if let last = converted[conversation], last.items == items {
             messages = last.messages
         } else {
-            messages = items.compactMap(Self.message)
+            let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
+            messages = each.compactMap(\.self)
             converted = converted.filter { threads[$0.key] != nil }
-            converted[conversation] = (items, messages)
+            converted[conversation] = (items, messages, each)
         }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
@@ -232,6 +237,25 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+
+    /// Each item's message, the last window's reused where its item is the same in the same place
+    /// (the window slid by however many left at the top, or grew above or below).
+    nonisolated static func convert(_ items: [MessageItem], reusing last: (items: [MessageItem], each: [ChatMessage?])?) -> [ChatMessage?] {
+        guard let last, let first = items.first else { return items.map(message) }
+        // Where the new first item stood in the last window (it slid by that many), or where the
+        // last first item stands now (pages came in above).
+        var shift = 0
+        if let index = last.items.firstIndex(where: { $0.id == first.id }) {
+            shift = index
+        } else if let lastFirst = last.items.first, let index = items.firstIndex(where: { $0.id == lastFirst.id }) {
+            shift = -index
+        }
+        return items.indices.map { index in
+            let old = index + shift
+            if last.items.indices.contains(old), last.items[old] == items[index] { return last.each[old] }
+            return message(items[index])
+        }
+    }
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }

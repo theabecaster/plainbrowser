@@ -1038,6 +1038,31 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         invalidateLayout()
     }
 
+    /// The rows' heights and tops worked out already (`ChatRowsPlan`, off the main thread for a
+    /// long history): nothing here walks the rows.
+    func setLayout(heights: [CGFloat], tops: [CGFloat], rowsHeight: CGFloat, width: CGFloat) {
+        self.heights = heights
+        self.tops = tops
+        self.width = width
+        self.rowsHeight = rowsHeight
+        total = rowsHeight + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// The first row whose bottom is past `y` (binary search), or nil past the last row.
+    func firstIndex(below y: CGFloat) -> Int? {
+        guard !heights.isEmpty else { return nil }
+        var low = 0
+        var high = heights.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if tops[mid] + heights[mid] <= y { low = mid + 1 } else { high = mid }
+        }
+        return tops[low] + heights[low] > y ? low : nil
+    }
+
+    var rowCount: Int { heights.count }
+
     private var rowsHeight: CGFloat = 0
     /// Room kept under the last row, above the padding: the typing bubble's. Changing it moves
     /// no row.

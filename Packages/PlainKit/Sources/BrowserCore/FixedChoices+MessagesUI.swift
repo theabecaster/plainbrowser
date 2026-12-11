@@ -63,6 +63,10 @@ extension FixedChoices {
     /// About a line and its footer, so a finger that stops a hair short of the end still follows,
     /// and a person reading the message before the last does not have it pulled away.
     public static let messagesFollowDistance = 60.0
+    /// The @ suggestions order members by who wrote last among this many of the newest messages:
+    /// two pages, enough for any active group's recent voices, and a member who never wrote does
+    /// not make a 3,000-message history be walked to its start on every message that comes in.
+    public static let messagesMentionRecentMessages = 120
     /// A draft is written this long after the last keystroke, not on every one.
     public static let messagesDraftSaveDelay: Duration = .milliseconds(400)
     /// A link must sit unchanged in the composer this long before its card is built: no fetch

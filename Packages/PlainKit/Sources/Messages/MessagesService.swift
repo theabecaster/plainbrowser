@@ -703,10 +703,13 @@ public final class MessagesThread {
         let page = await backend.messages(conversationID: conversationID, limit: limit)
         // A newer read started meanwhile: its answer wins.
         guard mine == generation else { return false }
-        // An optimistic bubble stays until the store has it.
-        let stored = Set(page.items.map(\.id))
-        optimistic.removeAll { stored.contains($0.id) }
-        let merged = page.items + optimistic
+        // An optimistic bubble stays until the store has it. (Only then are the page's ids looked
+        // at: a long window is not hashed on the main actor for nothing.)
+        if !optimistic.isEmpty {
+            let stored = Set(page.items.map(\.id))
+            optimistic.removeAll { stored.contains($0.id) }
+        }
+        let merged = optimistic.isEmpty ? page.items : page.items + optimistic
         if messages != merged { messages = merged }
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }

@@ -15434,15 +15434,26 @@ and performant bad message scrolling shows bad quality right off the bat."
   read whole after an edit, a reaction or a receipt anywhere in it, and group-seen places faces by
   the window's own messages; dropping the pages at the newest message bounds the cost instead.
   Measuring every change off the main thread: the send would show a frame or more later.
-- **Not proven.** With 3,000 rows loaded (read far up), a message that comes in while the history
-  or scrolls still costs its main thread about 20 ms in Debug (the adapter's conversion, the
-  rows' index and layout grow with the window): one frame at 120 Hz for each message that comes
-  in while the person reads that far up. Back at the newest message the window is one page again.
-  Not chosen: holding rows back under the finger (see above). These are Debug numbers on a Mac;
-  the device's Release number,
-  and the long chat's hitch ratio at 120 Hz, come from
-  `PerfTests.testLongChatScrollHitches` (budget `chatScrollHitchMsPerS`, device only) in the
-  device pass.
+- **A message that comes in costs what it changed (lead, 2026-12-10, after Codex rounds 4-12
+  kept finding it).** Read far up a long chat (3,000 messages), each message that comes in cost
+  the main thread about 20 ms in Debug: every pass over the rows (their shape against the last,
+  the messages that came in, the index by message, the rows' tops, the accepted key changes) ran
+  there, then the old history was freed there. Now `ChatRowsPlan` does every pass off the main
+  thread with the measure, against the rows shown when the measure began (a plan for rows that
+  changed since, a cover put in place, is worked out again); `apply` swaps the results in and
+  touches the rows on screen only: the anchor rows and the faces by binary search over the rows'
+  tops, the rows found again by the index. Replaced histories are freed on a background thread.
+  The model's change walks no history either: sends under way are found from the newest back,
+  the @ suggestions' recent writers are looked for in the newest 120 messages
+  (`FixedChoices.messagesMentionRecentMessages`), and the adapter converts only the items that
+  are new or changed, matching the rest by place with the last window's (no hashing). The store
+  hashes the page's ids only while a send waits to be stored. `ConversationCostTests` asserts the
+  shape: a message coming in at 3,000 messages costs the main thread within twice what it costs
+  at 60 (or 2 ms over it). What stays proportional, and is not a frame: the adapter compares each
+  item with the last window's (a value compare, no conversion), the hidden check looks at each
+  message's flags, and the uploads' look reads each message's media. The device's Release
+  number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
+  (budget `chatScrollHitchMsPerS`, device only) in the device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
 - **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can

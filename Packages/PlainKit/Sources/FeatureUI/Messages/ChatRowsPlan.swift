@@ -1,0 +1,99 @@
+#if os(iOS)
+import CoreGraphics
+import Foundation
+
+/// What showing a new set of rows takes, worked out next to the rows' measure: off the main thread
+/// for a long history, so a message that comes in costs the main thread what it changed, not the
+/// whole history (chat-send-scroll lane, owner 2026-12-10: "ensure its smooth and performant").
+/// Every pass over the rows (the change's shape, the rows changed in place, the messages that came
+/// in, the index by message, the rows' tops) is done here; `apply` swaps the results in and
+/// touches only the rows on screen.
+nonisolated struct ChatRowsPlan: @unchecked Sendable {
+    enum Shape: Equatable {
+        /// The same rows: some changed in place (`changedInPlace`).
+        case same
+        /// Rows added at the end, the rest as they were.
+        case appended(from: Int)
+        /// Anything else: a window that slid, an earlier page above, a row gone, an order the
+        /// server set.
+        case other
+    }
+
+    var rows: [ChatRowLayout]
+    /// The rows' heights and tops (`ChatCollectionLayout`), and the height of them all.
+    var heights: [CGFloat]
+    var tops: [CGFloat]
+    var rowsHeight: CGFloat
+    var indexByMessage: [UUID: Int]
+    /// The version of the rows shown that this plan was worked out against: a plan for older rows
+    /// is worked out again on the main thread (`ConversationViewController.apply`).
+    var basis: Int
+    var shape: Shape
+    /// `.same`: the rows whose shape changed (height, cover, who read it).
+    var changedInPlace: [Int] = []
+    /// `.same`: someone read on, so a face moves from one message to another.
+    var seenMoved = false
+    /// `.same`: a key change accepted or a request's wait over: the rows close up in a glide.
+    var settles = false
+    /// Messages that came in below the first row that stayed: how many, the newest, and the
+    /// newest of the user's own among them.
+    var freshCount = 0
+    var freshNewest: UUID?
+    var freshOwn: UUID?
+    /// Key change rows and whether each still waits (the accept's haptic).
+    var keyChanges: [(UUID, Bool)] = []
+    /// The first and last row ids, for the earlier page's signpost.
+    var firstRow: ChatTimeline.RowID?
+
+    /// Works out the plan for showing `new` where `old` shows now.
+    static func make(old: [ChatRowLayout], new: [ChatRowLayout], basis: Int) -> ChatRowsPlan {
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(new.count)
+        var tops: [CGFloat] = []
+        tops.reserveCapacity(new.count)
+        var y: CGFloat = 0
+        var index: [UUID: Int] = [:]
+        index.reserveCapacity(new.count)
+        var keyChanges: [(UUID, Bool)] = []
+        for (i, row) in new.enumerated() {
+            tops.append(y)
+            heights.append(row.height)
+            y += row.height
+            if row.id.part == .message { index[row.id.message] = i }
+            if let change = row.keyChange { keyChanges.append((row.id.message, change.isPending)) }
+        }
+        var plan = ChatRowsPlan(
+            rows: new, heights: heights, tops: tops, rowsHeight: y, indexByMessage: index, basis: basis, shape: .other,
+            keyChanges: keyChanges, firstRow: new.first?.id
+        )
+        let sameIDs = old.count == new.count && zip(old, new).allSatisfy { $0.id == $1.id }
+        if sameIDs {
+            plan.shape = .same
+            for i in new.indices {
+                let a = old[i], b = new[i]
+                let seen = ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
+                if a.height != b.height || a.cover != b.cover || seen { plan.changedInPlace.append(i) }
+                if seen { plan.seenMoved = true }
+                if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
+                    plan.settles = true
+                }
+            }
+            return plan
+        }
+        if new.count > old.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {
+            plan.shape = .appended(from: old.count)
+        }
+        // Messages that came in below the first row that stayed (an earlier page comes in above
+        // it, and is not counted).
+        let kept = Set(old.lazy.map(\.id))
+        if let firstKept = new.firstIndex(where: { kept.contains($0.id) }) {
+            for i in (firstKept + 1)..<new.count where new[i].id.part == .message && !kept.contains(new[i].id) {
+                plan.freshCount += 1
+                plan.freshNewest = new[i].id.message
+                if case .bubble(_, let bubble) = new[i].row, bubble.message.isOwn { plan.freshOwn = new[i].id.message }
+            }
+        }
+        return plan
+    }
+}
+#endif

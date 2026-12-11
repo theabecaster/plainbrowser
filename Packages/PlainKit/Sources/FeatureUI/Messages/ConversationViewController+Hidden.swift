@@ -89,6 +89,8 @@ extension ConversationViewController {
             rowsAfterMenu = held
         }
         if !changed.isEmpty {
+            // A plan worked out against the rows before their covers is worked out again.
+            rowsVersion += 1
             reconfigureVisible()
             // A cell UIKit keeps off screen covers too, so no scroll brings the message back.
             reconfigureKept(changed)

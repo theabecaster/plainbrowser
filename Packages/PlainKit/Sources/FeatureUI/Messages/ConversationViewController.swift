@@ -71,6 +71,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var scrollInterval: OSSignpostIntervalState?
 
     var rows: [ChatRowLayout] = []
+    /// Counts every change to `rows` (a plan worked out against older rows is worked out again).
+    var rowsVersion = 0
     var indexByMessage: [UUID: Int] = [:]
     private var fonts = ChatFonts(category: .large)
     private var measuredWidth: CGFloat = 0
@@ -162,6 +164,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
+    /// Tests: the main thread's time for the last look at uploads and downloads (`updateTransfers`).
+    private(set) var lastTransfers: Duration = .zero
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
     /// to run UIKit's animation, so it lands the scroll itself).
     private(set) var lastScrollTarget: CGFloat?
@@ -578,17 +582,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
-        updateMentionPeople()
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         typingChanged(summary.isReadOnly ? [] : summary.typing)
         let messages = hiddenModelChanged()
+        updateMentionPeople(messages)
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
-            let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
+            // From the newest back, until each send under way is found (they are near the end):
+            // a long history is not walked for them.
+            var left: [UUID] = [], found = 0
+            for message in messages.reversed() where sendsInFlight.contains(message.id) {
+                if [.sent, .delivered, .read].contains(message.delivery) { left.append(message.id) }
+                found += 1
+                if found == sendsInFlight.count { break }
+            }
             if !left.isEmpty {
-                sendsInFlight.subtract(left.map(\.id))
+                sendsInFlight.subtract(left)
                 if isVisible { host?.conversationDidDeliverSend(self) }
             }
         }
@@ -654,6 +665,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func measure(_ messages: [ChatMessage], width: CGFloat) {
         measuredWidth = width
+        Self.retire(measuredMessages)
         measuredMessages = messages
         measureGeneration += 1
         let generation = measureGeneration
@@ -675,8 +687,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if messages.count <= window { return }
         }
         let cache = measureCache
+        // The rows shown now: the plan for showing the new ones is worked out against them, off
+        // the main thread with the measure (`ChatRowsPlan`).
+        let shown = rows, basis = rowsVersion
         Task { [weak self] in
-            let (measured, cache) = await Task.detached(priority: .userInitiated) {
+            let (plan, cache) = await Task.detached(priority: .userInitiated) {
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
@@ -684,19 +699,38 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
                 )
-                return (rows, cache)
+                return (ChatRowsPlan.make(old: shown, new: rows, basis: basis), cache)
             }.value
             guard let self, generation == self.measureGeneration else { return }
             self.measureCache = cache
-            self.apply(measured)
+            self.apply(plan)
         }
+    }
+
+    /// A long history let go of: its last reference goes on a background thread, so freeing
+    /// thousands of rows or messages never costs the main thread a frame. It is held a moment, so
+    /// the caller's own reference (still in use) goes first.
+    nonisolated static func retire<T: Sendable>(_ value: T) {
+        Task.detached(priority: .background) {
+            try? await Task.sleep(for: .milliseconds(250))
+            withExtendedLifetime(value) {}
+        }
+    }
+
+    /// Shows rows measured here and now (a short history, the first rows, rows a menu held): the
+    /// plan is worked out on the main thread.
+    private func apply(_ new: [ChatRowLayout]) {
+        apply(ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion))
     }
 
     /// Shows newly measured rows, keeping what is on screen where it is: rows added at the end
     /// arrive from below (and the view follows them when it follows the newest message), rows
     /// added above leave the view on the same message, and a change in place only updates the rows
     /// on screen. Where the view goes is `place`'s and `mover`'s (`settle`).
-    private func apply(_ new: [ChatRowLayout]) {
+    private func apply(_ plan: ChatRowsPlan) {
+        // Worked out against rows that changed since (a cover put in place): worked out again.
+        let plan = plan.basis == rowsVersion ? plan : ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
+        let new = plan.rows
         let interval = Signposts.signposter.beginInterval(Signposts.messagesApply, "\(new.count)")
         #if DEBUG
         let started = ContinuousClock.now
@@ -710,14 +744,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Under a message's menu no row comes or goes: those rows show when the message has
         // landed. A change in place (a reaction, an edit, who read it) shows at once: it fills
         // the rows that are there and reloads nothing.
-        if menuHoldsRows, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+        if menuHoldsRows, hasShownFirstRows, plan.shape != .same {
             rowsAfterMenu = new
             // The loaded window let go of a message on screen (it slid as messages came in, with
             // the person at the top of what is loaded): its row must go, since nothing tells the
             // screen any more whether it was hidden since. The menu closes, and the rows show.
-            let kept = Set(new.lazy.filter { $0.id.part == .message }.map(\.id.message))
             let onScreen = collectionView.visibleCells.compactMap { ($0 as? ChatMessageCell)?.message?.id } + [menuMessage].compactMap { $0 }
-            if onScreen.contains(where: { !kept.contains($0) }) { collectionView.contextMenuInteraction?.dismissMenu() }
+            if onScreen.contains(where: { plan.indexByMessage[$0] == nil }) { collectionView.contextMenuInteraction?.dismissMenu() }
             return
         }
         rowsAfterMenu = nil
@@ -725,8 +758,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
         coverMoves = [:]
-        let oldIDs = old.map(\.id)
-        let newIDs = new.map(\.id)
         // This screen's own move gives way to the change: Jump to Latest is over (the change
         // places the view at the newest message), a jump to a message goes on after it.
         if hasShownFirstRows { pauseGlide() }
@@ -736,12 +767,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The rows on screen and how far each top is above the view's: what the eye is on stays
         // put whatever changes above it. The first of them still there after the change holds the
         // place (the top one may be the oldest message, gone as the window slid).
-        var anchors: [(id: ChatTimeline.RowID, offset: CGFloat)] = []
+        // By message: a message's row is found again by the index, in a step.
+        var anchors: [(message: UUID, offset: CGFloat)] = []
         if hasShownFirstRows {
             let top = collectionView.contentOffset.y, bottom = top + collectionView.bounds.height
-            if var index = old.indices.first(where: { (layout.frame(at: $0)?.maxY ?? 0) > top }) {
+            if var index = layout.firstIndex(below: top) {
                 while index < old.count, let frame = layout.frame(at: index), frame.minY < bottom {
-                    anchors.append((old[index].id, top - frame.minY))
+                    if old[index].id.part == .message { anchors.append((old[index].id.message, top - frame.minY)) }
                     index += 1
                 }
             }
@@ -750,7 +782,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         /// is kept as it is, past an end too (a rubber band): only what changed above moves it.
         func restoreAnchor() {
             for anchor in anchors {
-                guard let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { continue }
+                guard let index = plan.indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
                 let kept = frame.minY + anchor.offset
                 let limit = max(0, layout.contentHeight - collectionView.bounds.height)
                 setOffset(userScrolls ? kept : min(limit, max(0, kept)))
@@ -763,29 +795,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if case .none = mover, followsNewest { setOffset(followOffset()) } else { restoreAnchor() }
         }
         rows = new
+        rowsVersion += 1
+        Self.retire(old)
         // Accept worked once the engine shows its row settled: the haptic says so then.
-        if keyAccepts.confirm(new.compactMap { row in row.keyChange.map { (row.id.message, $0.isPending) } }) {
+        if keyAccepts.confirm(plan.keyChanges) {
             Haptic.success.play(in: view)
         }
-        indexByMessage = [:]
-        for (index, row) in new.enumerated() where row.id.part == .message { indexByMessage[row.id.message] = index }
+        indexByMessage = plan.indexByMessage
         // Messages that came in below what stayed (a send, someone's, the user's own from another
         // device), wherever the rows put them (an earlier page comes in above the first kept row).
-        if hasShownFirstRows {
-            let kept = Set(oldIDs)
-            let firstKept = new.indices.first { kept.contains(new[$0].id) } ?? new.count
-            let fresh = new.indices.filter { $0 > firstKept && new[$0].id.part == .message && !kept.contains(new[$0].id) }
-            let ownLast = fresh.last { index in
-                if case .bubble(_, let bubble) = new[index].row { bubble.message.isOwn } else { false }
-            }
-            if let newest = fresh.last {
-                arrived(fresh.count, newest: new[newest].id.message, own: ownLast.map { new[$0].id.message })
-            }
+        if hasShownFirstRows, let newest = plan.freshNewest {
+            arrived(plan.freshCount, newest: newest, own: plan.freshOwn)
         }
         // Whether the view follows the newest message with nothing else moving it.
         let follows: Bool = if case .none = mover { followsNewest } else { false }
-        let heights = new.map(\.height)
         let width = measuredWidth
+        /// The rows' heights and tops, worked out with the plan.
+        func setRowsLayout() {
+            layout.setLayout(heights: plan.heights, tops: plan.tops, rowsHeight: plan.rowsHeight, width: width)
+        }
 
         if !hasShownFirstRows {
             hasShownFirstRows = true
@@ -796,7 +824,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 typingView.show(typingPeople, isGroup: isGroup, fonts: fonts, animated: false)
             }
             layout.footer = typingShown ? ChatTypingView.height(fonts: fonts) : 0
-            layout.setHeights(heights, width: width)
+            setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             setOffset(followOffset())
@@ -805,22 +833,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 Signposts.signposter.endInterval(Signposts.messagesOpenConversation, openInterval)
                 self.openInterval = nil
             }
-        } else if newIDs == oldIDs {
-            layout.setHeights(heights, width: width)
+        } else if plan.shape == .same {
+            setRowsLayout()
             // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
             // screen take the new one before a scroll brings them back (`reconfigureKept`).
-            reconfigureKept(new.indices.lazy.filter {
-                old[$0].height != new[$0].height || old[$0].cover != new[$0].cover || Self.seenIDs(old[$0]) != Self.seenIDs(new[$0])
-            })
+            reconfigureKept(plan.changedInPlace)
             // Someone read on: their face leaves one message for another, and the rows make and
             // close its room in the same move.
-            let seenMoved = isGroup && zip(old, new).contains { Self.seenIDs($0) != Self.seenIDs($1) }
+            let seenMoved = isGroup && plan.seenMoved
             // A key change accepted: its card folds into one line and what is below follows it.
             // The same for an accepted request: what waited goes, its clocks leave and the rows
             // close up.
-            let settles = zip(old, new).contains {
-                ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
-            } || animateNextLayout || seenMoved
+            let settles = plan.settles || animateNextLayout || seenMoved
             animateNextLayout = false
             if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
                 // Reduce Motion: Hide covers in one frame, nothing fades.
@@ -863,9 +887,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 settle()
                 reconfigureVisible()
             }
-        } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
+        } else if case .appended(let from) = plan.shape {
             // Appended: new messages at the end.
-            let added = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
+            let added = (from..<new.count).map { IndexPath(item: $0, section: 0) }
             // No batch update: the rows are placed at once, then what is on screen glides from
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
@@ -885,7 +909,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 typingShown = false
                 layout.footer = 0
             }
-            layout.setHeights(heights, width: width)
+            setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             if follows {
@@ -944,7 +968,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             }
         } else {
-            layout.setHeights(heights, width: width)
+            setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             // Older messages came in above, one went away, the window slid as one came in (a long
@@ -963,7 +987,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the rows cut short): the earlier pages go.
         arrivedAtNewest()
         endSendIntervalIfShown()
-        if let earlierInterval, newIDs.first != oldIDs.first {
+        if let earlierInterval, plan.firstRow != old.first?.id {
             self.earlierInterval = nil
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
         }
@@ -1183,8 +1207,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The rings of messages on their way up or down follow `transfer(of:)`. Reads every such
     /// message (so a change to any of them runs this again), and touches only visible cells.
     private func updateTransfers() {
+        #if DEBUG
+        let started = ContinuousClock.now
+        defer { lastTransfers = ContinuousClock.now - started }
+        #endif
         var fractions: [UUID: Double?] = [:]
-        for message in shownMessages() where Self.moves(message) {
+        // The model's history as it is (what moves is the same whether hidden or not): one quick
+        // look at each message, no copy of the history.
+        for message in model.messages(in: conversationID) where Self.moves(message) {
             fractions[message.id] = model.transfer(of: message.id)
         }
         guard isViewLoaded, !fractions.isEmpty else { return }
@@ -1426,7 +1456,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// How far the bottom of the row that was last when the drag began is under the view's bottom
     /// (nil once it is gone).
     private func lastRowUnder(_ drag: Drag) -> CGFloat? {
-        guard let lastRow = drag.lastRow, let index = rows.lastIndex(where: { $0.id == lastRow }), let frame = layout.frame(at: index) else { return nil }
+        guard let lastRow = drag.lastRow, lastRow.part == .message, let index = indexByMessage[lastRow.message],
+              let frame = layout.frame(at: index) else { return nil }
         return frame.maxY - (collectionView.contentOffset.y + collectionView.bounds.height)
     }
 
@@ -1756,7 +1787,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// The people `@` offers here: a group's members but the user and anyone blocked, those who
     /// wrote last first. None in a DM.
-    private func updateMentionPeople() {
+    /// - Parameter messages: the history as shown, when the caller has it already.
+    private func updateMentionPeople(_ messages: [ChatMessage]? = nil) {
         guard summary?.isGroup == true else {
             composer.mentionPeopleKnown = true
             if !composer.mentionPeople.isEmpty { composer.mentionPeople = [] }
@@ -1767,7 +1799,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.mentionPeopleKnown = !all.isEmpty
         let members = all.filter { !$0.isMe && !$0.isBlocked }.map(\.person)
         var writers: [UUID] = []
-        for message in shownMessages().reversed() where !message.isOwn && message.kind == .message && !writers.contains(message.sender.id) {
+        // Who wrote last, among the newest messages only: a member who never wrote does not make
+        // a long history be walked to its start.
+        let recent = (messages ?? shownMessages()).suffix(FixedChoices.messagesMentionRecentMessages)
+        for message in recent.reversed() where !message.isOwn && message.kind == .message && !writers.contains(message.sender.id) {
             writers.append(message.sender.id)
             if writers.count >= members.count { break }
         }

@@ -31,8 +31,13 @@ extension ConversationViewController {
         let area = collectionView.bounds.insetBy(dx: 0, dy: -collectionView.bounds.height)
         let rtl = collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft
         var faces: [UUID: SeenFace] = [:]
-        for (index, row) in rows.enumerated() where !row.seenFaces.isEmpty {
-            guard case .bubble(_, let bubble) = row.row, let frame = layout.frame(at: index), frame.intersects(area) else { continue }
+        // Only the rows within that area (a binary search for the first): a long history costs
+        // what is on screen.
+        var index = layout.firstIndex(below: area.minY) ?? rows.count
+        while index < rows.count, let frame = layout.frame(at: index), frame.minY < area.maxY {
+            defer { index += 1 }
+            let row = rows[index]
+            guard !row.seenFaces.isEmpty, case .bubble(_, let bubble) = row.row, frame.intersects(area) else { continue }
             for (face, person) in zip(row.seenFaces, bubble.message.seenBy) {
                 let x = rtl ? frame.width - face.maxX : face.minX
                 faces[person.id] = SeenFace(
@@ -46,10 +51,7 @@ extension ConversationViewController {
 
     /// Where a message's row starts in the new layout, if it is still there.
     private func rowTop(of message: UUID) -> CGFloat? {
-        for (index, row) in rows.enumerated() {
-            if case .bubble(_, let bubble) = row.row, bubble.message.id == message { return layout.frame(at: index)?.minY }
-        }
-        return nil
+        indexByMessage[message].flatMap { layout.frame(at: $0)?.minY }
     }
 
     /// Starts the faces' moves from `before` to where the new rows put them. Call after the new

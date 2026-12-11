@@ -33,6 +33,23 @@ struct MessagesAdapterCostTests {
                 #expect(messages.count == count)
             }
             print("COST adapter.convert n=\(count) ms=\(String(format: "%.2f", times.sorted()[2]))")
+            // A message comes in: the window slid by one. Only the new item is converted; the rest
+            // are matched by place with the last window's.
+            let last = (items, items.map(MessagesServiceModel.message))
+            let newcomer = MessageItem(
+                id: UUID().uuidString, conversationID: "c0000000-0000-0000-0000-000000000001", sender: ana,
+                sentAt: Date(timeIntervalSince1970: 1_765_000_000 + Double(count) * 60), content: .text("Coffee after?"), reactions: [], delivery: nil
+            )
+            let slid = Array(items.dropFirst()) + [newcomer]
+            var slides: [Double] = []
+            for _ in 0..<5 {
+                let start = ContinuousClock.now
+                let each = MessagesServiceModel.convert(slid, reusing: last)
+                let elapsed = ContinuousClock.now - start
+                slides.append(Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15)
+                #expect(each.count == count && each.last??.id.uuidString == newcomer.id)
+            }
+            print("COST adapter.slide n=\(count) ms=\(String(format: "%.2f", slides.sorted()[2]))")
         }
     }
 }

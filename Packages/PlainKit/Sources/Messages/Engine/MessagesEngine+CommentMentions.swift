@@ -72,8 +72,28 @@ struct CommentsReadSession: SiteCommentsSession, Sendable {
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw MessagesError.notSignedIn }
 }
 
+/// The account a piece of comment work began under, known by its store: an answer that comes
+/// back after a Sign Out, or once another account is signed in, writes nothing and reports
+/// nothing to the account now signed in. Every Sign Out, Delete Account and switch of account
+/// closes the store and opens another (`eraseLocalNow`), and this holds the old one, so it is
+/// never mistaken for its successor. The session epoch is not the test: a sign-in again to the
+/// same account bumps it but keeps the store and its rows, whose work is still this account's.
+struct CommentWorkSession: Sendable {
+    let store: MessagesStore
+}
+
 extension MessagesEngine {
     nonisolated static func commentKey(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    /// The account comment work starts under; nil signed out.
+    func commentWorkSession() -> CommentWorkSession? {
+        store.map { CommentWorkSession(store: $0) }
+    }
+
+    /// Still the account `work` began under: no Sign Out, no other account, since.
+    func isCurrent(_ work: CommentWorkSession) -> Bool {
+        store === work.store
+    }
 
     // MARK: The calls
 
@@ -158,21 +178,28 @@ extension MessagesEngine {
     ) async -> Result<Comment, CommentsError> {
         await boot()
         let key = Self.commentKey(draft.commentID)
+        let session = commentWorkSession()
         let frozen = await freezeCommentMentions(draft)
         // The reservations commit before the post is sent; not written, the post fails with
         // today's line ("Couldn't post.") and Try Again freezes them again.
         if frozen == .failed { return .failure(.server) }
+        // No rows of this comment: the post only posts.
+        guard frozen == .frozen, let session else { return await post() }
         commentPostsInFlight[key, default: 0] += 1
         let result = await post()
+        // Signed out or another account meanwhile: the rows went with the old store (and the
+        // count of posts in flight with them), and the answer decides nothing in the new one.
+        guard isCurrent(session) else { return result }
         commentPostsInFlight[key] = (commentPostsInFlight[key] ?? 1) - 1
         if commentPostsInFlight[key] == 0 { commentPostsInFlight[key] = nil }
-        guard frozen == .frozen else { return result }
         switch result {
         case .success(let comment):
             await deliverCommentMentions(comment, host: draft.host)
         case .failure(let error):
-            await postFailed(key, error)
+            await postFailed(key, error, store: session.store)
         }
+        // A card whose enqueue failed, or a lost answer, leaves its row `waiting`.
+        scheduleCommentUpkeep()
         return result
     }
 
@@ -237,8 +264,7 @@ extension MessagesEngine {
     /// Step 3, and step 4's unknown outcome. A refusal of a post whose id never had an unknown
     /// outcome: the rows go `idle`. After an unknown outcome, a refusal proves nothing (the lost
     /// one may have landed): the rows stay `waiting` and the reconcile decides.
-    private func postFailed(_ key: String, _ error: CommentsError) async {
-        guard let store else { return }
+    private func postFailed(_ key: String, _ error: CommentsError, store: MessagesStore) async {
         let unknown: Bool = switch error {
         case .offline, .server: true
         default: false
@@ -256,7 +282,6 @@ extension MessagesEngine {
                 )
             }
         }
-        if unknown { scheduleCommentUpkeep() }
     }
 
     /// Step 2: the server's answer (a 201, a retry's 201, or the comment found by `one`). Each
@@ -396,7 +421,8 @@ extension MessagesEngine {
     /// over 10 minutes old: `idle` (younger: asked again later). A failed read: next run.
     /// `waiting` rows never expire.
     func reconcileCommentMentions() async {
-        guard let store, own != nil else { return }
+        guard let session = commentWorkSession(), own != nil else { return }
+        let store = session.store
         let rows = (try? await store.read { db in
             try Row.fetchAll(
                 db,
@@ -406,7 +432,10 @@ extension MessagesEngine {
         }) ?? []
         for row in rows where commentPostsInFlight[row.key] == nil {
             guard let id = UUID(uuidString: row.key) else { continue }
-            switch await lookUpComment(host: row.host, id: id) {
+            let lookup = await lookUpComment(host: row.host, id: id)
+            // Signed out or another account meanwhile: these rows are not its.
+            guard isCurrent(session) else { return }
+            switch lookup {
             case .found(let comment) where comment.authorID?.lowercased() == own?.account.uuidString:
                 // A post that started meanwhile decides with its own answer.
                 guard commentPostsInFlight[row.key] == nil else { continue }
@@ -531,7 +560,8 @@ extension MessagesEngine {
 
     private func runDelete(_ id: UUID, host: String, tappedAtMs tap: UInt64) async -> CommentDeleteOutcome {
         await boot()
-        guard let store else { return .notDeleted(.notSignedIn) }
+        guard let session = commentWorkSession() else { return .notDeleted(.notSignedIn) }
+        let store = session.store
         let key = Self.commentKey(id)
         let sentAt = nowMs
         // The row, and when this request leaves, are written before it goes: a kill while it is
@@ -548,7 +578,10 @@ extension MessagesEngine {
         commentDeletesInFlight.insert(key)
         let result = await sendCommentDelete(id)
         commentDeletesInFlight.remove(key)
-        return await settleDelete(key, id: id, result: result, sentAt: sentAt)
+        let outcome = await settleDelete(key, id: id, result: result, sentAt: sentAt, session: session)
+        // A Delete not yet definite, a confirmation or a take-back that failed: still owed.
+        if isCurrent(session) { scheduleCommentUpkeep() }
+        return outcome
     }
 
     /// A DELETE of `key` leaves at `ms`: recorded before it is sent (never moved back).
@@ -559,9 +592,13 @@ extension MessagesEngine {
         )
     }
 
-    /// Applies one DELETE's result to its retraction row.
-    private func settleDelete(_ key: String, id: UUID, result: CommentDeleteResult, sentAt: UInt64) async -> CommentDeleteOutcome {
-        guard let store else { return .pending }
+    /// Applies one DELETE's result to its retraction row, in the store the request was sent from.
+    private func settleDelete(
+        _ key: String, id: UUID, result: CommentDeleteResult, sentAt: UInt64, session: CommentWorkSession
+    ) async -> CommentDeleteOutcome {
+        // Signed out or another account meanwhile: the row went with the old store, as below.
+        guard isCurrent(session) else { return result == .deleted ? .deleted : .pending }
+        let store = session.store
         let unknownBefore = ((try? await store.read { db in
             try db.int("SELECT unknown FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key])
         }) ?? nil)
@@ -569,7 +606,7 @@ extension MessagesEngine {
         guard let unknownBefore else { return result == .deleted ? .deleted : .pending }
         switch result {
         case .deleted:
-            await confirmRetraction(key, id: id)
+            await confirmRetraction(key, id: id, session: session)
             return .deleted
         case .unknown:
             await store.attempt("messages.commentRetractionUnknown") { db -> Void in
@@ -578,16 +615,18 @@ extension MessagesEngine {
                     arguments: [Int64(sentAt), key]
                 )
             }
-            scheduleCommentUpkeep()
             return .pending
         case .notSent, .refused:
             var error = CommentsError.offline
             if case .refused(let e) = result { error = e }
             if unknownBefore == 0 {
-                // The first request: definite. The comment comes back, the cards stay.
-                await store.attempt("messages.commentRetractionEnd") { db -> Void in
+                // The first request: definite. The comment comes back, the cards stay. A row
+                // that could not be ended is still `deleting`: the upkeep sends the DELETE again,
+                // so the comment stays hidden rather than come back and go later.
+                let ended: Void? = await store.attempt("messages.commentRetractionEnd") { db -> Void in
                     try db.execute(sql: "DELETE FROM comment_retraction WHERE comment_id = ? AND phase = 0", arguments: [key])
                 }
+                guard ended != nil else { return .pending }
                 publishCommentsDeleting()
                 return .notDeleted(error)
             }
@@ -601,7 +640,6 @@ extension MessagesEngine {
                     )
                 }
             }
-            scheduleCommentUpkeep()
             return .pending
         }
     }
@@ -611,7 +649,8 @@ extension MessagesEngine {
     /// asks `GET …/mine` no sooner than 10 minutes after the last DELETE left. A confirmed row
     /// whose cards were not taken back yet takes them back.
     func settleCommentRetractions() async {
-        guard let store, own != nil else { return }
+        guard let session = commentWorkSession(), own != nil else { return }
+        let store = session.store
         struct Pending: Sendable {
             var key: String
             var needsMine: Bool
@@ -629,9 +668,12 @@ extension MessagesEngine {
                 let now = nowMs
                 guard now >= row.lastSent, now - row.lastSent >= UInt64(FixedChoices.commentMentionDeleteSettleAfter * 1000) else { continue }
                 // No answer (offline, a session that cannot be used): asked again next run.
-                guard let present = await askCommentMine(id) else { continue }
+                let answer = await askCommentMine(id)
+                // Signed out or another account meanwhile: neither the row nor the sheet is its.
+                guard isCurrent(session) else { return }
+                guard let present = answer else { continue }
                 if !present {
-                    await confirmRetraction(row.key, id: id)
+                    await confirmRetraction(row.key, id: id, session: session)
                 } else {
                     let key = row.key
                     await store.attempt("messages.commentRetractionRefused") { db -> Void in
@@ -651,7 +693,8 @@ extension MessagesEngine {
                 commentDeletesInFlight.insert(row.key)
                 let result = await sendCommentDelete(id)
                 commentDeletesInFlight.remove(row.key)
-                _ = await settleDelete(row.key, id: id, result: result, sentAt: sentAt)
+                _ = await settleDelete(row.key, id: id, result: result, sentAt: sentAt, session: session)
+                guard isCurrent(session) else { return }
             }
         }
         // Confirmed, killed before the unsends (edge case 52g): no second DELETE, the unsends.
@@ -659,14 +702,14 @@ extension MessagesEngine {
             try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 1 AND unsends_done = 0")
         }) ?? []
         for key in owed {
-            if let id = UUID(uuidString: key) { await takeBackMentionCards(key, id: id) }
+            if let id = UUID(uuidString: key) { await takeBackMentionCards(key, id: id, session: session) }
         }
     }
 
     /// `confirmed`: the comment is gone. Its rows: `queued` → `unsent`, `waiting` and `idle` →
     /// `cancelled`; then every mention card of it from this account is taken back.
-    private func confirmRetraction(_ key: String, id: UUID) async {
-        await store?.attempt("messages.commentRetractionConfirmed") { db -> Void in
+    private func confirmRetraction(_ key: String, id: UUID, session: CommentWorkSession) async {
+        await session.store.attempt("messages.commentRetractionConfirmed") { db -> Void in
             try db.execute(sql: "UPDATE comment_retraction SET phase = 1 WHERE comment_id = ?", arguments: [key])
             try db.execute(
                 sql: "UPDATE comment_mention SET state = ? WHERE comment_id = ? AND state = ?",
@@ -678,7 +721,7 @@ extension MessagesEngine {
             )
         }
         publishCommentsDeleting()
-        await takeBackMentionCards(key, id: id)
+        await takeBackMentionCards(key, id: id, session: session)
     }
 
     /// Takes back every **mention card** (never an ordinary comment card) from this account whose
@@ -687,9 +730,11 @@ extension MessagesEngine {
     /// recipients' 24 hours from the tap; past them the unsends are skipped. The work is done
     /// (`unsends_done`) only once every card has a durable outcome: its unsend stored, or a
     /// definite no (gone, already unsent, past its window). A read or a write that failed
-    /// leaves it owed, and the next upkeep runs it again.
-    private func takeBackMentionCards(_ key: String, id: UUID) async {
-        guard let store, let own else { return }
+    /// leaves it owed, and the next upkeep runs it again. Signed out or another account
+    /// meanwhile, it stops: the unsend path writes to the store signed in now.
+    private func takeBackMentionCards(_ key: String, id: UUID, session: CommentWorkSession) async {
+        guard isCurrent(session), let own else { return }
+        let store = session.store
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionUnsend, id: signposter.makeSignpostID())
         var count = 0
@@ -706,9 +751,10 @@ extension MessagesEngine {
         }
         if let row, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
            let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString {
-            guard let cards = await ownMentionCards(url: url, own: own.account) else { return }
+            guard let cards = await ownMentionCards(url: url, own: own.account, in: store) else { return }
             var settled = true
             for card in cards {
+                guard isCurrent(session) else { return }
                 do {
                     try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true)
                     count += 1
@@ -729,8 +775,8 @@ extension MessagesEngine {
 
     /// This account's mention cards naming `url` that are not unsent: (client id, conversation).
     /// Nil when they could not be read.
-    private func ownMentionCards(url: String, own: ID16) async -> [(message: String, conversation: String)]? {
-        try? await store?.read { db -> [(message: String, conversation: String)] in
+    private func ownMentionCards(url: String, own: ID16, in store: MessagesStore) async -> [(message: String, conversation: String)]? {
+        try? await store.read { db -> [(message: String, conversation: String)] in
             try Row.fetchAll(
                 db,
                 sql: """
@@ -753,7 +799,8 @@ extension MessagesEngine {
     /// that fails stays owed and the upkeep runs it again; it is done again only once every card
     /// has a durable outcome (`takeBackMentionCards`). A read that fails is owed the same way.
     func takeBackLateMentionCards() async {
-        guard let store, let own else { return }
+        guard let session = commentWorkSession(), let own else { return }
+        let store = session.store
         let since = Int64(nowMs) - Int64(FixedChoices.commentMentionWindow * 1000)
         let rows = (try? await store.read { db in
             try Row.fetchAll(db, sql: "SELECT comment_id, host FROM comment_retraction WHERE phase = 1 AND tapped_at >= ?", arguments: [since])
@@ -762,7 +809,7 @@ extension MessagesEngine {
         var reopened = false
         for row in rows {
             guard let id = UUID(uuidString: row.key), let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString else { continue }
-            if let cards = await ownMentionCards(url: url, own: own.account), cards.isEmpty { continue }
+            if let cards = await ownMentionCards(url: url, own: own.account, in: store), cards.isEmpty { continue }
             let key = row.key
             // Lost, the unsends still run now; only a failure of both leaves the card until the
             // next arrival or upkeep finds it.
@@ -770,8 +817,9 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 0 WHERE comment_id = ? AND phase = 1", arguments: [key])
             }
             reopened = true
-            await takeBackMentionCards(key, id: id)
+            await takeBackMentionCards(key, id: id, session: session)
         }
+        // An unsend that failed leaves the take-back owed.
         if reopened { scheduleCommentUpkeep() }
     }
 
@@ -808,32 +856,55 @@ extension MessagesEngine {
         scheduleCommentUpkeep()
     }
 
-    /// One later run, while rows still wait and Plain is in front and connected.
+    /// One later run, while work is still owed and Plain is in front and connected. The one
+    /// place that decides whether comment work is owed: a `waiting` reservation (a lost answer,
+    /// a card whose enqueue failed), a Delete not yet definite, or a take-back not done (a
+    /// confirmation or an unsend that failed to store). Every delivery and retraction step
+    /// calls it when it ends, whatever it managed, so nothing owed waits for a reconnect: a
+    /// recipient's 24 hours for an unsend can run out meanwhile.
     func scheduleCommentUpkeep() {
-        guard let every = commentUpkeepEvery, commentUpkeepTask == nil, let store else { return }
-        let sleep = config.sleep
+        guard let every = commentUpkeepEvery, let store else { return }
+        // Armed already: its check may have read before this step's write, so it looks again
+        // once it is done (an armed wait runs the upkeep anyway).
+        guard commentUpkeepTask == nil else {
+            commentUpkeepRecheck = true
+            return
+        }
+        commentUpkeepRecheck = false
+        commentUpkeepRun += 1
+        let run = commentUpkeepRun, sleep = config.sleep
         commentUpkeepTask = Task { [weak self] in
-            let waiting = (try? await store.read { db in
+            let owed = (try? await store.read { db in
                 try db.int("SELECT 1 FROM comment_mention WHERE state = 0 LIMIT 1") != nil
                     || db.int("SELECT 1 FROM comment_retraction WHERE phase = 0 OR unsends_done = 0 LIMIT 1") != nil
             }) ?? false
-            guard waiting else {
-                await self?.endCommentUpkeepWait()
+            guard owed else {
+                await self?.endCommentUpkeepWait(run, nothingOwed: true)
                 return
             }
             await sleep(every)
-            await self?.endCommentUpkeepWait()
-            guard let self, await self.active, await self.connection == .connected else { return }
+            guard !Task.isCancelled, let self, await self.endCommentUpkeepWait(run, nothingOwed: false),
+                  await self.active, await self.connection == .connected else { return }
             await self.commentMentionsUpkeep()
         }
     }
 
-    private func endCommentUpkeepWait() { commentUpkeepTask = nil }
+    /// The armed wait `run` ends. False: it is no longer the current one (a Sign Out cancelled
+    /// it). A check that found nothing owed looks again when a step asked meanwhile.
+    @discardableResult
+    private func endCommentUpkeepWait(_ run: Int, nothingOwed: Bool) -> Bool {
+        guard run == commentUpkeepRun else { return false }
+        commentUpkeepTask = nil
+        if nothingOwed, commentUpkeepRecheck { scheduleCommentUpkeep() }
+        return true
+    }
 
     /// Sign Out, Delete Account: the rows went with the store; what was in memory goes too.
     func resetCommentMentions() {
         commentUpkeepTask?.cancel()
         commentUpkeepTask = nil
+        commentUpkeepRun += 1
+        commentUpkeepRecheck = false
         commentPostsInFlight = [:]
         commentDeletesInFlight = []
         emit(.commentsDeleting([]))
@@ -852,13 +923,19 @@ extension MessagesEngine {
 
     // MARK: Remove My Name (design §1.4)
 
+    /// The mark is written only to the store of the account that asked: an answer that comes
+    /// back after a Sign Out, or once another account is signed in, is not that account's (its
+    /// own name may still be in the comment), so it writes nothing and reports no success.
     func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError> {
         await boot()
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.commentsMentionRemove, interval) }
+        guard let session = commentWorkSession() else { return .failure(.notSignedIn) }
         let result = await sendRemoveMention(id)
-        guard case .success = result, let store else { return result }
+        guard isCurrent(session) else { return .failure(.notSignedIn) }
+        guard case .success = result else { return result }
+        let store = session.store
         let key = Self.commentKey(id)
         let now = nowMs
         let conversations = await store.attempt("messages.commentMentionRemoved") { db -> [String] in

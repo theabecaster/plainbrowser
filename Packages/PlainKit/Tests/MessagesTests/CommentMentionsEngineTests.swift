@@ -44,6 +44,8 @@ import Testing
         private var asked: [String: Int] = [:]
         /// Holds each DELETE until set (a request in flight).
         var deleteGate: Gate?
+        /// Holds each Remove My Name until set.
+        var removeGate: Gate?
         /// Runs as a DELETE is answered (the clock moving meanwhile).
         var onDelete: (@Sendable () -> Void)?
 
@@ -79,10 +81,48 @@ import Testing
         }
 
         func removeMention(_ id: UUID) async -> Result<Void, CommentsError> {
-            lock.withLock {
+            let answer = lock.withLock {
                 asked["remove", default: 0] += 1
                 return removeAnswer
             }
+            if let gate = removeGate { await gate.wait() }
+            return answer
+        }
+    }
+
+    /// The upkeep's armed wait (`commentUpkeepEvery`, here `Self.every`) holds until a tick; the
+    /// engine's other waits are the fast one. It counts the waits armed, so a test sees the
+    /// scheduler arm the upkeep without ever running it by hand.
+    actor Ticker {
+        private(set) var armed = 0
+        private var opened = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            armed += 1
+            if opened { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        /// The waits armed now end.
+        func tick() {
+            for waiter in waiters { waiter.resume() }
+            waiters = []
+        }
+
+        /// Every wait ends, now and from now on.
+        func openAll() {
+            opened = true
+            tick()
+        }
+    }
+
+    /// Not a time any other wait of the engine uses.
+    static let every: TimeInterval = 4321
+
+    static func upkeepWaits(_ ticker: Ticker) -> @Sendable (TimeInterval) async -> Void {
+        { seconds in
+            if seconds == every { await ticker.wait() } else { await MentionsEngineTests.fastSleep(seconds) }
         }
     }
 
@@ -95,9 +135,11 @@ import Testing
 
     // MARK: Support
 
-    private func person(_ name: String) async throws -> TestDevice {
+    private func person(_ name: String, waits: (@Sendable (TimeInterval) async -> Void)? = nil) async throws -> TestDevice {
         let clock = clock
-        let d = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: MentionsEngineTests.fastSleep, now: { clock.now })
+        let d = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", sleep: waits ?? MentionsEngineTests.fastSleep, now: { clock.now }
+        )
         try await d.signUp(name: name, handle: name)
         await d.engine.setActive(true)
         try await eventually("stream") { await d.probe.connection == .connected }
@@ -105,8 +147,10 @@ import Testing
     }
 
     /// Ana, her friends (an accepted DM each) and the scripted comments server on her phone.
-    private func scene(_ names: [String] = ["ben"]) async throws -> (ana: TestDevice, friends: [Friend], remote: Remote) {
-        let ana = try await person("ana")
+    private func scene(
+        _ names: [String] = ["ben"], anaWaits: (@Sendable (TimeInterval) async -> Void)? = nil
+    ) async throws -> (ana: TestDevice, friends: [Friend], remote: Remote) {
+        let ana = try await person("ana", waits: anaWaits)
         let remote = Remote()
         await ana.engine.setCommentsRemote(remote)
         // The tests run each pass themselves.
@@ -705,6 +749,34 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C4, class C: Remove My Name's answer was written to whichever account was signed in
+    /// when it came back. Ben signs out and Cara signs in on his phone before it does: Cara's
+    /// store gets no mark (her own card would lose the item while her name is still public), and
+    /// no success is reported.
+    @Test func test51g_c4_removeMyNameAnsweredUnderAnotherAccountWritesNothing() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let benRemote = Remote()
+        let gate = Gate()
+        benRemote.removeGate = gate
+        await ben.device.engine.setCommentsRemote(benRemote)
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let engine = ben.device.engine
+        let remove = Task { await engine.removeMyName(fromComment: id) }
+        try await eventually("the request is on its way") { benRemote.count("remove") == 1 }
+        await engine.signOut()
+        await engine.leavingTask?.value
+        try await ben.device.signUp(name: "cara", handle: "cara")
+        await gate.open()
+        let result = await remove.value
+        #expect({ if case .failure(.notSignedIn) = result { true } else { false } }(), "no success for Ben's request")
+        #expect(await removedMarks(ben.device).isEmpty, "nothing in Cara's store")
+        await stop([ana, ben.device])
+    }
+
     private func removedMarks(_ d: TestDevice) async -> [String] {
         let store = await d.engine.store
         return (try? await store?.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_mention_removed ORDER BY comment_id") }) ?? []
@@ -713,8 +785,10 @@ import Testing
     // MARK: Step 5: a Delete within 2 minutes
 
     /// One delivered mention card, Ben holding it.
-    private func delivered(_ names: [String] = ["ben"]) async throws -> (ana: TestDevice, friends: [Friend], remote: Remote, id: UUID) {
-        let (ana, friends, remote) = try await scene(names)
+    private func delivered(
+        _ names: [String] = ["ben"], anaWaits: (@Sendable (TimeInterval) async -> Void)? = nil
+    ) async throws -> (ana: TestDevice, friends: [Friend], remote: Remote, id: UUID) {
+        let (ana, friends, remote) = try await scene(names, anaWaits: anaWaits)
         let id = newComment()
         let stored = comment(id, by: await ana.accountID, mentioning: friends.map(\.id))
         remote.keep(stored)
@@ -940,6 +1014,112 @@ import Testing
         #expect(await unsendsDone(ana, id) == 1)
         try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
         await stop([ana, ben.device])
+    }
+
+    /// Ends a test that armed the upkeep: Ana stops first, so the wait it ends runs nothing.
+    private func finish(_ ticker: Ticker, _ devices: [TestDevice]) async {
+        await stop(devices)
+        await ticker.openAll()
+    }
+
+    /// Review C4, class A: an unsend whose write failed left the take-back owed with no upkeep
+    /// armed, so the card stayed with Ben until a reconnect (his 24 hours for the unsend could
+    /// run out meanwhile). The scheduler alone takes it back once writes work again: no
+    /// reconnect, no upkeep run by hand.
+    @Test func test52g3_c4_aFailedUnsendIsTriedAgainByTheSchedulerAlone() async throws {
+        let ticker = Ticker()
+        let (ana, friends, _, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
+        let ben = friends[0]
+        try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
+        // The connect's upkeep found nothing owed; from now on the scheduler runs it.
+        await ana.engine.setCommentUpkeepEvery(Self.every)
+        try await ana.failWrites(.insert, on: "outbox")
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
+        #expect(await unsendsDone(ana, id) == 0)
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        try await ana.healWrites(.insert, on: "outbox")
+        await ticker.tick()
+        try await eventually("the take-back is done") { await unsendsDone(ana, id) == 1 }
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        await finish(ticker, [ana, ben.device])
+    }
+
+    /// Review C4, class A: the first DELETE succeeded but its confirmation could not be stored,
+    /// and nothing armed the upkeep. The scheduler alone sends it again (a `204` again) and takes
+    /// the card back.
+    @Test func test52g4_c4_aConfirmationThatFailedToStoreIsFinishedByTheSchedulerAlone() async throws {
+        let ticker = Ticker()
+        let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
+        let ben = friends[0]
+        await ana.engine.setCommentUpkeepEvery(Self.every)
+        let gate = Gate()
+        remote.deleteGate = gate
+        let engine = ana.engine, tap = tapped(clock.now)
+        let delete = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        try await eventually("the DELETE is in flight") { remote.count("delete") == 1 }
+        // The server deletes the comment; the phone cannot store that.
+        try await ana.failWrites(.update, on: "comment_retraction")
+        await gate.open()
+        #expect(await delete.value == .deleted)
+        #expect(await retraction(ana, id)?.phase == 0)
+        #expect(await states(ana, id) == [ben.id: .queued])
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        try await ana.healWrites(.update, on: "comment_retraction")
+        await ticker.tick()
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        #expect(await retraction(ana, id)?.phase == 1)
+        #expect(await states(ana, id) == [ben.id: .unsent])
+        #expect(remote.count("delete") == 2)
+        await finish(ticker, [ana, ben.device])
+    }
+
+    /// Review C4, class A: a first DELETE that never left ends its row; when that end cannot be
+    /// stored, the row is still `deleting`, so the Delete is reported pending (never "Couldn't
+    /// delete." while the upkeep is about to send it again), and the scheduler alone sends it.
+    @Test func test52b4_c4_aRowThatCouldNotEndStaysPendingAndTheSchedulerSendsIt() async throws {
+        let ticker = Ticker()
+        let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
+        let ben = friends[0]
+        await ana.engine.setCommentUpkeepEvery(Self.every)
+        remote.script(deletes: [.notSent])
+        let gate = Gate()
+        remote.deleteGate = gate
+        let engine = ana.engine, tap = tapped(clock.now)
+        let delete = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        try await eventually("the DELETE is on its way") { remote.count("delete") == 1 }
+        try await ana.failWrites(.delete, on: "comment_retraction")
+        await gate.open()
+        #expect(await delete.value == .pending)
+        #expect(await retraction(ana, id)?.phase == 0)
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        try await ana.healWrites(.delete, on: "comment_retraction")
+        await ticker.tick()
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        #expect(remote.count("delete") == 2)
+        await finish(ticker, [ana, ben.device])
+    }
+
+    /// Review C4, class A: a post answered `201` whose card could not be put in the outbox left
+    /// its row `waiting` with no upkeep armed. The scheduler alone reads the comment and sends
+    /// the card once writes work again.
+    @Test func test13b_c4_aCardWhoseEnqueueFailedIsSentByTheSchedulerAlone() async throws {
+        let ticker = Ticker()
+        let (ana, friends, remote) = try await scene(anaWaits: Self.upkeepWaits(ticker))
+        let ben = friends[0]
+        await ana.engine.setCommentUpkeepEvery(Self.every)
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        try await ana.failWrites(.insert, on: "outbox")
+        let posted = await post(ana, draft(id, friends)) { .success(stored) }
+        #expect((try? posted.get()) != nil)
+        #expect(await states(ana, id) == [ben.id: .waiting])
+        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        try await ana.healWrites(.insert, on: "outbox")
+        await ticker.tick()
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        #expect(await states(ana, id) == [ben.id: .queued])
+        await finish(ticker, [ana, ben.device])
     }
 
     @Test func test52g_killedInConfirmedBeforeTheUnsendsRunsThemWithoutASecondDelete() async throws {

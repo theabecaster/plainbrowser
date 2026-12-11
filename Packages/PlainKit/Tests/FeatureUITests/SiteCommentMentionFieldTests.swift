@@ -809,6 +809,101 @@ import UIKit
         model.close()
     }
 
+    /// Independent review round 3, row 48: the comment as VoiceOver reads it, from the row's own
+    /// accessibility elements. The username, then the words with each name in place (the menu's
+    /// items as that element's actions), then each mention as a button of its own; VoiceOver's
+    /// activation (a double tap) of a mention does what a tap does (design §1.5): someone else's
+    /// opens their person by account and @handle, one's own opens one's own Passport.
+    @Test func row48_aMentionIsAButtonAfterTheWordsAndVoiceOversActivationOpensItsPerson() async throws {
+        let client = Client()
+        let comment = comment(mentioning: [mine, robinMention])
+        client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+        var people: [SiteComment] = []
+        var passports = 0
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        model.makePerson = { people.append($0); return nil }
+        model.onOpenPassport = { passports += 1 }
+        await model.load()
+        let automation = try #require(AccessibilityAutomation.on(), "the accessibility runtime's switch")
+        defer { automation.restore() }
+        let host = UIHostingController(rootView: SiteCommentRow(comment: comment, model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; model.close() }
+        host.view.layoutIfNeeded()
+        await until { Self.elements(in: host.view).contains { $0.accessibilityLabel == "Robin G" } }
+        let elements = Self.elements(in: host.view)
+        let labels = elements.map { $0.accessibilityLabel ?? "" }
+
+        // The reading order.
+        let author = try #require(labels.firstIndex(of: SiteCommentsWording.commenter("ana")), "the username: \(labels)")
+        let words = try #require(labels.firstIndex { $0.hasSuffix("Me Myself and Robin G, look") }, "the words, each name in place: \(labels)")
+        let own = try #require(labels.firstIndex(of: "Me Myself"), "one's own mention: \(labels)")
+        let robin = try #require(labels.firstIndex(of: "Robin G"), "Robin's mention: \(labels)")
+        #expect(author < words && words < own && own < robin, "username, words, then the mentions in the text's order: \(labels)")
+        let actions = elements[words].accessibilityCustomActions?.map(\.name) ?? []
+        #expect(actions.contains(SiteCommentsWording.removeMyName), "the menu is the words' actions, Remove My Name with it: \(actions)")
+        #expect(actions.contains("Copy Text"), "\(actions)")
+        for index in [own, robin] {
+            #expect(elements[index].accessibilityTraits.contains(.button), "a mention is a button: \(labels[index])")
+            #expect(elements[index].accessibilityHint == SiteCommentsWording.openHint)
+        }
+
+        // VoiceOver's activation.
+        #expect(elements[robin].accessibilityActivate(), "Robin's mention takes the activation")
+        await until { !people.isEmpty }
+        let met = try #require(people.last, "the person card was asked for")
+        #expect(met.authorID == Self.robinID)
+        #expect(met.handle == "robin", "by the current @handle, never the comment's name")
+        #expect(passports == 0)
+        #expect(elements[own].accessibilityActivate(), "one's own mention takes the activation")
+        await until { passports == 1 }
+        #expect(passports == 1, "one's own: one's own Passport")
+        #expect(people.count == 1)
+    }
+
+    /// The elements VoiceOver steps through under `root`, in its order: each container's
+    /// `accessibilityElements` (or its counted elements, or a view's subviews), depth first.
+    private static func elements(in root: NSObject) -> [NSObject] {
+        if root.isAccessibilityElement { return [root] }
+        var children = root.accessibilityElements as? [NSObject] ?? []
+        if children.isEmpty {
+            let count = root.accessibilityElementCount()
+            if count != NSNotFound, count > 0 {
+                children = (0..<count).compactMap { root.accessibilityElement(at: $0) as? NSObject }
+            }
+        }
+        if children.isEmpty, let view = root as? UIView { children = view.subviews }
+        return children.flatMap { elements(in: $0) }
+    }
+
+    /// The accessibility runtime's automation switch for one test, on as XCUITest has it for an
+    /// app (the switch KIF and AccessibilitySnapshot turn on): SwiftUI builds the elements
+    /// VoiceOver reads and activates only while something asks for them. Put back as it was.
+    @MainActor struct AccessibilityAutomation {
+        private typealias IsOn = @convention(c) () -> Int32
+        private typealias SetOn = @convention(c) (Int32) -> Void
+        private let setOn: SetOn
+        private let before: Int32
+
+        static func on() -> AccessibilityAutomation? {
+            let path = "/usr/lib/libAccessibility.dylib"
+            let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"]
+            guard let library = root.flatMap({ dlopen($0 + path, RTLD_LAZY) }) ?? dlopen(path, RTLD_LAZY),
+                  let isOn = dlsym(library, "_AXSAutomationEnabled"), let setOn = dlsym(library, "_AXSSetAutomationEnabled")
+            else { return nil }
+            let automation = AccessibilityAutomation(
+                setOn: unsafeBitCast(setOn, to: SetOn.self), before: unsafeBitCast(isOn, to: IsOn.self)()
+            )
+            automation.setOn(1)
+            return automation
+        }
+
+        func restore() { setOn(before) }
+    }
+
     @Test func row51_removeMyNameIsInTheMenuOfTheMentionedAndTurnsItToWords() async {
         let client = Client()
         let comment = comment(mentioning: [mine, robinMention])

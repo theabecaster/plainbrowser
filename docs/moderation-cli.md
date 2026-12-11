@@ -27,7 +27,7 @@ and warns on stderr. The `incarnation` and `generation` tokens are opaque: pass 
 decisions, makes it stale. An appeal answer with `--note` writes the note's warning and the note as
 the person will read it to stderr before it is sent, no longer to stdout.
 
-Changes for a client with capability `write_json` (migration 0033): the moderation writes
+Changes for a client with capability `write_json` (migrations 0033 and 0034): the moderation writes
 (`reports close`, `comments hold|remove|restore`, `ban`, `unban`, `appeals uphold|reverse`) take
 `--json --op <token>` and print one JSON object, errors included; `log --op` says whether an op
 ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" below). Without
@@ -309,9 +309,9 @@ prints it>`.
 
 ## `ops cancel --op <token> [--json]`
 
-A write (never with `--database`). It records the token on a row of its own (`ops cancel`,
-`changed` false), so a write sent with it and still on its way is refused (`op_used`) and changes
-nothing. When an op already has the token it writes nothing and says what happened:
+A write (never with `--database`). Under the token's lock, as the writes take it, and with their
+date window, it records the token on a row of its own (`ops cancel`, `changed` false), so a write
+sent with it and still on its way is refused (`op_used`) and changes nothing. When an op already has the token it writes nothing and says what happened:
 
 ```json
 {"v": 1, "ok": true, "op": "<token>", "status": "done" | "cancelled", "row": Entry + {"op_id", "changed"}}
@@ -515,17 +515,29 @@ was given twice`, `unknown command`. Exit 2 is a configuration error, 1 anything
 `--json` with these flags. Without `--json` none of them is accepted (refused, nothing runs), and
 the command prints and behaves exactly as above.
 
-- `--op <token>`: needed with `--json`. 16 to 64 characters of `a-z`, `0-9` and `-`, made by the
-  caller, one per write it means to do (a retry of the same write after a lost answer sends the
-  same token). The write records it on its own log row (`log --op` finds it), in its own
-  transaction. A token is used once: the database's unique index on it alone decides, and a
-  second write with it rolls back whole and is refused `op_used`. `ban`, `unban` and `appeals
-  reverse` of a ban, which change the bucket before the log row, also refuse a used token before
-  any change.
-- A write that changes nothing (a comment held already, an account banned already or not banned,
-  the same close again) still records its token, on a row of its own with `changed` false, so
-  `log_id` is never null on success. An appeal answer always changes its decision (a repeat is
-  refused at its `--rev`).
+- `--op <token>`: needed with `--json`. `YYYYMMDD-` then 16 to 48 characters of `a-z` and `0-9`
+  (for example `20261211-k3v9q0d7x2m4p8sa`), made by the caller, one per write it means to do (a
+  retry of the same write after a lost answer sends the same token). The date is the day the
+  caller made it, in UTC. A write or `ops cancel` takes a token only when its date is from 30 days
+  before the server's date to 1 day after it, both days included (whole UTC days; the day ahead
+  allows for a caller's clock ahead of the server's); outside that it is refused `invalid`.
+  Why: the record that a token was used or cancelled is a log row, and log rows go after a year
+  (devices' retention). A token taken only within its first month can never outlive that row, so
+  a lost write's token can never run a second time once its row is gone. `log --op` reads any
+  token of the form, whatever its date.
+- One command at a time per token: the write (or `ops cancel`) first takes the token's lock
+  (a database advisory lock, held until the command ends), then refuses a token already on a
+  row (`op_used`), before anything is read or changed. Under the lock the write records the token
+  on its own log row (`log --op` finds it), in the same transaction as its change. The database's
+  unique index on the token stays the backstop: a second row with it rolls the write back whole.
+- A write that changes nothing in the database (a comment held already, an account banned already
+  or not banned, the same close again) still records its token, on a row of its own, in its own
+  transaction, so `log_id` is never null on success. Its `changed` is false, unless the repeat
+  still did something: a close that writes the reporter's missing entry, a ban that writes its
+  missing `banned/` object again, an unban that removes a leftover one (`changed` true). An appeal
+  answer always changes its decision (a repeat is refused at its `--rev`).
+- The members of the object are read in the write's own transaction, after its change: what the
+  write committed, never what a later command changed since.
 - `--expect-env <env>`: refused `wrong_env` unless the server's env (`capabilities`' `env`) is
   that, before anything is read or changed.
 - `--expect-tells <list>`: `app`, `push` and `email` separated by commas, in any order, or `none`:
@@ -552,13 +564,19 @@ Success (exit 0):
 | `unban` | `"account": Account`, `"result": "unbanned" \| "not_banned" \| "not_banned_leftover_removed"`, `"decision": {"id", "rev", "state"} \| null`, `"note": "…" \| null`, `"generation"` |
 | `appeals uphold\|reverse` | `"decision": {"id", "rev", "state", "phase"}` (after the answer), `"verb": "upheld" \| "reversed"`, `"answer": "kept" \| "rule" \| "context" \| null` (as stored), `"rule": n \| null`, `"comment": {"id", "state": "…" \| null} \| null` (null state: its row is gone), `"ban": {"result": "kept" \| "unbanned" \| …} \| null` |
 
-Error (exit 1; any failure, a flag's included):
+Error (exit 1; any failure, a flag's or the configuration's included: with `--json` anywhere in a
+write's arguments, the error is this object even when the arguments do not parse):
 
 ```json
-{"v": 1, "ok": false, "op": "<token>" | null, "code": "<code>", "message": "<the human error text>",
- "changed": false,
+{"v": 1, "ok": false, "op": "<token>" | null, "code": "<code>", "message": "<text>",
+ "changed": false | true | null,
  "log_id": 1234}                      // only when a row carries the token: see below
 ```
+
+`op` is the token when exactly one `--op` was given and it has the token's form, else null.
+`message` is the server's own text for every code but `internal`, never a driver's or the
+bucket's: `internal`'s is always `internal error; nothing more is known`, and `op_used`'s always
+`refused: that op was used already (log --op says how). Nothing changed`.
 
 | `code` | means |
 |---|---|
@@ -574,6 +592,10 @@ After any error the command looks the token up. When a row carries it (an earlie
 same op, or a failure after the commit), the object says so: `log_id` is that row's id and
 `changed` is that row's `changed` (false for an `ops cancel` row). A caller never concludes
 "nothing happened" from `changed: false` alone when `log_id` is there; `log --op` gives the row.
+`changed` is null when what stands is not known: `ban`, `unban` or `appeals reverse` of a ban
+changed the bucket and then the database failed (the `banned/` object may be written or removed
+while no row says so; `account history` and a repeat of the command with a new token set it
+right), or the look-up itself failed. Otherwise, with no row, `changed` is false: nothing changed.
 
 A caller that lost an answer: `log --op <token> --json`. `done`: the write happened (`row`).
 `unknown`: it never committed; to make sure it never will, `ops cancel --op <token>`, then send a

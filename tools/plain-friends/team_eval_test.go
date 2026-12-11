@@ -25,7 +25,7 @@ func (a *evalAnswerer) Answer(context.Context, assist.Request) (assist.Reply, er
 
 type evalGrader struct{}
 
-func (evalGrader) Grade(_ context.Context, model, safetyID, prompt string) (assist.Verdict, error) {
+func (evalGrader) Grade(_ context.Context, model, safetyID, instructions, prompt string) (assist.Verdict, error) {
 	return assist.Verdict{Pass: true, Reason: "It says so.", Usage: assist.Usage{In: 300, Out: 20}}, nil
 }
 
@@ -211,5 +211,29 @@ func TestTeamEvalTraceAndGrade(t *testing.T) {
 	bodies, classes := fx.fs.opened(t, p)
 	if len(bodies) == 0 || classes[len(classes)-1] != "control" {
 		t.Fatalf("sent %v %v", bodies, classes)
+	}
+	// A faithfulness grade: its members reach the assistant (an unknown
+	// article is malformed; a known one is graded).
+	fx.team.db.Exec(`DELETE FROM outbox`)
+	faith := func(articles string) map[string]any {
+		t.Helper()
+		id := proto.NewV4().String()
+		if err := fx.deliver(p, fmt.Sprintf(`{"t":"team_eval_grade","v":1,"id":%q,"run":"r1","tier":"smoke","lang":"en","question":"q","reply":"a","check":"faith","build":1,"articles":%s,"abe":["Soon."]}`, id, articles)); err != nil {
+			t.Fatal(err)
+		}
+		for fx.team.gradeOne(fx.ctx) {
+		}
+		rows := outboxRows(t, fx)
+		fx.team.db.Exec(`DELETE FROM outbox`)
+		if len(rows) != 1 || rows[0].key != "grade-"+id {
+			t.Fatalf("faith grade outbox %+v", rows)
+		}
+		return rows[0].body
+	}
+	if b := faith(`["favorites"]`); b["pass"] != true || b["error"] != nil {
+		t.Fatalf("faith grade %v", b)
+	}
+	if b := faith(`["no-such-article"]`); b["error"] != assist.GradeErrMalformed {
+		t.Fatalf("faith grade of an unknown article %v", b)
 	}
 }

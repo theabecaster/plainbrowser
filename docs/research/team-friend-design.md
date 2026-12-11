@@ -1417,8 +1417,10 @@ The eval runs through the production path on the dev server. `cmd/plain-team-eva
 `team_q` questions to the dev bot with an `eval` object (run id, fault, canned reply, scripted
 history). The dev bot answers through the production code and sends back a `team_eval` trace
 (stage, sent, the answer and the model's raw reply, articles, places, hashes, usage, cost, time);
-rubric rows are graded on the server with `team_eval_grade`. The provider key never leaves the
-dev bot's Railway variables: no key on a Mac, in CI or in the repository.
+rubric rows are graded on the server with `team_eval_grade`, and every reply in the model's own
+words is graded for faithfulness to its articles (`"check": "faith"`, `assist/faith.go`). The
+provider key never leaves the dev bot's Railway variables: no key on a Mac, in CI or in the
+repository.
 
 - **Only on dev, only the eval account.** The bot reads an `eval` object only when
   `PLAIN_TEAM_ENV` is dev and the sender is in `PLAIN_TEAM_EVAL_ACCOUNTS`; anyone else's is

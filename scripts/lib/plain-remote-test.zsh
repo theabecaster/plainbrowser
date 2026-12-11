@@ -331,6 +331,41 @@ test_sim_cap_old() {
   check "it starts once that job ends" wait_for "finished so && [[ \$(rc_of so) == 0 ]]" 10
 }
 
+# The same with a whole-host job on a host with one simulator slot: an older simulator job that
+# lines up after its go is not passed.
+test_late_older_whole() {
+  export PLAIN_SIM_SLOTS="mac2=1"
+  local q=$T/hosts/fake2/tmp/plain-queue b=1.1000.1.$one.older
+  export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
+  pids+=($!)
+  go lw
+  job lw mac2 PLAIN_REMOTE_SLOTS=2
+  check "the gate said go" wait_for "[[ -e $T/hooked ]]" 10
+  sleep 4
+  check "the whole-host job does not pass the older simulator job" eval '! started lw'
+  : >$T/b-dead
+  check "it runs once the older one is gone" wait_for "finished lw && [[ \$(rc_of lw) == 0 ]]" 15
+}
+
+# Jobs of one checkout keep their order on this Mac: a job that waited for its checkout goes
+# before the checkout's next job queued right after the running one ended.
+test_checkout_order() {
+  export PLAIN_REMOTE_POLL=4
+  job k1 local
+  check "the first job starts" wait_for "started k1" 8
+  job k2 local
+  sleep 5  # k2 has asked and waits for the checkout
+  go k2 k3
+  ( wait_for "finished k1" 20 && job k3 local ) &
+  pids+=($!)
+  go k1
+  check "both run" wait_for "finished k2 && finished k3" 30
+  check "the job that waited first" before k2 k3
+  check "both exit 0" eval "[[ \$(rc_of k2)\$(rc_of k3) == 00 ]]"
+  export PLAIN_REMOTE_POLL=1
+}
+
 # With one simulator slot, a build job whose first try (the build-only slot) an older build job
 # needs takes the simulator slot instead, in the same try: no slot stays idle while both wait.
 test_build_backfill() {
@@ -600,7 +635,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older sim_cap sim_cap_old build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

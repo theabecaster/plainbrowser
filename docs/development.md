@@ -94,7 +94,9 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   (slot `local` in the log) and, once `PLAIN_LOCAL_SLOTS=2` is set in the main checkout's
   `scripts/local.env` (or the environment), `/tmp/plain-local-2.lock` (slot `local-2`; owner,
   2026-12-10: 14 cores and 36 GB free for it). One job per checkout runs here at a time (they would
-  share its `build/`), under a checkout lock taken with the slot. After the job the matrix removes
+  share its `build/`), under a checkout lock taken with the slot. The jobs of a checkout keep their
+  own order too (`<checkout lock>.line`): one that waits for its checkout goes before the
+  checkout's next job, even one queued right after the running job ended. After the job the matrix removes
   its build output (`build/sim`, `build/build.log`) and its simulators. `auto:` falls back to the
   test Mac at once when the slots are taken or other jobs wait for them.
 - Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no job is waiting or

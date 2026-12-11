@@ -264,6 +264,8 @@ parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n
   num "$p" && num "$w" && num "$u" && case $n in s|b|w) ;; *) return 1 ;; esac && [ "$l" != "$r" ] && [ -n "$l" ]; }
 parse "$me" || exit 1
 mp=$p mw=$w mu=$u mn=$n lane=$l
+# True when the ticket just parsed is ahead of this one.
+earlier() { [ "$p" -lt "$mp" ] || { [ "$p" -eq "$mp" ] && { [ "$w" -lt "$mw" ] || { [ "$w" -eq "$mw" ] && [ "$u" -lt "$mu" ]; }; }; }; }
 num "$cap" || exit 1
 now=$(date +%s)
 # Debris of jobs killed outright: marks of this version (with a ticket) nobody wrote again for
@@ -288,8 +290,25 @@ if [ "$mp" != 0 ]; then
     [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && { [ -n "$hk" ] || rm -f "$q/$me"; echo held; exit 0; }
   done
 fi
+# This Mac: the jobs of one checkout also keep a line of their own (<checkout lock>.line, the same
+# tickets), so a job that waits for its checkout keeps its place there while it is out of the
+# host line: the next job of that checkout (a chained one) never goes before it.
+if [ -n "$colock" ]; then
+  [ -n "$hk" ] || { mkdir -p "$colock.line" 2>/dev/null; touch "$colock.line/$me"; }
+  older=0
+  for f in "$colock.line"/*; do
+    [ -e "$f" ] || continue
+    b=${f##*/}; [ "$b" = "$me" ] && continue
+    parse "$b" || continue
+    m=$(stat -f %m "$f" 2>/dev/null) || continue
+    if [ $((now - m)) -gt "$stale" ]; then rm -f "$f"; continue; fi
+    earlier && older=1
+  done
+  # From inside the slot (the checkout lock held): an older job of the checkout goes first.
+  [ -n "$hk" ] && [ $older = 1 ] && { echo wait; exit 0; }
+  if [ -z "$hk" ] && { [ $older = 1 ] || ! /usr/bin/lockf -s -t 0 -k "$colock" true; }; then rm -f "$q/$me"; echo busy; exit 0; fi
+fi
 if [ -z "$hk" ]; then
-  if [ -n "$colock" ] && ! /usr/bin/lockf -s -t 0 -k "$colock" true; then rm -f "$q/$me"; echo busy; exit 0; fi
   mkdir -p "$q" 2>/dev/null; [ -e "$q/.used.$me" ] || touch "$q/$me" || exit 1
 fi
 find "$q" -maxdepth 1 -name ".used.*" -mmin +1440 -exec rm -f {} + 2>/dev/null
@@ -307,9 +326,7 @@ line() {
     parse "$b" || continue
     m=$(stat -f %m "$f" 2>/dev/null) || continue
     if [ $((now - m)) -gt "$stale" ]; then rm -f "$f"; continue; fi
-    if [ "$p" -lt "$mp" ] || { [ "$p" -eq "$mp" ] && { [ "$w" -lt "$mw" ] || { [ "$w" -eq "$mw" ] && [ "$u" -lt "$mu" ]; }; }; }; then
-      echo "$p $w $u $n"
-    fi
+    earlier && echo "$p $w $u $n"
   done | sort -n -k1,1 -k2,2 -k3,3
 }
 v=wait
@@ -330,7 +347,7 @@ for try in 1 2 3; do
     sims=$((sims - 1))
   done
   [ "$cap" -lt "$all" ] && sims=$((cap - (all - sims)))
-  case $hk in s) fs=$((fs + 1)) ;; b) fb=$((fb + 1)) ;; w) fs=$cap fb=$((all - cap)) ;; esac
+  case $hk in s) fs=$((fs + 1)) ;; b) fb=$((fb + 1)) ;; w) fs=$cap fb=$((all - cap)) sims=$cap ;; esac
   for n in $(echo "$ahead" | cut -d" " -f4); do
     case $n in
       s) [ $fs -gt 0 ] && [ $sims -gt 0 ] && fs=$((fs - 1)) sims=$((sims - 1)) ;;
@@ -382,7 +399,7 @@ case $slot in local) own=$t/plain-local.lock ;; local-2) own=$t/plain-local-2.lo
 if [ -n "$ticket" ] && [ -n "${plain_gate:-}" ]; then
   case $slot in 1+2) hk=w ;; local) hk=1 ;; local-2) hk=2 ;; *) hk=$slot ;; esac
   [ "$hk" = w ] || { if [ "$hk" -gt "${plain_cap:-2}" ]; then hk=b; else hk=s; fi; }
-  v=$(/bin/sh -c "$plain_gate" gate "$ticket" "${plain_pool:-sim}" "${stale:-90}" "" "${plain_cap:-2}" "$hk" "$own")
+  v=$(/bin/sh -c "$plain_gate" gate "$ticket" "${plain_pool:-sim}" "${stale:-90}" "${plain_colock:-}" "${plain_cap:-2}" "$hk" "$own")
   [ "$v" = go ] || { touch "$ran.stale"; exit 77; }
 fi
 # A build job says so beside its slot lock while it runs (<lock>.build, this pid), so a host with a
@@ -391,7 +408,7 @@ build=""
 if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
   echo $$ >"$own.build.$$" && mv -f "$own.build.$$" "$own.build" && build=$own.build
 fi
-unset plain_gate plain_pool plain_cap plain_kind
+unset plain_gate plain_pool plain_cap plain_kind plain_colock
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
@@ -530,7 +547,7 @@ drop_tickets() {
   for h in $ticketed; do
     [[ $h == $keep ]] && continue
     (( ${down[(Ie)$h]} )) && continue
-    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2/$1"' $ticket ${${(M)h:#local}:+/local} & pids+=($!)
+    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2/$1"; [ -z "$3" ] || rm -f "$3.line/$1"' $ticket ${${(M)h:#local}:+/local} ${${(M)h:#local}:+$colock} & pids+=($!)
   done
   for h in $pids; do wait $h 2>/dev/null; done
   ticketed=(${keep:+$keep})
@@ -549,6 +566,8 @@ cleanup() {
   # none of them brings a ticket back after its removal.
   local p; for p in $putpids; do wait $p 2>/dev/null; done
   drop_tickets; unmark
+  # Its place in its checkout's line (kept while it ran here) goes as it ends.
+  [[ -n $colock ]] && rm -f $colock.line/$ticket
 }
 # While waiting, a signal (the caller's alarm too: SIGALRM, exit 142) ends the job and takes its
 # tickets and marks with it. Before the job starts they go back to the default, so a signal stops
@@ -580,7 +599,7 @@ run_local() {
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind plain_colock=$colock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi

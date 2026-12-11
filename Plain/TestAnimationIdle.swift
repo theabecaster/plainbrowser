@@ -18,11 +18,10 @@ import UIKit
 /// `+[XCTAnimationsIdleNotifier animationDidStop]`. A start counts only once XCTest's wrapper is
 /// known to be in the chain, so both count the same starts. XCTest wraps the two callbacks with
 /// its own functions (`class_replaceMethod`), so its wrapper is the implementation that lives in
-/// XCTAutomationSupport: the one ours replaced (XCTest first), or the outermost one at a start
-/// (XCTest later, as in practice: its session starts after launch). This installs just before
-/// IdleProbe's wrapper, in the same call at launch, so XCTest's can't come between them and
-/// the probe's never hides it from either check. Once seen, it stays:
-/// XCTest never unwraps. And it never reports more stops than XCTest has open (`isAnimationInProgress`).
+/// XCTAutomationSupport: the one ours replaced (XCTest first), the one IdleProbe's replaces
+/// (XCTest between the two), or the outermost one at a start (XCTest last, as in practice: its
+/// session starts after launch). Once seen, it stays: XCTest never unwraps. And it never
+/// reports more stops than XCTest has open (`isAnimationInProgress`).
 @MainActor
 enum TestAnimationIdle {
     private static let notifierName = "XCTAnimationsIdleNotifier"
@@ -75,6 +74,15 @@ enum TestAnimationIdle {
             originalStop(object, stopSelector, animation, finished)
         }
         method_setImplementation(stop, imp_implementationWithBlock(stopBlock))
+    }
+
+    /// IdleProbe is about to wrap `animationDidStart:` around `replaced`. When that is XCTest's
+    /// wrapper, XCTest sits between ours and the probe's, where no later start can see it.
+    static func probeWraps(_ replaced: IMP) {
+        if installed, !xctestCounts, isXCTest(replaced) {
+            xctestCounts = true
+            IdleProbe.note("ledger: XCTest's wrapper is under the probe's; counting from here")
+        }
     }
 
     /// `imp` is XCTest's own function, in XCTAutomationSupport.

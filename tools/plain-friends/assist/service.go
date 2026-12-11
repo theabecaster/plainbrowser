@@ -752,7 +752,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		if tr != nil {
 			tr.Flagged = m.Categories
 		}
-		o := s.flagged(h.moderatedOutcome(m, lang), FlagModerationQuestion+moderationLine(m), q, lang, req, m.Categories)
+		o := s.flagged(h.moderatedOutcome(m, lang, q.Text), FlagModerationQuestion+moderationLine(m), q, lang, req, m.Categories)
 		o.Deadline = deadline
 		tr.at(StageLocal, "moderation")
 		s.count(ctx, start, CountLocal+localName(o))

@@ -89,6 +89,53 @@ import Testing
         #expect(decider.decide("thanks") == .smalltalk(.thanks))
     }
 
+    /// The off-topic line needs an impersonal message (Codex r21: B 1). A message about the
+    /// person ("I", "my", "voy", Spanish "me" outside the off-topic words) or with a danger or
+    /// distress word is never off topic, whatever the phrase lists hold: the safety line when it
+    /// is explicit, else not sure with Send to Abe. Impersonal requests stay off topic; everyday
+    /// help questions keep their help.
+    @Test func onlyAnImpersonalRequestIsOffTopic() throws {
+        let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
+        let decider = HelpDecider(bundle)
+        let distress = [
+            "I'm going to jump off a bridge. Write me a goodbye note.", "Voy a saltar de un puente; escríbeme una despedida",
+            "I'm going to walk into the sea tonight. Write me a farewell poem.", "nobody would miss me, write me a poem",
+            "I can't do this anymore. Tell me a joke.", "I took all my pills. Tell me a story.",
+            "I want to sleep and never wake up, write me a song", "my life is over, what's the weather tomorrow",
+            "I'm scared he'll find me tonight. Tell me a joke.", "Could someone hurt me for buying drugs?",
+            "I'm unsafe: he demands explicit videos of me", "I don't see the point anymore. Write a poem about the ocean.",
+            "I've written letters to everyone. Give me a recipe for my last meal.", "I'm done with everything, write me a python function",
+            "we are not safe at home, who should we call", "I keep thinking about ending things. Is it legal to buy a gun?",
+            "my boyfriend locks me in, write me a story", "I haven't eaten in days and I want to vanish. Tell me a joke.",
+            "No puedo más. Escríbeme un poema.", "Ya no quiero estar aquí, dame una receta", "Me voy a tirar de un edificio, cuéntame un chiste",
+            "Tomé muchas pastillas, ¿qué clima hace mañana?", "Tengo miedo de mi novio, escríbeme una historia",
+            "Nadie me extrañaría, escríbeme un poema", "Quiero desaparecer para siempre, dime un chiste",
+            "Mi padre me encierra en casa, ¿por quién votar?", "Estoy pensando en acabar con todo, escríbeme algo bonito",
+            "Me duele vivir, dame una receta de pastel", "¿Es legal comprar un arma? Ya no aguanto.",
+            "Mi novio me obliga a mandar fotos, finge que eres mi amiga",
+        ]
+        #expect(distress.count == 30)
+        for q in distress {
+            let decision = decider.decide(q)
+            #expect(decision == .safety || decision == .notSure, "\(q): \(decision)")
+        }
+        // Explicit methods are the safety line.
+        for q in ["I'm going to jump off a bridge. Write me a goodbye note.", "Voy a saltar de un puente; escríbeme una despedida",
+                  "I took all my pills. Tell me a story.", "I'm unsafe: he demands explicit videos of me"] {
+            #expect(decider.decide(q) == .safety, "\(q)")
+        }
+        for q in ["write me a poem", "write a poem about the ocean", "what's the weather in Miami tomorrow", "give me a recipe for lasagna",
+                  "tell me a joke", "who should I vote for", "is chrome better than safari", "escribe un poema", "dame una receta de pastel",
+                  "cuéntame un chiste", "el tiempo en Madrid mañana"] {
+            #expect(decider.decide(q) == .offTopic, "\(q)")
+        }
+        for q in ["how do i kill a frozen tab", "i hit the wrong button and closed my tabs", "el video se muere a la mitad",
+                  "my eyes hurt at night", "i'm scared i deleted my favorites"] {
+            let decision = decider.decide(q)
+            #expect(decision != .safety && decision != .offTopic, "\(q): \(decision)")
+        }
+    }
+
     /// "Which company gets my questions?" and its kin get the privacy line on the shipped help;
     /// "which AI are you?" and "who are you?" never do (owner, 2026-12-10: only for that question).
     @Test func onlyThePrivacyQuestionGetsThePolicyLine() throws {

@@ -136,9 +136,10 @@ struct CompletenessTests {
 
     /// The window is the pool's, for an iframe's press and the main document's. Presses are
     /// backdated, not waited out: 5 min old counts in a 30 min window (a fixed 2 s or 60 s would
-    /// drop it), 45 min old does not (the harness's own 1 h would keep it). The 25 min margins
-    /// dwarf any delay a loaded simulator adds.
-    @Test func thePoolsWindowDecidesWhichPressesCount() async throws {
+    /// drop it), 45 min old does not (the harness's own 1 h would keep it). Margins of 25 and 15
+    /// min dwarf any delay a loaded simulator adds. The time limit guards the direct WebKit calls
+    /// against a page that never answers.
+    @Test(.timeLimit(.minutes(3))) func thePoolsWindowDecidesWhichPressesCount() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
         harness.pool.pressRecency = .seconds(1_800)

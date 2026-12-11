@@ -16,9 +16,16 @@ var providerNamesFile string
 // reProvider matches any name of the list as a whole word, case ignored.
 var reProvider = regexp.MustCompile(`(?i)` + wordStart + `(` + strings.Join(providerPatterns(providerNamesFile), "|") + `)` + wordEnd)
 
-// providerPatterns reads the [names] section: one pattern per line, a
+// reProviderWords matches the list's [words], "AI provider" and its kin: the
+// app calls it Plain's AI (owner, 2026-12-10), so an answer never says them.
+var reProviderWords = regexp.MustCompile(`(?i)` + wordStart + `(` + strings.Join(sectionPatterns(providerNamesFile, "[words]"), "|") + `)` + wordEnd)
+
+// providerPatterns reads the [names] section.
+func providerPatterns(file string) []string { return sectionPatterns(file, "[names]") }
+
+// sectionPatterns reads one section of the list: one pattern per line, a
 // comment after "#".
-func providerPatterns(file string) []string {
+func sectionPatterns(file, want string) []string {
 	var out []string
 	section := ""
 	for _, line := range strings.Split(file, "\n") {
@@ -30,7 +37,7 @@ func providerPatterns(file string) []string {
 			section = t
 			continue
 		}
-		if section == "[names]" {
+		if section == want {
 			if p := strings.TrimSpace(strings.SplitN(t, "#", 2)[0]); p != "" {
 				out = append(out, p)
 			}

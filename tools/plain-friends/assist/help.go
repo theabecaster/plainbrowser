@@ -365,8 +365,8 @@ func (h *Help) Line(name, lang string) string {
 // defaultLines are the fixed lines of §3 and §11, used when a bundle has none.
 var defaultLines = map[string]map[string]string{
 	"provider": {
-		"en": "I'm Plain's automatic help. An AI provider writes my answers, and the Privacy Policy names it: Settings › About › Privacy Policy.",
-		"es": "Soy la ayuda automática de Plain. Un proveedor de IA escribe mis respuestas, y la Privacy Policy dice cuál es: Settings › About › Privacy Policy.",
+		"en": "I'm Plain's automatic help. With Answers with AI on, Plain's AI writes my answers. The Privacy Policy says who processes your questions and what is kept: Settings › About › Privacy Policy.",
+		"es": "Soy la ayuda automática de Plain. Con Answers with AI activado, la IA de Plain escribe mis respuestas. La Privacy Policy dice quién procesa tus preguntas y qué se guarda: Settings › About › Privacy Policy.",
 	},
 	"safety": {
 		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
@@ -385,8 +385,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
 	},
 	"person": {
-		"en": "No, I answer automatically. When you need a person, I'll pass it to Abe, and his replies show his name.",
-		"es": "No, respondo automáticamente. Si necesitas a una persona, se lo paso a Abe, y sus respuestas llevan su nombre.",
+		"en": "No, I answer automatically. When you need a person, I'll pass it to Abe.",
+		"es": "No, respondo automáticamente. Si necesitas a una persona, se lo paso a Abe.",
 	},
 	"rough":   {"en": "Sorry it's been rough. What were you trying to do?", "es": "Siento que esté siendo difícil. ¿Qué intentabas hacer?"},
 	"notSure": {"en": "Not sure. I can pass it to Abe.", "es": "No estoy seguro. Puedo pasárselo a Abe."},

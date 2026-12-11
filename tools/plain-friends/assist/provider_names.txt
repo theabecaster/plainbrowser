@@ -8,6 +8,10 @@
 #
 # [names]: one pattern per line, matched case-insensitively as a whole word (RE2 and Python
 # syntax). A comment after the pattern says what it is.
+# [words]: words that point at an outside AI without naming it (owner, 2026-12-10: "don't mention
+# an AI provider, it's just our own internal AI agent"). The app calls it Plain's AI. Same matching
+# as [names]; never allowed anywhere the lint scans, and never in an answer. The help's `keys:` and
+# `asks:` (what a person may type, never shown) are not scanned for these.
 # [allow]: lint exceptions only, never the answer check (which allows a name only when the
 # articles it answers from hold it). `<path> <Name>[,<Name>] | <reason>`, path from the repo root.
 
@@ -28,6 +32,10 @@ x\.?ai                        # xAI
 deep ?seek                    # DeepSeek
 cohere                        # Cohere
 perplexity                    # Perplexity
+
+[words]
+(?:ai|a\.i\.|llm|model) providers?   # "AI provider", "LLM provider", "model provider"
+proveedor(?:es)? de (?:ia|ai|llm|modelos?)   # the same in Spanish
 
 [allow]
 Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift ChatGPT,Perplexity | search engines the person picks in Settings › Search Engine, not Plain Team's AI

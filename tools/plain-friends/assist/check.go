@@ -72,9 +72,10 @@ func Check(r Reply, req Request, h *Help) Checked {
 		return Checked{Send: true, Kind: KindDevice, Text: line, DeviceReason: r.Reason}
 	case KindIdentity:
 		// Who it is is never left to the model: the fixed lines say it. Asked
-		// which AI it is, the line says an AI provider writes the answers and
-		// the Privacy Policy names it, with About's card, where the policy is
-		// (owner, 2026-12-10: no provider's name in the app).
+		// which AI it is, the line says Plain's AI writes the answers and the
+		// Privacy Policy says who processes the questions, with About's card,
+		// where the policy is (owner, 2026-12-10: no provider's name and not
+		// the words "AI provider" in the app).
 		name, place := "who", ""
 		if len(req.Turns) > 0 {
 			switch q := req.Turns[len(req.Turns)-1].Text; {
@@ -110,6 +111,9 @@ func Check(r Reply, req Request, h *Help) Checked {
 	// from hold it in another sense (the search engine ChatGPT).
 	if name := providerName(r.Text, req); name != "" {
 		return Checked{Reason: "names an AI provider: " + name}
+	}
+	if m := reProviderWords.FindStringSubmatch(Normalize(r.Text)); m != nil {
+		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
 	}
 	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
 }

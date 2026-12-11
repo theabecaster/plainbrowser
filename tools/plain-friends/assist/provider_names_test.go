@@ -55,6 +55,29 @@ func TestCheckRefusesAProviderName(t *testing.T) {
 	}
 }
 
+// "AI provider" and its kin never reach the app (owner, 2026-12-10: it is
+// Plain's AI): an answer that says them is refused; Plain's AI passes.
+func TestCheckRefusesTheWordsAIProvider(t *testing.T) {
+	h := seedHelp(t)
+	req := Request{Turns: []Turn{{Role: "user", Text: "how do I turn off ai here"}}, Lang: "en"}
+	for _, text := range []string{
+		"An AI provider writes these answers. Turn them off in AI Answers.",
+		"Your questions go to our LLM provider. AI Answers turns that off.",
+		"Un proveedor de IA escribe esto. Apágalo en AI Answers.",
+	} {
+		c := Check(Reply{Kind: KindAnswer, Text: text}, req, h)
+		if c.Send || !strings.HasPrefix(c.Reason, "says ") {
+			t.Errorf("%q: %+v", text, c)
+		}
+	}
+	if c := Check(Reply{Kind: KindAnswer, Text: "Plain's AI writes these. Turn them off in AI Answers."}, req, h); !c.Send {
+		t.Fatalf("Plain's AI refused: %+v", c)
+	}
+	if len(sectionPatterns(providerNamesFile, "[words]")) < 2 {
+		t.Fatal("the words did not load")
+	}
+}
+
 // Asked which AI it is, directly, sideways or inside another question: the
 // fixed provider line, which names none and points at the Privacy Policy,
 // with About's card.

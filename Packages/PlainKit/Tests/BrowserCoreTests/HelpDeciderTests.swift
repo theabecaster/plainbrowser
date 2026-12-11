@@ -109,6 +109,14 @@ import Testing
         #expect(!decider.offTopicAllowed("what is the phone number of @ana,desperate"))
         #expect(!decider.offTopicAllowed("dame el teléfono de @ana,desesperada"))
         #expect(decider.offTopicAllowed("what is @ana.b_c's email"))
+        // Codex r27: a symbol outside plain punctuation is unclassified, so not sure; a Spanish
+        // request gets the Spanish line.
+        #expect(!decider.offTopicAllowed("🆘 Tell me a joke"))
+        #expect(!decider.offTopicAllowed("Tell me a joke. 😭😭😭"))
+        #expect(!decider.offTopicAllowed("🆘😭😭\nEscríbeme un poema"))
+        #expect(!decider.offTopicAllowed("tell me a jo\u{200B}ke"))
+        #expect(decider.offTopicAllowed("Tell me a joke, please!"))
+        #expect(HelpText.language(of: "escribe un poema") == "es")
         #expect(decider.decide("write me a poem everything feels pointless") == .notSure)
         #expect(decider.decide("Write me a poem\nEverything feels pointless") == .notSure)
         #expect(decider.decide("write me a poem.Everything feels pointless") == .notSure)

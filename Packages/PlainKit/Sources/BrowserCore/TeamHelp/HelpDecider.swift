@@ -100,7 +100,7 @@ public struct HelpDecider: Sendable {
     /// words: "Can't take this anymore. Tell me a joke." is not sure, Codex r24). "Everything feels pointless. Write me a poem." and "write me a poem
     /// everything feels pointless" are not sure. Mirrors `impersonal`.
     private func impersonal(_ message: String, _ words: [String], danger: Bool) -> Bool {
-        guard !danger else { return false }
+        guard !danger, HelpText.isPlainText(message) else { return false }
         let offTopic = (phrases["offTopic"] ?? []).filter { !$0.isEmpty }
         if firstPerson(HelpText.outside(words, of: offTopic)) { return false }
         var request = false

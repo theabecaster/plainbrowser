@@ -137,6 +137,37 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "answer"), "a save during an unknown read was dropped")
     }
 
+    /// Review r27: a chat that closed while its erase was owed leaves nothing for the settle to
+    /// save; a sign-out (retire) ends every lease and held write; and a write after the account's
+    /// files went (the folder removed) brings nothing back.
+    @Test func nothingClosedRetiredOrSignedOutIsSavedLater() async throws {
+        let folder = try folder()
+        defer { clean(folder) }
+        let file = folder.appending(path: "PlainTeam/a.json")
+        let engine = FakeEngine()
+        let store = TeamLogStore(eraseState: { await engine.state() }, openRetries: [.milliseconds(1)])
+        await engine.owe("1.t")
+        let (_, closed) = await store.open(file)
+        await store.write(Log(text: "closed chat"), to: file, lease: closed, revision: 1)
+        await store.release(file, lease: closed)
+        await engine.acknowledge("1.t")
+        await store.settle(file, token: "1.t")
+        #expect(read(file) == nil, "a closed chat's held write was saved")
+
+        await engine.owe("2.t")
+        let (_, signedOut) = await store.open(file)
+        await store.write(Log(text: "signed out"), to: file, lease: signedOut, revision: 1)
+        await store.retire()
+        await engine.acknowledge("2.t")
+        await store.settle(file, token: "2.t")
+        #expect(read(file) == nil, "a held write was saved after a sign-out")
+
+        let (_, live) = await store.open(file)
+        try FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        await store.write(Log(text: "after the files went"), to: file, lease: live, revision: 1)
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "a write made the folder again")
+    }
+
     /// Review r25: one chat's saves reach the owner out of order; an older one never lands after
     /// a newer one, also when it waited for the engine.
     @Test func anOlderSaveNeverLandsAfterANewerOne() async throws {
@@ -232,6 +263,7 @@ struct TeamHelpLogRemovalTests {
         var phase = Phase.idle
         var again = false
         var closedToken: String?
+        var deletes: UInt64 = 0
         var trace: [String] = []
 
         func check(_ data: Data?) async -> String? {
@@ -306,7 +338,9 @@ struct TeamHelpLogRemovalTests {
             case 6:
                 // A delete, here or on another phone: the engine owes the erase under a new token
                 // and emits its event; the service revokes every lease and closes the chats (r24).
-                await engine.owe(UUID().uuidString)
+                // Tokens count up, as the engine's do (`TeamEraseToken`, r27).
+                deletes += 1
+                await engine.owe(TeamEraseToken.make(serial: deletes, id: UUID().uuidString))
                 deleted.formUnion(opened)
                 if rng.next() % 4 != 0 {
                     await store.revoke(file)

@@ -62,6 +62,16 @@ public final class TeamEraseSequence {
         close()
     }
 
+    /// The account changed or signed out (review r27): a step under way stops, and the next
+    /// account's erase starts from nothing.
+    public func reset() {
+        generation += 1
+        closed = nil
+        closedEarly = false
+        acknowledged = nil
+        unsettled = nil
+    }
+
     /// One step of the erase.
     public func step(_ actions: Actions) async -> Step {
         let started = generation

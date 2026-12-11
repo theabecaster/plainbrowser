@@ -111,6 +111,15 @@ public final class MessagesService {
         switch event {
         case .account(let state):
             if account != state {
+                // Signed out, or another account (review r27): the help log's leases, held writes
+                // and erase under way end with the account, so nothing in flight writes it again.
+                // Only on leaving a ready account: at launch nothing is in flight, and a chat
+                // opened right away keeps its lease.
+                if account.isReady, !state.isReady || state.account?.id != account.account?.id {
+                    teamErase.reset()
+                    let log = teamLog
+                    Task { await log.retire() }
+                }
                 account = state
                 onAccountChange?(state)
                 // A delete from another phone applied while nothing listened (a relaunch) is

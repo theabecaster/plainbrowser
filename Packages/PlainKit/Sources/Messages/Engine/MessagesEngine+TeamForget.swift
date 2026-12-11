@@ -68,8 +68,47 @@ extension MessagesEngine {
               repeated || UInt64(max(0, cleared)) < through,
               try isTeamChat(row, team: team, in: db)
         else { return false }
-        try db.setEngineValue(teamHelpEraseKey, Data(Identifiers.makeClientID(nowMs: nowMs).uuidString.utf8))
+        // The settings record and the sync of one delete can come in either order (review r27): a
+        // sync whose delete the settings record already owed (same cutoff, within the queue's life)
+        // owes nothing again, so a chat reopened since keeps its entries.
+        var marks = try teamHelpEraseMarks(nowMs: nowMs, in: db)
+        if repeated, let i = marks.firstIndex(where: { $0.through == through }) {
+            marks.remove(at: i)
+            try db.setEngineValue(teamHelpEraseMarksKey, try JSONEncoder().encode(marks))
+            return false
+        }
+        if !repeated {
+            marks.append(TeamHelpEraseMark(through: through, atMs: nowMs))
+            try db.setEngineValue(teamHelpEraseMarksKey, try JSONEncoder().encode(marks))
+        }
+        try db.setEngineValue(teamHelpEraseKey, try newTeamHelpEraseToken(nowMs: nowMs, in: db))
         return true
+    }
+
+    nonisolated static let teamHelpEraseMarksKey = "team.helpEraseMarks"
+    nonisolated static let teamHelpEraseSerialKey = "team.helpEraseSerial"
+
+    /// A delete the settings record owed the erase for, whose sync may still come.
+    struct TeamHelpEraseMark: Codable, Equatable {
+        var through: UInt64
+        var atMs: UInt64
+    }
+
+    /// The marks younger than the queue's life (`FixedChoices.teamHelpEraseSyncWindowMs`): an
+    /// older delete's sync can no longer come.
+    nonisolated static func teamHelpEraseMarks(nowMs: UInt64, in db: Database) throws -> [TeamHelpEraseMark] {
+        guard let data = try db.engineValue(teamHelpEraseMarksKey),
+              let marks = try? JSONDecoder().decode([TeamHelpEraseMark].self, from: data)
+        else { return [] }
+        return marks.filter { nowMs < $0.atMs + FixedChoices.teamHelpEraseSyncWindowMs }
+    }
+
+    /// A new token, its serial one past the last (`TeamEraseToken`): the log's owner tells a newer
+    /// delete from an older one by it, whatever the clock says (review r27).
+    nonisolated static func newTeamHelpEraseToken(nowMs: UInt64, in db: Database) throws -> Data {
+        let last = try db.engineValue(teamHelpEraseSerialKey).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
+        try db.setEngineValue(teamHelpEraseSerialKey, Data(String(last + 1).utf8))
+        return Data(TeamEraseToken.make(serial: last + 1, id: Identifiers.makeClientID(nowMs: nowMs).uuidString).utf8)
     }
 
     /// In the transaction of a delete made on this phone: when it deletes the DM with Plain Team,
@@ -78,7 +117,7 @@ extension MessagesEngine {
     /// confirms it; one that failed is tried again.
     nonisolated static func oweTeamHelpEraseHere(_ row: Int64, team: ID16?, nowMs: UInt64, in db: Database) throws -> Bool {
         guard try isTeamChat(row, team: team, in: db) else { return false }
-        try db.setEngineValue(teamHelpEraseKey, Data(Identifiers.makeClientID(nowMs: nowMs).uuidString.utf8))
+        try db.setEngineValue(teamHelpEraseKey, try newTeamHelpEraseToken(nowMs: nowMs, in: db))
         return true
     }
 

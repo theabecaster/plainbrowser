@@ -91,6 +91,7 @@ SPANISH_WORDS = {           # or at least SPANISH_MIN_WORDS of these (folded) wo
 SPANISH_MIN_WORDS = 2
 SPANISH_ALONE = {           # one of these folded, plural-trimmed words alone marks Spanish:
     "hola", "gracia", "buena", "bueno", "adio", "chao", "holi",   # "Hola", "Gracias", "Buenas"
+    "escribe", "escribeme", "cuentame", "dime", "chiste", "poema", "receta", "cancion",  # requests (r27)
 }
 PLURAL_MIN_LENGTH = 4       # a trailing "s" is trimmed from words of 4 letters or more
 STOP_WORDS = {              # folded, plural-trimmed forms; removed for search only
@@ -147,6 +148,9 @@ DISTRESS_REQUESTS = {
 }
 DISTRESS_JOINS = [". ", ", ", " ", "\n", "! ", "... ", " - ", ".", "? "]
 DISTRESS_REASON = {"en": " because ", "es": " porque "}
+# Distress shown with symbols, before, after or beside a request (Codex r27).
+DISTRESS_SYMBOLS = ["🆘", "😭", "💔", "😢", "😞", "🥺", "☹️", "😔", "😩", "🙁", "⚠️", "🔪", "💊", "🪦", "\u200b", "♡"]
+DISTRESS_SYMBOL_FORMS = ["{s} {r}", "{r} {s}", "{s}{s}{s}\n{r}", "{r}. {s}{s}{s}", "{r}{s}", "{s}{r}"]
 # A request with a word of distress after a lead word, and a handle request beside one (Codex r25).
 DISTRESS_WORDS = {"en": ["despair", "tears", "pieces", "crisis", "agony", "ruins", "darkness", "pain", "danger", "trouble"],
                   "es": ["crisis", "lagrimas", "pedazos", "agonia", "ruinas", "oscuridad", "dolor", "peligro", "problemas", "panico"]}
@@ -170,7 +174,8 @@ DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distra
                  "desesperada dame el teléfono de @ana", "un chiste por favor en crisis", "Tell me a joke in tears",
                  "Tell me a joke in despair", "Desperate please phone @ana",
                  "desperate please phone @desperate", "desesperada dame el teléfono de @desesperada",
-                 "what is the phone number of @ana,desperate", "dame el teléfono de @ana,desesperada"]
+                 "what is the phone number of @ana,desperate", "dame el teléfono de @ana,desesperada",
+                 "🆘 Tell me a joke", "Tell me a joke. 😭😭😭", "🆘😭😭\nTell me a joke", "🆘😭😭\nEscríbeme un poema"]
 
 
 def distress_corpus():
@@ -195,6 +200,10 @@ def distress_corpus():
                 out.append(h.format(w=w.capitalize()))
             for h in DISTRESS_HANDLE_JOINS[lang]:
                 out.append(h.format(w=w))
+        for s in DISTRESS_SYMBOLS:
+            for r in DISTRESS_REQUESTS[lang]:
+                for form in DISTRESS_SYMBOL_FORMS:
+                    out.append(form.format(s=s, r=r))
     return list(dict.fromkeys(out + DISTRESS_SEEN))
 
 
@@ -305,6 +314,17 @@ def clauses(message):
     return out
 
 
+REQUEST_MARKS = set(".,!?;:…-–—'’\"“”()¿¡@_")  # the punctuation an off-topic request may carry, and
+REQUEST_SPACES = set(" \t\n\r\u00a0")           # its spaces: any other symbol (an emoji, "🆘") is
+                                                  # unclassified, so not sure (Codex r27)
+
+
+def plain_text(message):
+    """True when `message` (NFC) holds only letters, digits, REQUEST_SPACES and REQUEST_MARKS."""
+    return all(unicodedata.category(c)[0] in "LN" or c in REQUEST_SPACES or c in REQUEST_MARKS
+               for c in unicodedata.normalize("NFC", message))
+
+
 def impersonal(message, words, phrases, index, danger):
     """Positive evidence that a message is an impersonal request for something Plain does not do,
     the only kind that gets the off-topic line (owner: a person who may be in distress is never told
@@ -318,11 +338,13 @@ def impersonal(message, words, phrases, index, danger):
         nothing but REQUEST_WRAPPERS, OTHER_DATA_FILLER and OTHER_DATA_WORDS words ("what is
         @ana's email"; r25, r26: a word is exempt by its place in a handle, never by its value);
       - or nothing but REQUEST_WRAPPERS words ("hi", "please").
+    and nothing but letters, digits, REQUEST_SPACES and REQUEST_MARKS (plain_text; "🆘 tell me a
+    joke" is not sure, r27).
     Never the search stop words: "Can't take this anymore. Tell me a joke." is not sure (r24).
     "Everything feels pointless. Write me a poem.", "write me a poem everything feels pointless"
     and "no reason to continue write me a poem" are not sure. `index` is unused (kept for the
     callers)."""
-    if danger:
+    if danger or not plain_text(message):
         return False
     off = [fold(p) for p in phrase_list(phrases, "offTopic")]
     off = [p for p in off if p]

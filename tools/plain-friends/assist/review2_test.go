@@ -205,6 +205,13 @@ func TestStopWordsMatchScript(t *testing.T) {
 	check("requestWrappers", block("REQUEST_WRAPPERS = {", "}"), requestWrappers)
 	check("otherDataFiller", block("OTHER_DATA_FILLER = {", "}"), otherDataFiller)
 	check("objectNouns", block("OBJECT_NOUNS = {", "}"), objectNouns)
+	// The marks and spaces a request may carry (r27), as the script spells them.
+	if want := "REQUEST_MARKS = set(\"" + strings.ReplaceAll(requestMarks, `"`, `\"`) + "\")"; !strings.Contains(string(src), want) {
+		t.Errorf("REQUEST_MARKS differs from requestMarks %q", requestMarks)
+	}
+	if want := `REQUEST_SPACES = set(" \t\n\r\u00a0")`; !strings.Contains(string(src), want) || requestSpaces != " \t\n\r\u00a0" {
+		t.Errorf("REQUEST_SPACES differs from requestSpaces %q", requestSpaces)
+	}
 	if m := regexp.MustCompile(`(?m)^OBJECT_WORDS = (\d+)`).FindStringSubmatch(string(src)); m == nil || m[1] != strconv.Itoa(objectWords) {
 		t.Errorf("OBJECT_WORDS is %v in the script, %d here", m, objectWords)
 	}

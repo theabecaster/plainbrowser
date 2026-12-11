@@ -59,7 +59,10 @@ public enum HelpText {
 
     /// Folded words that mark a message as Spanish on their own ("Hola", "Gracias"). Mirrors
     /// `SPANISH_ALONE`.
-    public static let spanishAlone: Set<String> = ["hola", "gracia", "buena", "bueno", "adio", "chao", "holi"]
+    public static let spanishAlone: Set<String> = [
+        "hola", "gracia", "buena", "bueno", "adio", "chao", "holi",
+        "escribe", "escribeme", "cuentame", "dime", "chiste", "poema", "receta", "cancion", // requests (r27)
+    ]
 
     /// "es" or "en". Only picks which answer and lines show. Mirrors `language`.
     public static func language(of s: String) -> String {
@@ -133,6 +136,25 @@ public enum HelpText {
                 && (scalars[i + 1].properties.isAlphabetic || scalars[i + 1].properties.numericType != nil)
         }
         return handle && words.contains { FixedChoices.helpOtherDataWords.contains($0) }
+    }
+
+    /// The punctuation and spaces an off-topic request may carry: any other symbol (an emoji,
+    /// "🆘") is unclassified, so not sure (Codex r27). Mirrors `REQUEST_MARKS`, `REQUEST_SPACES`.
+    static let requestMarks = Set(".,!?;:…-–—'’\"“”()¿¡@_".unicodeScalars)
+    static let requestSpaces = Set(" \t\n\r\u{00A0}".unicodeScalars)
+
+    /// True when `message` (NFC) holds only letters, digits, `requestSpaces` and `requestMarks`.
+    /// Mirrors `plain_text`.
+    public static func isPlainText(_ message: String) -> Bool {
+        message.precomposedStringWithCanonicalMapping.unicodeScalars.allSatisfy { c in
+            switch c.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber:
+                true
+            default:
+                requestSpaces.contains(c) || requestMarks.contains(c)
+            }
+        }
     }
 
     /// `raw` with every @handle span made a space, and how many there were. A span is "@",

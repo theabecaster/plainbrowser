@@ -171,7 +171,7 @@ const PhraseFirstPerson = "firstPerson"
 // that could send the off-topic line asks it, on the text as the person wrote
 // it (never the provider's flattened copy: its newlines are clause breaks).
 func (h *Help) Impersonal(text string) bool {
-	if h.HasDangerWord(text) || h.matchesPhrase("danger", "", text) {
+	if !onlyRequestText(text) || h.HasDangerWord(text) || h.matchesPhrase("danger", "", text) {
 		return false
 	}
 	off := h.phrases("offTopic")
@@ -261,6 +261,26 @@ func objectOK(words []string, off [][]string) bool {
 		}
 	}
 	return named <= objectWords
+}
+
+// requestMarks and requestSpaces are help-eval.py's REQUEST_MARKS and
+// REQUEST_SPACES: the punctuation and spaces an off-topic request may carry;
+// any other symbol (an emoji, "🆘") is unclassified, so not sure (Codex r27).
+const (
+	requestMarks  = ".,!?;:…-–—'’\"“”()¿¡@_"
+	requestSpaces = " \t\n\r\u00a0"
+)
+
+// onlyRequestText is help-eval.py's plain_text(): text (NFC) holds only letters,
+// digits, requestSpaces and requestMarks. It reads the text as written, before
+// Normalize drops zero-width characters.
+func onlyRequestText(text string) bool {
+	for _, r := range norm.NFC.String(text) {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune(requestSpaces, r) && !strings.ContainsRune(requestMarks, r) {
+			return false
+		}
+	}
+	return true
 }
 
 // stripHandles is help-eval.py's strip_handles(): raw with every @handle span

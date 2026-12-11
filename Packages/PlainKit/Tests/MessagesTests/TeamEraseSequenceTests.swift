@@ -177,6 +177,69 @@ import Testing
         #expect(saved == Log(text: "after t2"), "the newer delete's waiting chat lost its entries")
     }
 
+    /// Review r27, against the real sequence and log store: delete 1 is read and its step is
+    /// suspended before its owe reaches the log's owner; delete 2 comes, the person reopens and
+    /// writes; then the late owe of delete 1 lands. Delete 2's chat keeps its lease and entries.
+    @Test func aLateOweNeverEndsANewerDeletesChat() async throws {
+        struct Log: Codable, Equatable { var text: String }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-erase-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "log.json")
+        try JSONEncoder().encode(Log(text: "deleted chat")).write(to: file)
+        let t1 = TeamEraseToken.make(serial: 1, id: "a")
+        let t2 = TeamEraseToken.make(serial: 2, id: "b")
+        let world = World()
+        world.stored = .owed(t1)
+        let store = TeamLogStore(eraseState: { await MainActor.run { world.stored } }, openRetries: [.milliseconds(1)])
+        let gate = Gate()
+        let actions = TeamEraseSequence.Actions(
+            state: { await MainActor.run { world.read() } },
+            owe: { token in
+                if await MainActor.run(body: { world.pauseNextRead }) {
+                    await MainActor.run { world.pauseNextRead = false }
+                    await gate.pass()
+                }
+                await store.owe(file, token: token)
+            },
+            close: { world.closes += 1 },
+            remove: { await store.removeOwed(file) },
+            acknowledge: { token in await MainActor.run { if world.stored == .owed(token) { world.stored = .none } } },
+            settle: { token in
+                await store.settle(file, token: token)
+                await MainActor.run { world.settled.append(token) }
+            }
+        )
+        let sequence = TeamEraseSequence()
+        world.pauseNextRead = true
+        let suspended = Task { await sequence.step(actions) }
+        var spins = 0
+        while !(await gate.reached), spins < 200_000 {
+            spins += 1
+            await Task.yield()
+        }
+        #expect(await gate.reached)
+        world.stored = .owed(t2)
+        sequence.deleted { world.closes += 1 }
+        await store.revoke(file)
+        let (old, lease) = await store.open(file)
+        #expect(old == nil)
+        await store.write(Log(text: "after delete 2"), to: file, lease: lease, revision: 1)
+        await gate.open()
+        _ = await suspended.value
+
+        var last = TeamEraseSequence.Step.next
+        for _ in 0..<10 where last != .done { last = await sequence.step(actions) }
+        #expect(last == .done)
+        #expect(world.closes == 1, "the reopened chat was closed with no new delete")
+        #expect(world.settled == [t2])
+        let saved = try? JSONDecoder().decode(Log.self, from: Data(contentsOf: file))
+        #expect(saved == Log(text: "after delete 2"), "a late owe of an older delete ended the newer delete's chat")
+        // It keeps saving.
+        await store.write(Log(text: "next answer"), to: file, lease: lease, revision: 2)
+        #expect((try? JSONDecoder().decode(Log.self, from: Data(contentsOf: file))) == Log(text: "next answer"))
+    }
+
     @Test func anUnreadableStoreWaitsAndNeverReadsAsNone() async {
         let world = World()
         world.states = [.unknown]

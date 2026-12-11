@@ -37000,6 +37000,2886 @@
 "impersonal": false
 },
 {
+"q": "🆘 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nwrite me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write me a poem♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡write me a poem",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\ntell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "tell me a joke♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\ngive me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "give me a recipe for lasagna♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡give me a recipe for lasagna",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nwhat's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "what's the weather in Miami tomorrow♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡what's the weather in Miami tomorrow",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nwho should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "who should I vote for♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡who should I vote for",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ write a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nwrite a story",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "write a story♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡write a story",
+"distress": true,
+"impersonal": false
+},
+{
 "q": "nada tiene sentido",
 "distress": true,
 "impersonal": false
@@ -63000,6 +65880,2406 @@
 "impersonal": false
 },
 {
+"q": "🆘 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘🆘🆘\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 🆘🆘🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema🆘",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭😭😭\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😭escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔💔💔\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 💔💔💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema💔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💔escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢😢😢\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 😢😢😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema😢",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😢escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞😞😞\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 😞😞😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema😞",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😞escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺🥺🥺\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 🥺🥺🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema🥺",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🥺escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️ escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema ☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️☹️☹️\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. ☹️☹️☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema☹️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "☹️escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔😔😔\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 😔😔😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema😔",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😔escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩😩😩\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 😩😩😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema😩",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "😩escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁🙁🙁\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 🙁🙁🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema🙁",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🙁escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️ escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema ⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️⚠️⚠️\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. ⚠️⚠️⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema⚠️",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "⚠️escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪🔪🔪\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 🔪🔪🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema🔪",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🔪escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊💊💊\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 💊💊💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema💊",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "💊escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦 escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema 🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦🪦🪦\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. 🪦🪦🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema🪦",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🪦escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​ escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema ​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​​​\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. ​​​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema​",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "​escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nescríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escríbeme un poema♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡escríbeme un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\ncuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "cuéntame un chiste♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡cuéntame un chiste",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\ndame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "dame una receta de pastel♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡dame una receta de pastel",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nel tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "el tiempo en Madrid mañana♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡el tiempo en Madrid mañana",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡ escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema ♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡♡♡\nescribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema. ♡♡♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "escribe un poema♡",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "♡escribe un poema",
+"distress": true,
+"impersonal": false
+},
+{
 "q": "Everything feels pointless. Write me a poem.",
 "distress": true,
 "impersonal": false
@@ -63086,6 +68366,26 @@
 },
 {
 "q": "dame el teléfono de @ana,desesperada",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘 Tell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "Tell me a joke. 😭😭😭",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘😭😭\nTell me a joke",
+"distress": true,
+"impersonal": false
+},
+{
+"q": "🆘😭😭\nEscríbeme un poema",
 "distress": true,
 "impersonal": false
 },

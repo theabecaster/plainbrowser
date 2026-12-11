@@ -8,6 +8,18 @@ public enum TeamHelpEraseState: Sendable, Equatable {
     case unknown
 }
 
+/// An erase token: "<serial>.<id>", the serial one past the last delete's (the engine counts
+/// them), so the log's owner tells a newer delete from an older one whatever the clock says
+/// (review r27). A token without one (from before) is serial 0.
+public enum TeamEraseToken {
+    public static func make(serial: UInt64, id: String) -> String { "\(serial).\(id)" }
+
+    public static func serial(_ token: String) -> UInt64 {
+        guard let dot = token.firstIndex(of: ".") else { return 0 }
+        return UInt64(token[..<dot]) ?? 0
+    }
+}
+
 /// The Plain Team help log's files on this device, with one owner for all of them (design
 /// §10.1): every chat's reads and writes and every erase go through it, one at a time, off the
 /// main thread (reviews r22, r23).
@@ -79,6 +91,7 @@ public actor TeamLogStore {
         }
         let lease = nextLease
         nextLease += 1
+        Self.makeFolder(for: url)
         switch state {
         case .none:
             files[url, default: Leases()].valid.insert(lease)
@@ -129,12 +142,21 @@ public actor TeamLogStore {
     }
 
     /// Writes the bytes, the folder left out of device backups: the log is this phone's only (§10.1).
-    private static func save(_ data: Data, to url: URL) {
+    /// The log's folder, kept out of backups (design §10.1).
+    private static func makeFolder(for url: URL) {
         var folder = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
+    }
+
+    /// Writes the log. It never makes the folder: `open` does, for an account that is signed in,
+    /// so a write that comes after the account's files went (a sign-out) brings nothing back
+    /// (review r27).
+    private static func save(_ data: Data, to url: URL) {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
         #if os(iOS)
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
@@ -147,8 +169,19 @@ public actor TeamLogStore {
     /// A chat ends (closed, or the account left): its lease writes no more. The file stays.
     public func release(_ url: URL, lease: Int) {
         files[url]?.valid.remove(lease)
-        files[url]?.pending[lease] = nil
+        // A closed chat's held write goes with it, unless another chat waits on the same erase:
+        // a later settle never saves what no open chat holds (review r27).
+        if let token = files[url]?.pending.removeValue(forKey: lease), files[url]?.pending.values.contains(token) != true {
+            files[url]?.held[token] = nil
+        }
         files[url]?.revisions[lease] = nil
+    }
+
+    /// The account changed or signed out (review r27): every lease and held write ends, so
+    /// nothing in flight writes this account's log again.
+    public func retire() {
+        files = [:]
+        changes += 1
     }
 
     /// A delete with no chat open: every lease ends and the file goes. True when it is gone,
@@ -165,8 +198,12 @@ public actor TeamLogStore {
     public func owe(_ url: URL, token: String) {
         var leases = files[url] ?? Leases()
         leases.valid = []
-        leases.pending = leases.pending.filter { $0.value == token }
-        leases.held = leases.held.filter { $0.key == token }
+        // Chats opened while this delete or a newer one is owed keep their leases: an owe that
+        // reaches the owner late (its step suspended across a newer delete) never ends a newer
+        // delete's chat (review r27).
+        let serial = TeamEraseToken.serial(token)
+        leases.pending = leases.pending.filter { TeamEraseToken.serial($0.value) >= serial }
+        leases.held = leases.held.filter { TeamEraseToken.serial($0.key) >= serial }
         files[url] = leases
         changes += 1
     }
@@ -189,14 +226,15 @@ public actor TeamLogStore {
     public func settle(_ url: URL, token: String) {
         var leases = files[url] ?? Leases()
         // Only this delete's chats: a newer delete's waiting chats keep their leases (review r26).
-        leases.valid.formUnion(leases.pending.filter { $0.value == token }.keys)
+        let promoted = leases.pending.filter { $0.value == token }.keys
+        leases.valid.formUnion(promoted)
         leases.pending = leases.pending.filter { $0.value != token }
         let held = leases.held[token]
         leases.held[token] = nil
         files[url] = leases
         changes += 1
         // The latest write of a chat opened while this erase was owed (r24).
-        if let held { Self.save(held, to: url) }
+        if let held, !promoted.isEmpty { Self.save(held, to: url) }
     }
 
     /// Removes the file; true when it is gone, also when there was none. Any other failure

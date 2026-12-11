@@ -127,7 +127,7 @@ struct NewDeviceJoinTests {
         // (The key is matched against the path alone: one naming the method never fails it.)
         await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         #expect(try await old.engine.allowJoin(request) == .unconfirmed)
-        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        try await eventually("the new phone was refused") { await server.failures["/v1/account/joins/mine/blob"].map { $0 < 100_000 } == true }
         #expect(!(await new.probe.account.isReady))
     }
 
@@ -1433,7 +1433,7 @@ struct NewDeviceJoinTests {
         await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         await server.loseAnswer("/v1/account/joins/\(request.joinID)", times: 1)
         await #expect(throws: JoinRefusal.offline) { try await old.engine.allowJoin(request) }
-        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        try await eventually("the new phone was refused") { await server.failures["/v1/account/joins/mine/blob"].map { $0 < 100_000 } == true }
         let heard = await old.engine.joins.pendingChanges
         await new.engine.stopJoinCode()
         // The old phone heard the code close before Try Again.
@@ -1455,7 +1455,7 @@ struct NewDeviceJoinTests {
         await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         let allowing = Task { try await old.engine.allowJoin(request) }
         try await eventually("the answer sent") { await server.count("PUT /v1/account/joins/") > 0 }
-        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        try await eventually("the new phone was refused") { await server.failures["/v1/account/joins/mine/blob"].map { $0 < 100_000 } == true }
         await new.engine.stopJoinCode()
         #expect(try await allowing.value == .stopped)
     }

@@ -123,6 +123,8 @@ extension BrowserViewController {
         viewerView.accessibilityViewIsModal = placement == .overMessages
         view.addSubview(viewerView)
         placePostViewer(viewerView, placement)
+        // The page it covers gives up the keys (beside the chat it is under the viewer).
+        messagesTakesTheKeys()
         // Beside the pane it starts under the whole bar: a bar the page had collapsed comes
         // back, so no strip of the page shows between them.
         if placement == .pageArea { revealWholeBar(.postViewer) }
@@ -560,6 +562,8 @@ extension BrowserViewController {
         viewer.rules.closeEnded(closed: true, now: Date())
         clearPostViewer()
         UIAccessibility.post(notification: .screenChanged, argument: nil)
+        // The page it covered, if on screen, gets its keys back.
+        claimKeyFocusIfFree(fromBrowser: true)
         guard let tab, viewer.rules.warm != nil else { return releasePostViewerPage(tab) }
         // Nothing plays off screen.
         session.pool.pausePostViewerPage(tab)

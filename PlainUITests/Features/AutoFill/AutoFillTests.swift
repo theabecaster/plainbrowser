@@ -290,14 +290,24 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(expiry.value as? String, "0")
         expiry.typeText("329")
         XCTAssertEqual(expiry.value as? String, "03/29")
-        // A fifth digit has no place in MM/YY.
+        // A fifth digit has no place in MM/YY, and the field shows it was not kept.
         expiry.typeText("5")
+        XCTAssertEqual(expiry.value as? String, "03/29")
+        expiry.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(expiry.value as? String, "03/2")
+        expiry.typeText("9")
         XCTAssertEqual(expiry.value as? String, "03/29")
         let name = app.textFields["autoFill.field.name"]
         name.tap()
         name.typeText("Ada Lovelace")
         app.buttons["autoFill.save"].tap()
-        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 5), "the saved card is listed")
+        let saved = app.buttons["autoFill.card.4242"]
+        XCTAssertTrue(saved.waitFor(timeout: 5), "the saved card is listed")
+        // Opened again, it holds what was typed.
+        saved.tap()
+        let reopened = app.textFields["autoFill.field.expiry"]
+        XCTAssertTrue(reopened.waitFor(timeout: 5))
+        XCTAssertEqual(reopened.value as? String, "03/29")
     }
 
     /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.

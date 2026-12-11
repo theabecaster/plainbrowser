@@ -35,6 +35,15 @@ struct CardFieldShapeTests {
         #expect(expiry("03/295", was: "03/29") == "03/29")
     }
 
+    /// A pasted date keeps its month and year, never a year cut to its first two digits.
+    @Test func aPastedDateKeepsItsParts() {
+        #expect(expiry("3/2029", was: "") == "03/29")
+        #expect(expiry("03/2029", was: "") == "03/29")
+        #expect(expiry("12/29", was: "") == "12/29")
+        #expect(expiry("2029-03", was: "") == "03/29")
+        #expect(expiry("0329", was: "") == "03/29")
+    }
+
     /// Keys that land before the field shows the last shaping keep their place.
     @Test func aKeyTypedBeforeTheShapingIsDrawnLandsWhereItWasTyped() {
         // "3" became "03/" (not drawn), then "2": the field says "32".

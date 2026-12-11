@@ -451,12 +451,27 @@ struct AutoFillCardEditor: View {
 
     /// "0329" becomes "03/29" as it is typed, and so does "329": a first digit over 1 can only be
     /// a one-digit month. Deleting the slash takes the month's last digit with it. The text is
-    /// shaped from its digits alone, never from what the field showed before: a key can land
-    /// before the field shows the last shaping ("3" typed, "03/" not yet drawn), and it still
-    /// goes where it was typed.
+    /// shaped from what the field holds, never from what it showed before: a key can land before
+    /// the field shows the last shaping ("3" typed, "03/" not yet drawn), and it still goes where
+    /// it was typed. A pasted date keeps its parts: "3/2029" and "2029-03" are "03/29".
     nonisolated static func shapedExpiry(_ typed: String, was old: String) -> String {
+        if old.hasSuffix("/"), typed == old.dropLast() {
+            return String(typed.filter(\.isNumber).dropLast())
+        }
+        let parts = typed.split { !$0.isNumber }.map(String.init)
+        if parts.count == 2 {
+            let month = { (m: String) in m.count == 1 ? "0" + m : m }
+            // Month first, the year in two or four digits: "3/29", "03/2029".
+            if (1...2).contains(parts[0].count) {
+                let year = parts[1].count >= 4 ? parts[1].prefix(4).suffix(2) : parts[1].prefix(2)
+                return month(parts[0]) + "/" + year
+            }
+            // The year first: "2029-03".
+            if parts[0].count == 4, (1...2).contains(parts[1].count) {
+                return month(parts[1]) + "/" + parts[0].suffix(2)
+            }
+        }
         var digits = typed.filter(\.isNumber)
-        if old.hasSuffix("/"), typed == old.dropLast() { digits = String(digits.dropLast()) }
         if let first = digits.first, first > "1" { digits = "0" + digits }
         digits = String(digits.prefix(4))
         if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }

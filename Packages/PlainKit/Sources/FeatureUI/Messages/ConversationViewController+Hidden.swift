@@ -28,7 +28,9 @@ extension ConversationViewController {
         }
         hiddenVisit.settle(raw)
         hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
-        hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
+        // A hidden message the loaded window let go of (it slid under a message's menu) may still
+        // show in rows on screen or waiting: the visit is not over while it does.
+        hiddenVisit.endIfNothingHidden(raw + retainedOutside(raw), hidesMedia: hidesMedia)
         updateHideAgain(raw)
         let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
@@ -38,6 +40,17 @@ extension ConversationViewController {
         lastCovered = covered
         if !newly.isEmpty { revoke(newly, animated: true) }
         return shown
+    }
+
+    /// Messages in the rows on screen or waiting under a menu that `window` no longer holds (only
+    /// the slow path reads this: a chat with something hidden, shown or covered).
+    func retainedOutside(_ window: [ChatMessage]) -> [ChatMessage] {
+        let loaded = Set(window.map(\.id))
+        var seen = Set<UUID>()
+        return (rows + (rowsAfterMenu ?? [])).compactMap { row in
+            guard case .bubble(_, let bubble) = row.row, !loaded.contains(bubble.message.id), seen.insert(bubble.message.id).inserted else { return nil }
+            return bubble.message
+        }
     }
 
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,

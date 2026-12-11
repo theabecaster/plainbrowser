@@ -845,31 +845,33 @@ final class PerfTests: XCTestCase {
     }
 
     /// A long group conversation (chat-send-scroll lane; owner, 2026-12-10: "bad message scrolling
-    /// shows bad quality right off the bat"): 3,000 messages of text short and long, photos, cards,
-    /// quotes, reactions and mentions on the made-up data, read through the store's window of 60
-    /// that grows a page near the top, while someone writes every 1.5 s (the window slides under
-    /// the scroll). Flicks up through earlier pages, then one back down. Hitches over those
-    /// motions, and the rows shown (`messages.apply`) and earlier pages (`messages.loadEarlier`).
+    /// shows bad quality right off the bat"), in its worst case: 3,000 messages of text short and
+    /// long, photos, cards, quotes, reactions and mentions on the made-up data, all of them read
+    /// (as after reading to the top, the `scrollDeep` scenario), while someone writes every 1.5 s:
+    /// each message slides the whole window, so each is read, measured and shown at 3,000 rows
+    /// under the scroll (Codex review, round 9). Flicks up and down through the middle of the
+    /// history, never back at the newest message (there the earlier pages would go). Hitches over
+    /// those motions, and the rows shown (`messages.apply`).
     func testLongChatScrollHitches() {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0"]
+        app.launchArguments += ["-PlainMessagesDesign", "scrollDeep", "-PlainMessagesOpen", "conversation:0"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
+        // Off the newest message first: the pages stay while the person reads up.
+        history.swipeDown(velocity: .fast)
 
         let options = self.options
         options.invocationOptions = [.manuallyStop]
         let metrics: [any XCTMetric] = [
             XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric,
             XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.messagesApply)),
-            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.messagesLoadEarlier)),
         ]
         measure(metrics: metrics, options: options) {
+            // Three flicks up the history and one back: about 3 s, two messages coming in.
             for _ in 0..<3 { history.swipeDown(velocity: .fast) }
             history.swipeUp(velocity: .fast)
             stopMeasuring()
-            // Back to the newest for the next iteration.
-            for _ in 0..<4 { history.swipeUp(velocity: .fast) }
         }
     }
 }

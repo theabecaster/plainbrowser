@@ -22,10 +22,10 @@ New items go under "Open" or "New".
 ## New
 
 - **The long-chat hitch test reads the fixture, not the store (2026-12-10, chat-send-scroll,
-  Codex round 5):** `PerfTests.testLongChatScrollHitches` scrolls the made-up 3,000-message
-  group (`MessagesFixtureModel`), so it never runs `MessagesThread`'s reads or the ShellUI
-  adapter's conversion, and it does not check how deep the window got or that a message came in
-  during the measured scroll. Seed a store-backed long conversation for it and assert both.
+  Codex round 5):** `PerfTests.testLongChatScrollHitches` scrolls the made-up group with all
+  3,000 messages read (`MessagesFixtureModel`, scenario `scrollDeep`, round 9), so it never runs
+  `MessagesThread`'s reads or the ShellUI adapter's conversion (4.2 ms at 3,000 in Debug, off the
+  measured rows' path). Seed a store-backed long conversation for it.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

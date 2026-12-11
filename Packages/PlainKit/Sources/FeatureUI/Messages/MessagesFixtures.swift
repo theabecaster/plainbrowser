@@ -78,6 +78,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// at a time near the top and slides as messages come in, as the service's store does
         /// (`MessagesThread`). For the conversation's scroll measures and the send's UI test.
         case scroll
+        /// The same long group with all 3,000 messages read, as after reading to the top: every
+        /// message that comes in slides the whole window. The scroll perf test's worst case.
+        case scrollDeep
     }
 
     public private(set) var me: ChatPerson
@@ -132,8 +135,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
             buildPreviews()
             return
         }
-        if scenario == .scroll {
-            buildScroll()
+        if scenario == .scroll || scenario == .scrollDeep {
+            buildScroll(deep: scenario == .scrollDeep)
             return
         }
         build()
@@ -804,7 +807,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    private func buildScroll() {
+    private func buildScroll(deep: Bool) {
         let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
         let sam = ChatPerson(id: Self.id(5), name: "Sam Okafor", handle: "sam")
         let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
@@ -813,7 +816,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let people = [ivy, sam, noor, leo]
         let messages = Self.longGroupHistory(count: 3000, me: me, people: people, end: now)
         add(Conversation.longGroup, title: "Trail crew", people: people, group: true, messages: messages, pinned: true)
-        windows[Conversation.longGroup] = Self.windowPage
+        windows[Conversation.longGroup] = deep ? messages.count : Self.windowPage
         conversations.sort { $0.date > $1.date }
     }
 
@@ -868,6 +871,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Tests: the conversation's history as the store answers it now, in one change (a window
     /// that slid as a message came in, an order the server set).
+    /// Tests: who the conversation shows as typing.
+    func setTypingForTests(_ people: [ChatPerson], in conversation: UUID) {
+        update(conversation) { $0.typing = people }
+    }
+
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
         history[conversation] = messages
         refreshSummary(conversation)

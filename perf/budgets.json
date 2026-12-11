@@ -186,7 +186,7 @@
       "target": 0,
       "fail": 5,
       "slack": 1,
-      "why": "A long group conversation flicked up through earlier pages while messages come in (owner, 2026-12-10: bad message scrolling shows bad quality right off the bat). Rows are measured off the main thread and only the rows a change touched are measured again, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+      "why": "A long group conversation with all 3,000 messages read, flicked up and down while a message comes in every 1.5 s and slides the whole window (owner, 2026-12-10: bad message scrolling shows bad quality right off the bat; Codex round 9: the gate must run the expensive case). Rows are measured off the main thread and only the rows a change touched are measured again, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
     }
   }
 }

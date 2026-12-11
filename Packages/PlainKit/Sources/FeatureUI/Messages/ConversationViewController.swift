@@ -136,6 +136,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var userScrolls: Bool { if case .person = mover { true } else { false } }
     /// A move this screen animates is under way (tests read it).
     var scrollAnimates: Bool { if case .glide = mover { true } else { false } }
+    /// This screen's own move to a message (a quote's original) is under way.
+    private var glidesToMessage: Bool { if case .glide(.message) = mover { true } else { false } }
     /// Each newer wish of the person's (a drag, a send, Jump to Latest, another jump): a quote
     /// looked for further back does not jump once one came after its tap.
     private var intents = 0
@@ -145,9 +147,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// change (not from a resize): under the finger near the end, a keyboard or composer that
     /// gives or takes room keeps it there, and the history rides the composer without a jump.
     private var lastSeenDistance: CGFloat = 0
-    /// A pile of photos opened as a grid: once its rows show (measured off the main thread in a
-    /// long chat), the view brings its top into sight. A drag that begins first cancels it.
-    private var pendingReveal: UUID?
+    /// A move waiting for its rows (measured off the main thread in a long chat): a quote's
+    /// original read from further back, or a pile of photos opened as a grid whose top comes into
+    /// sight. Any newer wish of the person's (a drag, a send, Jump to Latest, another jump or
+    /// grid) replaces it.
+    private enum PendingMove: Equatable {
+        case quote(UUID, flash: Bool)
+        case reveal(UUID)
+    }
+    private var pending: PendingMove?
     #if DEBUG
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
@@ -206,8 +214,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private lazy var failedMenu = UIEditMenuInteraction(delegate: self)
     private var retrySawSending: Set<UUID> = []
     private var failedAgain: Set<UUID> = []
-    /// A quoted message being loaded from further back: the view goes to it once its row is in.
-    private var pendingJump: UUID?
 
     // The typing bubble (docs/decisions.md, "Messages: typing indicators").
     private let typingView = ChatTypingView()
@@ -523,6 +529,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // goes on to where that message is now.
         if glide == .newest { arrivedAtNewest() }
         if case .glide(let glide) = mover, taken != 0 { startGlide(glide) }
+        if taken != 0 { endSendIntervalIfShown() }
         updateEdges()
     }
 
@@ -731,12 +738,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             }
         }
-        /// Puts the first anchored row still there back where it was.
+        /// Puts the first anchored row still there back where it was. Under the finger the offset
+        /// is kept as it is, past an end too (a rubber band): only what changed above moves it.
         func restoreAnchor() {
             for anchor in anchors {
                 guard let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { continue }
+                let kept = frame.minY + anchor.offset
                 let limit = max(0, layout.contentHeight - collectionView.bounds.height)
-                setOffset(min(limit, max(0, frame.minY + anchor.offset)))
+                setOffset(userScrolls ? kept : min(limit, max(0, kept)))
                 return
             }
         }
@@ -947,16 +956,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.earlierInterval = nil
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
         }
-        if let pendingJump, indexByMessage[pendingJump] != nil {
-            self.pendingJump = nil
-            scroll(to: pendingJump, flash: true)
+        if case .quote(let id, let flash) = pending, indexByMessage[id] != nil {
+            pending = nil
+            scroll(to: id, flash: flash)
+        } else if case .reveal(let id) = pending, !userScrolls, !expandedStacks.isEmpty {
+            pending = nil
+            reveal(id)
         } else if case .glide(let glide) = mover {
             // A jump to a message the change held: on to where its message is now.
             startGlide(glide)
-        }
-        if let pendingReveal, !userScrolls, !expandedStacks.isEmpty {
-            self.pendingReveal = nil
-            reveal(pendingReveal)
         }
     }
 
@@ -1027,6 +1035,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         setOffset(followOffset())
         collectionView.layoutIfNeeded()
         if jumpCut { arrivedAtNewest() }
+        endSendIntervalIfShown()
         let shift = collectionView.contentOffset.y - before
         let cells = collectionView.visibleCells
         typingView.alpha = 0
@@ -1070,9 +1079,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.typingView.alpha = 1
             self.typingView.bubbleView.transform = .identity
             let before = self.collectionView.contentOffset.y
-            // A jump to a message still moving goes on to it: the bubble's room leaves below,
-            // under the jump.
-            if case .glide(.message) = self.mover {
+            // A jump to a message still moving goes on to it, and under the finger nothing moves:
+            // the bubble's room leaves below (past the end under the finger, the release brings
+            // the history back as any rubber band).
+            if self.userScrolls || self.glidesToMessage {
                 self.layout.footer = 0
                 self.collectionView.layoutIfNeeded()
                 self.updateJump()
@@ -1093,6 +1103,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.layout.footer = 0
             self.collectionView.layoutIfNeeded()
             if jumpCut { self.arrivedAtNewest() }
+            self.endSendIntervalIfShown()
             let shift = self.collectionView.contentOffset.y - before
             let cells = self.collectionView.visibleCells
             if shift != 0, !Motion.prefersCrossfade {
@@ -1231,15 +1242,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         tapback?.dismiss(animated: true)
         if !userScrolls {
             // The finger takes the history, also from a move of this screen's own still running.
-            var drag = Drag(followed: followsNewest, lastRow: rows.last?.id, under: 0)
+            // A Jump to Latest caught on its way, still away from the end, did not follow yet.
+            let followed: Bool = switch mover {
+            case .none: followsNewest
+            case .glide: followsNewest && isNearEnd
+            case .person: false
+            }
+            var drag = Drag(followed: followed, lastRow: rows.last?.id, under: 0)
             drag.under = lastRowUnder(drag) ?? 0
             mover = .person(drag)
         }
         intents += 1
         // What waited to move the view (a grid's reveal, a quote looked for further back) gives
         // way to the person's own scroll.
-        pendingReveal = nil
-        pendingJump = nil
+        pending = nil
         if scrollInterval == nil { scrollInterval = Signposts.signposter.beginInterval(Signposts.messagesMediaScroll) }
     }
 
@@ -1314,7 +1330,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// chat's next change costs one page, not the whole way up. The rows above leave out of sight.
     private func arrivedAtNewest() {
         // Not while a quoted message is being looked for further up.
-        guard followsNewest, hasShownFirstRows, case .none = mover, pendingJump == nil else { return }
+        guard followsNewest, hasShownFirstRows, case .none = mover, pending == nil else { return }
         model.dropEarlier(in: conversationID)
     }
 
@@ -1451,7 +1467,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Signposts.signposter.emitEvent(Signposts.messagesJumpToLatest)
         takeOver()
         intents += 1
-        pendingJump = nil
+        pending = nil
         // The very end, asked for.
         place = .newest(shown: nil)
         newBelow = 0
@@ -1484,6 +1500,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func scroll(to message: UUID, flash: Bool) {
         takeOver()
         intents += 1
+        pending = nil
         guard let index = indexByMessage[message] else { return }
         let indexPath = IndexPath(item: index, section: 0)
         // Centered, as far as the history allows. The view follows the newest message again only
@@ -1527,7 +1544,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The person scrolled, sent or jumped since the tap: that is where they are now.
             guard self.intents == intentsAtTap else { return }
             // The rows are measured off the main thread: the jump lands once they are in.
-            if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pendingJump = found }
+            if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pending = .quote(found, flash: flash) }
         }
     }
 
@@ -1628,7 +1645,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendIntervalMessage = id
         // A quote still looked for further back gives way to the send.
         intents += 1
-        pendingJump = nil
+        pending = nil
         if case .person(var drag) = mover {
             drag.sent = id
             mover = .person(drag)
@@ -2315,7 +2332,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animateNextLayout = true
         // Revealed when its grid's rows show: here and now in a short chat, a moment later in a
         // long one (`apply`).
-        pendingReveal = id
+        intents += 1
+        pending = .reveal(id)
         measure(shownMessages(), width: columnWidth)
     }
 

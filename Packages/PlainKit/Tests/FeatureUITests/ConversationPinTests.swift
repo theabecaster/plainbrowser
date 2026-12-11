@@ -762,6 +762,91 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
+    /// In a long chat a pile of photos near the end opens, and the user sends before the grid's
+    /// rows show: the send is the newer wish, so the grid's reveal does not take the view from it
+    /// (Codex review, round 9).
+    @Test func aSendAfterAGridOpensKeepsTheSendInView() async throws {
+        var messages = history(260)
+        var pile = ChatMessage(id: MessagesFixtureModel.id(71_500), sender: sam, isOwn: false, text: "", date: Date())
+        pile.media = (0..<10).map { ChatMedia(id: "pile/\($0)", index: $0, kind: .photo, aspect: 1) }
+        messages.insert(pile, at: 258)
+        let screen = try await open(messages)
+        let pileIndex = try #require(screen.controller.indexByMessage[pile.id])
+        let pileHeight = screen.controller.rows[pileIndex].height
+        screen.controller.openStackForTests(pile.id)
+        let id = try #require(send(screen, "Which one is the lake?"))
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[id] != nil
+                && (screen.controller.indexByMessage[pile.id].map { screen.controller.rows[$0].height > pileHeight } ?? false)
+        }
+        #expect(shows(screen, id), "the grid's reveal took the view from the send: \(describe(screen))")
+        #expect(screen.controller.followsNewest)
+    }
+
+    /// Jump to Latest from far up, caught by the finger on its way and let go a little further:
+    /// the view stays where the person stopped it, reading (Codex review, round 9: the release
+    /// counted the jump as following and glided to the end again).
+    @Test func aJumpToLatestCaughtByTheFingerStaysWhereItStopped() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 1200)
+        screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        #expect(screen.controller.scrollAnimates, "the glide is under way")
+        // A package test has no display: the glide stands where it began, far from the end.
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y -= 20
+        screen.controller.scrollViewDidScroll(list)
+        let resting = list.contentOffset.y
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(!screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
+        #expect(abs(list.contentOffset.y - resting) < 0.5)
+    }
+
+    /// The finger holds the history at the end while someone types, and their bubble leaves with
+    /// no message: the rows under the finger stay put (Codex review, round 9: the bubble's room
+    /// closing moved them).
+    @Test func theTypingBubbleLeavingUnderTheFingerMovesNothing() async throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        let screen = try await open(history(60))
+        screen.model.setTypingForTests([sam], in: conversation)
+        try await settle(screen) { $0.controller.layout.footer > 0 && abs($0.distanceFromEnd) < 0.5 }
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        screen.controller.scrollViewDidScroll(list)
+        let eye = try rowUnderTheEye(screen)
+        let resting = list.contentOffset.y
+        screen.model.setTypingForTests([], in: conversation)
+        try await settle(screen) { $0.controller.layout.footer == 0 }
+        let shift = try moved(screen, eye)
+        #expect(abs(shift) < 0.5 && abs(list.contentOffset.y - resting) < 0.5, "the rows moved \(shift) pt under the finger: \(describe(screen))")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+    }
+
+    /// The finger pulls the history past its top (a rubber band) and a message comes in: the
+    /// offset stays where the finger holds it (Codex review, round 9: it was clamped to the top).
+    @Test func anArrivalDuringARubberBandMovesNothing() async throws {
+        let messages = history(60)
+        let screen = try await open(messages)
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = -40
+        screen.controller.scrollViewDidScroll(list)
+        let theirs = incoming(30)
+        screen.model.replaceHistory(messages + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        #expect(abs(list.contentOffset.y + 40) < 0.5, "\(describe(screen))")
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+    }
+
+    /// The perf test's worst case holds what it claims: all 3,000 messages read (Codex review,
+    /// round 9: the gate never showed it reached the expensive window).
+    @Test func theDeepScrollScenarioHoldsTheWholeHistory() {
+        let model = MessagesFixtureModel(.scrollDeep)
+        #expect(model.messages(in: MessagesFixtureModel.Conversation.longGroup).count == 3000)
+        #expect(!model.hasEarlier(in: MessagesFixtureModel.Conversation.longGroup))
+    }
+
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.
     @Test func theNewestGrowingInPlaceStaysWhole() async throws {
         let screen = try await open(history(60))

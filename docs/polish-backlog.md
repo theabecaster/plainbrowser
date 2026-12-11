@@ -74,6 +74,15 @@ New items go under "Open" or "New".
   rule stays. The fix needs the state at the note itself: the sheet's pan gesture (began or
   changed) and a running animation on the presented view.
 
+### Launch on the test iPhone 14 Pro (2026-12-10, signin-sheet-stutter)
+
+- **The first frame comes after the 300 ms launch budget on the iPhone 14 Pro, on dev too.** The
+  first device gates on that phone (iOS 27.2.1, 24B156): origin/dev 841c7fd51 measured `launchMs`
+  328.5 and the lane's e68259da7 322 (RSD 2.0 and 2.2%), every other metric within the budgets
+  and the two runs within noise of each other. The Duo's rows on iOS 27.3 were 211 to 296. The
+  budget was set from the Duo; whether the 14 Pro, an older chip, needs its own line or the
+  launch needs a trim on it is open (perf-log rows of 2026-12-10).
+
 ### UI test stalls (2026-12-10, signin-sheet-stutter)
 
 - **Coming back to Plain leaves a UIKit animation open for up to two minutes**, so XCUITest

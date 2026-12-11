@@ -118,6 +118,19 @@ extension XCUIApplication {
     func drag(fromWindowPoint start: CGPoint, to end: CGPoint) {
         coordinate(atWindowPoint: start).press(forDuration: 0.05, thenDragTo: coordinate(atWindowPoint: end), withVelocity: .slow, thenHoldForDuration: 0.15)
     }
+
+    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
+    /// its keyboard over the pane, and the first tap anywhere else only ends it: Cancel first.
+    /// Frames, not `isHittable`: on the Duo's inner screen and the iPad mini `isHittable` said no
+    /// with Cancel in sight, the search stayed up and the captures showed the keyboard over the
+    /// Messages list (ship-gaps, 2026-12-10). Nothing to do where launch opens no search.
+    func endLaunchSearch() {
+        let cancel = buttons["search.cancel"].firstMatch
+        guard cancel.waitFor(timeout: 5), cancel.isWhollyVisible(in: frameWindow.frame) else { return }
+        cancel.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !cancel.exists || !cancel.isWhollyVisible(in: frameWindow.frame) },
+                      "the launch search did not end")
+    }
 }
 
 @MainActor

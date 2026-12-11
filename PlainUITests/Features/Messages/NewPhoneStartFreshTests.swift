@@ -21,7 +21,7 @@ final class NewPhoneStartFreshTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "no Messages list")
-        endLaunchSearch(app)
+        app.endLaunchSearch()
         // Not shown at launch: the list opens it.
         XCTAssertFalse(app.buttons["passportStartFresh"].firstMatch.exists, "the Passport was up before the tap")
 
@@ -89,15 +89,4 @@ final class NewPhoneStartFreshTests: XCTestCase {
         (element ?? query.firstMatch).tap()
     }
 
-    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
-    /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
-    private func endLaunchSearch(_ app: XCUIApplication) {
-        // Frames, not `isHittable`: on the iPad mini the search stayed up with its Cancel in
-        // sight while `isHittable` said no, and the list's Start Fresh tap only ended the search.
-        let cancel = app.buttons["search.cancel"].firstMatch
-        guard cancel.waitFor(timeout: 5), cancel.isWhollyVisible(in: app.frameWindow.frame) else { return }
-        cancel.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !cancel.exists || !cancel.isWhollyVisible(in: app.frameWindow.frame) },
-                      "the launch search did not end")
-    }
 }

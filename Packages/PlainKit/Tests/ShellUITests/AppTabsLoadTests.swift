@@ -17,7 +17,10 @@ import WebKit
 /// read too. A save whose background time ran out stops waiting, for a read or a slow write.
 ///
 /// No test here sleeps or polls: each wait is on the event itself (a task's end, a gate, or a hook
-/// the code calls when its waiters change). The suite's time limit is the guard against a hang.
+/// the code calls when its waiters change). A wait that the code under test could leave hanging
+/// (a save that ignores its cancellation, while the test still holds a gate) also ends at a
+/// 30 s guard (`hangGuard`), a timer that only bounds a hang: it records the failure and the test
+/// goes on to open its gates, so the run ends. The suite's time limit stays as a last guard.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
         let database = try AppDatabase.inMemory()
@@ -124,7 +127,7 @@ import WebKit
         // save stops waiting while the read is still held (a save that kept waiting would hold
         // here until the suite's time limit, since the gate opens only below).
         save.cancel()
-        await save.value
+        #expect(await ends(save), "the cancelled save returns")
         #expect(ended.isSet)
         #expect(app.flushWaiters == 0)
         // The write after the read still goes once it is in.
@@ -756,7 +759,7 @@ import WebKit
         // The system's background time runs out (`BrowserSession.saveTabs` cancels its save),
         // whether the save has reached its wait yet or not: it ends while the write is held.
         save.cancel()
-        await save.value
+        #expect(await ends(save), "the cancelled save returns")
         #expect(ended.isSet, "the save stops waiting")
         release.signal()
         // The write still goes, with nothing else asking for it.
@@ -790,7 +793,7 @@ import WebKit
         await gate.waitForArrival()
         // The write is under way and held: the time runs out.
         save.cancel()
-        await save.value
+        #expect(await ends(save), "the cancelled save returns")
         #expect(ended.isSet, "the save stops waiting for the write")
         await gate.open()
         await keeper.lastWrite?.value
@@ -860,12 +863,28 @@ import WebKit
             await changes.until { keeper.isSaveWaitingForRead || ended.isSet }
             #expect(keeper.isSaveWaitingForRead)
             save.cancel()
-            await save.value
+            #expect(await ends(save), "the cancelled save returns")
             #expect(ended.isSet)
             #expect(!keeper.isSaveWaitingForRead)
         }
         await gate.open()
         await keeper.reading?.value
+    }
+
+    /// Whether `task` ends within `hangGuard`. Returns as soon as it ends; the guard only bounds a
+    /// task left hanging by a bug, so the test fails and still opens what it holds.
+    private func ends(_ task: Task<Void, Never>) async -> Bool {
+        let first = FirstOf()
+        return await withCheckedContinuation { continuation in
+            first.set(continuation)
+            Task { @MainActor in
+                await task.value
+                first.finish(true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + hangGuard) {
+                MainActor.assumeIsolated { first.finish(false) }
+            }
+        }
     }
 
     /// A row the session read can't decode: the read fails, the saved session is still there.
@@ -926,8 +945,13 @@ import WebKit
 /// The code under test calls `fire` (a hook) each time what a test waits on may have changed;
 /// `until` checks its condition then and at every later call, never on a timer. All on the main
 /// actor, so a change can't land between the check and the wait.
+///
+/// A condition that never comes (a bug) ends the wait at `hangGuard`; the checks that follow fail.
 @MainActor private final class Changes {
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// The wait `until` is in; a guard left from an earlier wait finds a newer one and does nothing.
+    private var wait = 0
+    private var timedOutWait = -1
 
     func fire() {
         let waiting = waiters
@@ -936,9 +960,41 @@ import WebKit
     }
 
     func until(_ condition: () -> Bool) async {
-        while !condition() {
+        wait += 1
+        let this = wait
+        var isGuardArmed = false
+        while !condition(), timedOutWait != this {
+            if !isGuardArmed {
+                isGuardArmed = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + hangGuard) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.wait == this else { return }
+                        self.timedOutWait = this
+                        self.fire()
+                    }
+                }
+            }
             await withCheckedContinuation { waiters.append($0) }
         }
+    }
+}
+
+/// How long a wait on an event may take before it counts as a hang: a pass returns as soon as the
+/// event comes, so this costs nothing then (docs/testing.md, "Writing tests that survive load":
+/// 30 s for our own pipelines).
+private let hangGuard: DispatchTimeInterval = .seconds(30)
+
+/// Resumes its continuation once, with the first answer (`ends`).
+@MainActor private final class FirstOf {
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    func set(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ value: Bool) {
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }
 

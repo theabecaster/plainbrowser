@@ -169,10 +169,13 @@ public final class BrowserSession {
         // of a profile whose deletion the app could not finish; once per app, since the tab list
         // and the profiles are the app's.
         if stores.claimFilePruning() {
-            let sweep = tabs.areProfilesKnown && stores.claimProfileSweep()
             Task(priority: .background) { [tabs, profileData] in
                 await tabs.pruneFiles()
-                if sweep { await Self.removeDeletedProfilesData(tabs: tabs, profileData: profileData) }
+                if tabs.areProfilesKnown {
+                    // The live list is read when each cleanup decides, never a snapshot from before.
+                    await profileData.removeLeftovers { tabs.profiles.map(\.id) }
+                    await AppWebsiteData.removeLeftoverProfileData(keeping: tabs.profiles.map(\.id))
+                }
             }
         }
         // A restored page loads only with its rules attached: lookups of compiled lists take
@@ -211,22 +214,10 @@ public final class BrowserSession {
     /// Back in the foreground: a saved session whose first read failed is read again, and the
     /// tabs opened since launch join it and are written (`AppTabs.retryLoad`). The read runs off
     /// the main thread; nothing waits for it. `loaded` runs once a read here brings it in.
-    /// The data of profiles deleted meanwhile goes then, as at a launch that read the session.
     public func retrySessionRead(loaded: @escaping @MainActor () -> Void) {
-        Task { [tabs, stores, profileData] in
-            guard await tabs.app.retryLoad() else { return }
-            loaded()
-            guard tabs.areProfilesKnown, stores.claimProfileSweep() else { return }
-            Task(priority: .background) { await Self.removeDeletedProfilesData(tabs: tabs, profileData: profileData) }
+        Task {
+            if await tabs.app.retryLoad() { loaded() }
         }
-    }
-
-    /// Deletes the data of profiles no longer in the list (a deletion the app could not finish,
-    /// or one made while the session was unread). The live list is read when each cleanup
-    /// decides, never a snapshot from before.
-    private static func removeDeletedProfilesData(tabs: EngineTabs, profileData: ProfileDatabases) async {
-        await profileData.removeLeftovers { tabs.profiles.map(\.id) }
-        await AppWebsiteData.removeLeftoverProfileData(keeping: tabs.profiles.map(\.id))
     }
 
     /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).

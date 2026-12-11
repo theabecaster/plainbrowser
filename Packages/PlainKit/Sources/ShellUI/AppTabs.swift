@@ -55,6 +55,10 @@ public final class AppTabs {
     private var openedBeforeLoad: Set<WindowID> = []
     /// Windows whose scene the system discarded before the load: closed once it is in.
     private var discardedBeforeLoad: Set<WindowID> = []
+    /// Profiles deleted while the session was unread: their deletion could not be written then,
+    /// so their data stayed. It goes once the late read has written the deletion
+    /// (`takeProfileDeletionsToFinish`).
+    private var profileDeletionsToFinish: Set<ProfileID> = []
     private var engines: [WeakEngine] = []
     /// The window ids every open scene session names (`UIApplication.openSessions`, through
     /// `SceneState`); windows outside it are orphans. Nil: none are.
@@ -225,6 +229,15 @@ public final class AppTabs {
     /// Reads the saved session again when the last read failed. Call when the app comes back to
     /// the foreground: the tabs opened since launch join the session and are written, so none
     /// lives in memory only for longer than a trip to the background.
+    /// The profiles whose data is still to go, once each: deleted while the session was unread,
+    /// and the session is in now. The caller removes their data after checking the deletion is
+    /// written, as a deletion does (`BrowserViewController.finishProfileDeletion`).
+    func takeProfileDeletionsToFinish() -> Set<ProfileID> {
+        guard isLoaded else { return [] }
+        defer { profileDeletionsToFinish = [] }
+        return profileDeletionsToFinish
+    }
+
     /// Returns whether the session is in now and was not before.
     @discardableResult
     func retryLoad() async -> Bool {
@@ -339,6 +352,7 @@ public final class AppTabs {
         for profile in current.deletedProfileIDs where loaded.profile(profile) != nil {
             loaded.deleteProfile(profile)
         }
+        profileDeletionsToFinish = current.deletedProfileIDs
         // A profile made meanwhile with a saved one's name gets a numbered name, as a synced one
         // does (writes when it renames).
         if !madeProfiles.isEmpty || renamedProfiles { loaded.applyRemoteProfiles([]) }

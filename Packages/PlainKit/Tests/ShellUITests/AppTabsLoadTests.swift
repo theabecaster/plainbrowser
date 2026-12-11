@@ -613,9 +613,15 @@ import WebKit
         // iCloud brings the saved profile; the user deletes it here.
         app.applyRemoteProfiles([Profile(id: work, name: "Work")])
         app.store.deleteProfile(work)
+        // Made and deleted while unread: its data is owed too.
+        let made = try #require(app.store.addProfile(named: "Trip"))
+        app.store.deleteProfile(made)
+        #expect(app.takeProfileDeletionsToFinish().isEmpty, "nothing is finished before the deletion can be written")
         try await makeSessionReadable(database)
         await app.retryLoad()
         #expect(app.isLoaded)
+        #expect(app.takeProfileDeletionsToFinish() == [work, made], "their data is owed once the session is in")
+        #expect(app.takeProfileDeletionsToFinish().isEmpty, "once")
         #expect(app.store.profile(work) == nil, "the deleted profile does not come back")
         #expect(app.store.tabs[workTab] == nil, "nor its saved tab")
         #expect(app.store.tabs[kept] != nil)

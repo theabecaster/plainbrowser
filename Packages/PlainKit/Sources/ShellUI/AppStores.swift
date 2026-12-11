@@ -116,14 +116,5 @@ public final class AppStores {
         didPruneFiles = true
         return true
     }
-
-    /// Whether the data of deleted profiles was already swept in this process: once the profile
-    /// list is known (at launch, or when a failed read of the session works later).
-    func claimProfileSweep() -> Bool {
-        guard !didSweepProfiles else { return false }
-        didSweepProfiles = true
-        return true
-    }
-    private var didSweepProfiles = false
 }
 #endif

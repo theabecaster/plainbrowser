@@ -708,10 +708,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
                 // "Hidden messages"), from the row's shape before this layout.
                 let moving = coverCells(moves)
+                // Rows whose cover is still on its way from an earlier move and that this change
+                // does not move anew (an edit, a picture's size, another row's Show): their move
+                // goes on from where it is drawn to their new shape, in this move, which ends it.
+                // Left to the earlier move, an outline kept its old target until that move's end,
+                // then the message popped out of it (independent Codex review, round 24).
+                let carried = collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }.filter { cell in
+                    cell.coverMoving && !moving.contains { $0.0 === cell }
+                }
                 coverMoveCount += 1
                 let move = coverMoveCount
                 for (cell, covering) in moving {
                     if covering { cell.beginCover() } else { cell.beginReveal() }
+                    cell.moveID = move
+                }
+                for cell in carried {
+                    cell.carryMove()
                     cell.moveID = move
                 }
                 reconfigureVisible(settlingCovers: false)
@@ -719,6 +731,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // message (its footer, time, faces) where they stood, and a lifting cover's
                 // content seen only through the opening cover.
                 for (cell, _) in moving { cell.holdShapeForMove() }
+                for cell in carried { cell.holdShapeForMove(carried: true) }
+                let rowsMoving = moving.map(\.0) + carried
                 // The faces' copies start where the faces were, before the rows move.
                 let glide = seenMoved ? startSeenGlide(from: facesBefore, shift: 0) : nil
                 let reveals = moves.values.contains(false), covers = moves.values.contains(true)
@@ -738,7 +752,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     // leaving one: the message drawn twice (Hide Again, Duo inner screen).
                     if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                     self.collectionView.layoutIfNeeded()
-                    for (cell, _) in moving { cell.settleCover() }
+                    for cell in rowsMoving { cell.settleCover() }
                     // Cells the scroll brought in are there before the faces wait in them.
                     if glide != nil { self.collectionView.layoutIfNeeded() }
                     glide?.land()
@@ -747,7 +761,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     glide?.finish()
                     // This move's rows, on screen or scrolled off meanwhile (a reused one has
                     // left it); any other held cover takes its place at once.
-                    for (cell, _) in moving where cell.moveID == move { cell.endCoverTransition() }
+                    for cell in rowsMoving where cell.moveID == move { cell.endCoverTransition() }
                     for case let cell as ChatMessageCell in self.collectionView.visibleCells { cell.endCoverNow() }
                     if let interval {
                         Signposts.signposter.endInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove, interval)

@@ -375,8 +375,9 @@ Notice = {"id", "rev": 3, "kind": "comment" | "ban", "phase": "hidden" | "remove
           "claimed": false}                // seen by this session's acknowledgment (seen_by): its toast alone
                                            // both false while the decision is not its target's (review 63);
                                            // an acknowledgment then records no seen_by and starts no window;
-                                           // if the backfill adopts the decision it is a new revision, unseen,
-                                           // with its toast and its dropped push or email (reviews 65, 67)
+                                           // the backfill's adoption is always a new revision, unseen, with
+                                           // its toast when owed, its waiting push or email moved to it and a
+                                           // dropped one queued again (reviews 65, 67, 69)
 ```
 
 An app that meets a `kind`, `phase` or `answer` it does not know shows the entry's date and
@@ -887,9 +888,10 @@ Where the build differs from the text above, and why:
   decision's own time; `appeals reverse` needs a waiting appeal and `unban` checks it before the
   `banned/` object goes; `reports close` with the same outcome changes nothing.
 - After round 2: a decision's last revision is kept in `mod_targets` when its row goes (a
-  trigger), so revisions never restart after retention or a backfill; a comment's is kept for
-  good under a hash of its id (review 68: a client picks comment ids, and an author can post
-  again under one once everything about the old comment is gone); repaired reversals queue
+  trigger), so revisions never restart after retention or a backfill; for comments one row,
+  `floor`, the highest revision any deleted comment decision reached, which names no comment
+  (reviews 68, 69: a client picks comment ids, and an author can post again under one once
+  everything about the old comment is gone; a new comment decision starts past the floor); repaired reversals queue
   the push and email an ordinary one would; operator moves lock the open reporters' account rows
   before any comment row (Delete Account's order); `reports close` rechecks under the report's
   lock; `status` lists bans without decisions and decisions without bans; one 10-second limit

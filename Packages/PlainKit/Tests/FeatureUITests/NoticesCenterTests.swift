@@ -945,6 +945,31 @@ import Testing
         #expect(center.notice("r1") == nil && center.drafts["r1"] == nil && center.availability == .available)
     }
 
+    /// The model test's seed 22: an appeal's 404 is the entry's own word that it went, so the
+    /// list stops showing it at once. Only the words wait while the server is asked whether
+    /// Notices are on; the field stays sending meanwhile, so nothing else is sent.
+    @Test func anAppealsNotFoundTakesTheEntryOffTheListWhileTheServerIsAsked() async throws {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.retract("r1")
+        await server.hold("list", at: [.arrived])
+        let send = Task { await center.sendAppeal("r1") }
+        do {
+            #expect(try await Self.held(server, 1), "the read after the 404 went")
+            #expect(center.notice("r1") == nil, "shown after the server's word that it is gone")
+            #expect(center.appeals["r1"] == .sending && !center.canSend("r1"))
+            #expect(center.drafts["r1"] == "It was my own shop, not spam.", "the words wait for the server's answer")
+        } catch {
+            await server.hold("list", at: [])
+            await server.releaseSeen()
+            throw error
+        }
+        await server.hold("list", at: [])
+        await server.releaseSeen()
+        await send.value
+        #expect(center.notice("r1") == nil && center.drafts["r1"] == nil && center.appeals["r1"] == nil)
+    }
+
     // MARK: Review round 6
 
     /// A held toast found on a later page outlives the next open's read of the first page alone.

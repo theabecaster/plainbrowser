@@ -32,6 +32,7 @@ struct ExplorerTests {
 
             var cards = Config()
             cards.lateStartGetsStoredEnd = lateStart
+            cards.strayStart = true
             cards.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .swipe, .crash, .launch, .background, .reboot, .unlock, .wallJump, .hide]
             cards.senderEvents = [.extend, .cancel, .deleted]
             cards.tapValues = [.inn, .cant]
@@ -65,7 +66,7 @@ struct ExplorerTests {
         sender.tierB = false
         sender.senderPhone = true
         sender.families = [.tick, .send, .sphone, .sender, .deliver, .tap, .appStep, .fast, .dispatch, .fire, .crash, .launch]
-        sender.senderEvents = [.extend, .cancel]
+        sender.senderEvents = [.extend, .cancel, .leave, .rejoin, .blockR]
         sender.tapValues = [.inn, .late, .cant]
         sender.individualDelivery = false
         sender.phoneOneFull = false
@@ -118,6 +119,7 @@ struct ExplorerTests {
             var cfg = Config()
             cfg.lateStartGetsStoredEnd = lateStart
             cfg.senderPhone = variant == 2
+            cfg.strayStart = true
             cfg.tapValues = [.inn, .late, .cant, .none]
             cfg.budget = Self.walkBudget
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {

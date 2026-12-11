@@ -15,8 +15,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     The reminder stays a local notification with removals made first and recorded after (option
     A); no server ring and no wait on Apple's filtering entitlement. The residual R1 is accepted
     with the exact window in the plan, §13.9: one "Now" for a countdown that was changed, only
-    when the removal could not reach iOS before the fire moment and no Plain process ran again
-    before it.
+    when the removal reached iOS after the fire moment, or when the process that had to act was
+    killed or suspended before it could and no Plain process ran again before the fire moment.
+    Model round 4 added residual R5 (a local card started after Plain died, under a stop, until
+    Plain next runs); it is not yet shown to the owner.
 - **Countdown reminder from the server once Apple grants the filtering entitlement (owner,
   2026-12-10):** "we can set up the server once we get the entitlement, write a note in the
   appropriate doc so we remember to fix it". Open until Apple grants

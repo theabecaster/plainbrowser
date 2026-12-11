@@ -4,6 +4,7 @@
 extension World {
     static func initial(_ cfg: Config) -> World {
         var w = World()
+        if cfg.strayStart { w.server.strayInFlight = [true, true] }
         if cfg.senderPhone {
             // S tapped send at server time 0: a provisional card, the send not yet answered.
             w.server.accepted = false
@@ -171,7 +172,8 @@ extension World {
             && beforeSettle(p, cfg) && !gone(p)
     }
 
-    func cardsOfR(_ p: Int) -> [Card] { phones[p].cards.filter { $0.a == .r } }
+    /// R's cards for this countdown (a stray card is another countdown's).
+    func cardsOfR(_ p: Int) -> [Card] { phones[p].cards.filter { $0.a == .r && !$0.stray } }
 
     func cardStartable(_ p: Int, _ cfg: Config) -> Bool {
         guard cardKept(p, pushed: false, cfg), let n = now(p) else { return false }

@@ -117,6 +117,9 @@ extension ConversationViewController {
     func updateHiddenHeader(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
         let messages = raw ?? model.messages(in: conversationID)
+        #if DEBUG
+        publishHiddenState(messages)
+        #endif
         let action = hiddenVisit.headerAction(messages, hidesMedia: hidesMedia)
         let animated = view.window != nil
         if action != hiddenHeader {
@@ -275,6 +278,30 @@ extension ConversationViewController {
     }
 
     #if DEBUG
+    /// `-PlainHiddenState`, isolated test runs only: how many of the history's messages the visit
+    /// shows and how many it covers, as the value of a hidden accessibility element
+    /// (`plainHiddenState`), so a UI test proves a tap opened exactly one message wherever the
+    /// rows moved (Codex rounds 24 and 25).
+    func publishHiddenState(_ messages: [ChatMessage]) {
+        guard Self.hiddenStateOn, let window = view.window ?? view.superview?.window else { return }
+        let hidden = messages.filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }
+        let covered = hidden.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.count
+        let mark = Self.hiddenStateMark ?? {
+            let mark = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            mark.isUserInteractionEnabled = false
+            mark.isAccessibilityElement = true
+            mark.accessibilityIdentifier = "plainHiddenState"
+            mark.accessibilityLabel = "Hidden state"
+            Self.hiddenStateMark = mark
+            return mark
+        }()
+        if mark.window !== window { window.addSubview(mark) }
+        mark.accessibilityValue = "shown \(hidden.count - covered) covered \(covered)"
+    }
+
+    private static let hiddenStateOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHiddenState")
+    private static weak var hiddenStateMark: UIView?
+
     /// Of `ids`, the one highest on screen, whole or in part (`HiddenTrace`).
     private func firstOnScreen(_ ids: Set<UUID>) -> UUID? {
         let visible = collectionView.indexPathsForVisibleItems.map(\.item).sorted()

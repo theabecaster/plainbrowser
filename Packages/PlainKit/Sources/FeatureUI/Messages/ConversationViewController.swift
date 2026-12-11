@@ -369,6 +369,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
+        publishHiddenState(model.messages(in: conversationID))
         #endif
     }
 

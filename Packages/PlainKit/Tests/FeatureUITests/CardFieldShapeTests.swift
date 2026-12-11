@@ -33,6 +33,9 @@ struct CardFieldShapeTests {
 
     @Test func aFifthDigitIsNotKept() {
         #expect(expiry("03/295", was: "03/29") == "03/29")
+        // More digits after a full date never replace its year, pasted or typed before a redraw.
+        #expect(expiry("03/2956", was: "03/29") == "03/29")
+        #expect(expiry("03/2029", was: "03/20") == "03/20")
     }
 
     /// A pasted date keeps its month and year, never a year cut to its first two digits.

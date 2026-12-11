@@ -458,6 +458,8 @@ struct AutoFillCardEditor: View {
         if old.hasSuffix("/"), typed == old.dropLast() {
             return String(typed.filter(\.isNumber).dropLast())
         }
+        // MM/YY is full: what comes after it has no place ("03/29" and "56" pasted stays "03/29").
+        if old.count == 5, typed.count > old.count, typed.hasPrefix(old) { return old }
         let parts = typed.split { !$0.isNumber }.map(String.init)
         if parts.count == 2 {
             let month = { (m: String) in m.count == 1 ? "0" + m : m }

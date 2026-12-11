@@ -255,6 +255,16 @@ type Outcome struct {
 	AI bool
 	// Trace is the eval trace, only for a question with an allowed eval object.
 	Trace *Trace
+	// Flag is why the model's reply was refused (FlagRefusal, FlagMalformed,
+	// FlagModerationReply, FlagChecks+category) or the line a flagged
+	// question got (FlagModerationQuestion+line); "" for none. Never words:
+	// the bot's flag log keeps it (flags.go).
+	Flag string
+	// Meta is the answer's metadata for the flag log, set once the request
+	// is built (articles, build, language, prompt hash): with Flag, or on
+	// the model's own answer, which a later "that's wrong" or Send to Abe
+	// may flag.
+	Meta *FlagMeta
 }
 
 // Consent is a team_consent body (§18).
@@ -624,6 +634,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountLocal+localName(o))
 		return o, nil
 	}
+	// From here on the question is normalized and masked (providerText,
+	// mask.go): the moderation, the retrieval, the provider and the stored
+	// thread see "[email]", never the address, and no hidden characters.
+	q.Text = providerText(q.Text)
 
 	var thread []Turn
 	abe := q.Abe
@@ -657,8 +671,11 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 	}
+	// Earlier turns stored before masking, scripted turns and Abe's words are
+	// normalized and masked too.
+	thread = maskTurns(thread)
 	req := BuildRequest(h, q.Text, lang, thread)
-	req.Abe = ownerTurns(abe)
+	req.Abe = ownerTurns(maskAll(abe))
 	req.SafetyID = s.safetyID(q.Account)
 	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
 	if s.cfg.DeviceAsk {
@@ -696,24 +713,30 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 
 	// Moderation of the question (free): only with time left for the answer.
+	// With no moderator, an eval row's expected categories stand in (Eval.Flag).
 	moderated := false
-	if s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget {
-		m, merr := s.moderate(ctx, ev, q.Text, deadline, tr)
+	var m Moderation
+	var merr error
+	switch {
+	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget:
+		m, merr = s.moderate(ctx, ev, q.Text, deadline, tr)
 		moderated = merr == nil
-		switch {
-		case merr != nil:
-			s.count(ctx, start, CountModerationError) // the rules and Check still guard
-		case m.Flagged:
-			s.count(ctx, start, CountModerationQuestion)
-			if tr != nil {
-				tr.Flagged = m.Categories
-			}
-			o := h.moderatedOutcome(m, lang)
-			o.Deadline = deadline
-			tr.at(StageLocal, "moderation")
-			s.count(ctx, start, CountLocal+localName(o))
-			return o, nil
+	case s.mod == nil && ev != nil && len(ev.Flag) > 0:
+		m = evalModeration(ev.Flag)
+	}
+	switch {
+	case merr != nil:
+		s.count(ctx, start, CountModerationError) // the rules and Check still guard
+	case m.Flagged:
+		s.count(ctx, start, CountModerationQuestion)
+		if tr != nil {
+			tr.Flagged = m.Categories
 		}
+		o := s.flagged(h.moderatedOutcome(m, lang), FlagModerationQuestion+moderationLine(m), q, lang, req, m.Categories)
+		o.Deadline = deadline
+		tr.at(StageLocal, "moderation")
+		s.count(ctx, start, CountLocal+localName(o))
+		return o, nil
 	}
 	// The configured retrieval (embed.go): an embedding only here, after
 	// consent and moderation. The eval's retrieval fault stops here.
@@ -810,12 +833,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		case errors.Is(callErr, ErrRefused):
 			tr.at(StageRefused, "")
 			s.count(ctx, start, CountRefusal)
+			return s.flagged(Outcome{}, FlagRefusal, q, lang, req, nil), nil
 		case errors.Is(callErr, context.DeadlineExceeded) || errors.Is(callErr, context.Canceled) || !s.now().Before(deadline):
 			tr.at(StageDeadline, "")
 			s.count(ctx, start, CountDeadline)
 		case errors.As(callErr, &mal):
 			tr.at(StageProvider, "malformed")
 			s.count(ctx, start, CountMalformed)
+			return s.flagged(Outcome{}, FlagMalformed, q, lang, req, nil), nil
 		default:
 			tr.at(StageProvider, providerReason(callErr))
 			s.count(ctx, start, CountProviderError)
@@ -850,7 +875,7 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 			}
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
-			return Outcome{}, nil
+			return s.flagged(Outcome{}, FlagModerationReply, q, req.Lang, req, m.Categories), nil
 		}
 	}
 	c := Check(reply, req, h)
@@ -859,7 +884,7 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 		s.cfg.Logf("assist: reply refused by the checks: %s", cat)
 		tr.at(StageChecks, cat)
 		s.count(ctx, start, CountChecks+cat)
-		return Outcome{}, nil
+		return s.flagged(Outcome{}, FlagChecks+cat, q, req.Lang, req, nil), nil
 	}
 	if c.DeviceCapped {
 		s.count(ctx, start, CountDeviceCapped)
@@ -887,7 +912,8 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 	if c.Kind == KindDevice {
 		s.count(ctx, start, CountDeviceAsk)
 	}
-	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Reason: c.DeviceReason, Deadline: deadline, AI: c.Model}, nil
+	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Reason: c.DeviceReason, Deadline: deadline, AI: c.Model,
+		Meta: s.flagMeta(q, req.Lang, req, nil)}, nil
 }
 
 // questionDeadline is the earliest of the question's expiry (sent + 5 s, from

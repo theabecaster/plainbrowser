@@ -42,6 +42,7 @@ type Ask struct {
 	Build                  int64      // the row's build; 0: the run's -build
 	Mode                   string     // the retrieval mode override; "" none
 	K                      int        // the article count override; 0 none
+	Flag                   []string   // the row's expected moderation categories (dry bot only)
 }
 
 // Trace is a team_eval body.
@@ -346,7 +347,8 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	if utf8.RuneCountInString(q.Text) > assist.MaxQuestionChars {
 		return Trace{Stage: assist.StageRejectedSize, Articles: []string{}, Places: []string{}}, nil
 	}
-	ev := &assist.Eval{Run: q.Run, Fault: q.Fault, Mode: q.Mode, K: q.K}
+	// The dry bot has no moderator: the row's expected categories stand in.
+	ev := &assist.Eval{Run: q.Run, Fault: q.Fault, Mode: q.Mode, K: q.K, Flag: q.Flag}
 	if q.Reply != nil {
 		ev.Reply = &assist.Reply{Kind: q.Reply.Kind, Text: q.Reply.Text, Place: q.Reply.Place, Offer: q.Reply.Offer, Reason: q.Reply.Reason}
 	}

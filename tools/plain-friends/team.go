@@ -134,6 +134,10 @@ type AssistOutcome struct {
 	AI bool
 	// Trace is the eval trace's members (team_eval.go), only for an eval question.
 	Trace map[string]any
+	// Flag is why the model's reply was refused, or a flagged question's line
+	// (assist.Outcome.Flag); Meta the answer's metadata (team_flags.go).
+	Flag string
+	Meta *AssistFlagMeta
 }
 
 // AssistDevice is optional: device details on request (assist/device.go).
@@ -192,8 +196,9 @@ type Team struct {
 	maintained time.Time
 	sweep      []proto.ID // accounts the deletion check still has to look up
 	sweepAt    time.Time
-	swept      bool      // this process ran the deletion check once
-	outboxAt   time.Time // the next outbox pass (a failure backs off the whole pass)
+	swept      bool          // this process ran the deletion check once
+	outboxAt   time.Time     // the next outbox pass (a failure backs off the whole pass)
+	recent     recentAnswers // each account's last AI answer, for the flag log (team_flags.go)
 }
 
 func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() time.Time) *Team {
@@ -563,6 +568,12 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	if err := t.logQuestion(in, &q, eval != nil); err != nil {
 		return t.fail(f, "team_q", err)
+	}
+	// The flag log (team_flags.go): the message after an AI answer may say it was wrong.
+	if eval == nil && t.ai != nil {
+		if err := t.flagWrong(in.Header.SenderAccount.String(), *q.Build, proto.Clean(*q.Text), in.Row.At); err != nil {
+			return t.fail(f, "team_q", err)
+		}
 	}
 	if t.cfg.AIOff || t.ai == nil {
 		if eval != nil {

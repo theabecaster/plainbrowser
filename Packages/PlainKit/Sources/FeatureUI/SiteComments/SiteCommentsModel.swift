@@ -277,6 +277,9 @@ public struct SiteCommentPerson: Identifiable {
     /// The address fits in 3 lines at the composer's width and text size (the composer measures):
     /// one that does not is never sent (nothing leaves unseen).
     public private(set) var pageFits = true
+    /// The page `pageFits` was measured for: a new address shows (and goes) only once the
+    /// composer has measured it, so nothing leaves that was never on screen (design §2.1).
+    private var pageMeasuredFor: String?
     /// The strip above the field: its height, 0 when closed.
     public private(set) var stripHeight: CGFloat = 0
     /// The field has the caret.
@@ -1381,7 +1384,7 @@ public struct SiteCommentPerson: Identifiable {
     /// The capsule shows: the draft names someone, the page passes every rule and fits in 3
     /// lines, and the writer has not left it out. Post sends `page` only then.
     public var showsPage: Bool {
-        draftHasMention && page != nil && !pageRemoved && pageFits && isSignedIn && !isReadOnly
+        draftHasMention && page != nil && pageMeasuredFor == page && !pageRemoved && pageFits && isSignedIn && !isReadOnly
     }
 
     /// The tab committed an address (or Reader opened its article): the capsule's string, cleaned
@@ -1403,10 +1406,15 @@ public struct SiteCommentPerson: Identifiable {
         withAnimation(SiteCommentsMotion.quick) { pageRemoved = true }
     }
 
-    /// The composer measured the address at its width and text size.
-    func pageMeasured(fits: Bool) {
-        guard fits != pageFits else { return }
-        withAnimation(SiteCommentsMotion.quick) { pageFits = fits }
+    /// The composer measured `measured` at its width and text size (each change of the page,
+    /// the width or the text size measures again, in the same update). A measure of another
+    /// address than the one now held says nothing.
+    func pageMeasured(fits: Bool, page measured: String) {
+        guard measured == page, fits != pageFits || pageMeasuredFor != measured else { return }
+        withAnimation(SiteCommentsMotion.quick) {
+            pageFits = fits
+            pageMeasuredFor = measured
+        }
     }
 
     // A mention in a comment (design §1.5).

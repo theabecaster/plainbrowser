@@ -638,8 +638,14 @@ extension MessagesEngine {
         return outcome
     }
 
-    private func markDeleteInFlight(_ key: String, _ inFlight: Bool) {
-        if inFlight { commentDeletesInFlight.insert(key) } else { commentDeletesInFlight.remove(key) }
+    /// The upkeep's claimed repeat of a DELETE: not sent when a Clear came after the claim (the
+    /// check and the request's start are one turn of the actor). Nil: not sent.
+    private func sendClaimedDelete(_ key: String, id: UUID, clears: Int) async -> CommentDeleteResult? {
+        guard clears == commentClearGeneration else { return nil }
+        commentDeletesInFlight.insert(key)
+        let result = await sendCommentDelete(id)
+        commentDeletesInFlight.remove(key)
+        return result
     }
 
     /// A DELETE of `key` leaves at `ms`: recorded before it is sent (never moved back).
@@ -734,28 +740,35 @@ extension MessagesEngine {
                     await confirmRetraction(row.key, id: id, session: session)
                 } else {
                     let key = row.key
-                    let ended: Void? = await store.attempt("messages.commentRetractionRefused") { db -> Void in
+                    let ended: Bool? = await store.attempt("messages.commentRetractionRefused") { db -> Bool in
+                        guard try db.int("SELECT 1 FROM comment_retraction WHERE comment_id = ? AND phase = 0", [key]) != nil else { return false }
                         try db.execute(sql: "DELETE FROM comment_retraction WHERE comment_id = ? AND phase = 0", arguments: [key])
+                        return true
                     }
-                    // Not stored: still pending, and said nowhere; the next run asks again.
-                    guard ended != nil else { continue }
+                    // Not stored: still pending, and said nowhere; the next run asks again. Gone
+                    // meanwhile (a Clear): nothing to say.
+                    guard ended == true else { continue }
                     publishCommentsDeleting()
                     emit(.commentDeleteRefused(id))
                 }
             } else {
                 // A row nobody is sending: whatever became of the request before, its outcome
                 // is unknown. This attempt is recorded before it leaves; not recorded, it waits.
+                // The claim needs the row still pending (a Clear, or another request that settled
+                // it meanwhile, leaves nothing to repeat), and a Clear after it, before the request
+                // leaves, cancels it (`sendClaimedDelete`).
                 let sentAt = nowMs
-                guard await store.attempt("messages.commentRetractionRepeat", { db -> Void in
+                let clears = commentClearGeneration
+                guard await store.attempt("messages.commentRetractionRepeat", { db -> Bool in
+                    guard try db.int("SELECT 1 FROM comment_retraction WHERE comment_id = ? AND phase = 0", [row.key]) != nil else { return false }
                     try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [row.key])
                     try Self.recordDeleteSent(row.key, at: sentAt, in: db)
-                }) != nil else { continue }
+                    return true
+                }) == true else { continue }
                 // Registered as the comment's one Delete: a tap of Delete meanwhile joins it.
                 let key = row.key
                 _ = await coalescedDelete(key) {
-                    await self.markDeleteInFlight(key, true)
-                    let result = await self.sendCommentDelete(id)
-                    await self.markDeleteInFlight(key, false)
+                    guard let result = await self.sendClaimedDelete(key, id: id, clears: clears) else { return .pending }
                     // The row's earlier request, whatever became of it, may have landed.
                     return await self.settleDelete(key, id: id, result: result, sentAt: sentAt, earlierUnknown: true, session: session)
                 }
@@ -1078,6 +1091,8 @@ extension MessagesEngine {
             publishCommentsDeleting()
             return false
         }
+        // A repeat the upkeep claimed before the Clear is not sent.
+        commentClearGeneration += 1
         commentDeletesInFlight = []
         commentsDeletingGeneration += 1
         commentsDeletingKnown = (store, [])

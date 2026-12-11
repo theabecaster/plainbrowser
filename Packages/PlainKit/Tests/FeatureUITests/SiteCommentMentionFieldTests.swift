@@ -519,6 +519,7 @@ import UIKit
         let (model, field, window) = await sheet(client, friends: friends)
         defer { window.isHidden = true; model.close() }
         model.setPage(Self.page)
+        model.pageMeasured(fits: true, page: Self.page)
         type("  Olé @ro", in: field)
         field.mentions.pick(robin, how: "test")
         type("and @le", in: field)
@@ -712,13 +713,14 @@ import UIKit
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
         #expect(model.page == Self.page)
+        model.pageMeasured(fits: true, page: Self.page)
         #expect(!model.showsPage, "no mention yet: no capsule")
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         #expect(model.showsPage)
-        model.pageMeasured(fits: false)
+        model.pageMeasured(fits: false, page: Self.page)
         #expect(!model.showsPage, "too long for 3 lines: never sent")
-        model.pageMeasured(fits: true)
+        model.pageMeasured(fits: true, page: Self.page)
         model.removePage()
         #expect(!model.showsPage)
         model.post()
@@ -741,6 +743,7 @@ import UIKit
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
+        model.pageMeasured(fits: true, page: Self.page)
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         model.removePage()
@@ -767,14 +770,47 @@ import UIKit
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
         model.pageChanged(URL(string: Self.page), isPrivate: false)
+        model.pageMeasured(fits: true, page: Self.page)
         type("hi @ro", in: field)
         field.mentions.pick(robin, how: "test")
         let next = "https://www.nytimes.com/2026/12/10/tech/y.html"
         model.pageChanged(URL(string: next), isPrivate: false)
         #expect(model.page == next)
+        #expect(!model.showsPage, "not on screen until the composer measured it")
+        model.pageMeasured(fits: true, page: next)
         model.post()
         await until { client.posts.count == 1 && !model.isPosting }
         #expect(client.posts[0].mentioning?.page == next)
+    }
+
+    /// Review C11 item 2: a new address took the earlier one's measure, so a Post waiting on the
+    /// daily counts could send an address too long for 3 lines that never showed. A page goes
+    /// only once measured as it is now.
+    @Test func row20c_c11_2_anAddressNotYetMeasuredNeverGoes() async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        model.pageMeasured(fits: true, page: Self.page)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(model.showsPage)
+        let hold = Hold(), asked = Hold()
+        model.mentionCounts = { _, _ in
+            await asked.open()
+            await hold.wait()
+            return [:]
+        }
+        model.post()
+        await asked.wait()
+        // The tab commits another address while Post waits; the composer has not measured it
+        // (it may not fit in 3 lines).
+        let next = "https://www.nytimes.com/2026/12/10/tech/y.html"
+        model.pageChanged(URL(string: next), isPrivate: false)
+        #expect(model.page == next)
+        await hold.open()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts[0].mentioning?.page == nil, "never sent unseen")
     }
 
     // MARK: A mention in a comment

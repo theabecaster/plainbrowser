@@ -38,7 +38,7 @@ struct SiteCommentsComposer: View {
         .onChange(of: sheetHeight, initial: true) { model.field.room = sheetHeight }
         .onChange(of: PageMeasure(page: model.page, width: width, typeSize: typeSize), initial: true) { _, measure in
             guard let page = measure.page, measure.width > 0 else { return }
-            model.pageMeasured(fits: Self.pageFits(page, width: measure.width - Self.pageChrome))
+            model.pageMeasured(fits: Self.pageFits(page, width: measure.width - Self.pageChrome), page: page)
         }
     }
 

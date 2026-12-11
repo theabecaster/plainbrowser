@@ -419,6 +419,8 @@ actor MessagesEngine: MessagesBackend {
     /// leaves it alone, so two requests never settle one row against each other.
     var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
     var commentDeleteRun = 0
+    /// Moves on with each Clear History and Data: a Delete repeat claimed before it is not sent.
+    var commentClearGeneration = 0
     /// Tests: how many Delete taps joined one already under way.
     var commentDeleteJoins = 0
     /// Which publication of the pending Deletes is the latest: an older read that comes back

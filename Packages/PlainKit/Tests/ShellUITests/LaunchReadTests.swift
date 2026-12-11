@@ -119,21 +119,23 @@ import WebEngine
     }
 
     /// The retry comes on its own after a rest, with no later load.
-    @Test func aFailedReadGoesAgainOnItsOwn() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFailedReadGoesAgainOnItsOwn() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setSitePageZoom(1.25, forSite: "a.example")
         try await moveAway(Schema.sitePageZoom, in: database)
         let read = LaunchRead("test.read", retryDelay: .milliseconds(20))
+        let (worked, signal) = AsyncStream<Void>.makeStream()
         var zoom: Double?
         var tries = 0
         await read.run {
             tries += 1
             zoom = try await database.sitePageZooms()["a.example"]
+            signal.yield()
         }
         #expect(zoom == nil && tries == 1)
         try await bringBack(Schema.sitePageZoom, in: database)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while zoom == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        // Nothing here reads again: only the rest's retry can end this wait.
+        for await _ in worked { break }
         #expect(zoom == 1.25, "read again after the rest")
         #expect(tries >= 2)
     }

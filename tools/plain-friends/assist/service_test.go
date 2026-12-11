@@ -72,7 +72,7 @@ func TestHandleDrops(t *testing.T) {
 			f := &fakeAnswerer{}
 			s := newService(t, f, c, tc.mutate)
 			if !tc.noYes {
-				_ = s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentYes, CardV: 1, Epoch: 1})
+				_ = s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentYes, CardV: MinConsentCardV, Epoch: 1})
 			}
 			out, err := s.Handle(ctx, tc.q(c))
 			if err != nil {
@@ -189,7 +189,7 @@ func TestConsentEpochs(t *testing.T) {
 		return out.Send
 	}
 	set := func(s *Service, state string, epoch int64) {
-		if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: state, CardV: 1, Epoch: epoch}); err != nil {
+		if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: state, CardV: MinConsentCardV, Epoch: epoch}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -130,7 +130,7 @@ func question(c *clock, account, text string) Question {
 
 func consent(t testing.TB, s *Service, account string, epoch int64) {
 	t.Helper()
-	if err := s.SetConsent(context.Background(), account, Consent{Provider: ProviderOpenAI, State: ConsentYes, CardV: 1, Epoch: epoch}); err != nil {
+	if err := s.SetConsent(context.Background(), account, Consent{Provider: ProviderOpenAI, State: ConsentYes, CardV: MinConsentCardV, Epoch: epoch}); err != nil {
 		t.Fatal(err)
 	}
 }

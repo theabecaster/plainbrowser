@@ -328,7 +328,7 @@ func newDryBot(help *assist.Help, reply dryReplyFunc, grade dryGradeFunc, ceilin
 	}
 	s, err := assist.New(db, cfg, time.Now)
 	if err == nil {
-		err = s.SetConsent(context.Background(), dryAccount, assist.Consent{Provider: assist.ProviderOpenAI, State: assist.ConsentYes, CardV: 1, Epoch: 1})
+		err = s.SetConsent(context.Background(), dryAccount, assist.Consent{Provider: assist.ProviderOpenAI, State: assist.ConsentYes, CardV: assist.MinConsentCardV, Epoch: 1})
 	}
 	if err == nil && cfg.Embedder != nil {
 		// A test's embedder: the article vectors before the first question.

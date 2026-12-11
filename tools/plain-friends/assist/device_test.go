@@ -343,7 +343,7 @@ func TestDeviceDetailsGoWithTheThread(t *testing.T) {
 		t.Fatalf("after 24 hours: %d rows, %v", rows(s), err)
 	}
 	s, _ = setup(t)
-	s.SetConsent(ctx, "a1", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: 1, Epoch: 2})
+	s.SetConsent(ctx, "a1", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: MinConsentCardV, Epoch: 2})
 	if rows(s) != 0 {
 		t.Fatal("kept after the consent was withdrawn")
 	}

@@ -215,7 +215,7 @@ func TestConsentTableUpgrade(t *testing.T) {
 		card_v INTEGER NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	db.Exec(`INSERT INTO assist_consent VALUES ('acct', 'openai', 'yes', 1, 7, 0)`)
+	db.Exec(`INSERT INTO assist_consent VALUES ('acct', 'openai', 'yes', 2, 7, 0)`)
 	c := newClock()
 	s, err := New(db, Config{Answerer: &fakeAnswerer{}, Help: SeedSource{H: seedHelp(t)}, Logf: func(string, ...any) {}}, c.Now)
 	if err != nil {

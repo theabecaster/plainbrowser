@@ -279,6 +279,15 @@ type Consent struct {
 	CardV, Epoch    int64
 }
 
+// MinConsentCardV is the oldest consent card whose yes lets a question reach
+// the provider (lead's ruling on Codex r22). Version 2 is the first card that
+// names who processes the questions; a yes given on an older card never saw
+// that, so the bot refuses it even when an old build sends it. The phone shows
+// FixedChoices.teamConsentCardVersion; docs/research/team-consent-card.json
+// holds both, and a test on each side checks its constant against it. Raise it
+// with every card change that a yes must have seen.
+const MinConsentCardV = 2
+
 // Consent states.
 const (
 	ConsentYes = "yes"
@@ -1301,7 +1310,8 @@ type Querier interface {
 }
 
 // ConsentCurrent reports whether a question with this provider and epoch may
-// be answered: the account's current record is a yes for provider, and epoch
+// be answered: the account's current record is a yes for provider, given on
+// a card no older than MinConsentCardV, and epoch
 // is at least the account's last withdrawal epoch (see SetConsent). A forgotten (deleted)
 // account has no consent row, so it is false. ChatCurrent adds the chat
 // generation; the bot core calls that inside the transaction that writes the
@@ -1310,15 +1320,16 @@ type Querier interface {
 // StillAuthorized).
 func ConsentCurrent(ctx context.Context, q Querier, account, provider string, epoch int64) (bool, error) {
 	var p, state string
-	var withdrawn int64
-	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch FROM assist_consent WHERE account = ?`, account).Scan(&p, &state, &withdrawn)
+	var withdrawn, cardV int64
+	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch, card_v FROM assist_consent WHERE account = ?`, account).
+		Scan(&p, &state, &withdrawn, &cardV)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return state == ConsentYes && p == provider && epoch >= withdrawn, nil
+	return state == ConsentYes && cardV >= MinConsentCardV && p == provider && epoch >= withdrawn, nil
 }
 
 // ChatCurrent is ConsentCurrent for a question, and also false once the
@@ -1328,16 +1339,16 @@ func ConsentCurrent(ctx context.Context, q Querier, account, provider string, ep
 // transaction.
 func ChatCurrent(ctx context.Context, q Querier, question Question) (bool, error) {
 	var p, state string
-	var withdrawn, gen int64
-	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch, chat_gen FROM assist_consent WHERE account = ?`, question.Account).
-		Scan(&p, &state, &withdrawn, &gen)
+	var withdrawn, gen, cardV int64
+	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch, chat_gen, card_v FROM assist_consent WHERE account = ?`, question.Account).
+		Scan(&p, &state, &withdrawn, &gen, &cardV)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return state == ConsentYes && p == question.Provider && question.Epoch >= withdrawn && gen == question.Gen, nil
+	return state == ConsentYes && cardV >= MinConsentCardV && p == question.Provider && question.Epoch >= withdrawn && gen == question.Gen, nil
 }
 
 // StillAuthorized is ChatCurrent, for the bot core's answer transaction.

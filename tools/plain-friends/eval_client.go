@@ -29,6 +29,11 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
+// evalCardV is the consent card version the eval client's yes carries: the
+// phone's current card (docs/research/team-consent-card.json "current"; a test
+// checks it), never older than the bot's minimum (assist.MinConsentCardV).
+const evalCardV = 2
+
 // evalFriend opens the account file as a friend's state, after the server
 // and file checks.
 func evalFriend(server, account string, mustExist bool) (*Friend, error) {
@@ -141,7 +146,7 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 		}
 	}
 	epoch := time.Now().UnixMilli()
-	consent := mustJSON(map[string]any{"t": "team_consent", "v": 1, "provider": "openai", "card_v": 1, "state": "yes", "epoch": epoch})
+	consent := mustJSON(map[string]any{"t": "team_consent", "v": 1, "provider": "openai", "card_v": evalCardV, "state": "yes", "epoch": epoch})
 	if _, _, err := f.sendMessage(ctx, dm, consent, nil); err != nil {
 		return fmt.Errorf("consent: %w", err)
 	}

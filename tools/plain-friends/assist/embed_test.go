@@ -328,7 +328,7 @@ func TestNoEmbeddingWithoutConsent(t *testing.T) {
 	s.Handle(ctx, embedQ(c, "nobody", "stick my favourite chat up top"))
 	// Consent withdrawn.
 	consent(t, s, "gone", 1)
-	if err := s.SetConsent(ctx, "gone", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: 1, Epoch: 2}); err != nil {
+	if err := s.SetConsent(ctx, "gone", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: MinConsentCardV, Epoch: 2}); err != nil {
 		t.Fatal(err)
 	}
 	q := embedQ(c, "gone", "stick my favourite chat up top")

@@ -87,13 +87,13 @@ func TestTheBotNeverSpeaksWithAIAnswersOff(t *testing.T) {
 	off := map[string]func(*Service){
 		"no answer yet": func(*Service) {},
 		"No Thanks": func(s *Service) {
-			if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: 1, Epoch: 1}); err != nil {
+			if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: MinConsentCardV, Epoch: 1}); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"AI Answers off": func(s *Service) {
 			consent(t, s, "acct", 1)
-			if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, CardV: 1, Epoch: 2}); err != nil {
+			if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, CardV: MinConsentCardV, Epoch: 2}); err != nil {
 				t.Fatal(err)
 			}
 		},

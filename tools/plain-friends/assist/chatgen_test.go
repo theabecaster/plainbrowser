@@ -62,7 +62,7 @@ func TestChatGenerationColumnAddedToAnOldTable(t *testing.T) {
 		card_v INTEGER NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL, withdrawn_epoch INTEGER NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO assist_consent VALUES ('acct', 'openai', 'yes', 1, 1, 0, 0)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO assist_consent VALUES ('acct', 'openai', 'yes', 2, 1, 0, 0)`); err != nil {
 		t.Fatal(err)
 	}
 	c := newClock()

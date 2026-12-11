@@ -126,7 +126,7 @@ func TestAYesForTheOldProviderIsNoChoice(t *testing.T) {
 	ctx := context.Background()
 	c := newClock()
 	s := newService(t, otherProvider{&fakeAnswerer{}}, c, nil)
-	if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentYes, CardV: 1, Epoch: 1}); err != nil {
+	if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentYes, CardV: MinConsentCardV, Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
 	ask := func(provider string, epoch int64) bool {
@@ -143,7 +143,7 @@ func TestAYesForTheOldProviderIsNoChoice(t *testing.T) {
 	if ask(ProviderGemini, 1) || ask(ProviderOpenAI, 1) {
 		t.Fatal("a yes for the old provider was taken for the new one")
 	}
-	if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderGemini, State: ConsentYes, CardV: 1, Epoch: 2}); err != nil {
+	if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderGemini, State: ConsentYes, CardV: MinConsentCardV, Epoch: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if !ask(ProviderGemini, 2) {

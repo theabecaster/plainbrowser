@@ -2535,6 +2535,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     #if DEBUG
     /// Tests: a tap on a pile of photos, and on a quote (a jump to its message).
     func openStackForTests(_ id: UUID) { openStack(id) }
+    func openViewerForTests(message: ChatMessage, index: Int) { openViewer(message: message, index: index) }
     func jumpForTests(to message: UUID) { scroll(to: message, flash: false) }
     #endif
 

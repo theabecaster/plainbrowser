@@ -166,6 +166,38 @@ import UIKit
         Self.expectFlat("a message coming in", medians)
     }
 
+    /// The same in a chat with something hidden (lead, 2026-12-11): every tenth message hidden,
+    /// Hide Media on (the photos cover too), a few of them shown on this visit. The visit judges
+    /// what covers on the main thread, so covers and revocations are immediate: its cost per
+    /// message that comes in, at 60 and at 3,000, against the same flat shape.
+    @Test func aMessageComingInWithHiddenContent() async throws {
+        var medians: [Int: Double] = [:]
+        for count in [60, 3000] {
+            var all = Self.history(count + 5)
+            for index in all.indices where index % 10 == 3 { all[index].isHidden = true }
+            var shown = Array(all.prefix(count))
+            let screen = try await open(shown)
+            screen.model.setHidesMedia(true, for: conversation)
+            let hiddenIDs = shown.filter(\.isHidden).map(\.id)
+            screen.controller.hiddenVisit.confirm()
+            screen.controller.hiddenVisit.show(hiddenIDs.suffix(3), in: shown, hidesMedia: true)
+            screen.controller.measure(screen.controller.shownMessages(), width: screen.controller.columnWidth)
+            try await settle(screen, showing: shown)
+            var main: [Double] = [], change: [Double] = []
+            for step in 0..<5 {
+                shown = Array(shown.dropFirst()) + [all[count + step]]
+                screen.model.replaceHistory(shown, in: conversation)
+                try await settle(screen, showing: shown)
+                main.append(mainTime(screen, count: count))
+                change.append(Self.milliseconds(screen.controller.lastModelChange))
+            }
+            Self.report("hidden.arrival.main", count, main)
+            Self.report("hidden.arrival.change", count, change)
+            medians[count] = Self.median(main)
+        }
+        Self.expectFlat("a message coming in, with hidden content", medians)
+    }
+
     /// A mid-size history (180 messages, two pages read up and a third) is measured on the main
     /// thread so a message, a send above all, shows in the same moment as the change
     /// (`FixedChoices.messagesMeasureWindow`, 200). The same arrivals measured off the main thread

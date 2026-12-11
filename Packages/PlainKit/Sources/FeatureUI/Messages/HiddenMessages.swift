@@ -112,13 +112,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// Whether anything of hiding applies to `messages` at all: one pass, no copy. False for
     /// most chats, which then skip every other step.
     func touches(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
-        touches(messages, hidesMedia: hidesMedia, holdsHidden: nil)
-    }
-
-    /// - Parameter holdsHidden: what the model already knows of `messages` (worked out off the
-    ///   main thread with its read), so the pass is not made; nil makes it.
-    func touches(_ messages: [ChatMessage], hidesMedia: Bool, holdsHidden: Bool?) -> Bool {
-        hidesMedia || !marks.isEmpty || (holdsHidden ?? messages.contains { $0.isHidden || $0.quote?.isHidden == true })
+        hidesMedia || !marks.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
     }
 
     /// Something hidden is on show now.

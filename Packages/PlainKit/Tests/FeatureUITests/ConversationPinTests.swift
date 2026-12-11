@@ -705,10 +705,18 @@ import UIKit
     /// A long history (measured off the main thread) with a hidden message shown, a message comes
     /// in, and Hide Again before its measure is back: that measure, made with the message shown,
     /// never shows; the message stays covered at every set of rows from Hide Again on (Codex
-    /// review on 659954e1b: the older measure showed it again until the next one came).
-    @Test func hideAgainDuringAMeasureNeverShowsTheMessageAgain() async throws {
+    /// review on 659954e1b: the older measure showed it again until the next one came). Also with
+    /// the gallery (the viewer) open on the hidden photo: it closes, and the rows stay covered
+    /// (lead, 2026-12-11).
+    @Test(arguments: [false, true])
+    func hideAgainDuringAMeasureNeverShowsTheMessageAgain(withTheGalleryOpen gallery: Bool) async throws {
         var messages = history(260)
         messages[250].isHidden = true
+        if gallery {
+            messages[250].text = ""
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-gallery-\(UUID()).jpg")
+            messages[250].media = [ChatMedia(id: "pin-gallery/0", index: 0, kind: .photo, aspect: 1, file: file)]
+        }
         let hiddenID = messages[250].id
         let screen = try await open(messages)
         let controller = screen.controller
@@ -720,6 +728,11 @@ import UIKit
         controller.hiddenVisit.show([hiddenID], in: messages)
         controller.measure(controller.shownMessages(), width: controller.columnWidth)
         try await settle(screen) { _ in !covered() }
+        if gallery {
+            let shown = try #require(controller.shownMessages().first { $0.id == hiddenID })
+            controller.openViewerForTests(message: shown, index: 0)
+            #expect(controller.presentedViewController is MediaViewerController, "the gallery opens on the photo")
+        }
         var exposedAfterHide = false
         var hidden = false
         controller.onRowsShownForTests = { _ in if hidden, !covered() { exposedAfterHide = true } }
@@ -731,6 +744,7 @@ import UIKit
         hidden = true
         controller.endHiddenVisit("again")
         #expect(covered(), "Hide Again covers at once")
+        if gallery { #expect(!(controller.presentedViewController is MediaViewerController), "the gallery closes with Hide Again") }
         try await settle(screen, until: lastRowIs(theirs.id))
         #expect(covered() && !exposedAfterHide, "the hidden message showed again after Hide Again")
         controller.onRowsShownForTests = nil

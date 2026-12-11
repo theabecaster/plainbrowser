@@ -827,9 +827,11 @@ import UIKit
         #expect(abs(list.contentOffset.y - resting) < 0.5)
     }
 
-    /// The finger holds the history at the end while someone types, and their bubble leaves with
-    /// no message: the rows under the finger stay put (Codex review, round 9: the bubble's room
-    /// closing moved them).
+    /// The finger holds the history a little above the newest message while someone types, and
+    /// their bubble leaves with no message: the rows under the finger stay put (Codex review,
+    /// round 9: the bubble's room closing moved them). Held right at the end, a real drag keeps the
+    /// offset past the shorter end until the release; a package test's drag is not UIKit's, which
+    /// pulls the offset back itself, so the test holds it where nothing must move.
     @Test func theTypingBubbleLeavingUnderTheFingerMovesNothing() async throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
@@ -838,6 +840,7 @@ import UIKit
         try await settle(screen) { $0.controller.layout.footer > 0 && abs($0.distanceFromEnd) < 0.5 }
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y -= 100
         screen.controller.scrollViewDidScroll(list)
         let eye = try rowUnderTheEye(screen)
         let resting = list.contentOffset.y

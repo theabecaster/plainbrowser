@@ -136,6 +136,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var followsNewest: Bool { if case .newest = place { true } else { false } }
     /// The finger is on the history, or its throw still runs.
     private var userScrolls: Bool { if case .person = mover { true } else { false } }
+    /// This screen is stopping or restarting a move of its own: UIKit reports the stopped
+    /// animation's end from inside the call, and that end is not the move's (package tests showed
+    /// it: a quote's jump that rows came above ended there, and the view followed the end).
+    private var replacingOwnMove = false
     /// A move this screen animates is under way (tests read it).
     var scrollAnimates: Bool { if case .glide = mover { true } else { false } }
     /// This screen's own move to a message (a quote's original) is under way.
@@ -551,9 +555,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     @discardableResult
     private func pauseGlide() -> Glide? {
         guard case .glide(let glide) = mover else { return nil }
-        collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+        stopScrollAnimation()
         if glide == .newest { mover = .none }
         return glide
+    }
+
+    /// Stops whatever animates the offset (this screen's glide, a throw), where it is.
+    private func stopScrollAnimation() {
+        replacingOwnMove = true
+        collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+        replacingOwnMove = false
     }
 
     /// After a change: following, the newest message must be at the bottom of the view. When it
@@ -1343,7 +1354,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func takeOver() {
         guard userScrolls else { return }
         mover = .none
-        collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+        stopScrollAnimation()
         endScrollInterval()
     }
 
@@ -1391,7 +1402,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// A move this screen animated has ended (Jump to Latest, a quote's original).
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        guard case .glide(let glide) = mover else { return }
+        guard !replacingOwnMove, case .glide(let glide) = mover else { return }
         glideEnded(glide)
     }
 
@@ -1413,6 +1424,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // The sent message comes into sight by any scroll (a glide, the finger): its signpost ends.
+        if sendInterval != nil { endSendIntervalIfShown() }
         // A resize moves the offset too (UIKit pulls it in as the room grows): not a place seen.
         if collectionView.bounds.height == lastBoundsHeight { lastSeenDistance = distanceFromEnd }
         updateEdges()
@@ -1507,7 +1520,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             #if DEBUG
             lastScrollTarget = target
             #endif
+            replacingOwnMove = true
             collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: true)
+            replacingOwnMove = false
         }
     }
 

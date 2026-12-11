@@ -1,9 +1,11 @@
 #if canImport(UIKit)
+import BrowserCore
 import UIKit
 
 /// A bottom sheet sized to its content: one detent at the content's height (never past the
 /// screen's room; the content scrolls beyond it), the grabber, and the same form on a phone on its
-/// side. UIKit draws a sheet full screen in compact height unless it prefers the edge
+/// side, where it takes at most `FixedChoices.compactHeightSheetFraction` of the room so the page
+/// shows above it. UIKit draws a sheet full screen in compact height unless it prefers the edge
 /// (`prefersEdgeAttachedInCompactHeight`, default false): the page sheet then covered the whole
 /// window with paper on an iPhone on its side, its rows at the top, and a tap outside it landed on
 /// it (fix-page-sheet-landscape, 2026-12-11). Edge-attached, it keeps its height, its grabber, the
@@ -19,8 +21,12 @@ extension UISheetPresentationController {
     func fitContent(_ height: @escaping @MainActor () -> CGFloat?) {
         prefersGrabberVisible = true
         detents = [.custom(identifier: Self.fittedIdentifier) { context in
-            guard let height = height() else { return context.maximumDetentValue }
-            return min(height, context.maximumDetentValue)
+            var room = context.maximumDetentValue
+            if context.containerTraitCollection.verticalSizeClass == .compact {
+                room *= FixedChoices.compactHeightSheetFraction
+            }
+            guard let height = height() else { return room }
+            return min(height, room)
         }]
         prefersScrollingExpandsWhenScrolledToEdge = false
         prefersEdgeAttachedInCompactHeight = true

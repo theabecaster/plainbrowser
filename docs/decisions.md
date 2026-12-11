@@ -15429,6 +15429,12 @@ on the sheet, so the bar stayed covered.
 - **Chosen: every content-sized UIKit sheet goes through `UISheetPresentationController.fitContent`**
   (`FittedSheet.swift`): one detent at the content's height (capped at the screen's room; the
   content scrolls past it), the grabber, no expand on scroll, and edge-attached in compact height.
+- **In compact height it takes at most 80% of the room** (`FixedChoices.compactHeightSheetFraction`,
+  lead, 2026-12-11): the page stays visible above it, so it reads as a sheet, and a tap there
+  closes it. The page sheet on a page is about as tall as a phone's window on its side (the first
+  run of the fix still filled it on the iPhone 17 and the SE); its rows scroll inside the sheet.
+  UIKit floats an edge-attached sheet a few points above the bottom edge there (8 pt on the
+  iPhone 17 and the SE), its own form, kept.
   Upright and on wide screens nothing changes: the sheet was already edge-attached at regular
   height, and wide screens use the popover.
 - **Sheets it changes:** the page sheet (More, the pill's long press, the side tabs' More). It is
@@ -15441,5 +15447,5 @@ on the sheet, so the bar stayed covered.
   for a sheet in compact height, so it stays full screen on a phone on its side (closable by Done).
 - **Rejected: a fix at the caller only.** The next content-sized sheet would repeat it.
 - Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
-  window's top clear, rests on the bottom edge, and a tap outside closes it; the pill opens the
-  field after).
+  window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
+  the pill opens the field after).

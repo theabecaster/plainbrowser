@@ -38,8 +38,9 @@ final class PageSheetLandscapeTests: XCTestCase {
         return app
     }
 
-    /// The sheet is up, rests on the bottom edge below the window's top, and a tap above it
-    /// closes it.
+    /// The sheet is up, rests on the bottom edge below the window's top (at most
+    /// `FixedChoices.compactHeightSheetFraction` of the room, its rows scrolling inside), and a tap
+    /// above it closes it.
     private func assertTheSheetLeavesTheTopAndClosesOutside(
         _ app: XCUIApplication, capture: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -55,7 +56,11 @@ final class PageSheetLandscapeTests: XCTestCase {
         let frame = sheet.frame
         // The outside tap's place (`tapOutsideOverlay`: a tenth of the way down) stays clear.
         XCTAssertGreaterThan(frame.minY, window.minY + window.height * 0.15, "not over the window's top: \(frame) in \(window)", file: file, line: line)
-        XCTAssertEqual(frame.maxY, window.maxY, accuracy: 1, "on the bottom edge", file: file, line: line)
+        // On the bottom edge: UIKit floats an edge-attached sheet in compact height a few points
+        // above it (8 pt on the iPhone 17 and the SE on their sides), its own form, so the check
+        // allows that and no more.
+        XCTAssertLessThanOrEqual(frame.maxY, window.maxY + 1, "inside the window: \(frame) in \(window)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.maxY, window.maxY - 10, "on the bottom edge: \(frame) in \(window)", file: file, line: line)
         app.tapOutsideOverlay()
         XCTAssertTrue(sheet.waitForAbsence(timeout: 3), "a tap outside closes it", file: file, line: line)
     }

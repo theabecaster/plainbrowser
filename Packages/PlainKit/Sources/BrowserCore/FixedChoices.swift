@@ -1163,6 +1163,12 @@ public enum FixedChoices {
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
     /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
+    /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
+    /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
+    /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,
+    /// 2026-12-11). The page sheet on a page is about as tall as the whole window then, so it
+    /// would otherwise fill it; its rows scroll inside the sheet instead. Upright it is not used.
+    public static let compactHeightSheetFraction: Double = 0.8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560

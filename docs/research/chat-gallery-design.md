@@ -195,9 +195,11 @@ instead (1.4 ms for Files). Links search `gallery_link_on_conversation`, 0.02 ms
 asserts each plan (`EXPLAIN QUERY PLAN`), so a later schema change cannot quietly lose it.
 
 A read again after a change (a message, a download, a pin) keeps the old list on screen until
-the new one lands, so a new message does not flash the tab; while it reads, nothing in the old
-list takes a tap or a menu, and anything open on an item that is gone closes when it lands
-(review rounds 4 to 6; a decision, not an oversight).
+the new one lands, so a new message does not flash the tab, and it stays usable: downloads land
+often while a gallery is open, and a list that ignored holds meanwhile lost them (tier 1,
+2026-12-11). A hidden item leaves at once by the chat's marks; an action on an item deleted in
+those milliseconds fails harmlessly (its file is gone, its pin is dropped, Show in Chat says the
+message is gone), and anything open on it closes when the new list lands.
 
 Pinned items are one query per tab (`gallery_pin` joined to the message by client id), shown
 above page 1; pinned items are not repeated in their month.

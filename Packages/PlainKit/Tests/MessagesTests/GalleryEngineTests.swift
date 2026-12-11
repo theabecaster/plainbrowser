@@ -230,8 +230,10 @@ import Testing
         try await world.message(kind: .text, body: "a mail me@example.com and ftp://files.example.com stay out")
         try await world.findLinks()
         let links = try await world.all(.links)
-        let urls = links.compactMap { if case .link(let l) = $0.content { l.url.absoluteString } else { nil } }
-        #expect(urls == ["http://old.example.org", "https://apple.com/iphone", "http://www.example.org", "https://example.com/post/1"])
+        // By host and path: the system's detector picks the scheme for a bare address (http on
+        // one Mac, https on another; tier 1, 2026-12-11).
+        let urls = links.compactMap { if case .link(let l) = $0.content { (l.url.host() ?? "") + l.url.path() } else { nil } }
+        #expect(urls == ["old.example.org", "apple.com/iphone", "www.example.org", "example.com/post/1"])
         let cardItem = links.first { $0.messageID == card.client.uuidString && { if case .link(let l) = $0.content { l.isCard } else { false } }($0) }
         if case .link(let l)? = cardItem?.content { #expect(l.title == "A post") } else { Issue.record("the card's address is a link") }
         #expect(links.filter { $0.messageID == words.client.uuidString }.count == 2)

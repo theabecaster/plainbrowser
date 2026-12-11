@@ -460,13 +460,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private var shownItems: [String: ChatGalleryItem] = [:]
 
-    /// The tab's list is being read again after a change: it still shows (no flash for a new
-    /// message), but a tap or a menu on it waits for the new list, as an item in it may be gone
-    /// (review rounds 4 and 5).
-    private func refreshing(_ tab: ChatGalleryTab) -> Bool {
-        guard let data = tabs[tab] else { return false }
-        return data.loaded && (data.stale || data.refreshing)
-    }
 
     private func endOpenInterval() {
         guard let openInterval, tabs[selectedTab]?.loaded == true else { return }
@@ -936,7 +929,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id], !refreshing(selectedTab) else { return }
+        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] else { return }
         open(item, at: indexPath)
     }
 
@@ -1100,7 +1093,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard indexPaths.count == 1, let indexPath = indexPaths.first, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
-              let item = byID[id], !refreshing(selectedTab) else { return nil }
+              let item = byID[id] else { return nil }
         menuItem = id
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
             self?.menu(for: item, at: indexPath)
@@ -1147,8 +1140,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let id = item.id
         func live(_ run: @escaping @MainActor (ChatInfoViewController, ChatGalleryItem) -> Void) -> UIActionHandler {
             { [weak self] _ in
-                // Listed now, and not from a list being read again (an item gone meanwhile).
-                guard let self, let now = self.byID[id], !self.refreshing(self.selectedTab) else { return }
+                // Listed now (covered or gone since the menu opened: nothing).
+                guard let self, let now = self.byID[id] else { return }
                 run(self, now)
             }
         }
@@ -1213,7 +1206,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // Photos' permission can take a while: covered or gone meanwhile, nothing is saved.
             let saved = await MediaSaving.save(file, video: media.kind == .video) { [weak self] in
                 guard let self else { return false }
-                return self.byID[id] != nil && !self.refreshing(self.selectedTab)
+                return self.byID[id] != nil
             }
             self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
             if saved { Haptic.success.play(in: self?.view) }

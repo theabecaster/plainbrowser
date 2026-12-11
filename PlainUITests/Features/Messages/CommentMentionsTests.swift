@@ -41,6 +41,10 @@ final class CommentMentionsTests: XCTestCase {
         XCTAssertTrue(page.waitForAbsence(timeout: 5), "no mention: no page")
         field.typeText("@an")
         XCTAssertTrue(row.waitFor(timeout: 5))
+        // The screenshot above hides the keyboard too (the 2026-12-11 matrix's recordings: about
+        // 1.5 s); tap once it is back and the strip has settled, as for the first pick.
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard is up")
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5), "the strip has settled above the keyboard")
         row.tap()
         XCTAssertTrue(page.waitFor(timeout: 5))
 
@@ -91,7 +95,10 @@ final class CommentMentionsTests: XCTestCase {
         XCTAssertTrue(rows.firstMatch.waitFor(timeout: 5), "the strip's rows are buttons")
         XCTAssertEqual(rows.count, 3, "Ana, Leo and Noor: not a friend without a DM, not someone blocked")
         field.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertTrue(rows.firstMatch.waitForAbsence(timeout: 5))
+        XCTAssertTrue(
+            rows.firstMatch.waitForAbsence(timeout: 5),
+            "a closed strip's rows: \(rows.allElementsBoundByIndex.map { "\($0.label) \($0.frame) hittable \($0.isHittable)" })\n\(app.debugDescription)"
+        )
 
         // Remove My Name, from the comment's menu.
         let more = app.buttons.matching(identifier: "siteComment.more").firstMatch

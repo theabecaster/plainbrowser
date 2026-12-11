@@ -191,7 +191,16 @@ final class CommentMentionTapTests: XCTestCase {
     func test32_aTapFromThePrivateSideOpensARegularTab() throws {
         let app = launch(thread: "shared", later: true)
         app.go(to: server.address("/a"), heading: "Page A")
-        app.pickInTabsMenu("menu.newPrivateTab")
+        // The switcher's Private side: the tabs menu is a long press, which the bar's large content
+        // viewer takes at the accessibility text sizes (the 17-ax3 row), so it is not a way there
+        // on every row.
+        app.buttons["tabs"].tap()
+        let toPrivate = app.buttons["galleryPrivate"].firstMatch
+        XCTAssertTrue(toPrivate.waitFor(timeout: 10), "the switcher is up")
+        toPrivate.tap()
+        let newTab = app.buttons["emptyNewTab"].firstMatch
+        XCTAssertTrue(newTab.waitFor(timeout: 5), "the private side has no tab yet")
+        newTab.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { app.buttons["addressPill"].label == "Private Address" }, "on the private side")
         tapRow()
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")

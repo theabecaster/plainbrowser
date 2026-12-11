@@ -188,11 +188,14 @@ struct HiddenRevealCaptionTests {
             return drawn.height > before.height / 3
         }
         try #require(controller.coverMovesRunning > 0, "sampled mid-reveal")
+        // The outline as drawn just before the edit: the first sample after it must follow on
+        // from here, not snap (Codex round 54).
+        let beforeEdit = cell(photo.id, controller)?.debugRevealOutline().outline
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
         let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
 
-        var last: CGRect?, jumps: [String] = [], ended = false
+        var last: CGRect? = beforeEdit, jumps: [String] = [], ended = false
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             let drawn = cell(photo.id, controller)?.debugRevealOutline()

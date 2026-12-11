@@ -1487,9 +1487,11 @@ extension MessagesEngine {
         }
         // Settings and the profile are written over the account's: only while this key is still
         // the account's. Under a key replaced since, they would hide the newer key's record from
-        // every device that holds it; they go instead. Without the key here, the records and
-        // forgets go only on the same condition: under a replaced key no one can read them.
-        if key == nil || !left.settings.isEmpty || left.profile != nil {
+        // every device that holds it; they go instead. The records and forgets need no such
+        // check: sealed under this key, a device under another skips them (`.otherKey`), so they
+        // go whatever the list says. No list the server shows can make this phone drop them
+        // (reviews adv14, adv19: a replayed or a made-up list).
+        if key != nil, !left.settings.isEmpty || left.profile != nil {
             do {
                 let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 let head = try? answer.list?.parsed()
@@ -1501,22 +1503,13 @@ extension MessagesEngine {
                 {
                     return false
                 }
-                if key == nil {
-                    // Without the key, only the account's own list signed by another key shows
-                    // it replaced. No list, a broken one or another account's proves nothing: the
-                    // records wait for the next try.
-                    guard let head, head.isSignedByOwnKey, head.list.accountID == account else { return false }
-                    if head.list.accountKey != made { return true }
-                } else if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
+                if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
                     left.settings = []
                     left.settingsKnown = nil
                     left.profile = nil
                 }
             } catch {
                 if later(error) { return false }
-                // Without the key, only an answer that ends this token or the account lets the
-                // records go: nothing else proves they can never be sent.
-                if key == nil { return error.status == 401 || error.status == 403 || error.status == 404 }
                 left.settings = []
                 left.settingsKnown = nil
                 left.profile = nil

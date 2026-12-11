@@ -646,7 +646,7 @@ extension MessagesEngine {
             return
         }
         if accounts.isEmpty {
-            try? FileManager.default.removeItem(at: url)
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             return
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -685,7 +685,11 @@ extension MessagesEngine {
             }
             left.remove(hex)
         }
-        if left != noted { try? writeJoinedKeysToForget(left) }
+        // A note that could not be cleared still stands: its account stays held (review final27),
+        // or a later key of it could be taken for the one noted.
+        if left != noted {
+            do { try writeJoinedKeysToForget(left) } catch { left = noted }
+        }
         return Set(left.compactMap { Hex.decode($0).flatMap(ID16.init) })
     }
 

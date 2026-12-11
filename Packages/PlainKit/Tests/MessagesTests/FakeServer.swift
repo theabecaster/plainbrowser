@@ -261,6 +261,9 @@ actor FakeServer: MessagesTransport {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
     }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
+    /// The server takes the request, then answers 200 with a body that is not JSON.
+    func garble(_ path: String, times: Int) { garbled[path] = times }
+    private var garbled: [String: Int] = [:]
     /// The next request to `path` is taken, and answered as refused: a server lying about it.
     private var lies: [String: (Int, String)] = [:]
     func takeAndRefuse(_ path: String, status: Int, code: String) { lies[path] = (status, code) }
@@ -653,6 +656,10 @@ actor FakeServer: MessagesTransport {
         for (key, left) in lostAnswers where left > 0 && path.contains(key) {
             lostAnswers[key] = left - 1
             throw URLError(.timedOut)
+        }
+        for (key, left) in garbled where left > 0 && "\(method) \(path)".contains(key) {
+            garbled[key] = left - 1
+            return respond(request, 200, Data("not json".utf8))
         }
         return respond(request, status, body)
     }

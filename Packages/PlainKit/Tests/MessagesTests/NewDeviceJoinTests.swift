@@ -1604,19 +1604,17 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
     }
 
-    /// The same offline sign-out, then the account's list comes back unreadable (review final20):
-    /// that proves nothing, so the sealed records wait for a list that can be read.
-    @Test func anUnreadableListNeverDropsAJoinedPhonesHistory() async throws {
+    /// The same offline sign-out, then the upload's answer cannot be read (a 200 whose body is
+    /// not JSON, review final20): no verdict, so the sealed records stay with the sign-out and go
+    /// again at the next try.
+    @Test func anUnreadableAnswerNeverDropsAJoinedPhonesHistory() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
         let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
-        // A 200 whose body is no list.
-        await server.showList(of: "ana", ["dl": 1])
+        await server.garble("POST /v1/history/records", times: 1)
         await new.engine.retryPendingSignOut()
-        #expect(await server.history["ana"]?.isEmpty ?? true, "history went under a list nobody read")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "the sign-out ended on an unreadable list, its records dropped")
-        await server.showRealList(of: "ana")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "the sign-out ended on an unreadable answer, its records dropped")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
@@ -1629,7 +1627,7 @@ struct NewDeviceJoinTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
         let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
-        await server.refuse("GET /v1/accounts/", times: 1, status: 426, code: "upgrade_required")
+        await server.refuse("POST /v1/history/records", times: 1, status: 426, code: "upgrade_required")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty ?? true)
         #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a 426 ended the sign-out, its records dropped")
@@ -1646,16 +1644,15 @@ struct NewDeviceJoinTests {
     }
 
     /// A phone let in under the account's second key signs out offline with history; the server
-    /// then shows the account's older list, signed by the first key (review adv14). That replay
-    /// proves nothing about the second key: the sealed records wait, and go once the real list
-    /// shows.
-    @Test func anOlderListNeverDropsAJoinedPhonesHistory() async throws {
+    /// then shows a newer list signed by a key it made up (review adv19; an older one, adv14, is
+    /// the same). No list decides the sealed records: they go, and a device under another key
+    /// would skip them.
+    @Test func noListTheServerShowsDropsAJoinedPhonesHistory() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
         // The account's first key, then a Start Fresh to a second.
         let (first, starter) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
-        await server.rememberList(of: "ana")
         try await starter.engine.replaceAccountKey()
         try await eventually("the second key") { await starter.probe.account.isReady }
         await first.engine.setActive(false)
@@ -1688,14 +1685,19 @@ struct NewDeviceJoinTests {
         await new.engine.leavingTask?.value
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
-        // The first key's list, shown again.
-        await server.restoreList(of: "ana", shown: true)
+        // A newer list, signed by a key the server made up.
+        let head = try #require(await starter.engine.trust[account]?.head)
+        let madeUp = AccountKey()
+        let forged = try SignedDeviceList(
+            signing: try DeviceListBuilder.replacement(
+                after: head, newAccountKey: madeUp.publicKey, newDevice: (ID16.random(), DeviceKey().publicKey), nowMs: head.list.issuedAt + 1
+            ),
+            with: madeUp
+        )
+        let shown = try #require(try JSONSerialization.jsonObject(with: try Wire.encode(Wire.SignedList(forged))) as? [String: Any])
+        await server.showList(of: "ana", shown)
         await new.engine.retryPendingSignOut()
-        #expect(await server.history["ana"]?.isEmpty ?? true, "history went under a replayed list")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a replayed list ended the sign-out, its records dropped")
-        await server.showRealList(of: "ana")
-        await new.engine.retryPendingSignOut()
-        #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
+        #expect(await server.history["ana"]?.isEmpty == false, "a made-up list dropped the history")
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
     }
 
@@ -1877,6 +1879,17 @@ struct NewDeviceJoinTests {
     /// goes at the next start once the phone is unlocked, with no token left to recognize the
     /// sign-out by.
     @Test func aLockedSignOutForgetsTheJoinedKeyAtTheNextStart() async throws {
+        try await lockedSignOut(noteStuck: false)
+    }
+
+    /// The same, but once the key is gone its note cannot be cleared (a folder it cannot write,
+    /// review final27): the account stays held, so no later key of it is taken for the one noted.
+    /// Once the note can go, it goes.
+    @Test func aNoteThatCannotBeClearedStillHoldsTheAccount() async throws {
+        try await lockedSignOut(noteStuck: true)
+    }
+
+    private func lockedSignOut(noteStuck: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-locked-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
@@ -1902,8 +1915,16 @@ struct NewDeviceJoinTests {
         let again = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
         )
+        // The folder cannot be written: the note cannot be cleared.
+        if noteStuck { try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
         await again.engine.boot()
         #expect(try new.secrets.read(item) == nil, "the joined key outlived its sign-out")
+        if noteStuck {
+            #expect(await again.engine.forgetNotedJoinedKeys() == [account], "a note that stayed on disk let its account go")
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            #expect(await again.engine.forgetNotedJoinedKeys().isEmpty, "the note stayed once it could go")
+        }
         await again.probe.stop()
     }
 

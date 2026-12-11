@@ -528,8 +528,8 @@ actor MessagesEngine: MessagesBackend {
         let raw = (try? config.secrets.read(.session)).flatMap { $0 }
         let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { pendingSignOutIDs().contains($0) } ?? false
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
-        // phone) goes now, unless a live session here is its account's.
-        forgetNotedJoinedKeys(keeping: raw != nil && !signingOut ? session?.accountID : nil)
+        // phone) goes now.
+        forgetNotedJoinedKeys()
         guard session != nil else { return }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
@@ -712,12 +712,16 @@ actor MessagesEngine: MessagesBackend {
             // server could retire by itself (Start Fresh needs only a session). A key nothing has
             // settled (made here, iCloud Keychain without it) may be the account's only copy: it
             // stays, as at every end of a session (`eraseLocalNow`).
-            if let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
-                if reason == .replaced {
-                    try? config.secrets.dropSettledLocalCopy(account)
-                } else if reason == .removed, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
-                    try? config.secrets.deleteLocalAccountKey(account)
+            // A joined key goes the durable way, noted before the token goes (`forgetJoinedKey`):
+            // a locked phone cannot read or delete it now, and the note finishes it at the next
+            // start or sign-in (review final25/adv17).
+            if let account = session.flatMap({ ID16(uuidString: $0.accountID) }), reason == .replaced || reason == .removed {
+                do { try forgetJoinedKey(of: account) } catch {
+                    if (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                        try? config.secrets.deleteLocalAccountKey(account)
+                    }
                 }
+                if reason == .replaced { try? config.secrets.dropSettledLocalCopy(account) }
             }
             session?.invalid = true
             session?.ended = reason

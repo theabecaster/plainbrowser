@@ -1422,6 +1422,28 @@ struct NewDeviceJoinTests {
         #expect(try await old.engine.allowJoin(request) == .done)
     }
 
+    /// Allow's answer is lost, the new phone cannot fetch it and closes its code, and only then
+    /// Try Again: it says the code stopped, as the first Allow would have (review final25), not
+    /// "may still be setting up" after the two-minute wait.
+    @Test func aCodeClosedBetweenTwoAllowsSaysItStopped() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let request = try await old.engine.inspectJoin(text: text)
+        await server.fail("/v1/account/joins/mine/blob", times: 100_000)
+        await server.loseAnswer("/v1/account/joins/\(request.joinID)", times: 1)
+        await #expect(throws: JoinRefusal.offline) { try await old.engine.allowJoin(request) }
+        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        let heard = await old.engine.joins.pendingChanges
+        await new.engine.stopJoinCode()
+        // The old phone heard the code close before Try Again.
+        try await eventually("the close heard") { await old.engine.joins.pendingChanges > heard }
+        #expect(try await old.engine.allowJoin(request) == .stopped)
+    }
+
     /// The new phone closes its code after Allow, before the key reaches it: the old phone hears
     /// that it stopped, not that it failed (a failed phone shows a new code; this one shows none).
     @Test func aCodeClosedAfterAllowSaysItStopped() async throws {
@@ -1883,6 +1905,65 @@ struct NewDeviceJoinTests {
         await again.engine.boot()
         #expect(try new.secrets.read(item) == nil, "the joined key outlived its sign-out")
         await again.probe.stop()
+    }
+
+    /// The owner removes a phone a scan let in, while that phone is locked (review final25/adv17):
+    /// its key's item cannot be read or deleted then. It is noted to go, and goes at the next
+    /// start, unlocked.
+    @Test func aRemovalWhileLockedForgetsTheJoinedKeyAtTheNextStart() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-removed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let item = SecretItem.localAccountKey(account)
+        new.secrets.refusesRead = { $0 == item }
+        new.secrets.refusesDelete = { $0 == item }
+        let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        new.secrets.refusesRead = nil
+        new.secrets.refusesDelete = nil
+        #expect(try new.secrets.read(item) != nil, "a locked phone deleted the key")
+        await new.engine.setActive(false)
+        await new.probe.stop()
+
+        // The app starts again, unlocked: the key goes before anything else.
+        let again = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
+        )
+        await again.engine.boot()
+        #expect(try new.secrets.read(item) == nil, "the removed phone kept the joined key")
+        await again.probe.stop()
+    }
+
+    /// The same removal while locked, then a sign-in to the same account before the key could go
+    /// (review final26): no session starts that could use the key again. Unlocked, the sign-in
+    /// works and the key is gone first.
+    @Test func aSignInWaitsUntilANotedJoinedKeyIsGone() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-removed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let item = SecretItem.localAccountKey(account)
+        new.secrets.refusesRead = { $0 == item }
+        new.secrets.refusesDelete = { $0 == item }
+        let removed = Data(#"{"error":"session_invalid","message":"","reason":"device_removed"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: removed, retryAfter: nil))
+        await #expect(throws: (any Error).self) { try await new.engine.signInForDevelopment(name: "ana") }
+        new.secrets.refusesRead = nil
+        new.secrets.refusesDelete = nil
+        #expect(try new.secrets.read(item) != nil)
+        try await new.engine.signInForDevelopment(name: "ana")
+        #expect(try new.secrets.read(item) == nil, "a session started beside the removed phone's key")
     }
 
     /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement

@@ -15560,3 +15560,23 @@ the screen.
 **As built (tfd-embed, 2026-12-10).**
 - `dimensions` 512 of the model's 1,536. That makes the cache and each question's scoring a third of the size; the eval measures the effect. Changing it re-keys the cache.
 - Article vectors are cached on the bot's data volume, beside the database (`/data`). `PLAIN_TEAM_EMBED_DIR` moves the cache. Each file is `plain-team-embed-<key>.json`, where key = sha256(the help file's sha256, the model, the dimensions, the text version).
+
+## Deleting the Plain Team chat deletes Plain Team's copy (owner, 2026-12-10, "Delete my copy too", tfd-forget)
+
+**The decision.** When a person deletes the Plain Team chat, the phone tells Plain Team, and the bot deletes its copy of that chat at once: the reading log, the AI thread and the device details kept with it. Plain Team's backup may hold them up to 7 days longer, as for an account deletion.
+
+**The channel: an encrypted `team_forget` body, not a server call.**
+- It is how `team_log` and `team_device` already go: sealed to Plain Team's devices alone, from the sender's verified device. The bot needs no new trust: the account is the envelope's sender, in its own DM, and the body names no account, so no body can delete another account's data.
+- A server call would need a new route, a new queue row and a deploy of the server, and the server would learn when people delete the chat. The body tells only Plain Team.
+- Cost: a block stops it (below).
+
+**Offline: a pending flag beside the outbox.**
+- The outbox keeps items across no connection and relaunches. But an item that got no answer for 10 minutes gives up, and a connection retries it only within a day of its send (`messagesOutboxAutoRetryWithin`). A phone deleted offline for longer would lose the notice.
+- So the delete's own transaction records the notice owed (`engine_value` `team.forget`: its client id and the DM). At each connection, after the delete, and after a block or an unblock, the engine queues it, or sends again one that gave up, whatever its age. It clears once the server took it or refused it (`team_send`). The one refusal on the phone's side is a Plain Team key that is not the one the app ships: then nothing is sent, on any try. Plain Team blocked or unblocked on another phone sends or holds it too.
+- Each delete owes a new notice. One owed from an earlier delete is replaced: the chat's outbox rows go with the delete, and the new notice covers everything.
+
+**Other phones do not send it.** They learn of the delete from its sync. The deleting phone holds the notice until it is taken. A sync applied later (a new phone reading the account's record) could otherwise tell Plain Team again long after, and delete a newer chat.
+
+**Blocking.** The server drops content both ways between blocked accounts, and tells the sender nothing (`server/internal/devices/delivery.go`). So with Plain Team blocked, the app still sends `team_q` and `team_log` and the server takes them, but the bot never gets them, and it keeps nothing new. A notice would be dropped the same way. The phone holds it while its block list has Plain Team, and sends it after the unblock. A person who never unblocks keeps Plain Team's copy for its 30 days. Making it go through a block needs a server change (an exemption for `control` bodies to Plain Team, or a server row from an authenticated call); not built. Blocking alone deletes nothing (the lead's default).
+
+**What the bot keeps.** The person's AI choice (it is not the chat's words), their reports and the replies to them (Send to Abe is its own record, with its own retention), the operator's audit (metadata of the owner's reads), and the welcome rows (so no second welcome comes into a deleted chat).

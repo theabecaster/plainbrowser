@@ -381,10 +381,24 @@ for `feedback reply`.
 {"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "account": "<uuid>", "outbox": "chat-17"}
 ```
 
-What deletes a kept chat: the account's deletion (at once, with its reports) and the 30 days.
-Not "AI answers off": that forgets the AI's turns (`assist_turns`), not the reading log. Not the
-person deleting the chat on their phone: that only tells their own devices, so the bot never
-learns of it.
+What deletes a kept chat: the account's deletion (at once, with its reports), the 30 days, and
+the person deleting the chat on a phone (owner, 2026-12-10, "Delete my copy too"). Not "AI answers
+off": that forgets the AI's turns (`assist_turns`), not the reading log.
+
+When the person deletes the chat, their phone sends `team_forget`, and the bot deletes at once,
+for that account only:
+- the kept chat: `chats show` then answers `no chat kept for <account>`, and `chats list` drops it;
+- the AI thread and the device details shared with it;
+- a reply of yours still waiting to go (`chats reply`): it is not sent;
+- answers and replies still held in the outbox.
+
+It keeps the person's AI choice, their reports and your replies to them (`feedback` commands work
+as before), and the audit rows of your reads. Nothing is said in the chat. It works with reading
+on or off. The bot's log says `team_forget <short id>: the chat's copy is deleted`, and `status`
+counts it under `ai.counts_today` as `chat:forget`. If the person writes again, a new chat is kept
+from then on. A person who blocked Plain Team cannot reach the bot: their phone sends the notice
+once they unblock it, and until then the kept chat goes after its 30 days. Blocking alone deletes
+nothing.
 
 ### `plain-team status --json`
 

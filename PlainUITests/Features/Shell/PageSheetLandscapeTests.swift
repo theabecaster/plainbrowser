@@ -5,7 +5,8 @@ import XCTest
 /// compact height unless it prefers the edge; More then covered the window with paper, the bar
 /// under it, and a tap outside landed on the sheet. Here: the sheet leaves the window's top clear,
 /// and a tap there closes it, on Start and on a page; the bar takes taps again after.
-/// Phones only: the Duo and the iPad are never compact in height (each test skips there).
+/// Phones only, compact in both directions: the Duo, the iPad and a Pro Max on its side (regular
+/// width: the popover) skip.
 @MainActor
 final class PageSheetLandscapeTests: XCTestCase {
     private var server: TestServer!
@@ -25,7 +26,12 @@ final class PageSheetLandscapeTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         let window = app.windows.firstMatch
         XCTAssertTrue(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "the window turned")
-        try XCTSkipUnless(window.verticalSizeClass == .compact, "only a phone on its side is compact in height")
+        // Compact in both: a phone on its side. A Pro Max on its side is regular in width and
+        // shows the page sheet as the popover under More, which this does not change.
+        try XCTSkipUnless(
+            window.verticalSizeClass == .compact && window.horizontalSizeClass == .compact,
+            "only a phone on its side with a compact width shows the bottom sheet there"
+        )
         return app
     }
 

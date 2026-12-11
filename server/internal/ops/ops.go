@@ -40,6 +40,10 @@ type Env struct {
 	// Warn is where warnings go (stderr; nil: os.Stderr), never into Out,
 	// which a script or the moderation tool reads.
 	Warn io.Writer
+	// AfterRead, when set, is called once a show command read its target
+	// ("comment": comments show; "account": account history), before its
+	// other reads: a test seam for a change that lands between them.
+	AfterRead func(step string)
 	// ReadOnly: the database is another one (--database): nothing is
 	// written anywhere.
 	ReadOnly bool
@@ -319,6 +323,13 @@ func (e *Env) account(ctx context.Context, s string) (ids.ID, error) {
 		return id, errors.New("an account id or an @handle is needed")
 	}
 	return id, nil
+}
+
+// afterRead calls AfterRead, when set.
+func (e *Env) afterRead(step string) {
+	if e.AfterRead != nil {
+		e.AfterRead(step)
+	}
 }
 
 // warnf writes a warning to Warn (stderr), apart from the command's output.

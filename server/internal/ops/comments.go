@@ -264,6 +264,9 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		if err != nil {
 			return nil, err
 		}
+		if label != "Parent" {
+			e.afterRead("comment")
+		}
 		inc, err := comments.Incarnation(ctx, e.Pool, id, created)
 		if err != nil {
 			return nil, err

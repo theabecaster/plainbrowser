@@ -667,6 +667,7 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 		id).Scan(&deleted, &banned); err != nil {
 		return err
 	}
+	e.afterRead("account")
 	hist, list, err := e.history(ctx, id)
 	if err != nil {
 		return err

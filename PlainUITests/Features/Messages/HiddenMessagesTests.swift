@@ -20,8 +20,18 @@ final class HiddenMessagesTests: XCTestCase {
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", answer,
         ] + (state ? ["-PlainHiddenState"] : []) + (trace ? ["-PlainHiddenTrace"] : [])
         app.launch()
+        // Beside the page (a wide window) the launch opens the address field's search over the
+        // chat: its Cancel, else Command-period, as the captures close it. On the Duo's inner
+        // screen Cancel takes no tap, and the search left open took the sliver test's taps
+        // (duo-inner, 2026-12-11).
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 3) {
+            if cancel.isHittable { cancel.tap() }
+            for _ in 0..<4 where cancel.exists && !cancel.waitForNonExistence(timeout: 4) {
+                app.typeKey(".", modifierFlags: .command)
+            }
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), "the launch's search is closed")
+        }
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30), "the conversation opens")
         XCTAssertTrue(covers(app).firstMatch.waitFor(timeout: 10), "the conversation shows covers")
         pause(1)

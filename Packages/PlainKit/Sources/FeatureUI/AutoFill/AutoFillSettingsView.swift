@@ -439,43 +439,31 @@ struct AutoFillCardEditor: View {
     /// The field's text, shaped as it is set: the text a key leaves is shaped in the same turn.
     /// Shaping in `onChange` came a view update later and, when the next key came first, wrote the
     /// older text back over it (AutoFillTests saw "03/9" for "03/29" on a loaded test Mac,
-    /// 2026-12-10). The shape is a function of the text alone, so a key that lands before the last
-    /// shaping is drawn ("3" typed, "03" not drawn yet, "2" typed: the field says "32") still goes
-    /// where it was typed.
-    private func shaped(_ text: Binding<String>, by shape: @escaping (String) -> String) -> Binding<String> {
-        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0) })
+    /// 2026-12-10). The field can still hold text not drawn yet ("3" typed, "03/" not drawn, "2"
+    /// typed: the field says "32"), so the shapes below give the same result for it.
+    private func shaped(_ text: Binding<String>, by shape: @escaping (String, String) -> String) -> Binding<String> {
+        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = shape($0, text.wrappedValue) })
     }
 
     /// "4242424242424242" becomes "4242 4242 4242 4242" as it is typed, at most 19 digits.
-    nonisolated static func shapedNumber(_ text: String) -> String {
-        CardNumber.grouped(String(text.filter(\.isNumber).prefix(19)))
+    nonisolated static func shapedNumber(_ typed: String, was _: String) -> String {
+        CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
     }
 
-    /// MM/YY from whatever the field holds. Typed, "0329" and "329" become "03/29" (a first digit
-    /// over 1 can only be a one-digit month) and the slash comes with the year's first digit, so
-    /// Delete never has to step over it. A separator, typed or pasted, splits month from year:
-    /// "3/2029" and "2029-03" are "03/29", and "/29" (the month deleted) keeps its year.
-    nonisolated static func shapedExpiry(_ text: String) -> String {
-        let month = { (digits: Substring) -> Substring in
-            digits.count == 1 && digits > "1" ? Substring("0" + digits) : digits.prefix(2)
-        }
-        if let split = text.firstIndex(where: { !$0.isNumber }) {
-            let before = text[..<split].filter(\.isNumber)
-            let after = text[text.index(after: split)...].filter(\.isNumber)
-            // The year first: "2029-03".
-            if before.count == 4, (1...2).contains(after.count) {
-                return String(month(Substring(after)) + "/" + before.suffix(2))
-            }
-            // A four-digit year is a whole one only when it starts with 20; otherwise its first
-            // two digits are the year and the rest a key too many ("03/295" stays "03/29").
-            let year = after.count >= 4 && after.hasPrefix("20") ? after.prefix(4).suffix(2) : after.prefix(2)
-            let shapedMonth = month(Substring(before))
-            return year.isEmpty ? String(shapedMonth) : String(shapedMonth + "/" + year)
-        }
-        var digits = Substring(text)
-        if let first = digits.first, first > "1" { digits = "0" + digits }
-        digits = digits.prefix(4)
-        return digits.count > 2 ? String(digits.prefix(2) + "/" + digits.dropFirst(2)) : String(digits)
+    /// "0329" becomes "03/29" as it is typed, at most four digits; "3" becomes "03/" (a first digit
+    /// over 1 can only be a one-digit month). Deleting just the slash takes the month's last digit
+    /// with it. Only the digits and that one deletion count, never what the field showed before,
+    /// so keys that land before a shaping is drawn end where they were typed.
+    nonisolated static func shapedExpiry(_ typed: String, was old: String) -> String {
+        var digits = typed.filter(\.isNumber)
+        if old.hasSuffix("/"), typed == old.dropLast() { return String(digits.dropLast()) }
+        // Typed text holds no separator but the slash this puts after the month; a pasted "3/29"
+        // is left as typed, never read as March.
+        let typedOnly = typed.enumerated().allSatisfy { $0.element.isNumber || ($0.offset == 2 && $0.element == "/") }
+        if typedOnly, let first = digits.first, first > "1" { digits = "0" + digits }
+        digits = String(digits.prefix(4))
+        if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
+        return digits
     }
 }
 

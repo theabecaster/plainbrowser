@@ -15409,3 +15409,29 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Content-sized sheets stay on the bottom edge on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+Found by the phone-bar-plain matrix (CaptureTests:408 failed on 17-land on dev, every run): on an
+iPhone on its side More covered the whole window with paper, its rows at the top, the bar under
+it. UIKit draws a sheet full screen in compact height unless `prefersEdgeAttachedInCompactHeight`
+is set (default false), and the page sheet's fitted detent was ignored there. A tap outside landed
+on the sheet, so the bar stayed covered.
+
+- **Chosen: every content-sized UIKit sheet goes through `UISheetPresentationController.fitContent`**
+  (`FittedSheet.swift`): one detent at the content's height (capped at the screen's room; the
+  content scrolls past it), the grabber, no expand on scroll, and edge-attached in compact height.
+  Upright and on wide screens nothing changes: the sheet was already edge-attached at regular
+  height, and wide screens use the popover.
+- **Sheets it changes:** the page sheet (More, the pill's long press, the side tabs' More). It is
+  the only UIKit sheet sized to its content alone.
+- **Sheets it leaves as they are, and why:** Messages' Info (a fold detent plus `.large`), Send in
+  Plain (a share of the screen plus `.large`) and a person's card (`.medium`, `.large`) grow to the
+  whole screen by design. Site Comments (`.formSheet`, medium and large), the report sheet and the
+  Wallet stand-in are not content-sized. Passport's found card is a SwiftUI sheet with
+  `.presentationDetents([.height])` and its own Done button: SwiftUI has no edge-attached setting
+  for a sheet in compact height, so it stays full screen on a phone on its side (closable by Done).
+- **Rejected: a fix at the caller only.** The next content-sized sheet would repeat it.
+- Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
+  window's top clear, rests on the bottom edge, and a tap outside closes it; the pill opens the
+  field after).

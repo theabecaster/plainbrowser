@@ -163,7 +163,7 @@ struct BarMotionCheck {
     /// (the drawn rect is a frame behind its model): in those two frames only, a drawn rect on the
     /// bar's own curve (`setModels`, the models it set) at a progress strictly between this
     /// frame's sample and the last one's, every edge within half a point, is a model the bar set.
-    /// Never a model the probe sampled one or two frames before the last (a bar drawn late), and
+    /// Never a model the probe sampled at any frame before the last (a bar drawn late), and
     /// never at a turn (`turns`), where the path just taken lies between the two samples. The
     /// cap on the frames that need it is the gesture's (`judge`). Returns the frames that fail
     /// (described, and their indices), and the frames the allowance passed.
@@ -175,9 +175,11 @@ struct BarMotionCheck {
             guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previousModel) > 1.5 else { continue }
             let late = index > 0 && s.time - frames[index - 1].time > 1.5 * tick
             let afterLate = index > 1 && frames[index - 1].time - frames[index - 2].time > 1.5 * tick
-            // A model the probe did sample, one or two frames before the last, is a bar drawn late,
-            // never an unsampled one (a turn can put an old model between the two samples).
-            let sampledBefore = (2...3).contains { back in index >= back && Self.distance(s.drawn, frames[index - back].model) <= 0.5 }
+            // A model the probe did sample, at any frame before the last, is a bar drawn late, never
+            // an unsampled one: after a turn the bar retraces its path, and every model it set there
+            // lies between the two samples again. A missed model that lands within half a point of
+            // one sampled before fails with it: the strict side.
+            let sampledBefore = index >= 2 && frames[..<(index - 1)].contains { Self.distance(s.drawn, $0.model) <= 0.5 }
             // Nor at a turn: between two samples either side of a turn lies the path the bar just
             // took, every model it set there, so a bar drawn frames late would pass as one the
             // probe missed. A turn under a stall has no allowance: drawn as set, or it fails.

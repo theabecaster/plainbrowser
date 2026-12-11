@@ -210,6 +210,47 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(waitForCoverCount(app, before + 1), "the message is covered")
     }
 
+    // MARK: A cover cut by the edge (hidden-rework, 2026-12-11)
+
+    /// A cover cut by the history's top edge, only a sliver of it drawn below the header: a long
+    /// press on that sliver opens its menu or does nothing; it never shows the message. The visit
+    /// is open (one shown), so a press taken for a tap would show it with no ask. On the Duo's
+    /// inner screen the stills' press on such a cover showed it (duo-inner, 2 of 2).
+    func testAPressOnTheDrawnSliverOfACutCoverNeverShowsIt() throws {
+        let app = launch(answer: "unlock,fail")
+        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the first show asks and shows: the history is taller than the screen")
+        let history = app.descendants(matching: .any)["chat.messages"].firstMatch
+        func cut() -> XCUIElement? {
+            let top = history.frame.minY
+            return covers(app).allElementsBoundByIndex.first { $0.exists && $0.frame.minY < top - 6 && $0.frame.maxY > top + 12 }
+        }
+        // Up a little at a time, held before letting go so nothing flings, until a cover is cut.
+        var cover = cut()
+        for _ in 0..<40 where cover == nil {
+            let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -14)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            pause(0.5)
+            cover = cut()
+        }
+        guard let cover else { return XCTFail("a cover cut by the history's top edge") }
+        let frame = cover.frame, top = history.frame.minY
+        let before = try XCTUnwrap(hiddenState(app), "the hidden state is published")
+        // The middle of the drawn sliver, on the cover's bubble (leading for theirs, trailing for own).
+        let own = cover.label.hasPrefix("Hidden message, You")
+        let x = own ? frame.maxX - 46 : frame.minX + 46
+        let y = (top + frame.maxY) / 2
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).press(forDuration: 0.8)
+        pause(1.5)
+        let menu = app.buttons["chat.menu.showAll"].firstMatch.exists
+        let after = try XCTUnwrap(hiddenState(app), "the hidden state is published")
+        XCTAssertEqual(after.shown, before.shown, "a press on a cover's sliver shows nothing (menu: \(menu), cover \(frame), history top \(top), pressed \(x),\(y))")
+        if menu {
+            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons["chat.menu.showAll"].waitForNonExistence(timeout: 4), "the cover's menu closes")
+        }
+        print("SLIVER menu=\(menu) shown \(before.shown)->\(after.shown) cover=\(frame) top=\(top) press=\(x),\(y)")
+    }
+
     // MARK: VoiceOver (hidden-rework; docs/research/hidden-rework.md, "What VoiceOver hears")
 
     /// What VoiceOver reads in each state, in its order: the header (back, the name, its word)

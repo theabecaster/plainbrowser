@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// AutoFill for addresses and cards (docs/decisions.md, "AutoFill"). Pages come from the local
@@ -291,7 +292,7 @@ final class AutoFillTests: XCTestCase {
         expiry.tap()
         expiry.typeText("0329")
         XCTAssertEqual(expiry.value as? String, "03/29")
-        // Delete takes one key at a time (the slash goes with the year's first digit); typed again, every key stays.
+        // Delete over the slash takes the month's last digit with it; typed again, every key stays.
         expiry.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         XCTAssertEqual(expiry.value as? String, "0")
         expiry.typeText("329")
@@ -314,6 +315,54 @@ final class AutoFillTests: XCTestCase {
         let reopened = app.textFields["autoFill.field.expiry"]
         XCTAssertTrue(reopened.waitFor(timeout: 5))
         XCTAssertEqual(reopened.value as? String, "03/29")
+    }
+
+    /// The card fields keep each edit where it was made: a digit typed or deleted in the middle (the
+    /// groups move, the caret stays by the key), Select All with a paste or keys over it, a part
+    /// selected and deleted, and no more digits than the brand has. Keys come from the hardware
+    /// keyboard, as a person with one types them.
+    func testCardFieldsKeepEachEditWhereItWasMade() throws {
+        let app = try launch(seed: "")
+        open("/checkout", in: app)
+        autoFillRow(in: app).tap()
+        let add = app.buttons["autoFill.addCard"]
+        XCTAssertTrue(add.waitFor(timeout: 3))
+        add.tap()
+        let number = app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch
+        XCTAssertTrue(number.waitFor(timeout: 3))
+        XCTAssertTrue(waitUntil(timeout: 3) { number.hasKeyboardFocus }, "the number field opens with the keyboard")
+        number.typeText("4242424242424242")
+        // Back 14 places to "4242 |4242 ...", a 1 typed there, then deleted.
+        for _ in 0..<14 { number.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: []) }
+        number.typeText("1")
+        XCTAssertEqual(number.value as? String, "4242 1424 2424 2424 2")
+        number.typeText("7")
+        XCTAssertEqual(number.value as? String, "4242 1742 4242 4242 42", "the caret stayed after the 1")
+        number.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+        XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
+        // Select All, then a number pasted with dashes.
+        UIPasteboard.general.string = "4000-0566-5566-5556"
+        number.typeKey("a", modifierFlags: .command)
+        number.typeKey("v", modifierFlags: .command)
+        XCTAssertEqual(number.value as? String, "4000 0566 5566 5556")
+        // Select All, then an American Express number typed over it: 15 digits, no more.
+        number.typeKey("a", modifierFlags: .command)
+        number.typeText("3782822463100051")
+        XCTAssertEqual(number.value as? String, "3782 822463 10005")
+        let expiry = app.textFields["autoFill.field.expiry"]
+        expiry.tap()
+        expiry.typeText("1230")
+        XCTAssertEqual(expiry.value as? String, "12/30")
+        // The year selected and deleted.
+        expiry.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .shift)
+        expiry.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .shift)
+        expiry.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(expiry.value as? String, "12/")
+        // Select All, then a date pasted with a four-digit year.
+        UIPasteboard.general.string = "3/2029"
+        expiry.typeKey("a", modifierFlags: .command)
+        expiry.typeKey("v", modifierFlags: .command)
+        XCTAssertEqual(expiry.value as? String, "03/29")
     }
 
     /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.

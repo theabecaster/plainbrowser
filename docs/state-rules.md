@@ -25,15 +25,17 @@ the state of the app."
    sentence and one main button (docs/ui-reference.md).
 3. **One predicate per action.** A button, its gesture and its menu item share one condition, so
    they never disagree. The swipe up and Show All Tabs both open the switcher whenever it has a
-   card to show (`others ≥ 1`, or a page on screen), and so does the tabs button's tap: with one
-   page tab all three open the switcher with its card alone, New Tab on the "+" under it (§3).
+   card to show (`others ≥ 1`, or a page on screen), and so does the tabs button's tap (on the
+   phone bar, the grabber's tap and the page sheet's Show All Tabs): with one page tab all of them
+   open the switcher with its card alone, New Tab on the "+" under it (§3).
 4. **The same gesture always means the same thing.** When a gesture has nothing to do, it
    rubber-bands and plays the "nothing there" haptic. It never does something else instead
    (today a swipe up with no tabs opens search; that changes).
 5. **Hide or dim: decide by mode.** Plain has five modes: *Start* (an empty tab), *Page*,
    *Editing* (search field open), *Gallery* and *Sheet*. Controls appear and disappear only when
    the mode changes. Inside a mode the bar keeps its shape: a control that is out of reach for a
-   moment dims (Back), and the anchored buttons (Back, Tabs, More) never move under the thumb.
+   moment dims (Back), and the anchored buttons (Back, Tabs, More; on the phone bar Back,
+   Messages, More and the grabber) never move under the thumb.
    The wide top bar (the Duo's inner screen, iPad) keeps Back and Forward in its row in every
    mode, dimmed when they have nothing to do (owner, 2026-11-29). Forward is the one explicit
    exception in the phone bar (owner, 2026-11-29; docs/research/phone-bar.md): it joins Back's
@@ -101,6 +103,13 @@ Sources behind these choices are in section 9.
 One slot, two faces: Tabs, or hidden. The long press always opens the tabs menu (section 5). The
 tap follows the swipe up's predicate (principle 3), so the button and the gesture never disagree.
 
+On the phone bar (`ControlRules.tabsSlotIsGrabber`: every iPhone but the Duo, compact iPad
+windows, pages and Start alike) the slot's face is the grabber, not a button (owner, 2026-12-11:
+"the bottom bar seems too overloaded"; "The phone bar" below). The rows below hold for it as they
+do for the button: the grabber shows where Tabs would (`barGrabber`), its tap opens the switcher,
+its hold opens the tabs menu. Where Tabs would hide (nothing open), the grabber hides. The Duo's
+bars, the top bar and the skinny bar keep the button (`tabsButton`).
+
 | State | Face | Tap | Why |
 |---|---|---|---|
 | `others ≥ 1` | Tabs (`square.on.square`) | Gallery | There is somewhere to switch to. |
@@ -129,7 +138,9 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
   "Touch and Hold for More" (in the phone bar, whose "+" is that menu's first item, "Touch and
   Hold for New Tab and More"); opening the tabs menu retires it. Because every item is also in
   More, a user who never sees the tip loses nothing. Tips are off under UI tests and perf runs
-  (`-Plain…` launch arguments).
+  (`-Plain…` launch arguments). Not on the phone bar (2026-12-11): it has no Tabs button to point
+  at, and the grabber's form, the page sheet's Show All Tabs and the taught swipe up teach the way
+  in with no new words (lead).
 - **Teaching gestures to people who never saw the intro (2026-12-02).** The same kind of
   one-time TipKit tip, at the moment it helps, never a what's-new screen except an owner-ordered update intro: the pinch to
   summarize, inside the summary sheet under its title, when Summarize Page was chosen from the
@@ -220,22 +231,29 @@ the chrome changed in `quick` (0.15 s): a cut.
 
 ### The phone bar (every iPhone but the Duo, upright and on its side)
 
-One row: `[‹] [ pill ] [⧉ ⋯]` (owner, 2026-11-29: "the bottom bar is kind of crowded"; option A of
-docs/research/phone-bar.md). It was two rows, the pill over Back, Forward, Tabs, "+" and More.
-`ControlRules.usesPhoneBar`; the Duo's vertical bar and top bar are unchanged.
+One row: `[‹] [ pill ] [✉ ⋯]`, with the grabber on the pill's top edge (owner, 2026-11-29: "the
+bottom bar is kind of crowded"; option A of docs/research/phone-bar.md). It was two rows, the pill
+over Back, Forward, Tabs, "+" and More. Tabs left the row for the grabber on 2026-12-11 (owner:
+"needs a redesign to feel more plain ... maybe the tab switcher toggle since you can already go by
+swiping up the bar, but that also needs to somehow be designed to be intuitive"; docs/decisions.md,
+"The phone bar's grabber"). `ControlRules.usesPhoneBar`; the Duo's vertical bar and top bar are
+unchanged.
 
 | Part | Rule | Why |
 |---|---|---|
 | Back | A round glass capsule at the row's leading end; dim with nothing behind. It never moves. | The most used button keeps its place. On the private (Night) glass a dimmed glyph is half white (`Palette.privateGlyphDimmed`), so a lone dimmed Back still reads as a chevron, not as empty glass. |
 | Forward | Joins Back's capsule only while there is somewhere forward (dim in the reader). The capsule grows toward the pill and the pill's leading end gives up 44 pt, in one spring (`Motion.reflow`), Forward fading in where it lands; it leaves the same way. Under Reduce Motion the change is at once. | Its slot was empty on most pages. The exception to principle 5 is explicit and narrow: only the pill's leading end moves. |
 | While a finger is on the bar | Forward's place does not change (`ControlRules.forwardHeld`): one that should leave stays, dimmed; one that should arrive waits. The lift applies it. | Nothing changes width under a touch, so a tap or a swipe that started on the pill ends on the pill. |
-| Tabs, More | One capsule at the trailing end. They never move. Tabs hides only with no tab at all. | The switcher and the page sheet stay one tap away. |
-| New Tab | No "+". The page sheet's first tab chip, the tabs menu's first item, the card past the last tab, the switcher's "+", ⌘T. The pill is no longer one: typing over a page's address loads in the same tab (2026-11-30). | The bar's room; two taps (More, New Tab) or one hold (Tabs) is the cost (docs/decisions.md, "Typing loads in the same tab"). |
+| Messages, More | One capsule at the trailing end. They never move. | Messages stays one tap away (owner, 2026-12-11: "i also don't want to remove the messages ... i like it down there"); the page sheet too. |
+| The grabber (the tabs slot, `ControlRules.barGrabber`) | A 36 by 5 pt capsule (the system sheet grabber's form and ink, `Palette.sheetGrabber`; on Night the private glyph's dimmed white) on a soft paper ground (the capsules' glow, `ChromeScrim`), centred on a 20 pt band above the pill (`FixedChoices.phoneBarGrabberBand`). Shown where Tabs would show (§3, Tabs slot): on pages and Start, one tab included; hidden with nothing open. The band is the bar's: the page's expanded inset reaches over it (`ChromeGeometry.topBand`), so its touch zone covers no live page. It costs every phone 20 pt of page at the expanded rest, always, whatever the tab count (the inset never changes with it); collapsed and hidden are unchanged. | The switcher's way in drawn as what it is, a surface that pulls up. |
+| The grabber's touch zone | The band over the pill, as wide as the pill (88 pt at least), at rest only (never mid-collapse, collapsed, with a sheet, the field or the switcher up). A tap opens the switcher (`presentGallery`, source "grabber"); a hold opens the tabs menu; a swipe up is the swipe up. A drag down or sideways that starts there is the page's scroll, untouched: the zone's swipe never begins for it. The page's own taps and holds wait for the grabber's only for touches that start in the zone. It never overlaps the pill's glass. | No patch of live page stops taking taps or scrolls (lead, 2026-12-11). |
+| New Tab | No "+". The page sheet's first tab chip, the tabs menu's first item, the card past the last tab, the switcher's "+", ⌘T. The pill is no longer one: typing over a page's address loads in the same tab (2026-11-30). | The bar's room; two taps (More, New Tab) or one hold (the grabber) is the cost (docs/decisions.md, "Typing loads in the same tab"). |
 | The pill | Between the capsules, 44 pt for each button that shows and a 6 pt gap. As the bar collapses the capsules drop and fade while the pill keeps its place and width between them (only its height and text shrink); once they are gone (a third of the way) the pill widens to the row and comes to its centre over the rest, so the small pill shows the host whole ("Not Secure —" in words again, a long host no longer drawn smaller), crossing over from the resting text with their ends together. One continuous motion with the finger, frame by frame: the width only ever grows on the way down and shrinks on the way back, the pill's frame never changes, and no spring of its own runs after the scroll (a spring after the collapse was tried and rejected, 2026-12-10) (`ChromeGeometry.phoneBarPill`; until 2026-12-09 the width changed in a 0.15 s spring once the pill rested, which held the pill still and then made it jump: the bar's stutter on scroll). The pill is never over a capsule in sight. | The reading pill is as wide as it was. |
 | A host too long for the pill | Measured, never by device. The whole host shows while it fits, its subdomain dimmed ("developer." quiet, "apple.com" in the ink); a lead word becomes its symbol first ("Not Secure" its triangle, as in every narrow pill). Where the whole host still has no room the pill shows the site alone, the registrable domain ("apple.com", "bbc.co.uk"), never part of a subdomain and never an ellipsis. A site's own name is not cut while anything else can give way: Messages, then Site Comments, then the Page Appearance glyph give it their room (Site Settings and the page sheet keep the controls), and a private page drops the word "Private" (the mark stays). What yields, in order: the subdomain; Reload and Stop (when the site's name would not fit whole beside them, their row above); Messages; Site Comments; Page Appearance; the word "Private"; then the site is drawn smaller, down to 90% (`FixedChoices.pillHostMinimumScale`); then its head fades at the leading edge, behind the lead, which stays whole (`pillHostFadeWidth`). Never an ellipsis: a fade says the name goes on. The private mark and a lead's symbol never yield. Every leading glyph shows whole or not at all: it yields by a fade in place, never by being clipped or faded in part; only the host's text fades at its head. Hosts with no known site (an IP address, localhost) keep the older thresholds: the glyph and the word give way when fewer than ten characters would be left (`FixedChoices.privatePillKeepsHostCharacters`), and they shrink and fade the same way. A private page that is not secure follows the same fit: "Not Secure —" in words while all of it fits, else its triangle, which stays whole ahead of the host; the label never cuts the word itself. The collapsed bar keeps the form the resting bar chose. | The site says whose page this is; a subdomain is the site owner's (or an attacker's) to write, so it is the first to go and is never shown in part. Private and the security warning are never the ones to go without a mark left behind. |
-| Gestures, haptics | Unchanged: the pill's sideways swipe between tabs and past the last one, the swipe up to the switcher from the pill and the capsules, pull to refresh, collapse on scroll, the thresholds' haptics. No haptic on a button tap or on Forward's arrival. | |
-| VoiceOver | Reads the row in order: Back, (Forward), the address, Tabs, More. The address keeps its actions (Previous Tab, Next Tab, New Tab, Show All Tabs). | |
-| Start | Its own shape, as before: the pill, then More (and Tabs) beside it. | |
+| Gestures, haptics | The pill's sideways swipe between tabs and past the last one, the swipe up to the switcher from the pill, the capsules and the grabber's zone, pull to refresh, collapse on scroll, the thresholds' haptics. No haptic on a button tap or on Forward's arrival. The swipe up answers its first points (2026-12-11): from 3 pt of upward travel (`FixedChoices.barPreLiftStart`) the page follows the finger by the swipe's own pose, before the pan's own start (about 10 pt), and the swipe takes it from exactly there. A tap, a hold, a sideways swipe or a scroll ends those first points and the page settles back (`Motion.cardReturn`). Never mid-collapse, under a sheet or under Reduce Motion. The phone bar only; the Duo's outer screen is unchanged. | The first movement teaches (lead). |
+| The taught swipe up | The first times there is somewhere to switch to (another tab opened while a page shows), once the screen is calm (the page loaded, the bar expanded, no finger on the bar, the toast gone, no sheet; `FixedChoices.switcherHintCalm`), the page lifts 28 pt toward its card and settles back, by the swipe's own first points with no finger (`SwitcherHint`, `TabSwipe.playHint`). At most `FixedChoices.switcherHintMaxShows` (3) times in all, once per launch, never again once a swipe up has opened the switcher. Skipped, never shown late, once the moment passes (a scroll, the field, another page, `switcherHintWindow`). Not under Reduce Motion or VoiceOver; off in UI tests and perf runs unless `-PlainSwitcherHint`. A finger ends it at once. | A friend shown the bar "had no idea swiping the bar would open the tab switcher" (owner). Form and motion, never words (lead). The named exception to docs/ui-motion.md, principle 2. |
+| VoiceOver | Reads the row in order: Back, (Forward), the address, Tabs (the grabber: label "Tabs", the tab count as its value, no hint; activate opens the switcher, the tabs menu's items are its actions), Messages, More. The address keeps its actions (Previous Tab, Next Tab, New Tab, Show All Tabs). | |
+| Start | Its own shape: the pill, then Messages and More beside it, the grabber on the pill where the switcher has something to show (one bar language on a phone; lead, 2026-12-11). | |
 
 ### Chrome while reading: expanded, pill, hidden
 
@@ -360,7 +378,9 @@ choice closes the sheet, a zoom step keeps it open and redraws it),
 Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
 Pane, Other Windows) where a wide screen has them; then Leave Private on a private tab;
 Downloads; then the places: New Tab first where the bar has no "+" (the phone bar, on a page,
-`ControlRules.moreNewTab`), History, Reading List, Favorites and Settings. Print and Save as PDF
+`ControlRules.moreNewTab`), History, Reading List, Favorites and Settings. Where the phone bar's
+tabs slot is the grabber, New Tab and Show All Tabs ("All Tabs") make a tabs row of their own above
+the places (six chips do not fit one row). Print and Save as PDF
 are in the share sheet (Share), as in Safari and Chrome. Without a page (the start screen) it
 holds the rows from the window's chips on.
 
@@ -395,6 +415,7 @@ holds the rows from the window's chips on.
 | Show / Hide Side Pane (window chip "Side Pane", in the accent while open) | where the side pane can show | ← same | ← | ← | ← | ← | The top bar's screens only (the Duo's inner screen, both size classes regular). Hide while it is open. Start screen too: History is useful there. |
 | Leave Private (a row above Downloads) | — on a regular tab; on every private tab, a page too (owner D2 = B, 2026-11-30) | ← same | ← | ← | ← | ← | An empty regular tab shows with its field (the regular fallback when it is the tab seen last), an empty private tab left goes with no trace, a private page stays in its list. The way out where the strip and the sidebar have none. A row, not a chip: the places keep one row on the SE. |
 | New Private Tab, Reopen Closed Tab, Archived Tabs | not in the sheet (2026-12-09) | — | — | — | — | — | With the tabs they act on: the tabs menu (long press on Tabs), the switcher (its Private side and "+", its More menu: Reopen Closed Tab, Archived Tabs; its archive notice), the start screen's shortcuts (Private Tab, Reopen Tab, Archive: the visible way when nothing is open and the Tabs slot hides), the close toast's Reopen, ⌘⇧N, ⌘⇧T. One more tap than before from a page (Tabs, then the switcher's item), or one long press. Until 2026-12-09 they were the sheet's tab chips ("one visible tap away", owner 2026-11-26); the switcher keeps them visible, so the long press is still never the only way. |
+| Show All Tabs (chip "All Tabs", beside New Tab) | the phone bar: where the switcher has something to show | ← same | ← | ← | ← | ← | `ControlRules.moreShowAllTabs`: the grabber's predicate, the swipe up's (principle 3). The phone bar's guaranteed way to the switcher that is neither a gesture nor the grabber's short band (lead, 2026-12-11). The tabs menu's words. Not where the bar has a Tabs button (the Duo, the top bar). |
 | Downloads | while the Downloads list has a row (running, or finished this launch or an earlier one while its file exists) | ← same | ← | ← | ← | ← | Subtitle "1 in progress" while one runs. Clear List empties it and the row goes. |
 | Reading List | shown | shown | shown | shown | shown | shown | Above the History row. Always there, like History: its empty state says how to fill it. Dims while the database opens. |
 | History, Favorites, Settings | shown | shown | shown | shown | shown | shown | Dim only in the first moments while the database opens. History opens in the side pane where the pane can show, a sheet elsewhere. |
@@ -892,7 +913,8 @@ apply only to what it leaves open.
 ## 8. State matrix
 
 Rows are states, columns are controls. Cells use the terms in section 2. A state not listed
-combines its base state with the rows that modify it (for example, private + loading).
+combines its base state with the rows that modify it (for example, private + loading). On the
+phone bar the Tabs slot column is the grabber (§3), with the page sheet's Show All Tabs beside it.
 
 | State | Back | Fwd | Tabs slot | New Tab | More | Swipe up | Bar swipe | New Tab card | Pull to refresh, the pill's Reload | Progress | Start screen |
 |---|---|---|---|---|---|---|---|---|---|---|---|

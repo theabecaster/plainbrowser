@@ -14,11 +14,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the redesign ensure it is smooth at all times, look at git if you want or the lane that takes
   care of it to not make the same mistakes that caused the issue that was fixed, also don't regress
   the experience on the duo outer and inner screens or ipad (any other screen type)." In progress
-  on branch `phone-bar-plain`: Tabs leaves the phone bar (Back, the pill, Messages, More); a
-  grabber on the bar's top edge is the visible way to the switcher (tap, swipe up, hold for the
-  tabs menu); the page answers the swipe up from its first point; a quiet taught motion shows
-  the swipe a few times. The Duo's screens, iPad-size windows, the sidebar layouts and Start
-  are unchanged.
+  on branch `phone-bar-plain`: Tabs leaves the phone bar (Back, the pill, Messages, More), on
+  pages and Start; a grabber on the pill's top edge is the visible way to the switcher (tap,
+  swipe up, hold for the tabs menu), in a 20 pt band the page's inset leaves to the bar; the page
+  sheet gets Show All Tabs beside New Tab; the page answers the swipe up from its first points; a
+  quiet taught motion shows the swipe at most three times, never after a swipe. The Duo's
+  screens, regular iPad windows and the sidebar layouts are unchanged (docs/decisions.md, "The
+  phone bar's grabber").
 
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the

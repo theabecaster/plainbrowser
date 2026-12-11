@@ -163,8 +163,8 @@ struct BarMotionCheck {
     /// (the drawn rect is a frame behind its model): in those two frames only, a drawn rect on the
     /// bar's own curve (`setModels`, the models it set) at a progress strictly between this
     /// frame's sample and the last one's, every edge within half a point, is a model the bar set.
-    /// Never a model the probe sampled at any frame before the last (a bar drawn late), and
-    /// never at a turn (`turns`), where the path just taken lies between the two samples. The
+    /// Never where the bar retraces its path (`retraces`: a model sampled there, drawn late, lies
+    /// between the samples again), and never at a turn (`turns`), where the path just taken lies between the two samples. The
     /// cap on the frames that need it is the gesture's (`judge`). Returns the frames that fail
     /// (described, and their indices), and the frames the allowance passed.
     private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Set<Int>, failing: Set<Int>) {
@@ -175,15 +175,16 @@ struct BarMotionCheck {
             guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previousModel) > 1.5 else { continue }
             let late = index > 0 && s.time - frames[index - 1].time > 1.5 * tick
             let afterLate = index > 1 && frames[index - 1].time - frames[index - 2].time > 1.5 * tick
-            // A model the probe did sample, at any frame before the last, is a bar drawn late, never
-            // an unsampled one: after a turn the bar retraces its path, and every model it set there
-            // lies between the two samples again. A missed model that lands within half a point of
-            // one sampled before fails with it: the strict side.
-            let sampledBefore = index >= 2 && frames[..<(index - 1)].contains { Self.distance(s.drawn, $0.model) <= 0.5 }
+            // Never where the bar retraces its path: when a frame before the last sat at a progress
+            // strictly between the two samples, every model the probe sampled there, and every
+            // drawing of them (within the drawing's own 1.5 pt), lies between them again, and a bar
+            // drawn late replays one. A bar that moves one way never retraces: its older models all
+            // lie outside the span, off the curve between the two samples.
+            let retraces = Self.retraces(frames, at: index)
             // Nor at a turn: between two samples either side of a turn lies the path the bar just
             // took, every model it set there, so a bar drawn frames late would pass as one the
             // probe missed. A turn under a stall has no allowance: drawn as set, or it fails.
-            if late || afterLate, !sampledBefore, !Self.turns(frames, at: index), onCurve(s.drawn, between: frames[index - 1], and: s) {
+            if late || afterLate, !retraces, !Self.turns(frames, at: index), onCurve(s.drawn, between: frames[index - 1], and: s) {
                 relaxed.insert(index)
                 continue
             }
@@ -193,6 +194,14 @@ struct BarMotionCheck {
                                 s.model.minX, s.model.minY, s.model.width, s.model.height))
         }
         return (steps, relaxed, failing)
+    }
+
+    /// Whether a frame before the last sat at a progress strictly between the last sample's and
+    /// this one's: the bar is going back over a path it took.
+    private static func retraces(_ frames: [Sample], at index: Int) -> Bool {
+        guard index >= 2 else { return false }
+        let (low, high) = (min(frames[index - 1].progress, frames[index].progress), max(frames[index - 1].progress, frames[index].progress))
+        return frames[..<(index - 1)].contains { $0.progress > low + 0.000_1 && $0.progress < high - 0.000_1 }
     }
 
     /// Whether the bar's progress moves the other way from the last sample to this one than in

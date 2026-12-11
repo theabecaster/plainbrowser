@@ -120,26 +120,40 @@ struct BarMotionCheckTests {
         #expect(result.relaxed == 0)
     }
 
-    /// A turn after a stall, the late frame on the path the bar just took but on no model the
-    /// probe sampled: it fails. At a turn there is no allowance at all.
+    /// A turn after a stall, one frame after a one-frame move from rest, the late frame on the path
+    /// the bar just took: no sample lies between the two, so the bar retraces nothing the probe
+    /// saw, and only the turn rule holds it. It fails: at a turn there is no allowance at all.
     @Test func aPathModelAtATurnFails() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
-                      Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(3, 0.3, drawn: 44, model: 66),
-                      Self.frame(4, 0.4, drawn: 66, model: 88), Self.frame(7, 0, drawn: 33, model: 0)]
-        for k in 8...21 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+                      Self.frame(4, 0, drawn: 11, model: 0)]
+        for k in 5...21 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
         let result = Self.judged(frames)
-        #expect(result.steps.contains { $0.hasPrefix("frame 5: drawn") }, "\(result.steps)")
+        #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") }, "\(result.steps)")
         #expect(result.relaxed == 0)
     }
 
     /// A turn, then a stall on the way back, the late frame on the model sampled five frames
-    /// before (round 3's case): not at the turn itself, so only the rule on sampled models holds
-    /// it. It fails.
+    /// before (round 3's case): not at the turn itself, so the turn rule passes it; the bar
+    /// retraces its path there, so it fails.
     @Test func aStaleModelAfterATurnFails() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
                       Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(3, 0.3, drawn: 44, model: 66),
                       Self.frame(4, 0.4, drawn: 66, model: 88), Self.frame(5, 0.35, drawn: 88, model: 77),
                       Self.frame(8, 0, drawn: 22, model: 0)]
+        for k in 9...21 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 6: drawn") }, "\(result.steps)")
+        #expect(result.relaxed == 0)
+    }
+
+    /// Round 4's case: the bar drawn 0.6 pt off a model (within the drawing's 1.5 pt), then after a
+    /// turn and a stall that drawing replayed, 0.6 pt from the model sampled then, past the
+    /// half-point nearness test. The bar retraces its path there, so no allowance: it fails.
+    @Test func aReplayedDrawingAfterATurnFails() {
+        var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
+                      Self.frame(2, 0.2, drawn: 22.6, model: 44), Self.frame(3, 0.3, drawn: 44, model: 66),
+                      Self.frame(4, 0.4, drawn: 66, model: 88), Self.frame(5, 0.35, drawn: 88, model: 77),
+                      Self.frame(8, 0, drawn: 22.6, model: 0)]
         for k in 9...21 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
         let result = Self.judged(frames)
         #expect(result.steps.contains { $0.hasPrefix("frame 6: drawn") }, "\(result.steps)")

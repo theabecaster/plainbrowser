@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -160,7 +161,7 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "plain-server:", err)
 		return 1
 	}
-	if badDatabase && jsonWrite {
+	if badDatabase && slices.Contains(args, "--json") {
 		return fail(errors.New("--database needs a value"))
 	}
 	cfg, err := config.Load(getenv)
@@ -178,7 +179,12 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 	}
 	pool = opened
 	defer pool.Close()
-	var store bucket.Store = bucket.NewMemory(nil)
+	// The memory stand-in is for dev alone: elsewhere, with no bucket, every
+	// bucket call fails (closed), whatever the command and its flags.
+	var store bucket.Store = noBucket{}
+	if cfg.Env == "dev" {
+		store = bucket.NewMemory(nil)
+	}
 	if cfg.Bucket.Endpoint != "" {
 		if store, err = bucket.NewS3(bucket.S3Config{Endpoint: cfg.Bucket.Endpoint, Region: cfg.Bucket.Region, Bucket: cfg.Bucket.Name,
 			AccessKey: cfg.Bucket.AccessKey, SecretKey: cfg.Bucket.SecretKey, PathStyle: cfg.Bucket.PathStyle}); err != nil {
@@ -248,3 +254,20 @@ func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
 	}
 	return out
 }
+
+// noBucket is the bucket where none is configured outside dev: every call
+// fails, so nothing is ever written to a stand-in that is not there.
+type noBucket struct{}
+
+var errNoBucket = errors.New("no bucket is configured (PLAIN_BUCKET_*)")
+
+func (noBucket) Put(context.Context, string, []byte) error             { return errNoBucket }
+func (noBucket) Get(context.Context, string) ([]byte, error)           { return nil, errNoBucket }
+func (noBucket) Delete(context.Context, string) error                  { return errNoBucket }
+func (noBucket) List(context.Context, string) ([]bucket.Object, error) { return nil, errNoBucket }
+func (noBucket) Head(context.Context, string) (bucket.Info, error)     { return bucket.Info{}, errNoBucket }
+func (noBucket) Copy(context.Context, string, string) error            { return errNoBucket }
+func (noBucket) PresignPut(string, int64, []byte, time.Duration) (string, map[string]string, error) {
+	return "", nil, errNoBucket
+}
+func (noBucket) PresignGet(string, time.Duration) (string, error) { return "", errNoBucket }

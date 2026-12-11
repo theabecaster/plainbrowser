@@ -266,6 +266,9 @@ type opRun struct {
 	// (bindAccount), nil before.
 	claimID int64
 	account *ids.ID
+	// otherAccount: the claim is bound to another account (bindAccount
+	// refused); it is not this attempt's to end.
+	otherAccount bool
 }
 
 // claimIs names an attempt's claim whole, still pending: $1 to $5 are
@@ -371,6 +374,7 @@ func (e *Env) bindAccount(ctx context.Context, id ids.ID, who string) error {
 	var bound *ids.ID
 	err = e.Pool.QueryRow(ctx, `SELECT changed IS NULL, op_account FROM ops_log WHERE id = $1 AND op_id = $2`, r.claimID, r.token).Scan(&pending, &bound)
 	if err == nil && pending && bound != nil && *bound != id {
+		r.otherAccount = true
 		return coded("invalid", fmt.Sprintf("refused: the account the op was claimed for is no longer what %s names. Nothing changed", who))
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -401,7 +405,7 @@ func (e *Env) fence(ctx context.Context) error {
 	return nil
 }
 
-// abandonClaim ends a claim this run made, after a refusal, only while it
+// abandonClaim ends this attempt's claim (made or resumed), after a refusal, only while it
 // is pending and no attempt marked it op_bucket: under FOR UPDATE, so an
 // attempt's fence either comes first (and the claim stays pending) or
 // finds no pending claim (and leaves the bucket alone). The row stays, an
@@ -411,9 +415,12 @@ func (e *Env) fence(ctx context.Context) error {
 func (e *Env) abandonClaim(ctx context.Context) error {
 	r := e.op
 	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The claim named whole, pending and unmarked; its account is this
+		// attempt's, or this attempt bound none (then another attempt that
+		// bound it has not marked it, and its fence will find no claim).
 		var untouched bool
-		err := tx.QueryRow(ctx, `SELECT changed IS NULL AND op_bucket IS NOT TRUE FROM ops_log WHERE id = $1 AND op_id = $2 FOR UPDATE`,
-			r.claimID, r.token).Scan(&untouched)
+		err := tx.QueryRow(ctx, `SELECT op_bucket IS NOT TRUE FROM ops_log WHERE id = $1 AND op_id = $2 AND command = $3 AND op_args = $4
+			AND ($5::uuid IS NULL OR op_account = $5::uuid) AND changed IS NULL FOR UPDATE`, r.claimArgs()...).Scan(&untouched)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !untouched) {
 			return nil
 		}
@@ -689,8 +696,29 @@ func (e *Env) reconcile(ctx context.Context, token string, err error, r *opRun) 
 		}
 		return m
 	}
-	lookUp(ctx, e.Pool, token, m, r.bucket)
+	lookUp(ctx, e.Pool, token, m, r.bucket || ambiguous(err))
 	return m
+}
+
+// ambiguous reports whether err leaves open that the write committed: a
+// lost connection, a deadline, a server that ended the session, anything
+// but a refusal of the server's own text or an error the database reported
+// for a statement (whose transaction is then rolled back, by rule). With no
+// row found, such an error says "changed": null, never false: the commit
+// may still be landing.
+func ambiguous(err error) bool {
+	if code, _ := classify(err); code != "internal" {
+		return false
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		sev := pg.SeverityUnlocalized
+		if sev == "" {
+			sev = pg.Severity
+		}
+		return sev != "ERROR"
+	}
+	return true
 }
 
 func errorObject(token string, err error) map[string]any {
@@ -788,9 +816,10 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 			err = e.dispatch(ctx, pos, flags)
 		}
 		if err != nil {
-			if r.created {
+			if r.claim && !r.otherAccount && !e.SkipAbandon {
 				// When no attempt may have changed the bucket, the claim is
-				// abandoned (a failure here leaves it pending).
+				// abandoned, a resumed one too (a failure here leaves it
+				// pending).
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
 				_ = e.abandonClaim(dctx)

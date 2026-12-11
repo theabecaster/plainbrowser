@@ -89,6 +89,9 @@ type Env struct {
 	// BeforeFence, when set, is called right before each fence (a test
 	// seam).
 	BeforeFence func()
+	// SkipAbandon, when set, leaves a refused write's claim as it is, as a
+	// process that died would (a test seam).
+	SkipAbandon bool
 }
 
 // NeedsBucket reports whether a command always changes a banned/ object
@@ -96,7 +99,9 @@ type Env struct {
 // bucket. appeals reverse needs one only for a ban's decision, which it
 // learns after reading the decision (Env.NoBucket).
 func NeedsBucket(args []string) bool {
-	return len(args) > 0 && (args[0] == "ban" || args[0] == "unban")
+	// The command's words, wherever its flags are.
+	pos, _ := scan(args)
+	return len(pos) > 0 && (pos[0] == "ban" || pos[0] == "unban")
 }
 
 func (e *Env) operator() string {
@@ -236,7 +241,9 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	if JSONWrite(args) {
 		return e.runJSON(ctx, args)
 	}
-	pos, flags, err := parse(args)
+	// With --json anywhere, no flag's value starts with "--", for every
+	// command: a switch is never taken for a value.
+	pos, flags, err := parseArgs(args, slices.Contains(args, "--json"))
 	if err != nil {
 		return err
 	}
@@ -985,6 +992,11 @@ const (
 
 // ban is moderation 7.1.
 func (e *Env) ban(ctx context.Context, who string, flags map[string]string) error {
+	// Whatever the flag order (main checks too): a ban or an unban changes
+	// the bucket, and there is none.
+	if e.NoBucket {
+		return errors.New("ban and unban need the bucket (PLAIN_BUCKET_*). Nothing changed")
+	}
 	rule, err := strconv.Atoi(flags["rule"])
 	if err != nil || rule < 1 || rule > maxRule {
 		return errors.New("--rule <1-11> is needed")
@@ -1126,6 +1138,11 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 // unban is moderation 7.6, with the ban's decision (design §5): --rev
 // when the account has one, --mistake to retract it while nobody was told.
 func (e *Env) unban(ctx context.Context, who string, flags map[string]string) error {
+	// Whatever the flag order (main checks too): a ban or an unban changes
+	// the bucket, and there is none.
+	if e.NoBucket {
+		return errors.New("ban and unban need the bucket (PLAIN_BUCKET_*). Nothing changed")
+	}
 	// Before anything is read or changed (review 70): unban --mistake
 	// retracts a ban nobody was told of; there is no silent unban.
 	if flags["silent"] == "1" {

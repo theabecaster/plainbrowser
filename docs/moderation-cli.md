@@ -55,8 +55,8 @@ ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" b
   (`reports show`, `comments show`, `appeals show`) on the service's own database, with or
   without `--json`: who looked at what is part of the record. The others write nothing.
 - Flags: `--json`, `--silent` and `--mistake` take no value; every other flag takes one. A flag
-  given twice is refused (exit 1, nothing runs). With `--json` a value never starts with `--`
-  (`--database`'s included): `--note --json` is refused (`--note needs a value`), so a switch
+  given twice is refused (exit 1, nothing runs). With `--json` anywhere, for any command (a read
+  too), a value never starts with `--` (`--database`'s included): `--note --json` is refused (`--note needs a value`), so a switch
   is never taken for a value; free text that starts with `--` goes as `--note-b64` or
   `--reason-b64`. Without `--json` values are read as they always were.
 - Free text (a note, a reason) may be sent as base64url of UTF-8, padded or not:
@@ -508,7 +508,9 @@ Nothing changed` on stderr with exit 1. Every change below:
   never overwrites it. The same outcome again changes nothing (a retry after a lost answer). The
   close, the reporter's entry and the `ops_log` row are one transaction.
 - `appeals reverse` of a ban needs the bucket (`PLAIN_BUCKET_*`) where the command runs; of a
-  comment it does not. `ban` and `unban` always need it (refused before anything runs).
+  comment it does not. `ban` and `unban` always need it (refused before anything runs, whatever
+  the order of the words and flags). Only dev runs without one, on an in-memory stand-in; prod
+  never starts without `PLAIN_BUCKET_*`, and no stand-in is ever made outside dev.
 - `ban` with `--report` (a Messages report) takes rules 1 to 9; rules 10 and 11 are Site
   Comments rules (`docs/terms.md`). `ban` refuses `--silent` and `--mistake`.
 - Who decides is `PLAIN_OPERATOR` where the command runs (default `owner`), recorded on every
@@ -550,7 +552,8 @@ the command prints and behaves exactly as above.
   the claim (committed) once the command resolves it, before any bucket change; a resume whose
   handle now names another account is refused `invalid` (`the account the op was claimed for is
   no longer what @handle names`) and the claim stays pending. A claim row is never deleted. A
-  refusal after the claim abandons it, only when it is pending and no attempt marked it: the row
+  refusal after the claim, a resumed one's too, abandons it, only when it is pending and no
+  attempt marked it: the row
   becomes an `ops cancel` row, `changed` false, note `abandoned: <command>`. `log --op` says
   `cancelled`, rightly: the missing mark proves no attempt touched the bucket, and the write's
   database change never committed. Its token is used up: a later write with it gets `op_used`
@@ -626,7 +629,9 @@ same op, or a failure after the commit), the object says so: `log_id` is that ro
 "nothing happened" from `changed: false` alone when `log_id` is there; `log --op` gives the row.
 `changed` is null when what stands is not known: the token's row is pending (`ban`, `unban` or
 `appeals reverse` changed the bucket and then the database failed: send it again with its token
-to resume it), the bucket changed with no row to say so, or the look-up itself failed. A failure
+to resume it), the bucket changed with no row to say so, the error leaves open whether the
+write committed (a lost connection or answer, a deadline, a session the server ended: the commit
+may still be landing), or the look-up itself failed. A failure
 before the command ran (configuration, database, bucket) looks the row up when the database
 opened, and says null when it did not. Otherwise, with no row, `changed` is false: nothing
 changed.

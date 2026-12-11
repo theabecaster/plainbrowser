@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"plainbrowser.com/server/internal/ops"
@@ -339,7 +340,9 @@ func TestOpClaimIdentity(t *testing.T) {
 	token := e.tok("abc")
 	args := withOp([]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, token)
 	atFence, goOn := make(chan struct{}), make(chan struct{})
-	bDone := make(chan string)
+	bDone := make(chan string, 1)
+	var release sync.Once
+	defer release.Do(func() { close(goOn) })
 	out, err := e.runEnv(func(env *ops.Env) {
 		env.AfterClaim = func() error {
 			if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
@@ -367,7 +370,7 @@ func TestOpClaimIdentity(t *testing.T) {
 	if e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: ban" {
 		t.Fatal("A did not abandon its claim")
 	}
-	close(goOn)
+	release.Do(func() { close(goOn) })
 	if m := decode(t, <-bDone); m["code"] != "op_used" {
 		t.Fatalf("B: %v", m)
 	}
@@ -408,5 +411,98 @@ func TestOpClaimBindsTheAccount(t *testing.T) {
 	}
 	if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || op_account::text FROM ops_log WHERE op_id = $1`, token) != "pending "+ana.id.String() {
 		t.Fatal("the claim")
+	}
+}
+
+// A commit whose answer is lost (the session ends during COMMIT) leaves
+// open whether it landed: "changed": null, never false, though no row is
+// found.
+func TestOpAmbiguousCommit(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "x")
+	token := e.tok("lostcommit")
+	e.exec(`CREATE FUNCTION test_die() RETURNS trigger AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NULL; END $$ LANGUAGE plpgsql`)
+	e.exec(`CREATE CONSTRAINT TRIGGER test_die AFTER INSERT ON ops_log DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+		WHEN (NEW.op_id = '` + token + `') EXECUTE FUNCTION test_die()`)
+	out, err := e.runOps(nil, "comments", "hold", c.String(), "--account", "@ana", "--json", "--op", token)
+	e.exec(`DROP TRIGGER test_die ON ops_log`)
+	e.exec(`DROP FUNCTION test_die()`)
+	m := decode(t, out)
+	if !errors.Is(err, ops.ErrReported) || m["code"] != "internal" || m["changed"] != nil || m["log_id"] != nil {
+		t.Fatalf("a lost commit: %v %s", err, out)
+	}
+	if e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 0 || e.state(c) != "visible" {
+		t.Fatal("the commit landed after all")
+	}
+}
+
+// A resume refused before the bucket (its revision went stale while the
+// op was pending) abandons the claim: no attempt touched the bucket.
+func TestOpRefusedResumeAbandons(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	token := e.tok("deadclaim")
+	args := withOp([]string{"unban", "@ana", "--rev", e.banRev(ana)}, token)
+	// The first attempt dies right after its claim.
+	out, _ := e.runEnv(func(env *ops.Env) {
+		env.SkipAbandon = true
+		env.AfterClaim = func() error { return errors.New("refused: the process died. Nothing changed") }
+	}, args...)
+	if m := decode(t, out); m["changed"] != nil {
+		t.Fatalf("the dead attempt: %s", out)
+	}
+	e.mustOps("unban", "@ana", "--rev", e.banRev(ana))
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account", "--rev", e.banRev(ana))
+	if m := e.opsJSON(args...); m["code"] != "stale_rev" || m["changed"] != false {
+		t.Fatalf("the resume: %v", m)
+	}
+	if e.str(`SELECT command || ' ' || note || ' ' || changed::text FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: unban false" {
+		t.Fatal("the refused resume left its claim")
+	}
+	if l := decode(t, e.mustOps("log", "--op", token, "--json")); l["status"] != "cancelled" {
+		t.Fatalf("log --op: %v", l)
+	}
+	if m := e.opsJSON(args...); m["code"] != "op_used" {
+		t.Fatalf("a rerun: %v", m)
+	}
+}
+
+// With no bucket, a ban or an unban is refused whatever the flag order, in
+// both modes, and nothing changes; --json makes every command's values
+// strict, a read's too.
+func TestNoBucketWhateverTheFlagOrder(t *testing.T) {
+	if !ops.NeedsBucket([]string{"--json", "ban", "@a"}) || !ops.NeedsBucket([]string{"--rule", "3", "unban", "@a"}) || ops.NeedsBucket([]string{"--note", "ban", "log"}) {
+		t.Fatal("NeedsBucket")
+	}
+	e := newEnv(t)
+	ana := e.user("ana")
+	noBucket := func(env *ops.Env) { env.NoBucket = true }
+	before := e.world()
+	for _, args := range [][]string{
+		{"--json", "--op", e.tok("nobucket1"), "--rule", "3", "ban", "@ana", "--reason", "account"},
+		{"--rule", "3", "--reason", "account", "ban", "@ana"},
+		{"--json", "--op", e.tok("nobucket2"), "unban", "@ana"},
+		{"unban", "@ana"},
+	} {
+		out, err := e.runEnv(noBucket, args...)
+		if args[0] == "--json" {
+			if m := decode(t, out); !errors.Is(err, ops.ErrReported) || m["code"] != "refused" || m["changed"] != false {
+				t.Fatalf("%v: %v %s", args, err, out)
+			}
+			e.exec(`DELETE FROM ops_log WHERE op_id = $1`, args[2])
+		} else if err == nil || !strings.Contains(err.Error(), "need the bucket") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if e.world() != before || e.bucket.Has("banned/"+ana.id.String()+".json") {
+		t.Fatal("a ban without a bucket changed something")
+	}
+	if _, err := e.ops("capabilities", "--note", "--json"); err == nil || err.Error() != "--note needs a value" {
+		t.Fatalf("a read with --json: %v", err)
+	}
+	if _, err := e.ops("capabilities", "--json"); err != nil {
+		t.Fatalf("capabilities: %v", err)
 	}
 }

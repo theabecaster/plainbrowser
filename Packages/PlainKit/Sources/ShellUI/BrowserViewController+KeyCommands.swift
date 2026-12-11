@@ -271,15 +271,23 @@ extension BrowserViewController {
                   !isEditingAddress else { return }
             let holder = KeyFocusProbe.current()
             guard holder == nil || holder === self else { return }
-            if GCKeyboard.coalesced != nil, !isShowingGallery, !messagesOwnsTheKeys, !isShowingPostViewer,
-               let tab = currentTab,
-               !session.tabs.isEmpty(tab.id), !tab.showsPostFrame,
+            if GCKeyboard.coalesced != nil, pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
                 return
             }
             becomeFirstResponder()
         }
+    }
+
+    /// Nothing over the focused page: the one test of whether a key may reach it
+    /// (`claimKeyFocusIfFree`). Over it can be the switcher, Messages (its surface, Back's zoom
+    /// into a chat), a post's viewer, or Post View (the post over the page it was tapped on,
+    /// which stays attached). The side pane with the whole width, or over a split's second
+    /// half, keeps the page out of sight by the state rules' design: that case belongs to the
+    /// "Show the page" follow-up (docs/feedback.md), not here.
+    var pageIsInSight: Bool {
+        !isShowingGallery && !messagesOwnsTheKeys && !isShowingPostViewer && currentTab?.showsPostFrame != true
     }
 
     /// Messages has taken the window (its full-window surface, or Back's zoom into a chat), or a

@@ -167,6 +167,17 @@ type Team struct {
 	// Secret is PLAIN_TEAM_SECRET decoded: 32 random bytes, base64url, the
 	// bot's sign-in (POST /v1/auth/team). Nil: that sign-in is off.
 	Secret []byte
+	// Processors are PLAIN_TEAM_AI_PROCESSOR_<PROVIDER> (team_ai.go): the
+	// company that processes the questions for each cloud provider, as the
+	// consent card says it ("Processed by <name>.", App Review 5.1.2(i)).
+	// A provider with no name never gets cloud answers.
+	Processors map[string]string
+	// OffStorefronts is PLAIN_TEAM_AI_OFF_STOREFRONTS: the App Store
+	// storefronts (ISO 3166-1 alpha-3) whose people get no cloud answers.
+	// Unset: the EU and EEA (OffStorefrontsDefault); "none": no storefront.
+	// A request that names no storefront always gets none.
+	OffStorefronts        map[string]bool
+	OffStorefrontsDefault bool
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is
@@ -613,6 +624,7 @@ func loadTeam(get Getenv) (Team, []string) {
 	if t.Account == ids.Nil && (t.Signup || t.Secret != nil) {
 		errs = append(errs, "PLAIN_TEAM_SIGNUP and PLAIN_TEAM_SECRET need PLAIN_TEAM_ACCOUNT")
 	}
+	errs = append(errs, loadTeamAI(get, &t)...)
 	return t, errs
 }
 

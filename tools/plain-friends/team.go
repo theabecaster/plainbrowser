@@ -67,6 +67,10 @@ type TeamConfig struct {
 	// chat (team_chats.go). Off (the default) keeps no reading log, refuses
 	// the chats commands and tells the app nothing new.
 	ChatRead bool
+	// OffStorefronts is PLAIN_TEAM_AI_OFF_STOREFRONTS (team_storefront.go):
+	// the App Store storefronts whose questions never reach the model. A
+	// question that names no storefront never does either.
+	OffStorefronts map[string]bool
 }
 
 // The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the
@@ -422,6 +426,10 @@ type teamQBody struct {
 	Eval json.RawMessage `json:"eval"`
 	// Can lists the cards the asking build can show ("device").
 	Can []string `json:"can"`
+	// Storefront is the app's App Store storefront (ISO 3166-1 alpha-3):
+	// a listed, missing or malformed one never reaches the model
+	// (team_storefront.go).
+	Storefront string `json:"storefront"`
 }
 
 // teamDeviceBody is Share (every detail) or Not Now (declined) on a device
@@ -478,6 +486,8 @@ type teamConsentBody struct {
 	CardV    *int64 `json:"card_v"`
 	State    string `json:"state"`
 	Epoch    *int64 `json:"epoch"`
+	// Storefront as in team_q; "" from a build before the gate.
+	Storefront *string `json:"storefront"`
 }
 
 // scalars counts Unicode scalars after the display cleaning (protocol §9).
@@ -586,6 +596,16 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 			}
 		}
 		return nil // the app answers from its own help
+	}
+	// The EU gate (team_storefront.go): a listed storefront, or none (an
+	// older build), never reaches the model. The app answers from its help.
+	if !storefrontOpen(t.cfg.OffStorefronts, q.Storefront) {
+		if eval != nil {
+			if err := t.traceAlone(in, q.ID, eval, "storefront"); err != nil {
+				return t.fail(f, "team_q", err)
+			}
+		}
+		return nil
 	}
 	key := "answer-" + q.ID
 	if t.hasOutbox(key) || t.count(`SELECT count(*) FROM questions WHERE id = ?`, q.ID) > 0 {
@@ -718,6 +738,12 @@ func (t *Team) onConsent(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	if t.ai == nil {
 		return nil
+	}
+	// A yes from a storefront on the EU gate's list is not kept: the app
+	// shows no card there. A withdrawal always is, and so is a yes from a
+	// build that sends no storefront (its questions are gated anyway).
+	if c.State == "yes" && c.Storefront != nil && !storefrontOpen(t.cfg.OffStorefronts, *c.Storefront) {
+		return skip("team_consent: a storefront with no cloud answers")
 	}
 	if err := t.ai.SetConsent(ctx, in.Header.SenderAccount.String(),
 		AssistConsent{Provider: c.Provider, State: c.State, CardV: *c.CardV, Epoch: *c.Epoch}); err != nil {

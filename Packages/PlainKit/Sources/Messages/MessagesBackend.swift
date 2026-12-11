@@ -197,13 +197,14 @@ protocol MessagesBackend: Sendable {
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState]
     /// Plain Team's pinned account key (base64url), nil before it is known.
     func plainTeamAccountKey() async -> String?
-    /// The cloud provider while the server lets cloud answers run, else nil.
-    func teamAssistProvider() async -> String?
+    /// The cloud provider and its processor while the server lets cloud answers run for this
+    /// storefront, else nil.
+    func teamAssist(storefront: String?) async -> TeamAssistOffer?
 }
 
 extension MessagesBackend {
     func sendTeamBody(_ body: Data, conversationID: String, clientID: String?) async throws -> String { throw MessagesError.notAllowed }
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { [:] }
     func plainTeamAccountKey() async -> String? { nil }
-    func teamAssistProvider() async -> String? { nil }
+    func teamAssist(storefront: String?) async -> TeamAssistOffer? { nil }
 }

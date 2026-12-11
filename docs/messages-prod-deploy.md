@@ -463,6 +463,19 @@ shut (step 9), it never calls a provider.
 | `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
 | `PLAIN_TEAM_EMBED_DIR` | Unset on both: article vectors are cached beside the database (`/data`, the volume). Set it only to move the cache |
 | `PLAIN_TEAM_EVAL_GRADER_SMOKE`, `PLAIN_TEAM_EVAL_GRADER_RELEASE` | Production: unset. The dev service: unset (`gpt-6-luna` and `gpt-6.1-terra`); a model with no price in `assist/prices.go` is refused |
+| `PLAIN_TEAM_AI_OFF_STOREFRONTS` | The EU gate (design §10.7): App Store storefronts (ISO 3166-1 alpha-3, comma-separated) whose questions never reach the model. Unset: the EU's 27, Iceland, Liechtenstein and Norway. `none`: no storefront. A question with no storefront (a build from before the gate) never reaches the model either. Set it the same as on `plain-server`. Dev: _(lead)_. Production: _(lead)_ |
+
+   On **`plain-server`**, for Plain Team's cloud answers (`GET /v1/account/status`, `team_assist`):
+
+| Variable | Value |
+|---|---|
+| `PLAIN_TEAM_AI_PROCESSOR_OPENAI`, `PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC`, `PLAIN_TEAM_AI_PROCESSOR_GEMINI` | The company that processes the questions for that provider, as the consent card shows it: "Processed by <company>." (App Review 5.1.2(i)). One line, at most 64 characters, the same company the Privacy Policy names. Not a secret. A provider with no name never gets cloud answers: `team assist on --provider` refuses it, and `team_assist` answers `articles`. Set at least the one the bot's `PLAIN_TEAM_AI_PROVIDER` names. Dev: _(lead)_. Production: _(lead)_ |
+| `PLAIN_TEAM_AI_OFF_STOREFRONTS` | As on `plain-team` above, the same value: `team_assist` answers `articles` to a listed storefront, a malformed one or none. Dev: _(lead)_. Production: _(lead)_ |
+
+   `plain-server check-config` prints a `plain team:` line when `PLAIN_TEAM_ACCOUNT` is set: which
+   providers have a processor name, and how many storefronts get no cloud answers; with no name at
+   all it says `warning`. `plain-server team status` flags a switch that is on for a provider with
+   no name.
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,

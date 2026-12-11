@@ -13,7 +13,7 @@ import Testing
     func make(_ recorder: Recorder, entries: [TeamEntry] = [], logURL: URL? = nil) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: logURL, entries: entries, helpData: { TeamChatTests.data() }
+            logURL: logURL, entries: entries, storefront: { "USA" }, helpData: { TeamChatTests.data() }
         )
         await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat

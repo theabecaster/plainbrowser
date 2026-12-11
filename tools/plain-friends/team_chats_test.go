@@ -29,7 +29,7 @@ func logBody(id, q, a string, at int64) string {
 }
 
 func loggedQuestion(id, text string, exp int64, log bool) string {
-	b := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
+	b := fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
 	if log {
 		b += `,"log":true`
 	}
@@ -521,7 +521,7 @@ func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 	fx.team.ai = assistAdapter{s}
 	asked := func(text string, epoch int64) {
 		id := proto.NewV4().String()
-		body := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":%d,"expires":%d,"log":true}`,
+		body := fmt.Sprintf(`{"t":"team_q","v":1,"storefront":"USA","id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":%d,"expires":%d,"log":true}`,
 			id, text, epoch, fx.clock.now().Add(5*time.Second).Unix())
 		if err := fx.deliver(p, body); err != nil {
 			t.Fatal(err)

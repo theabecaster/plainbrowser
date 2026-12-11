@@ -140,6 +140,9 @@ nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     /// The person's entries of those questions, in the same order; nil for one asked before
     /// askers were kept (and the whole list absent in older logs).
     public var askers: [UUID?]?
+    /// The company that processes the questions, as the server named it when the card was made:
+    /// the card's one "Processed by <company>." line. Nil on cards from before the line.
+    public var processor: String?
 
     /// Every question the card holds, in the order asked.
     var questions: [String] { ([question] + (later ?? [])).filter { !$0.isEmpty } }
@@ -173,8 +176,9 @@ nonisolated public struct TeamConsent: Codable, Hashable, Sendable {
 public protocol TeamChatTransport: AnyObject {
     /// Plain Team's key is the shipped one (§6.2): only then does anything go to it.
     func isTrusted() async -> Bool
-    /// The cloud provider while the server lets cloud answers run, else nil (§8.6).
-    func assistProvider() async -> String?
+    /// The cloud provider and its processor while the server lets cloud answers run for this App
+    /// Store storefront, else nil (§8.6, §10.7).
+    func assistOffer(storefront: String?) async -> TeamAssistOffer?
     /// Queues a typed body for Plain Team under `clientID` (the same id twice is one item);
     /// returns its client id. `stillWanted` is asked right before it is queued: false sends nothing.
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String
@@ -251,7 +255,15 @@ public final class TeamChat {
     public private(set) var answersWithAI = false
     /// The provider the server offers now, when cloud answers can run.
     public private(set) var provider: String?
+    /// The company that processes the questions for `provider`, as the server names it; set only
+    /// with `provider` (no name, no cloud answers).
+    public private(set) var processor: String?
     public private(set) var consent: TeamConsent?
+
+    /// AI Answers shows in the chat's Info: once the person answered the card (§10.5), and only
+    /// while the server offers cloud answers. Not in a storefront with none (the EU gate, §10.7),
+    /// with no processor name, or with the switch off: there On could show no card.
+    public var showsAIAnswers: Bool { consent != nil && provider != nil }
 
     /// "Automatic answers", or "Answers with AI" once cloud answers run for this person (§2.1).
     public var label: String { answersWithAI ? TeamWording.answersWithAI : TeamWording.automaticAnswers }
@@ -276,6 +288,10 @@ public final class TeamChat {
     /// go gives back its own place, never another's.
     @ObservationIgnored private var reserved: [String: Date] = [:]
     @ObservationIgnored private var lastAssistCheck: Date?
+    /// The App Store storefront as last read (the EU gate, §10.7), sent with the switch's read, each
+    /// question and each consent word. Nil until read, or when StoreKit has none.
+    @ObservationIgnored private var storefront: String?
+    @ObservationIgnored private let readStorefront: @Sendable () async -> String?
     /// The log on disk has been read: nothing is written before, so nothing is lost (asks that
     /// come first wait for it).
     @ObservationIgnored private var loaded: Task<Void, Never>?
@@ -298,10 +314,13 @@ public final class TeamChat {
     ///   - consent: the person's answer to the consent card when there is no log to read it from
     ///     (fixtures).
     ///   - model: the model a device card shows; this device's by default (`TeamDeviceModels`).
+    ///   - storefront: reads the App Store storefront; StoreKit's by default (`TeamStorefront`).
     public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
                 entries: [TeamEntry] = [], consent: TeamConsent? = nil, model: String = TeamDeviceModels.current(),
+                storefront: @escaping @Sendable () async -> String? = { await TeamStorefront.current() },
                 helpData: @escaping @Sendable () -> Data?) {
         self.conversation = conversation
+        self.readStorefront = storefront
         self.transport = transport
         self.facts = facts
         self.model = model
@@ -387,9 +406,13 @@ public final class TeamChat {
         if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
             lastAssistCheck = Date()
             // The app never names the provider (owner, 2026-12-10): its id only ties the person's
-            // answer to it, so a new provider asks again. The server picks it; the privacy policy
-            // names it.
-            provider = await transport.assistProvider().flatMap { $0.isEmpty ? nil : $0 }
+            // answer to it, so a new provider asks again. The server picks it, and names the company
+            // that processes the questions for the card's one line; with no name it offers nothing.
+            // The storefront goes with the read: a listed one gets no offer (the EU gate, §10.7).
+            storefront = await readStorefront()
+            let offer = await transport.assistOffer(storefront: storefront)
+            provider = offer?.provider
+            processor = offer?.processor
         }
         answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
         refreshes += 1
@@ -443,6 +466,7 @@ public final class TeamChat {
                     } else {
                         var card = TeamConsentCard(provider: provider, question: text)
                         card.askers = [asker]
+                        card.processor = processor
                         append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: card))
                     }
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "consent")
@@ -560,7 +584,7 @@ public final class TeamChat {
         // This build shows the device card: Plain Team may ask for the details (§2).
         let body = TeamBodies.question(
             id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
-            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker), can: [TeamAnswer.deviceKind]
+            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker), can: [TeamAnswer.deviceKind], storefront: storefront
         )
         let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
             guard let self else { return false }
@@ -700,7 +724,8 @@ public final class TeamChat {
         save()
         let sent = Task {
             _ = try? await sendNow(TeamBodies.consent(
-                provider: card.provider, cardVersion: FixedChoices.teamConsentCardVersion, state: yes ? .yes : .no, epoch: epoch
+                provider: card.provider, cardVersion: FixedChoices.teamConsentCardVersion, state: yes ? .yes : .no, epoch: epoch,
+                storefront: storefront
             ))
         }
         // No Thanks: from the phone at once; nothing waits for the network.
@@ -783,7 +808,9 @@ public final class TeamChat {
             guard let provider, isTrusted else { return nil }
             // One open card at a time: the open one is shown, or a new one.
             if let open = entries.last(where: { $0.consent != nil && $0.consent?.answer == nil }) { return open.id }
-            let card = TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: ""))
+            let card = TeamEntry(
+                role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: "", processor: processor)
+            )
             append(card)
             return card.id
         }
@@ -793,7 +820,12 @@ public final class TeamChat {
         answersWithAI = false
         for id in Array(waiting.keys) { giveUp(id) }
         save()
-        Task { _ = try? await sendNow(TeamBodies.consent(provider: current.provider, cardVersion: current.cardVersion, state: .off, epoch: epoch)) }
+        let storefront = storefront
+        Task {
+            _ = try? await sendNow(TeamBodies.consent(
+                provider: current.provider, cardVersion: current.cardVersion, state: .off, epoch: epoch, storefront: storefront
+            ))
+        }
         return nil
     }
 
@@ -1197,5 +1229,17 @@ nonisolated public enum TeamWording {
     public static let consentBody = "Plain's AI here. OK if I read your question and the last day of this chat?"
     /// The small link under `consentBody`: the words that open the privacy policy.
     public static let consentLink = "Privacy Policy"
+    /// The consent card's one small grey line under the link, naming the company that processes
+    /// the questions (owner, 2026-12-10; App Review 5.1.2(i)). The company is the server's
+    /// (`team_ai_processor`), so a new one needs no release; the app holds only these templates and
+    /// never a company's name (scripts/provider-name-lint.py allows this line and nothing else).
+    /// The card is in English, as the app is, so it uses the English one.
+    public static let processedByTemplate = "Processed by %@."
+    public static let processedByTemplateES = "Procesado por %@."
+
+    /// The line for `company`, in English unless `lang` is `es`.
+    public static func processedBy(_ company: String, lang: String = "en") -> String {
+        (lang == "es" ? processedByTemplateES : processedByTemplate).replacingOccurrences(of: "%@", with: company)
+    }
 
 }

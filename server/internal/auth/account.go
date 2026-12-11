@@ -64,15 +64,18 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 		}
 	}
 	// team_assist is Plain Team's kill switch (team.go); the app reads it
-	// when the help chat opens. team_ai_provider is the provider's id, only
-	// while team_assist is on: the app ties the person's yes to it, so a new
-	// provider asks again. The app never shows it; the privacy policy names
-	// the provider (owner, 2026-12-10).
+	// when the help chat opens, with its App Store storefront in
+	// ?storefront= (the EU gate, TeamAssistFor). team_ai_provider is the
+	// provider's id, only while team_assist is on: the app ties the person's
+	// yes to it, so a new provider asks again, and never shows it.
+	// team_ai_processor is the company the consent card names in its one
+	// "Processed by <name>." line (owner, 2026-12-10), also only while on.
 	out := map[string]any{"state": "active"}
-	assist, provider := TeamAssist(r.Context(), s.Pool)
+	assist, provider, processor := s.TeamAssistFor(r.Context(), r.URL.Query().Get("storefront"))
 	out["team_assist"] = assist
 	if provider != "" {
 		out["team_ai_provider"] = provider
+		out["team_ai_processor"] = processor
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil

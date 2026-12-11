@@ -55,6 +55,14 @@ extension FixedChoices {
     /// How often the chat reads `team_assist` from the account status (§8.6): the kill switch
     /// needs no release, and an hour is quick enough for a switch nobody expects to flip daily.
     public static let teamAssistCheckInterval: TimeInterval = 3600
+    /// The longest processor name the consent card shows ("Processed by <company>."): a company's
+    /// name on one small line. The server refuses a longer one (config ProcessorNameMax); the app
+    /// treats one as no name at all, so the card never shows.
+    public static let teamProcessorNameMaxScalars = 64
+    /// How long the chat waits for the App Store storefront (the EU gate, design §10.7). StoreKit
+    /// answers from its cache at once; with no App Store account it may never answer, and then the
+    /// chat goes on without one, which the server and Plain Team read as no cloud answers.
+    public static let teamStorefrontReadTimeout: TimeInterval = 2
 
     // MARK: Layer 1's decision (§4.3, §18); mirrored in scripts/help-eval.py.
 

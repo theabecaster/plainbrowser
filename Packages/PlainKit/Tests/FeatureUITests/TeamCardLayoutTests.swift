@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import MessagesCore
 import Testing
 import UIKit
@@ -60,12 +61,15 @@ import UIKit
                     cards.append(card)
                 }
                 for answer in [nil, TeamConsentCard.Answer.yes, .no] {
-                    let card = TeamCardView()
-                    card.configure(
-                        ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "openai", question: "q", answer: answer), isLocal: true),
-                        width: width, fonts: fonts, places: nil
-                    )
-                    cards.append(card)
+                    for processor in [nil, Self.longProcessor] as [String?] {
+                        let card = TeamCardView()
+                        card.configure(
+                            ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "openai", question: "q", answer: answer, processor: processor),
+                                         isLocal: true),
+                            width: width, fonts: fonts, places: nil
+                        )
+                        cards.append(card)
+                    }
                 }
                 let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPad Pro 12.9-inch (6th generation)",
                                                  device: "tablet", lang: "es")
@@ -98,9 +102,8 @@ import UIKit
             let fonts = ChatFonts(category: category)
             for width in widths {
                 let where_ = "\(category.rawValue), \(width)"
-                let card = TeamCardView()
-                card.configure(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
-                               width: width, fonts: fonts, places: nil)
+                let card = Self.sized(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
+                                      width: width, fonts: fonts)
                 let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
                 let body = try #require(card.controls.first as? UILabel)
                 #expect(card.controls.firstIndex { $0 === link } == 1, "after the words, before the buttons: \(where_)")
@@ -115,6 +118,61 @@ import UIKit
                 card.onAction = { asked = $0 }
                 link.sendActions(for: .touchUpInside)
                 #expect(asked == .privacy)
+            }
+        }
+    }
+
+    /// A card view as a message cell places it: as wide as the text, as tall as
+    /// `TeamCardMetrics.height` says (ChatMeasurer's `teamCard` frame). A bare `TeamCardView()` is
+    /// zero by zero: `configure` places the parts and never sizes the view, so nothing is "inside"
+    /// it. Every card it holds ends inside that height.
+    static func sized(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts) -> TeamCardView {
+        let card = TeamCardView(frame: CGRect(x: 0, y: 0, width: width, height: TeamCardMetrics.height(mark, width: width, fonts: fonts)))
+        card.configure(mark, width: width, fonts: fonts, places: nil)
+        for part in card.subviews where !part.isHidden {
+            #expect(part.frame.maxY <= card.bounds.maxY + 0.5, "a card ends below the measured height: \(part.frame) in \(card.bounds)")
+        }
+        return card
+    }
+
+    /// A made-up company as long as the server allows (64 characters): the line wraps, never cuts.
+    static let longProcessor = "Example Processing Company of the Northern Hemisphere Holding Co"
+
+    /// "Processed by <company>." (owner, 2026-12-10): one small grey line right under the Privacy
+    /// Policy link, in the link's type, above the buttons, at every size and width; VoiceOver reads
+    /// it after the link. A card with no company has no line and no room for one.
+    @Test func theConsentCardNamesTheProcessorUnderTheLink() throws {
+        #expect(Self.longProcessor.count == 64)
+        for category in sizes {
+            let fonts = ChatFonts(category: category)
+            for width in widths {
+                let where_ = "\(category.rawValue), \(width)"
+                for answer in [nil, TeamConsentCard.Answer.yes] {
+                    let card = Self.sized(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q", answer: answer,
+                                                                                                    processor: Self.longProcessor), isLocal: true),
+                                          width: width, fonts: fonts)
+                    let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
+                    let line = try #require(card.controls.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "team.consent.processor" },
+                                            "the line: \(where_)")
+                    #expect(line.text == "Processed by \(Self.longProcessor).")
+                    #expect(line.font == fonts.cardMeta && line.textColor == Palette.inkSecondary, "the link's type, grey: \(where_)")
+                    #expect(card.controls.firstIndex { $0 === line } == 2, "right after the link: \(where_)")
+                    let linkFrame = link.convert(link.bounds, to: card)
+                    let lineFrame = line.convert(line.bounds, to: card)
+                    #expect(lineFrame.minY >= linkFrame.maxY - 1 && lineFrame.minY <= linkFrame.maxY + TeamCardMetrics.gap, "under the link: \(where_)")
+                    #expect(card.bounds.insetBy(dx: -0.5, dy: -0.5).contains(lineFrame), "inside the card: \(where_)")
+                    let last = try #require(card.controls.last)
+                    #expect(lineFrame.maxY <= last.convert(last.bounds, to: card).minY, "above the buttons: \(where_)")
+                    let needed = line.sizeThatFits(CGSize(width: line.bounds.width, height: .greatestFiniteMagnitude))
+                    #expect(needed.height <= line.bounds.height + 1, "never cut: \(where_)")
+                }
+                let plain = TeamCardMetrics.consent(TeamConsentCard(provider: "p", question: "q"), width: width, fonts: fonts)
+                let named = TeamCardMetrics.consent(TeamConsentCard(provider: "p", question: "q", processor: "Example Co."), width: width, fonts: fonts)
+                #expect(plain.processor.height == 0 && plain.buttons.minY < named.buttons.minY, "no company, no line: \(where_)")
+                let card = TeamCardView()
+                card.configure(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
+                               width: width, fonts: fonts, places: nil)
+                #expect(!card.controls.contains { $0.accessibilityIdentifier == "team.consent.processor" }, "\(where_)")
             }
         }
     }

@@ -174,6 +174,14 @@ refuses a reply with those words too.
   and Perplexity where the search engine list is.
 - Plain Team's answer check reads the same list (`assist/provider_names.go`): a reply that names a
   provider its articles don't hold is refused.
+- The one exception is the consent card's line "Processed by <company>." (owner, 2026-12-10). The
+  company is the server's (`team_ai_processor`); the app holds only `TeamWording`'s two templates,
+  "Processed by %@." and "Procesado por %@.", once each in `TeamChat.swift`. The lint fails on any
+  other "Processed by" or "Procesado por" in what the app shows, so a typed company name cannot
+  hide in it. The made-up data takes the company from the launch arguments, as the app takes it
+  from the server: `-PlainTeamProcessor "Example Co."` (PlainTeamTests and PlainTeamCaptureTests
+  pass it). Without it the `team-ai` and `team-device` scenarios offer no cloud answers, as the
+  real server does with no name.
 
 ## Slow tests
 

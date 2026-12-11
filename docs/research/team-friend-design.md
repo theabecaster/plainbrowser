@@ -1303,6 +1303,19 @@ provider's name in the app").
   (Anthropic's two pages disagree), its transfer basis for EU users, and the legal basis for 13 to
   15 year olds in the EU (GDPR Article 8 lets member states set 13 to 16 for consent) are checked
   and written into the policy; until then the card's <N> is unknown, and it cannot be shown.
+- **The EU gate (built 2026-12-10, tfd-card-eu; docs/decisions.md):** until the lawyer answers,
+  no AI answers in the EU and EEA. The app reads its App Store storefront
+  (`Storefront.current.countryCode`, alpha-3; no permission) and sends it with the `team_assist`
+  read, each `team_q` and each `team_consent`. `PLAIN_TEAM_AI_OFF_STOREFRONTS` (plain-server and
+  plain-team; unset: the EU's 27, Iceland, Liechtenstein, Norway) makes `team_assist` answer
+  `articles` there, so no card and no AI Answers row; the bot never asks the model for a listed,
+  missing or malformed storefront, so older builds fail closed too. The UK is not on the list
+  unless the lawyer says so.
+- **Under 16 (later, not built):** if the lawyer's answer is "under 16 only", Apple's Declared Age
+  Range API could open AI answers to EU users 16 and over.
+- **Who processes the questions (App Review 5.1.2(i)):** the card's one small grey line under its
+  Privacy Policy link, "Processed by <company>.", the company from the server
+  (`PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`, `team_ai_processor`). No name, no card: `articles`.
 
 ### 10.8 Review notes, one line
 

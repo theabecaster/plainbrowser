@@ -82,8 +82,8 @@ final class PlainTeamTests: XCTestCase {
     }
 
     /// Cloud answers offered: the first question shows the consent card, which names no provider
-    /// with a small Privacy Policy link under it (owner, 2026-12-10); Sure sends it and the answer comes
-    /// back with its card.
+    /// with a small Privacy Policy link under it and the server's "Processed by" line under that
+    /// (owner, 2026-12-10); Sure sends it and the answer comes back with its card.
     func testTheConsentCardThenACloudAnswer() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -93,6 +93,10 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain's AI here. OK if I read")).firstMatch.exists,
                       "the card's words")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.exists, "the Privacy Policy link")
+        // Under the link, the company the server names, in the app's one template (owner, 2026-12-10).
+        let processor = app.staticTexts["team.consent.processor"].firstMatch
+        XCTAssertTrue(processor.exists, "the processor's line")
+        XCTAssertEqual(processor.label, "Processed by Example Co.")
         shot("team-consent")
         tapOnceStill(yes, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
@@ -148,7 +152,8 @@ final class PlainTeamTests: XCTestCase {
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"] + extra
+        // The made-up server's processor name: the app holds none of its own (owner, 2026-12-10).
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainTeamProcessor", "Example Co."] + extra
         app.launch()
         return app
     }

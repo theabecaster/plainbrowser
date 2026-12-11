@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -417,7 +418,7 @@ func TestJoinRegistrationsAtOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			r := e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 1, "commit": b64u(rnd(32))})
-			if r.Status == 200 {
+			if r.Status == http.StatusCreated {
 				ok.Add(1)
 			}
 		}()

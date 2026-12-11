@@ -249,13 +249,14 @@ locks the live paths take). The old build's `expire_reports` cannot delete a rep
 rests on: the new build moves that report's `hold_released_at` to 7 days before the decision's
 180-day cap, which the old query already honours, and puts it back once no decision needs the
 report. The old build's `reports hold <id> off` writes now over it: 0031's `report_kept` trigger
-(on `reports` and `comment_reports`, beside the id triggers and on the same locks; idle until
-0032's `report_keeps` exists) records that release, whatever its value, as the one put back and
+(on `reports` and `comment_reports`, beside the id triggers and on the same locks; `report_keeps`
+comes with 0031 too) records that release, whatever its value, as the one put back and
 keeps the later of it and the moved time (only the keep's own writes, marked in their
 transaction, pass unrecorded),
 so neither build's purge deletes the report while a decision rests on it. A ban the old build
 makes keeps its report from its own transaction: 0031's `sanctions_kept` trigger (on `sanctions`,
-on the same locks; idle until 0032's `report_keeps` exists) gives the report a keep and moves its
+on the same locks; from 0031's commit on, so a ban made while 0032 runs is not missed) gives the
+report a keep and moves its
 release time, so the old purge skips it, and the new build's purge and release of keeps leave it
 until the backfill gives the ban its decision, which holds the report. An appeal of a decision
 the old build changed is answered 409 `moved` until the backfill decides again, and an unseen

@@ -89,7 +89,7 @@ never removed within `v` 1.
 | `report_kind` | `reports show`, `close` and `hold` take `--kind message\|comment\|ai` (the `Report`'s `kind`), and refuse an id that names reports of two kinds without it. Send it always; without the capability (an older server) send none |
 | `target_rev` | `comments show --json` has `target_rev`, `account history --json` has `ban_rev`: a target's last decision's revision (0: never had one). A `comments hold` or `comments remove` with no active decision, and a `ban` of an account not banned now, pass it as `--rev` when it is above 0; without the capability (an older server) send none |
 | `incarnation` | `comments show` (and its `--json` `comment.incarnation`) gives the comment's incarnation token (a number the database gives each comment it inserts, which no other comment under any id has); `comments hold` and `remove` take `--incarnation <token>` and refuse (`the comment under this id is not the one you read`, nothing changed) when its author deleted it and posted again under the id since. Without the flag they act and warn on stderr; pass it always (it becomes required) |
-| `generation` | `account history` (and its `--json` `generation`) gives the account's generation token (the revision floor and the account's ban change count: it moves with every ban and unban, by either build, and when retention forgets the account's records); `ban`, `unban`, `invite hold\|release` and `moderators add\|remove` take `--generation <token>` and refuse (`the account is not as you read it`, nothing changed) a stale one. With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
+| `generation` | `account history` (and its `--json` `generation`) gives the account's generation token (the revision floor and the account's ban change count: it moves with every ban and unban, by either build, and when retention forgets the account's records, and never repeats; read with the state `account history` shows, before its other reads); `ban`, `unban`, `invite hold\|release` and `moderators add\|remove` take `--generation <token>` and refuse (`the account is not as you read it`, nothing changed) a stale one. With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -115,8 +115,8 @@ Report = {
   "state": "open" | "closed",
   "outcome": null | "no_action" | "banned" | "removed",
   "rev": 1,                         // the report's revision: pass as reports close --rev. It rises
-                                    // whenever its state or outcome changes (a close, or a comment
-                                    // move that closes it), by any build. One sequence serves every
+                                    // whenever its state, outcome or hold changes (a close, a comment
+                                    // move that closes it, reports hold), by any build. One sequence serves every
                                     // report, so no two share one (a report purged and sent again
                                     // under its id never takes the old one's)
   "received_at": "<time>",
@@ -399,7 +399,7 @@ Nothing changed` on stderr with exit 1. Every change below:
 | Command | Line | A repeat |
 |---|---|---|
 | `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
-| `reports hold <id> on\|off --reason <text> [--rev <n>]` | `hold on\|off` | sets the same; a stale `--rev` (a report purged and sent again under its id, or closed since) is refused. `off` on a report a decision still rests on keeps it until that decision's hold ends |
+| `reports hold <id> on\|off --reason <text> [--rev <n>]` | `hold on\|off` | `hold on\|off (already; nothing changed)` (exit 0, whatever `--rev`); otherwise a stale `--rev` (a report purged and sent again under its id, closed, or held or released since: every change of the hold moves `rev`) is refused. `off` on a report a decision still rests on keeps it until that decision's hold ends |
 | `comments hold <id> --account <a> [--rev <n>] [--incarnation <token>]` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
 | `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--incarnation <token>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
 | `comments restore <id> --account <a> [--rev <n>] [--incarnation <token>] [--mistake]` | `<id>: visible …` | refused: `it is visible` |

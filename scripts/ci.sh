@@ -209,7 +209,10 @@ note_flaky() {
 # as <lane>(ci). Fails when the log can't be read or the line written.
 record_tier2() {
   (( tier2 )) || return 0
-  [[ $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) == success ]] || return 0
+  # A failed lookup is a failure (the run is kept), not a run that did not pass.
+  local conclusion
+  conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] || return 1
+  [[ $conclusion == success ]] || return 0
   local log result=pass file
   log=$(gh run view $run -R $repo --log 2>/dev/null) && [[ -n $log ]] || return 1
   print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ flaky-id: / { f = 1 } END { exit !f }' && result=flaky

@@ -36,7 +36,8 @@ import UIKit
 
     /// The account the sheet's `ownAccountID` reports, changed by a test.
     final class Owner {
-        var id: String? = SiteCommentMentionFieldTests.me
+        var id: String?
+        init(_ id: String?) { self.id = id }
     }
 
     /// Answers from its settings, and keeps what it was asked.
@@ -669,7 +670,7 @@ import UIKit
             let comment = comment(mentioning: [mine, robinMention])
             client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
             let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
-            let owner = Owner()
+            let owner = Owner(Self.me)
             model.ownAccountID = { owner.id }
             await model.load()
             model.removeMyName(from: comment)

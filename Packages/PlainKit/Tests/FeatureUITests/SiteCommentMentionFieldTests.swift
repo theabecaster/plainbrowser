@@ -278,6 +278,65 @@ import UIKit
         #expect(model.stripHeight == full)
     }
 
+    /// Codex round 6, item 5: the friends or the daily counts change while the strip is open and
+    /// the text does not (only `@` typed). The strip follows at once: a friend blocked, removed or
+    /// at the daily limit leaves it, and with nobody left it closes; a friend eligible again comes
+    /// back. Nothing waits for another keystroke.
+    @Test func c6_5_theStripFollowsAFriendsChangeWithTheTextUnchanged() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(Set(field.strip.people.map(\.handle)) == ["robin", "leo"])
+
+        // Robin blocked: she leaves the open strip.
+        var friends = Self.friends
+        friends[0].isBlocked = true
+        let blocked = friends
+        model.mentionFriends = { blocked }
+        model.friendsChanged()
+        #expect(field.text == "hi @", "the text did not change")
+        #expect(field.mentions.isListShown, "Leo is still offered")
+        #expect(field.strip.people.map(\.handle) == ["leo"], "Robin left the strip without a keystroke")
+
+        // Leo reaches the daily limit (the counts are read off the main actor): the last one
+        // offered leaves, and the strip closes.
+        model.mentionCounts = { _, _ in [Self.leoID: FixedChoices.commentMentionsPerFriendPerDay] }
+        model.friendsChanged()
+        await until { !field.mentions.isListShown }
+        #expect(field.text == "hi @")
+        #expect(!field.mentions.isListShown, "nobody left to offer: the strip closed")
+        #expect(field.stripContainer.accessibilityElementsHidden, "and VoiceOver no longer reaches its rows")
+
+        // Robin unblocked: the strip opens again for the same `@`.
+        model.mentionFriends = { Self.friends }
+        model.friendsChanged()
+        await until { field.mentions.isListShown }
+        #expect(field.text == "hi @")
+        #expect(field.mentions.isListShown)
+        #expect(field.strip.people.map(\.handle) == ["robin"], "Leo is still at the limit")
+    }
+
+    /// Row 48, the strip as in a chat (design §5, "Accessibility"): as it arrives VoiceOver hears
+    /// how many people it offers; narrowing it says nothing more; a new arrival says it again.
+    @Test func row48_theStripSaysHowManyItOffersAsItArrives() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        var said: [String] = []
+        field.mentions.announce = { said.append($0) }
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(said == [MessagesWording.mentionPeople(2)], "Robin and Leo: 2 people")
+        type("r", in: field)
+        #expect(field.strip.people.map(\.handle) == ["robin"])
+        #expect(said.count == 1, "narrowing the open strip says nothing new")
+        type(" ", in: field)
+        #expect(!field.mentions.isListShown)
+        type("@le", in: field)
+        #expect(field.mentions.isListShown)
+        #expect(said == [MessagesWording.mentionPeople(2), MessagesWording.mentionPeople(1)], "a new arrival: 1 person")
+    }
+
     @Test func row10_aFriendAlreadyNamedIsNotOfferedAndASecondTokenBecomesTheirHandle() async {
         let (model, field, window) = await sheet()
         defer { window.isHidden = true; model.close() }
@@ -781,6 +840,101 @@ import UIKit
         let tappable = text.runs.compactMap { $0.link }.compactMap { SiteCommentText.mentionAccount($0) }
         #expect(tappable == [Self.me, Self.robinID], "each mention is a button")
         model.close()
+    }
+
+    /// Independent review round 3, row 48: the comment as VoiceOver reads it, from the row's own
+    /// accessibility elements. The username, then the words with each name in place (the menu's
+    /// items as that element's actions), then each mention as a button of its own; VoiceOver's
+    /// activation (a double tap) of a mention does what a tap does (design §1.5): someone else's
+    /// opens their person by account and @handle, one's own opens one's own Passport.
+    @Test func row48_aMentionIsAButtonAfterTheWordsAndVoiceOversActivationOpensItsPerson() async throws {
+        let client = Client()
+        let comment = comment(mentioning: [mine, robinMention])
+        client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+        var people: [SiteComment] = []
+        var passports = 0
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        model.makePerson = { people.append($0); return nil }
+        model.onOpenPassport = { passports += 1 }
+        await model.load()
+        let automation = try #require(AccessibilityAutomation.on(), "the accessibility runtime's switch")
+        defer { automation.restore() }
+        let host = UIHostingController(rootView: SiteCommentRow(comment: comment, model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; model.close() }
+        host.view.layoutIfNeeded()
+        await until { Self.elements(in: host.view).contains { $0.accessibilityLabel == "Robin G" } }
+        let elements = Self.elements(in: host.view)
+        let labels = elements.map { $0.accessibilityLabel ?? "" }
+
+        // The reading order.
+        let author = try #require(labels.firstIndex(of: SiteCommentsWording.commenter("ana")), "the username: \(labels)")
+        let words = try #require(labels.firstIndex { $0.hasSuffix("Me Myself and Robin G, look") }, "the words, each name in place: \(labels)")
+        let own = try #require(labels.firstIndex(of: "Me Myself"), "one's own mention: \(labels)")
+        let robin = try #require(labels.firstIndex(of: "Robin G"), "Robin's mention: \(labels)")
+        #expect(author < words && words < own && own < robin, "username, words, then the mentions in the text's order: \(labels)")
+        let actions = elements[words].accessibilityCustomActions?.map(\.name) ?? []
+        #expect(actions.contains(SiteCommentsWording.removeMyName), "the menu is the words' actions, Remove My Name with it: \(actions)")
+        #expect(actions.contains("Copy Text"), "\(actions)")
+        for index in [own, robin] {
+            #expect(elements[index].accessibilityTraits.contains(.button), "a mention is a button: \(labels[index])")
+            #expect(elements[index].accessibilityHint == SiteCommentsWording.openHint)
+        }
+
+        // VoiceOver's activation.
+        #expect(elements[robin].accessibilityActivate(), "Robin's mention takes the activation")
+        await until { !people.isEmpty }
+        let met = try #require(people.last, "the person card was asked for")
+        #expect(met.authorID == Self.robinID)
+        #expect(met.handle == "robin", "by the current @handle, never the comment's name")
+        #expect(passports == 0)
+        #expect(elements[own].accessibilityActivate(), "one's own mention takes the activation")
+        await until { passports == 1 }
+        #expect(passports == 1, "one's own: one's own Passport")
+        #expect(people.count == 1)
+    }
+
+    /// The elements VoiceOver steps through under `root`, in its order: each container's
+    /// `accessibilityElements` (or its counted elements, or a view's subviews), depth first.
+    private static func elements(in root: NSObject) -> [NSObject] {
+        if root.isAccessibilityElement { return [root] }
+        var children = root.accessibilityElements as? [NSObject] ?? []
+        if children.isEmpty {
+            let count = root.accessibilityElementCount()
+            if count != NSNotFound, count > 0 {
+                children = (0..<count).compactMap { root.accessibilityElement(at: $0) as? NSObject }
+            }
+        }
+        if children.isEmpty, let view = root as? UIView { children = view.subviews }
+        return children.flatMap { elements(in: $0) }
+    }
+
+    /// The accessibility runtime's automation switch for one test, on as XCUITest has it for an
+    /// app (the switch KIF and AccessibilitySnapshot turn on): SwiftUI builds the elements
+    /// VoiceOver reads and activates only while something asks for them. Put back as it was.
+    @MainActor struct AccessibilityAutomation {
+        private typealias IsOn = @convention(c) () -> Int32
+        private typealias SetOn = @convention(c) (Int32) -> Void
+        private let setOn: SetOn
+        private let before: Int32
+
+        static func on() -> AccessibilityAutomation? {
+            let path = "/usr/lib/libAccessibility.dylib"
+            let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"]
+            guard let library = root.flatMap({ dlopen($0 + path, RTLD_LAZY) }) ?? dlopen(path, RTLD_LAZY),
+                  let isOn = dlsym(library, "_AXSAutomationEnabled"), let setOn = dlsym(library, "_AXSSetAutomationEnabled")
+            else { return nil }
+            let automation = AccessibilityAutomation(
+                setOn: unsafeBitCast(setOn, to: SetOn.self), before: unsafeBitCast(isOn, to: IsOn.self)()
+            )
+            automation.setOn(1)
+            return automation
+        }
+
+        func restore() { setOn(before) }
     }
 
     @Test func row51_removeMyNameIsInTheMenuOfTheMentionedAndTurnsItToWords() async {

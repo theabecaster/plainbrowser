@@ -58,9 +58,11 @@ final class CommentMentionsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Row 48: the strip says how many it offers, each row is a button; a mention in a comment is
-    /// its own button with the name as its label; one's own mention is in the comment's menu as
-    /// Remove My Name, which turns it into the plain words.
+    /// Row 48: each of the strip's rows is a button; a mention in a comment is its own button with
+    /// the name as its label, read after the words; one's own mention is in the comment's menu as
+    /// Remove My Name, which turns it into the plain words. The strip's spoken count and a
+    /// mention's activation are proven in the package tests (`SiteCommentMentionFieldTests`, row 48):
+    /// XCUITest can neither hear an announcement nor activate an element as VoiceOver does.
     func testVoiceOverAndRemoveMyName() throws {
         let app = try launch()
         let mine = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "siteComment.mention", "Robin García")).firstMatch
@@ -68,6 +70,18 @@ final class CommentMentionsTests: XCTestCase {
         let comment = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Robin García you asked about this yesterday.")).firstMatch
         XCTAssertTrue(comment.exists, "the comment reads the name in place")
+        // The order VoiceOver steps through the comment, from the app's accessibility tree: the
+        // words with the name in place (the menu's items are that element's actions), then the
+        // mention's own button, then the action line's menu.
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["siteComment", "siteComment.openedAt"] as NSArray))
+            .containing(.button, identifier: "siteComment.mention").firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 5), "the mentioned comment's row")
+        let order = try readingOrder(row)
+        let words = try XCTUnwrap(order.firstIndex { $0.label.contains("Robin García you asked about this yesterday.") }, "the words")
+        let button = try XCTUnwrap(order.firstIndex { $0.identifier == "siteComment.mention" && $0.label == "Robin García" }, "the mention")
+        let menu = try XCTUnwrap(order.firstIndex { $0.identifier == "siteComment.more" }, "the menu")
+        XCTAssertTrue(words < button && button < menu, "the words, the mention, then the menu: \(order.map { $0.label })")
         attachEveryScreen("comment-mention-thread")
 
         let field = app.textViews["siteComments.field"].firstMatch
@@ -94,6 +108,18 @@ final class CommentMentionsTests: XCTestCase {
     }
 
     // MARK: Pieces
+
+    /// The elements under `element` in the accessibility tree's order, depth first: the order
+    /// VoiceOver's swipes step through them.
+    private func readingOrder(_ element: XCUIElement) throws -> [any XCUIElementSnapshot] {
+        var order: [any XCUIElementSnapshot] = []
+        func walk(_ node: any XCUIElementSnapshot) {
+            order.append(node)
+            node.children.forEach(walk)
+        }
+        try element.snapshot().children.forEach(walk)
+        return order
+    }
 
     private func launch() throws -> XCUIApplication {
         let server = try startTestServer()

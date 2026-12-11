@@ -41,9 +41,11 @@ func TestAPushMovedByAnAdoptionDuringItsRunGoes(t *testing.T) {
 	}
 }
 
-// Review 71-2: deleting two comments' decisions in two transactions at
-// once (retention and Delete Account) never waits: the floor of comment
-// revisions takes rows, never a lock another deletion holds.
+// Review 71-2, as the lead ruled on review 95-1: deleting two comments'
+// decisions in two transactions at once (retention and Delete Account)
+// takes turns on the floor's one lock, never in a cycle: the second waits
+// for the first to commit, then lands, and the floor ends at the higher
+// revision.
 func TestCommentDecisionDeletionsDoNotWaitOnEachOther(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -62,22 +64,43 @@ func TestCommentDecisionDeletionsDoNotWaitOnEachOther(t *testing.T) {
 	if _, err := tx1.Exec(ctx, `DELETE FROM mod_events WHERE comment_id = $1`, ca); err != nil {
 		t.Fatal(err)
 	}
-	tx2, err := e.app.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
+	second := make(chan error, 1)
+	go func() {
+		second <- func() error {
+			tx2, err := e.app.Pool.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer tx2.Rollback(ctx)
+			if _, err := tx2.Exec(ctx, `SET LOCAL lock_timeout = '20s'`); err != nil {
+				return err
+			}
+			if _, err := tx2.Exec(ctx, `DELETE FROM mod_events WHERE comment_id = $1`, cb); err != nil {
+				return err
+			}
+			return tx2.Commit(ctx)
+		}()
+	}()
+	// The second is seen waiting for the floor's lock (a state, not a sleep).
+	waited := false
+	for i := 0; i < 200 && !waited; i++ {
+		waited = e.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = 31032`) > 0
+		if !waited {
+			select {
+			case err := <-second:
+				t.Fatalf("the second deletion did not wait for the first (%v)", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
 	}
-	defer tx2.Rollback(ctx)
-	if _, err := tx2.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx2.Exec(ctx, `DELETE FROM mod_events WHERE comment_id = $1`, cb); err != nil {
-		t.Fatalf("the second deletion waited on the first: %v", err)
-	}
-	if err := tx2.Commit(ctx); err != nil {
-		t.Fatal(err)
+	if !waited {
+		t.Fatal("the second deletion never waited for the floor's lock")
 	}
 	if err := tx1.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("the second deletion, after the first: %v", err)
 	}
 	if n := e.count(`SELECT coalesce(max(rev), 0) FROM mod_floor`); n != high {
 		t.Fatalf("the floor is %d, want %d", n, high)

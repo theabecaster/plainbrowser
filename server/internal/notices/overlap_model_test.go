@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +20,11 @@ import (
 // it. Each schedule mixes the two at random, and after every step checks:
 //
 //   - I1: a refused command changes nothing.
-//   - I2: no command of this build changes a target (a comment's state, an
-//     account's ban) whose standing decision the previous build moved past:
-//     it changed the target since this build last decided on it.
+//   - I2: no command of this build acts on a target (a comment's state, an
+//     account's ban) whose standing decision the previous build moved past
+//     (it changed the target since this build last decided on it): the
+//     command is refused, changing neither the target nor any decision of
+//     it, an answer that only moves the decision's revision included.
 //   - I3: after a backfill every held or removed comment with text and an
 //     author, and every banned account, has exactly one active decision of
 //     the matching phase (rule and time for a ban); nothing else has one.
@@ -167,8 +170,12 @@ func (m *overlap) command(key string, read func() string, args ...string) {
 		return
 	}
 	m.steps = append(m.steps, line+" -> "+strings.TrimSpace(out))
-	if now := read(); stale && now != target {
-		m.fail("I2: the command changed %s (%s to %s), which the previous build changed since its decision", key, target, now)
+	// A stale decision is never acted on: not by a change of its target, and
+	// not by an answer that changes only the decision (an uphold moves its
+	// revision, which would note the new count and make it current again).
+	if now, after := read(), m.decisions(key); stale && (now != target || after != dec) {
+		m.fail("I2: the command acted on %s's decision, which the previous build moved past (target %s to %s, decisions %s to %s)",
+			key, target, now, dec, after)
 	}
 	if m.decisions(key) != dec {
 		m.moved[key], m.gone[key] = 0, false
@@ -326,20 +333,68 @@ func (m *overlap) newRev(c ids.ID) []string {
 	return nil
 }
 
+// candidate is a decision a step may pick: read from the database, then
+// put in the model's own order (its target's name, then its phase), so the
+// seed alone chooses among them and a failing seed replays the same steps.
+type candidate struct {
+	id, kind, key, order string
+	phase                *string
+	rev                  int
+	account              ids.ID
+	comment              *ids.ID
+}
+
+// candidates reads the decisions sql selects (id, kind, phase, rev,
+// account_id, comment_id) in the model's order.
+func (m *overlap) candidates(sql string) []candidate {
+	m.t.Helper()
+	rows, err := m.e.app.Pool.Query(context.Background(), sql)
+	if err != nil {
+		m.fail("%v", err)
+	}
+	var list []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.kind, &c.phase, &c.rev, &c.account, &c.comment); err != nil {
+			m.fail("%v", err)
+		}
+		list = append(list, c)
+	}
+	rows.Close()
+	for i := range list {
+		c := &list[i]
+		c.key = "b:" + c.account.String()
+		c.order = "b:" + c.account.String()
+		for _, u := range m.users {
+			if u.id == c.account {
+				c.order = "b:" + u.handle
+			}
+		}
+		if c.kind == "comment" && c.comment != nil {
+			c.key = ckey(*c.comment)
+			c.order = "c:" + m.name[*c.comment]
+		}
+		if c.phase != nil {
+			c.order += "/" + *c.phase
+		}
+		c.order += fmt.Sprintf("/%09d/%s", c.rev, c.id)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].order < list[j].order })
+	return list
+}
+
 // personAppeals: the person reads one of their active decisions, then
 // appeals it (the routes refuse what they refuse; nothing is asserted).
 func (m *overlap) personAppeals() {
-	var id, kind string
-	var phase *string
-	var rev int
-	var account ids.ID
-	if err := m.e.app.Pool.QueryRow(context.Background(), `SELECT id::text, kind, phase, rev, account_id FROM mod_events
-		WHERE state = 'active' AND kind IN ('comment', 'ban') ORDER BY random() LIMIT 1`).Scan(&id, &kind, &phase, &rev, &account); err != nil {
+	list := m.candidates(`SELECT id::text, kind, phase, rev, account_id, comment_id FROM mod_events
+		WHERE state = 'active' AND kind IN ('comment', 'ban')`)
+	if len(list) == 0 {
 		return
 	}
+	c := list[m.r.Intn(len(list))]
 	var u *user
 	for _, x := range m.users {
-		if x.id == account {
+		if x.id == c.account {
 			u = x
 		}
 	}
@@ -347,42 +402,38 @@ func (m *overlap) personAppeals() {
 		return
 	}
 	p := "ban"
-	if phase != nil {
-		p = *phase
+	if c.phase != nil {
+		p = *c.phase
 	}
-	m.e.call("POST", "/v1/account/notices/seen", u.token, map[string]any{"seen": []any{map[string]any{"id": id, "rev": rev}}})
-	r := m.e.call("POST", "/v1/account/notices/"+id+"/appeal", u.token, map[string]any{"text": "Please look at this again, it was fine.", "phase": p, "rev": rev})
-	m.steps = append(m.steps, fmt.Sprintf("%s appeals %s %s rev %d -> %d", u.handle, kind, p, rev, r.Status))
+	m.e.call("POST", "/v1/account/notices/seen", u.token, map[string]any{"seen": []any{map[string]any{"id": c.id, "rev": c.rev}}})
+	r := m.e.call("POST", "/v1/account/notices/"+c.id+"/appeal", u.token, map[string]any{"text": "Please look at this again, it was fine.", "phase": p, "rev": c.rev})
+	m.steps = append(m.steps, fmt.Sprintf("%s appeals %s %s rev %d -> %d", u.handle, c.kind, p, c.rev, r.Status))
 }
 
 // answer: the operator answers a waiting appeal, with the revision it reads.
 func (m *overlap) answer() {
-	var id, kind string
-	var phase *string
-	var rev int
-	var account ids.ID
-	var comment *ids.ID
-	if err := m.e.app.Pool.QueryRow(context.Background(), `SELECT e.id::text, e.kind, e.phase, e.rev, e.account_id, e.comment_id
-		FROM mod_appeals p JOIN mod_events e ON e.id = p.event_id WHERE p.state = 'waiting' ORDER BY random() LIMIT 1`).
-		Scan(&id, &kind, &phase, &rev, &account, &comment); err != nil {
+	list := m.candidates(`SELECT e.id::text, e.kind, e.phase, e.rev, e.account_id, e.comment_id
+		FROM mod_appeals p JOIN mod_events e ON e.id = p.event_id WHERE p.state = 'waiting'`)
+	if len(list) == 0 {
 		return
 	}
-	handle := "@" + m.e.str(`SELECT handle FROM accounts WHERE id = $1`, account)
-	key, read := "b:"+account.String(), func() string {
-		return m.e.str(`SELECT coalesce(banned_at::text, '-') || '/' || coalesce(ban_rule::text, '-') FROM accounts WHERE id = $1`, account)
+	c := list[m.r.Intn(len(list))]
+	handle := "@" + m.e.str(`SELECT handle FROM accounts WHERE id = $1`, c.account)
+	read := func() string {
+		return m.e.str(`SELECT coalesce(banned_at::text, '-') || '/' || coalesce(ban_rule::text, '-') FROM accounts WHERE id = $1`, c.account)
 	}
-	if kind == "comment" {
-		c := *comment
-		key, read = ckey(c), func() string { return m.comment(c) }
+	if c.kind == "comment" {
+		cm := *c.comment
+		read = func() string { return m.comment(cm) }
 	}
-	args := []string{"appeals", "reverse", id, "--account", handle, "--rev", itoa(rev)}
+	args := []string{"appeals", "reverse", c.id, "--account", handle, "--rev", itoa(c.rev)}
 	if m.r.Intn(2) == 0 {
 		args[1] = "uphold"
-		if phase != nil && *phase == "hidden" {
+		if c.phase != nil && *c.phase == "hidden" {
 			args = append(args, "--rule", "3")
 		}
 	}
-	m.command(key, read, args...)
+	m.command(c.key, read, args...)
 }
 
 // backfill runs notices backfill and checks I3; every target with an
@@ -537,5 +588,51 @@ func TestAPreviousBuildsRemovalOfAHoldIsNotReversed(t *testing.T) {
 	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "2")
 	if e.state(c) != "visible" {
 		t.Fatalf("restore: %s", e.state(c))
+	}
+}
+
+// Review 61: a previous build lifts a ban and bans again; the backfill ends
+// the old decision as reversed while the account is still banned. Nothing
+// tells the person it ended: no toast in the list the app reads (the
+// reversal's toast says the account is open again), no push, no email.
+func TestAReplacedBanEndsWithoutTellingThePerson(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	old := e.banEvent(ana)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	e.seen(ana, old.ID, old.Rev)
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, ana.id)
+	e.exec(`INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, ana.id, e.clock.Now())
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
+	e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, ana.id, e.clock.Now())
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "events reversed 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, old.ID) != "reversed" {
+		t.Fatal("the old decision still stands")
+	}
+	found := false
+	for _, n := range e.notices(ana).list("notices") {
+		if n["toast"] == true {
+			t.Fatalf("the list asks for a toast while the account is banned: %v", n)
+		}
+		found = found || n["id"] == old.ID
+	}
+	if !found {
+		t.Fatal("the old decision is not in the list")
+	}
+	e.clock.Advance(11 * time.Minute)
+	e.runJob("mod_notices")
+	for _, m := range e.mail.Sent() {
+		if m.Subject == "Your Plain account is open again" {
+			t.Fatal("an \"open again\" went while the account is banned")
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM mod_outbox WHERE event_id::text = $1 AND rev > $2`, old.ID, old.Rev); n != 0 {
+		t.Fatalf("%d notices of the reversal were queued", n)
 	}
 }

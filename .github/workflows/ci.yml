@@ -380,6 +380,8 @@ jobs:
       MATRIX_MODE: ${{ needs.plan.outputs.matrix_mode }}
       MATRIX_LANG: ${{ needs.plan.outputs.matrix_lang }}
     steps:
+      # The deadline below counts from here, so the 15 minutes after it are all the job's.
+      - run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -395,7 +397,7 @@ jobs:
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).
         run: |
-          export PLAIN_MATRIX_DEADLINE=$(( $(date +%s) + 105 * 60 ))
+          export PLAIN_MATRIX_DEADLINE=$(( JOB_START + 105 * 60 ))
           PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${MATRIX_LANG:+--lang} $MATRIX_LANG ${=MATRIX_TESTS} --out build/matrix-out
       - uses: actions/upload-artifact@v7
         if: always()

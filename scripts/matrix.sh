@@ -277,6 +277,7 @@ note() { print -r -- "$*" | tee -a $summary; }
 created=() background=()
 cleanup() {
   for pid in $background; do kill $pid 2>/dev/null || true; done
+  for pid in $background; do wait $pid 2>/dev/null || true; done  # xcodebuild ends before its simulator goes
   for udid in $created; do
     pkill -f "appResize start --device $udid" 2>/dev/null || true
     xcrun simctl shutdown $udid 2>/dev/null || true
@@ -406,6 +407,7 @@ for row in $rows; do
       -maximum-test-execution-time-allowance 600 $tests \
       test-without-building > $dir/xcodebuild.log 2>&1 &
   xcode=$!
+  background+=$xcode  # an interrupted run stops it (cleanup) before the simulator goes
   watchdog=""
   if [[ -n ${PLAIN_MATRIX_DEADLINE:-} ]]; then
     # A hosted job ends at its time limit and takes the row's shots with it: at the deadline the
@@ -421,6 +423,7 @@ for row in $rows; do
     verdict=failed
     failed=1
   fi
+  background=(${background:#$xcode})
   if [[ -n $watchdog ]]; then
     kill $watchdog 2>/dev/null || true
     background=(${background:#$watchdog})

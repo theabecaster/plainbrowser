@@ -1259,7 +1259,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         guard !loadingEarlier else {
-            finally?()
+            // A page already on its way (a scroll to the top): go once it lands, bounded.
+            Task { [weak self] in
+                for _ in 0..<FixedChoices.messagesGalleryRevealWaits {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard let self else { return }
+                    if !self.loadingEarlier { return self.reveal(fromGallery: message, flash: flash, then: then, finally: finally) }
+                }
+                finally?()
+            }
             return
         }
         findEarlier(pages: .max, flash: flash, where: { $0.id == message }) { [weak self] in

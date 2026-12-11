@@ -29,4 +29,7 @@ extension FixedChoices {
     /// Info's first height shows the first row of tiles and this share of the next: the list
     /// reads as going on below (lead, 2026-12-10).
     public static let messagesGalleryFoldNextRow: Double = 0.3
+    /// Show in Chat or a card's tap while the chat is already reading an earlier page: it waits
+    /// for that page, checking every 100 ms, at most this many times (5 s), then gives up.
+    public static let messagesGalleryRevealWaits = 50
 }

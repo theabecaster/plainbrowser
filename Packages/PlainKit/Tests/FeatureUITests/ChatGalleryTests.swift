@@ -196,6 +196,11 @@ import UIKit
         while controller.listedMedia <= itsItems, Date() < deadline { await Task.yield() }
         #expect(controller.listedMedia == page.items.count)
         #expect(controller.coverListed, "the row stays while Hide Media is on")
+        // The visit covers them again (Hide Again, a Hide elsewhere): they leave at once, the
+        // one shown in the chat stays.
+        host.shownByShowAll = []
+        host.changed?()
+        #expect(controller.listedMedia == itsItems)
         window.isHidden = true
     }
 

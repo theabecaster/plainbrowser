@@ -645,8 +645,18 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The full picture's decode: cancelled when the page shows another item or leaves the
+    /// screen (the viewer closing on a covered item decodes nothing more).
+    private var fullTicket: DecodeTicket?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { fullTicket?.cancel() }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
+        fullTicket?.cancel()
         stop()
         content.transform = .identity
         zoom.zoomScale = 1
@@ -674,9 +684,13 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         setNeedsLayout()
         guard let file = item.media.file else { return }
         let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
+        fullTicket?.cancel()
+        let ticket = DecodeTicket()
+        fullTicket = ticket
         Task { [weak self] in
             let full = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
+                guard !ticket.isCancelled else { return nil }
+                return video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
                     : ChatPictures.decode(.file(file), maxPixels: max(1200, maxPixels))
             }.value
             guard let self, self.shownKey == key, let full else { return }

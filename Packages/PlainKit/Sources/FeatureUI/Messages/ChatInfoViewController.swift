@@ -987,7 +987,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         noteOpened(item)
         // The viewer names its own photo: any of the tab's may show there.
         openedMessage = nil
-        let viewer = MediaViewerController(items: items, index: start, source: self, pictures: ChatMediaPictures())
+        viewerPictures.cancelAll()
+        let viewer = MediaViewerController(items: items, index: start, source: self, pictures: viewerPictures)
         let delivered = ViewerDelivered(items.map(\.media.id))
         viewer.loadMore = { [weak self] in
             // Pages are read until one brings a photo or video the viewer has not had (a page of
@@ -1052,7 +1053,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         openedTab = selectedTab
     }
 
+    /// The viewer's own pictures: everything in them stops when what is open closes.
+    private let viewerPictures = ChatMediaPictures()
+
     private func closeOpened() {
+        viewerPictures.cancelAll()
         openedMessage = nil
         openedTab = nil
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }

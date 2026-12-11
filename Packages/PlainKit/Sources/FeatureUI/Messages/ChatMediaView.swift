@@ -25,6 +25,7 @@ final class ChatMediaPictures {
     private let cache = NSCache<NSString, UIImage>()
     /// Each decode's ticket, by its key (a stand-in's: "t|" and the item).
     private var tickets: [String: DecodeTicket] = [:]
+    private var thumbWaiting: [String: [(UIImage?) -> Void]] = [:]
     private let thumbs = NSCache<NSString, UIImage>()
     private var waiting: [String: [(UIImage?) -> Void]] = [:]
     /// The largest side a picture is decoded at, in pixels: a bubble's, or a gallery tile's.
@@ -62,18 +63,26 @@ final class ChatMediaPictures {
         let key = item.id as NSString
         if let image = thumbs.object(forKey: key) { return done(image) }
         guard let data = item.thumb else { return done(nil) }
-        let ticket = DecodeTicket()
         let ticketKey = "t|" + item.id
+        // One decode per stand-in however many ask: a second ask waits on the first's ticket.
+        if thumbWaiting[ticketKey] != nil {
+            thumbWaiting[ticketKey]?.append(done)
+            return
+        }
+        thumbWaiting[ticketKey] = [done]
+        let ticket = DecodeTicket()
         tickets[ticketKey] = ticket
         Task { [weak self] in
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard !ticket.isCancelled else { return nil }
                 return ChatPictures.decodeSmall(data, maxPixels: 64).flatMap(Self.softened)
             }.value
-            if self?.tickets[ticketKey] === ticket { self?.tickets[ticketKey] = nil }
-            guard !ticket.isCancelled else { return done(nil) }
-            if let image { self?.thumbs.setObject(image, forKey: key) }
-            done(image)
+            guard let self, self.tickets[ticketKey] === ticket else { return }
+            self.tickets[ticketKey] = nil
+            let waiters = self.thumbWaiting.removeValue(forKey: ticketKey) ?? []
+            let shown = ticket.isCancelled ? nil : image
+            if let shown { self.thumbs.setObject(shown, forKey: key) }
+            for waiter in waiters { waiter(shown) }
         }
     }
 
@@ -125,14 +134,16 @@ final class ChatMediaPictures {
                     return video ? await Self.firstFrame(file, maxPixels: pixels) : ChatPictures.decode(.file(file), maxPixels: pixels)
                 }.value
                 running -= 1
+                defer { startQueued() }
+                // Cancelled, and asked for again since: the newer decode answers its waiters.
+                guard tickets[key] === ticket || tickets[key] == nil else { return }
                 if tickets[key] === ticket { tickets[key] = nil }
                 // Cancelled while it ran (a covered tile): not kept.
                 if let image, waiting[key] != nil, !ticket.isCancelled {
                     let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
                     cache.setObject(image, forKey: key as NSString, cost: cost)
                 }
-                for callback in waiting.removeValue(forKey: key) ?? [] { callback(image) }
-                startQueued()
+                for callback in waiting.removeValue(forKey: key) ?? [] { callback(ticket.isCancelled ? nil : image) }
             }
         }
         if let limit, running >= limit {
@@ -150,6 +161,16 @@ final class ChatMediaPictures {
         waiting[key] = nil
         tickets.removeValue(forKey: key)?.cancel()
         tickets.removeValue(forKey: "t|" + item.id)?.cancel()
+        thumbWaiting["t|" + item.id] = nil
+    }
+
+    /// Everything stops: nothing queued starts, nothing scheduled begins (a viewer closing).
+    func cancelAll() {
+        for ticket in tickets.values { ticket.cancel() }
+        tickets.removeAll()
+        waiting.removeAll()
+        thumbWaiting.removeAll()
+        queued.removeAll()
     }
 
     /// Drops every decode not yet begun (the gallery covered): nothing more starts. Ones under

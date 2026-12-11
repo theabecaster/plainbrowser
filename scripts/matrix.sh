@@ -24,6 +24,8 @@
 #                American phone has it; text the catalog misses shows in CAPITALS) or `double`
 #                (Apple's double-length pseudolanguage: every string twice, to find what clips).
 #                Default: English. summary.txt names it.
+#   PLAIN_MATRIX_DEADLINE=<epoch s>  stop a row's tests at this time and keep the shots taken so
+#                far (a hosted job's time limit; .github/workflows/ci.yml sets it).
 #   -only-testing:PlainUITests/<Class>[/<test>]   the tests to run (repeatable). Without a
 #                capture test among them, the default capture test runs too. Default:
 #                FocusCaptureTests/testCaptureAddressFocus (--quick); CaptureTests and
@@ -393,19 +395,37 @@ for row in $rows; do
       -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
       > $dir/warmup.log 2>&1 || true
   fi
-  if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
+  # In the background so the deadline can stop it; perl puts SIGINT back to its default, which a
+  # background job of a script starts without.
+  env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
       TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_TEST_LANGUAGE=$lang \
-      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
+      perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
       -maximum-test-execution-time-allowance 600 $tests \
-      test-without-building > $dir/xcodebuild.log 2>&1; then
+      test-without-building > $dir/xcodebuild.log 2>&1 &
+  xcode=$!
+  watchdog=""
+  if [[ -n ${PLAIN_MATRIX_DEADLINE:-} ]]; then
+    # A hosted job ends at its time limit and takes the row's shots with it: at the deadline the
+    # tests stop (SIGINT, so xcodebuild still closes the result bundle) and the shots so far are kept.
+    ( left=$(( PLAIN_MATRIX_DEADLINE - $(date +%s) )); (( left > 0 )) && sleep $left
+      kill -INT $xcode 2>/dev/null && print -r -- "stopped at the deadline" > $dir/.deadline ) &
+    watchdog=$!
+    background+=$watchdog
+  fi
+  if wait $xcode; then
     verdict=passed
   else
     verdict=failed
     failed=1
   fi
+  if [[ -n $watchdog ]]; then
+    kill $watchdog 2>/dev/null || true
+    background=(${background:#$watchdog})
+  fi
+  [[ -f $dir/.deadline ]] && verdict="$verdict, stopped at the deadline (later tests did not run)"
   if [[ -n $extra ]]; then
     kill ${background[-1]} 2>/dev/null || true
     pkill -f "appResize start --device $udid" 2>/dev/null || true

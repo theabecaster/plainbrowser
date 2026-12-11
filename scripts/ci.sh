@@ -23,6 +23,8 @@
 # included, plus .github/ci-request.json), by "Plain CI", pushed to ci/<lane> (PLAIN_LANE or the
 # folder name). Nothing else: no history, no local.env, no signing config, no machine names.
 # The repository is public, and so are the run's logs and artifacts while they exist.
+# PLAIN_CI_POLL=<s>: how often to look at the run (default 30). GitHub's API allows 5,000 calls an
+# hour for every lane together: long runs use 600.
 # Exit status: 0 when every job passed.
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
@@ -125,7 +127,7 @@ print "ci: pushed $branch (${commit:0:10}); waiting for the run"
 run=$(find_run 60) || { print -u2 "ci: no run started for $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
 rc=0
-gh run watch $run -R $repo --interval 30 --exit-status >/dev/null 2>&1 || rc=$?
+gh run watch $run -R $repo --interval ${PLAIN_CI_POLL:-30} --exit-status >/dev/null 2>&1 || rc=$?
 gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
 # Each Smoke job's summary and slowest tests.

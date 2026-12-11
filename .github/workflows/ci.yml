@@ -366,7 +366,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.rows != '[]'
     runs-on: xcode-27
-    timeout-minutes: 90
+    # The row's tests stop at 105 minutes (PLAIN_MATRIX_DEADLINE below), so the shots taken so far
+    # still go up; a job cut at its limit uploads none (2026-12-10: four Spanish rows lost that way).
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -393,6 +395,7 @@ jobs:
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).
         run: |
+          export PLAIN_MATRIX_DEADLINE=$(( $(date +%s) + 105 * 60 ))
           PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${MATRIX_LANG:+--lang} $MATRIX_LANG ${=MATRIX_TESTS} --out build/matrix-out
       - uses: actions/upload-artifact@v7
         if: always()

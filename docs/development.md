@@ -150,6 +150,11 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   time limits (300 s a test, 600 s at most, against 120 s and 300 s on a test Mac: the 3-core
   runners are about twice as slow). `--tests` runs only the
   tests you name; `--matrix quick|full` (with `--rows`, `--matrix-tests`) adds matrix rows.
+  A matrix job has 120 minutes; its tests stop at 105 (`PLAIN_MATRIX_DEADLINE`), so a row too
+  long for one job still brings back the shots taken so far, and `summary.txt` says it stopped.
+  Split long test lists over several runs (one `--matrix-tests` group each). `PLAIN_CI_POLL=600`
+  makes `ci.sh` look at the run every 10 minutes: GitHub's 5,000 API calls an hour are shared by
+  every lane.
 - A hosted pass counts (nothing is retried). A hosted failure does
   not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
   on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.

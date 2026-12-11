@@ -36,7 +36,10 @@ struct BannedAppealSection: View {
 
     var body: some View {
         VStack(spacing: Spacing.m) {
-            if let ban = notices.ban {
+            // Drawn, or its acknowledgment owed: the same either way (a failed acknowledgment never
+            // changes what shows; it is asked again on the next connection or activation).
+            if let shown = notices.banShown {
+                let ban = shown.notice
                 // What the ban stops; what it was for is in the reason line above.
                 Text(NoticeWording.banStops)
                     .font(.subheadline)
@@ -45,7 +48,7 @@ struct BannedAppealSection: View {
                     // Drawn and in view, at each revision it shows: no toast says it again (another
                     // entry's toast waits). Out of view it is told when it scrolls back in.
                     .task(id: inView ? ban.key : nil) { if inView { notices.told([ban.key]) } }
-                standing(ban)
+                standing(ban, shown.standing)
                     .transition(.opacity)
             } else {
                 link
@@ -78,14 +81,14 @@ struct BannedAppealSection: View {
         // Reduce Motion places take their end at once and the Passport crossfades from how it was
         // (docs/ui-motion.md §4.4): a crossfade curve here still slid Sign Out (a strip,
         // 2026-12-10).
-        .animation(reduceMotion ? nil : Motion.content, value: notices.ban)
+        .animation(reduceMotion ? nil : Motion.content, value: notices.banShown?.notice)
         .crossfadesUnderReduceMotion(
-            "\(String(describing: notices.ban?.key))|\(String(describing: notices.ban.map { notices.appeals[$0.id] }))|\(listed)"
+            "\(String(describing: notices.banShown?.notice.key))|\(String(describing: notices.banShown.map { notices.appeals[$0.notice.id] }))|\(listed)"
         )
         .onScrollVisibilityChange(threshold: 0.5) { inView = $0 }
         // The ban's entry counts as on screen only while the section is in view (an appeal's
         // answer acknowledges through it); another ban in the same place moves the count.
-        .onChange(of: inView ? notices.ban?.id : nil) { _, id in count(id) }
+        .onChange(of: inView ? notices.banShown?.notice.id : nil) { _, id in count(id) }
         .onDisappear {
             inView = false
             count(nil)
@@ -118,6 +121,11 @@ struct BannedAppealSection: View {
         // An acknowledgment that failed (offline) is asked again after the next read of the list
         // (an activation, a push), while the ban's entry is still not drawn.
         .onChange(of: notices.pagesOf) { if ackFailed { retries &+= 1 } }
+        // And when the phone's connection comes back.
+        .task(id: ackFailed) {
+            guard ackFailed, await NetworkPath.returns() else { return }
+            retries &+= 1
+        }
     }
 
     private struct BanAsk: Equatable {
@@ -136,22 +144,19 @@ struct BannedAppealSection: View {
     }
 
     /// The standing ban's entry as held, drawn or not.
-    private var standingBan: ModerationNotice? {
-        notices.notices.first { $0.kind == .ban && $0.state == .active }
-    }
+    private var standingBan: ModerationNotice? { notices.standingBan }
 
-    /// True when the ban's entry is drawn, or there is none.
+    /// True when the ban's entry is drawn, or there is none. Only while the section is in view,
+    /// checked as each acknowledgment leaves.
     private func acknowledgeBan() async -> Bool {
-        guard let ban = standingBan, !notices.isDrawable(ban) else { return true }
-        // Only while the section is in view, checked as each acknowledgment leaves.
-        return await notices.acknowledge([ban], stillShown: { _ in inView })
+        await notices.acknowledgeBan(stillShown: { _ in inView })
     }
 
     /// Asked and not answered yet: the server may still turn the link into the appeal.
     private var waiting: Bool { !asked }
 
-    @ViewBuilder private func standing(_ ban: ModerationNotice) -> some View {
-        switch NoticeRules.standing(ban) {
+    @ViewBuilder private func standing(_ ban: ModerationNotice, _ standing: NoticeRules.Standing) -> some View {
+        switch standing {
         case .canAppeal(let until):
             NoticeAppealArea(notice: ban, center: notices, until: until, opener: NoticeWording.askForReview, centered: true)
                 .frame(maxWidth: 420)

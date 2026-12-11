@@ -32,6 +32,9 @@ extension FixedChoices {
     public static let noticesTextScalars = 500
     /// A moderator's note to an appeal, at most this many (the server's bound).
     public static let noticesNoteScalars = 280
+    /// An entry's id is at most this many characters: the server's ids are UUIDs (36), so this
+    /// only refuses what no server sends, without tying the app to one id format (review 120-2).
+    public static let noticesIDMaxLength = 64
     /// An acknowledgment can answer a newer revision of the same entry, which is acknowledged in
     /// turn; this many rounds at most, so a server that keeps moving never holds the screen.
     public static let noticesSeenRounds = 3

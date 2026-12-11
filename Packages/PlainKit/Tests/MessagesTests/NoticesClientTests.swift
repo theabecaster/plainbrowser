@@ -293,9 +293,10 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await client.list() }
     }
 
-    /// An entry with a revision below 1 is not used: no acknowledgment could name it, and one
-    /// sent would have the server refuse its whole batch (review 120-2).
-    @Test func anEntryWithoutARevisionIsNotUsed() async {
+    /// An entry with a revision below 1, an empty id or one past 64 characters is not used: no
+    /// acknowledgment could name it, and one sent would have the server refuse its whole batch
+    /// (review 120-2).
+    @Test func anEntryWithoutAUsableIdentityIsNotUsed() async {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!
             let clientHeader = "ios/1/1"
@@ -304,9 +305,12 @@ private let mismatchedAnswers: [(Int, String)] = [
                 (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }
         }
-        let entry = sameEntry.replacingOccurrences(of: #""rev":1"#, with: #""rev":0"#)
-        let client = NoticesClient(transport: Answer(body: #"{"notices":["# + entry + #"],"unseen":0,"next":null}"#), now: { Self.now })
-        await #expect(throws: NoticesError.server) { try await client.list() }
+        let long = String(repeating: "a", count: FixedChoices.noticesIDMaxLength + 1)
+        for (from, to) in [(#""rev":1"#, #""rev":0"#), (#""id":"r1""#, #""id":"""#), (#""id":"r1""#, #""id":"\#(long)""#)] {
+            let entry = sameEntry.replacingOccurrences(of: from, with: to)
+            let client = NoticesClient(transport: Answer(body: #"{"notices":["# + entry + #"],"unseen":0,"next":null}"#), now: { Self.now })
+            await #expect(throws: NoticesError.server, "\(to)") { try await client.list() }
+        }
     }
 
     /// More entries than a page holds is not used; a comment longer than the server takes, or a

@@ -114,8 +114,13 @@ public actor NoticesClient {
         return notice
     }
 
-    /// An entry a later call can name: an id and a revision of at least 1 (the server's start).
-    static func wellFormed(_ notice: ModerationNotice) -> Bool { !notice.id.isEmpty && notice.rev >= 1 }
+    /// An entry a later call can name: an id of 1 to 64 characters and a revision of at least 1
+    /// (the server's start). The id's UUID syntax is not checked (review 120-2, declined by the
+    /// lead 2026-12-11): the server is the only source of ids and always sends UUIDs, and the
+    /// bound already keeps a broken one from growing a request.
+    static func wellFormed(_ notice: ModerationNotice) -> Bool {
+        (1...FixedChoices.noticesIDMaxLength).contains(notice.id.count) && notice.rev >= 1
+    }
 
     // MARK: Pieces
 

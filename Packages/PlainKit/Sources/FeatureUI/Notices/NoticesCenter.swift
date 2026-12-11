@@ -267,6 +267,53 @@ public final class NoticesCenter {
         return shown.first { $0.kind == .ban && $0.state == .active }
     }
 
+    /// The standing ban's entry as held, drawn or not.
+    public var standingBan: ModerationNotice? {
+        guard availability == .available else { return nil }
+        return notices.first { $0.kind == .ban && $0.state == .active }
+    }
+
+    /// The standing ban whose acknowledgment failed (offline, a server that couldn't answer):
+    /// the banned Passport shows it as an acknowledgment would, and asks again on the next
+    /// connection or activation (review 121-2; lead, 2026-12-11: a failed acknowledgment never
+    /// changes what the Passport shows).
+    public private(set) var owedBan: ModerationNotice.Key?
+
+    /// What the banned Passport shows of the ban: its entry and standing once drawn; while its
+    /// acknowledgment is owed, the standing an acknowledgment brings (`expected`).
+    public var banShown: (notice: ModerationNotice, standing: NoticeRules.Standing)? {
+        if let ban { return (ban, NoticeRules.standing(ban)) }
+        guard let owedBan, let held = standingBan, held.key == owedBan else { return nil }
+        return (held, Self.expected(held))
+    }
+
+    /// A ban's standing once acknowledged: one whose appeal window never started has it start
+    /// then (api §12b), so it can be appealed; its last day is known only from the server.
+    nonisolated static func expected(_ ban: ModerationNotice) -> NoticeRules.Standing {
+        if ban.isUnderstood, ban.state == .active, ban.appeal == nil, !ban.canAppeal, ban.appealUntil == nil {
+            return .canAppeal(until: nil)
+        }
+        return NoticeRules.standing(ban)
+    }
+
+    /// Acknowledges the standing ban's entry while `stillShown`. True when it is drawn (or there
+    /// is none); false leaves it owed (`owedBan`).
+    public func acknowledgeBan(stillShown: @escaping @MainActor (String) -> Bool) async -> Bool {
+        guard let held = standingBan, !isDrawable(held) else {
+            owedBan = nil
+            return true
+        }
+        let generation = self.generation
+        let done = await acknowledge([held], stillShown: stillShown)
+        guard generation == self.generation else { return false }
+        if done {
+            if owedBan == held.key { owedBan = nil }
+        } else {
+            owedBan = held.key
+        }
+        return done
+    }
+
     /// Entries other than the standing ban (the banned Passport lists them under its notice).
     public var others: [ModerationNotice] {
         guard availability == .available else { return [] }
@@ -589,6 +636,7 @@ public final class NoticesCenter {
         handing = []
         toldLater = []
         barrenPages = 0
+        owedBan = nil
         heldBack = false
         // Rows of the account that left: a late callback from one finds nothing to undo.
         rowsShown = [:]
@@ -1102,6 +1150,15 @@ public final class NoticesCenter {
 
     /// Appeal opens the field in place (no second screen, no confirmation).
     public func startAppeal(_ id: String) {
+        // The ban shown while its acknowledgment is owed: Ask for a Review acknowledges it first
+        // (the person is reading it now), then opens the field if the window opened.
+        if owedBan?.id == id, let held = notice(id), !isDrawable(held), !held.canAppeal {
+            Task { @MainActor [weak self] in
+                guard let self, await acknowledgeBan(stillShown: { [weak self] in self?.isShown($0) ?? false }) else { return }
+                startAppeal(id)
+            }
+            return
+        }
         guard let notice = notice(id), notice.canAppeal, let phase = notice.appealPhase else { return }
         // A new field starts from its own draft, never from the words of an appeal sent before.
         sentWords[id] = nil

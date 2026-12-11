@@ -1058,6 +1058,45 @@ import Testing
         #expect(center.ban?.appeal?.state == .waiting)
     }
 
+    /// A ban whose acknowledgment fails offline shows as an acknowledged one would (its words
+    /// and Ask for a Review), never the support link; the next try lands, and Ask for a Review
+    /// meanwhile acknowledges it first, then opens the field (review 121-2; lead, 2026-12-11).
+    @Test func aBanWhoseAcknowledgmentFailedShowsAsAcknowledged() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        #expect(center.banShown == nil, "not shown before it is asked")
+        await server.fail("seen", with: .offline)
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }) == false)
+        let owed = try #require(center.banShown)
+        #expect(owed.notice.id == "b1" && owed.standing == .canAppeal(until: nil), "shown as an acknowledgment shows it")
+        #expect(await server.entry("b1")?.seen == false)
+        // The retry (the next connection or activation) lands.
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }))
+        let acked = try #require(center.banShown)
+        #expect(acked.notice.id == "b1" && center.ban?.id == "b1")
+        guard case .canAppeal(let until) = acked.standing else {
+            Issue.record("the acknowledged ban can be appealed")
+            return
+        }
+        #expect(until != nil)
+        #expect(center.owedBan == nil)
+        #expect(await server.entry("b1")?.seen == true)
+    }
+
+    /// Ask for a Review on a ban whose acknowledgment is owed acknowledges it, then opens the field.
+    @Test func askForAReviewOnAnOwedBanAcknowledgesItFirst() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }) == false)
+        center.rowAppeared("b1")
+        center.startAppeal("b1")
+        #expect(await Self.until { center.appeals["b1"] == .editing }, "the field opened once the ban was acknowledged")
+        #expect(center.ban?.canAppeal == true && center.owedBan == nil)
+    }
+
     // MARK: Review round 4
 
     /// A toast the server agreed to that could not show then (a sheet came up meanwhile) shows at

@@ -193,6 +193,7 @@ qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20} stale=${PLAIN_REMOT
 # This job's place in line: a ticket (an empty file) in <tmp>/plain-queue (this Mac's own slots:
 # <tmp>/plain-queue/local, a line of their own) on every host it may run on, named <class>.<arrival, epoch microseconds>.<random>.<slots>.<lane>. Class 0 is priority, 1 the rest;
 # the first three fields, compared as numbers, order every waiter the same way on every host.
+# The arrival time is this Mac's clock: every lane queues from this Mac, so one clock orders them.
 ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n').$slots.$lane
 [[ $ticket =~ '^[01]\.[0-9]+\.[0-9]+\.[12]\.' ]] || { echo "plain-remote: could not make a ticket" >&2; exit 1; }
 
@@ -244,7 +245,8 @@ if [ "$mp" != 0 ]; then
   done
 fi
 if [ -n "$colock" ] && ! /usr/bin/lockf -s -t 0 -k "$colock" true; then rm -f "$q/$me"; echo busy; exit 0; fi
-mkdir -p "$q" 2>/dev/null; touch "$q/$me" || exit 1
+mkdir -p "$q" 2>/dev/null; [ -e "$q/.used.$me" ] || touch "$q/$me" || exit 1
+find "$q" -maxdepth 1 -name ".used.*" -mmin +1440 -exec rm -f {} + 2>/dev/null
 ahead=0
 for f in "$q"/*; do
   [ -e "$f" ] || continue
@@ -273,8 +275,10 @@ if [ $((ahead + mn)) -le $free ]; then echo go; else echo wait; fi'
 mark_sh='f=${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$1 n=${PLAIN_REMOTE_TMP:-/tmp}/.plain-priority.$1.$$
 echo "$2" >"$n" && touch -t "$(date -r $(( $(date +%s) - 10680 )) +%Y%m%d%H%M.%S)" "$n" && mv -f "$n" "$f"; r=$?
 rm -f "$n"; exit $r'
-# Puts this job's ticket ($1) in a host's line ($2: "" for the test Mac slots, /local for its own).
-put_sh='q=${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2; mkdir -p "$q" && touch "$q/$1"'
+# Puts this job's ticket ($1) in a host's line ($2: "" for the test Mac slots, /local for its own),
+# unless the job has started there (.used.<ticket>, made by inner): a put that arrives late (its
+# ssh was slow) never brings back the ticket of a job that is running or done.
+put_sh='q=${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2; mkdir -p "$q" && { [ -e "$q/.used.$1" ] || touch "$q/$1"; }'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
@@ -294,6 +298,7 @@ if [ -n "$ticket" ]; then
     [ $(( $(date +%s) - m )) -le "${stale:-90}" ] || { touch "$ran.stale"; exit 77; }
 fi
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
+[ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
 if [ "$slot" = local ] || [ "$slot" = local-2 ] || [ "$slot" = device ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
@@ -389,27 +394,23 @@ typeset -A backoff
 [[ $host == local || $host == auto:* ]] && waiton=(local)
 waiton+=($hosts)
 backed_off() { (( ${backoff[$1]:--1} >= round )); }
-# Puts (or refreshes) this job's ticket on every host it may use: this Mac's at once, the test
-# Macs' in the background (putters), so a test Mac that does not answer never holds up a try
-# elsewhere. A host that does not answer is found by its gate (down).
-putters=()
+# Puts (or refreshes) this job's ticket on every host it may use, the test Macs in parallel, and
+# waits for them (each at most sshq's 30 s), so no put is ever still on its way when the job starts
+# or removes its tickets. A test Mac that does not answer is marked down (see drop_tickets) until
+# a gate there answers.
 put_tickets() {
-  local h p alive=()
+  local h i pids=() hs=()
   [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }
-  for p in $putters; do if put_running $p; then alive+=($p); else wait $p 2>/dev/null; fi; done
-  putters=($alive)
   for h in $waiton; do
     backed_off $h && continue
     (( ${down[(Ie)$h]} )) && continue
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
     if [[ $h == local ]]; then on_host local "$put_sh" $ticket /local; continue; fi
-    on_host $h "$put_sh" $ticket "" & putters+=($!)
+    on_host $h "$put_sh" $ticket "" & pids+=($!) hs+=($h)
   done
+  (( ${#pids} )) || return 0
+  for i in {1..${#pids}}; do wait ${pids[i]} || { (( ${down[(Ie)${hs[i]}]} )) || down+=(${hs[i]}); }; done
 }
-# A put still on its way (by its state, as a finished one stays a zombie until reaped).
-put_running() { local st=${$(ps -o stat= -p $1 2>/dev/null)// /}; [[ -n $st && $st != Z* ]]; }
-# Waits for every put on its way, so a removal never comes before a put it would have to undo.
-puts_done() { local p; for p in $putters; do while put_running $p; do sleep 0.2; done; done; }
 # This Mac's slots run in the checkout itself: one job per checkout at a time (two would share its
 # build/), under this lock, taken with the slot.
 colock=""
@@ -421,7 +422,6 @@ colock=""
 drop_tickets() {
   local keep=${1:-} h pids=()
   [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }
-  puts_done
   for h in $ticketed; do
     [[ $h == $keep ]] && continue
     (( ${down[(Ie)$h]} )) && continue
@@ -431,8 +431,7 @@ drop_tickets() {
   ticketed=(${keep:+$keep})
 }
 # The same in the background, as a job is about to start: starting never waits for another host.
-# A lost race (put_tickets) waits for it first, so it never removes a ticket put back after it, and
-# it waits for the puts on their way (puts_done) by itself.
+# A lost race (put_tickets) waits for it first, so it never removes a ticket put back after it.
 dropper=""
 drop_tickets_bg() { [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }; ( drop_tickets $1 ) & dropper=$!; ticketed=(${1:+$1}); }
 napper=""

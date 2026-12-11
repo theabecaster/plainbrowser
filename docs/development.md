@@ -126,6 +126,8 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   on every host it may use and refreshes it
   each round; it takes a slot only when the jobs with live tickets ahead of it there, plus itself,
   fit in the free slots. A priority job goes ahead of the others (priority jobs in arrival order).
+  The arrival time comes from the clock of the Mac that queues the job; every lane queues from this
+  Mac, so one clock orders them all.
   A both-slot job (`PLAIN_REMOTE_SLOTS=2`) at the front keeps later one-slot jobs off that host
   until both slots are free, so it is never starved. A ticket not refreshed for 90 s is dead (its
   job was killed) and the next job removes it. A job removes its tickets when it starts or ends,

@@ -85,7 +85,7 @@ rc_of() { cat $T/rc.$1 2>/dev/null; }
 # start:$1 is logged before start:$2.
 before() { local a b; a=$(grep -nx "start:$1" $T/events | cut -d: -f1); b=$(grep -nx "start:$2" $T/events | cut -d: -f1); [[ -n $a && -n $b ]] && (( a < b )); }
 no_marks() { local m=($T/hosts/*/tmp/plain-priority.*); (( ${#m} == 0 )); }
-tickets() { find $T/hosts/$1/tmp/plain-queue -type f 2>/dev/null | wc -l | tr -d ' '; }
+tickets() { find $T/hosts/$1/tmp/plain-queue -type f ! -name '.*' 2>/dev/null | wc -l | tr -d ' '; }
 
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
@@ -227,6 +227,18 @@ test_debris() {
   check "the dead mark is gone" eval "[[ ! -e $tq/plain-priority.dead ]]"
   check "old records are gone" eval "[[ ! -e $tq/plain-queue-rec.x.1.1.1.busy && ! -e $tq/plain-queue-rec.x.1.1.2 ]]"
   check "the older copy's mark and job record stay" eval "[[ -e $tq/plain-priority.oldcopy && -e $tq/plain-remote-ran.y.1.1 ]]"
+}
+
+# A put that arrives late (its ssh was slow) never brings back the ticket of a job that started:
+# here the job's first put is sent again after it ended.
+test_late_put() {
+  go lp
+  job lp mac1
+  check "the job runs" wait_for "finished lp && [[ \$(rc_of lp) == 0 ]]" 20
+  local put=$(grep -m1 '^fake1 .*mkdir -p' $T/ssh.log)
+  check "its put was logged" eval "[[ -n \$put ]]"
+  ssh fake1 "${put#fake1 }"
+  check "sent again after the job, it puts no ticket back" eval "[[ \$(tickets fake1) == 0 ]]"
 }
 
 # A go answered before the job was held up (its ticket ran out meanwhile) is not used: the job asks
@@ -484,7 +496,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go stopped_waiter debris mark_age mix once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record stale_go late_put stopped_waiter debris mark_age mix once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

@@ -530,6 +530,9 @@ public protocol MessagesUIModel: AnyObject {
 
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
+    /// Reads what `messages(in:)` depends on without making the messages, so an observer is told
+    /// when the history changes (a screen that reads it later, under a scroll).
+    func observeHistory(in conversation: UUID)
     func members(of conversation: UUID) -> [ChatMember]
 
     func draft(in conversation: UUID) -> String

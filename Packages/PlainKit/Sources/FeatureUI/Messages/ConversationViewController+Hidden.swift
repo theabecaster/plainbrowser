@@ -209,7 +209,12 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         // Every hidden message covers: what is open of them closes, and their rows cover now. On
         // screen (Hide Again) the covers then close over their messages; off it, at once.
-        let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
+        var hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
+        // Also those still on screen or waiting to show that the loaded window no longer holds
+        // (it slid under a scroll): their rows cover too.
+        for row in rows + (heldRows ?? []) {
+            if case .bubble(_, let bubble) = row.row, hiddenVisit.isHidden(bubble.message, hidesMedia: hidesMedia) { hidden.insert(bubble.message.id) }
+        }
         lastCovered.formUnion(hidden)
         let animated = isShowing && view.window != nil
         // What was shown, loaded or not: a reply quoting it covers its quote too.

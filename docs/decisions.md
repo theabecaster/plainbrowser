@@ -15352,9 +15352,14 @@ and performant bad message scrolling shows bad quality right off the bat."
   message's top when what comes after it is taller than the view (the user's messages still
   waiting to be stored stay last, so a send or an arrival lands before them): that message is
   never pushed above the header, through every later change. Under the finger (a drag and its
-  coast) the rows do not change: every change waits for the scroll to rest, but an earlier page,
-  which the scroll is going up into. So nothing moves under the finger, and a fling through a long
-  busy chat does no row work on the main thread. A keyboard dragged down or springing back
+  coast) the history is not read and the rows do not change: every change waits for the scroll
+  to rest, but an earlier page, which the scroll is going up into (told by messages, not by the
+  time line at the top, which moves with them). So nothing moves under the finger, and a fling
+  through a long busy chat does no history work on the main thread (the read converts the whole
+  loaded window). A jump, a quote's jump or a photo grid opening while a throw still coasts ends
+  the throw and shows what waited. A quote's jump that rows or room change under goes on to
+  where its message is then. A grid opened at the end that is taller than the view leaves the
+  view on the grid, not following. A keyboard dragged down or springing back
   carries the history as far under the composer as it was. A drag let go where the view followed
   (the row that was last when it began, back within the follow distance of where it was) follows
   again, and so does a drag during which the user sent: what waited shows then, placed by that
@@ -15399,19 +15404,20 @@ and performant bad message scrolling shows bad quality right off the bat."
   Measuring every change off the main thread: the send would show a frame or more later.
 - **Not proven.** With 3,000 rows loaded (read far up), a message that comes in while the history
   rests still costs its main thread about 20 ms in Debug (the adapter's conversion, the rows'
-  index and layout grow with the window); during a scroll it waits, and back at the newest message
-  the window is one page again. These are Debug numbers on a Mac; the device's Release number,
+  index and layout grow with the window); during a scroll it waits (its read too), and back at
+  the newest message the window is one page again. These are Debug numbers on a Mac; the device's Release number,
   and the long chat's hitch ratio at 120 Hz, come from
   `PerfTests.testLongChatScrollHitches` (budget `chatScrollHitchMsPerS`, device only) in the
   device pass.
 - **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
   the history to its place (docs/ui-motion.md); they slid before.
-- **Tests.** `ConversationPinTests` (23: sends while reading above in every way the rows can
+- **Tests.** `ConversationPinTests` (27: sends while reading above in every way the rows can
   change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
   springs back or drags near the end, an arrival, a burst, a send and a message that comes and
   goes, all under the finger, arrivals counted, the earlier pages dropped back at the newest by a
   scroll, a send, and a Jump to Latest cut short by an arrival or the keyboard, the store
-  reordering a send before tall waiting messages), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
+  reordering a send before tall waiting messages, an earlier page under the finger, a jump
+  during a throw, a quote's jump with rows coming above, a grid opened at the end), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
   change, and measures again only the rows a change touched),
   `ThreadDropEarlierTests` (the cut keeps what the next read holds, with a run of photo
   changes), `ChatSendScrollTests` (the real keyboard, the long busy group, three

@@ -593,6 +593,96 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "on the newest message: \(describe(screen))")
     }
 
+    /// Up to the top of what is loaded with the finger still down: the earlier page shows while
+    /// the finger moves (only later changes wait for the release), also when the time line at the
+    /// top moves to the new first message (Codex review, round 5).
+    @Test func anEarlierPageShowsUnderTheFinger() async throws {
+        let conversation = MessagesFixtureModel.Conversation.longGroup
+        let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
+        let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - Self.keyboard))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        defer { model.setVisible(false, conversation: conversation) }
+        let page = MessagesFixtureModel.windowPage
+        try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
+        let first = MessagesFixtureModel.id(200_000 + 3000 - page * 2)
+        screen.controller.scrollViewWillBeginDragging(screen.list)
+        screen.list.contentOffset.y = 0
+        screen.controller.scrollViewDidScroll(screen.list)
+        try await settle(screen) { $0.controller.indexByMessage[first] != nil }
+        #expect(screen.controller.indexByMessage[first] != nil, "the earlier page shows under the finger")
+        screen.controller.scrollViewDidEndDragging(screen.list, willDecelerate: false)
+    }
+
+    /// A throw still coasting, then Jump to Latest: the throw is over, and what comes in next
+    /// shows (Codex review, round 5: the rows stayed held, the conversation looked frozen).
+    @Test func aJumpDuringAThrowEndsTheThrow() async throws {
+        let messages = history(60)
+        let screen = try await open(messages)
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - 500)
+        screen.controller.scrollViewDidScroll(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: true)
+        screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        if screen.controller.scrollAnimates {
+            let end = max(0, screen.controller.layout.contentHeight - list.bounds.height)
+            list.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+            screen.controller.scrollViewDidEndScrollingAnimation(list)
+        }
+        let theirs = incoming(20)
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        #expect(!screen.controller.holdsRows, "nothing waits")
+        #expect(shows(screen, theirs.id), "\(describe(screen))")
+    }
+
+    /// A jump to a quoted message under way, and an earlier page comes in above: the jump goes on
+    /// to where that message is now (Codex review, round 5: it kept its old offset and landed on
+    /// another message).
+    @Test func aQuoteJumpGoesOnToItsMessageWhenRowsComeAbove() async throws {
+        let messages = history(60, startingAt: 40)
+        let screen = try await open(messages)
+        let target = messages[10].id
+        screen.controller.jumpForTests(to: target)
+        #expect(screen.controller.scrollAnimates, "the jump is under way")
+        screen.model.replaceHistory(history(40) + messages, in: conversation)
+        try await settle(screen) { $0.controller.rowCount >= 100 }
+        let index = try #require(screen.controller.indexByMessage[target])
+        let frame = try #require(screen.controller.layout.frame(at: index))
+        let limit = max(0, screen.controller.layout.contentHeight - screen.list.bounds.height)
+        let centered = min(limit, max(0, (frame.midY - screen.list.bounds.height / 2).rounded()))
+        #expect(abs((screen.controller.lastScrollTarget ?? -1) - centered) < 0.5, "the jump ends on its message: \(describe(screen))")
+    }
+
+    /// Following at the end, a pile of photos opens as a grid taller than the view: the view goes
+    /// to the grid's top and stays there when someone writes (Codex review, round 5: it still
+    /// followed, and the next message pulled the grid away).
+    @Test func aGridOpenedAtTheEndStaysWhenAMessageComes() async throws {
+        var messages = history(60)
+        var pile = ChatMessage(id: MessagesFixtureModel.id(71_300), sender: sam, isOwn: false, text: "", date: Date())
+        pile.media = (0..<10).map { ChatMedia(id: "pile/\($0)", index: $0, kind: .photo, aspect: 1) }
+        messages.append(pile)
+        let screen = try await open(messages)
+        let pileHeight = try #require(screen.controller.rows.last?.height)
+        // A history this short is measured where it changes: the grid is there at once.
+        screen.controller.openStackForTests(pile.id)
+        let gridHeight = try #require(screen.controller.rows.last?.height)
+        #expect(gridHeight > screen.list.bounds.height + 60 && gridHeight > pileHeight, "a grid taller than the view: \(gridHeight) pt, view \(screen.list.bounds.height)")
+        let index = try #require(screen.controller.indexByMessage[pile.id])
+        let top = try #require(screen.controller.layout.frame(at: index)).minY - screen.list.contentOffset.y
+        #expect(!screen.controller.followsNewest, "the grid is what the person looks at: \(describe(screen))")
+        let theirs = incoming(21)
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let after = try #require(screen.controller.indexByMessage[pile.id].flatMap { screen.controller.layout.frame(at: $0) }).minY - screen.list.contentOffset.y
+        #expect(abs(after - top) < 0.5, "the grid moved \(after - top) pt")
+    }
+
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.
     @Test func theNewestGrowingInPlaceStaysWhole() async throws {
         let screen = try await open(history(60))

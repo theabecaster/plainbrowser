@@ -202,6 +202,12 @@ final class MessagesServiceModel: MessagesUIModel {
         for id in conversations where threads.count > 4 && held[id] == nil && !visible.contains(id) { threads[id] = nil }
     }
 
+    func observeHistory(in conversation: UUID) {
+        _ = thread(conversation).messages
+        _ = service.hiddenAhead
+        _ = service.hidesMediaAhead
+    }
+
     func messages(in conversation: UUID) -> [ChatMessage] {
         let items = thread(conversation).messages
         let messages: [ChatMessage]

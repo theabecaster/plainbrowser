@@ -128,7 +128,8 @@ struct CompletenessTests {
         let tab = try await harness.loadedTab("/framed-linked")
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         let slot = try #require(harness.pool.slot(for: tab))
-        _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        _ = try await scriptJSON(M4Pages.pressInFrame("#lone"), in: webView, world: .page)
         try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
         slot.lastSubframePress = Date().timeIntervalSince1970 * 1_000 - 2_100
         #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
@@ -150,7 +151,7 @@ struct CompletenessTests {
         let recent = 300_000.0, old = 2_700_000.0
 
         // An iframe's unlinked image: image items while the press is in the window, none after.
-        _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
+        _ = try await scriptJSON(M4Pages.pressInFrame("#lone"), in: webView, world: .page)
         try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
         slot.lastSubframePress = now() - recent
         #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
@@ -158,21 +159,21 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
 
         // The main document's linked image: the page's query reads the window it is given. Asked
-        // directly (`engineWorldJSON`: an error or no answer throws), so the null below is the
+        // directly (`scriptJSON`: an error or no answer throws), so the null below is the
         // query's own answer: the proof of expiry (a menu without the image could also mean the
         // page never answered).
-        _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
+        _ = try await scriptJSON(M4Pages.press("#pic"), in: webView, world: .page)
         let backdate = "globalThis.__plainPressedAt = Date.now() - age; return 0"
-        let query = { try await engineWorldJSON(
+        let query = { try await scriptJSON(
             UserScripts.pressedImageQuery, ["within": harness.pool.pressRecencyMilliseconds], in: webView
         ) }
         let image = harness.server.url("/image.png")
-        _ = try await engineWorldJSON(backdate, ["age": recent], in: webView)
+        _ = try await scriptJSON(backdate, ["age": recent], in: webView)
         let answer = try JSONSerialization.jsonObject(with: Data(try await query().utf8)) as? [String: Any]
         #expect(answer?["src"] as? String == image.absoluteString)
         // The pool passes its window: the menu has the image.
         #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == image)
-        _ = try await engineWorldJSON(backdate, ["age": old], in: webView)
+        _ = try await scriptJSON(backdate, ["age": old], in: webView)
         #expect(try await query() == "null")
         #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab)).element.imageURL == nil)
     }
@@ -523,18 +524,23 @@ extension Harness {
     }
 }
 
-/// A script run in the engine's world as a function body (its `arguments` are its variables),
-/// its value as JSON text ("null" for null). Throws when the script throws or WebKit does not
-/// answer within `webKitWait`, so neither passes for a null.
+/// A script run as a function body (its `arguments` are its variables) in `world`, the engine's
+/// by default, its value as JSON text ("null" for null). Throws when the script throws or WebKit
+/// does not answer within `webKitWait`, so neither passes for a null and no test hangs on a page
+/// that never answers.
 @MainActor
-func engineWorldJSON(_ script: String, _ arguments: [String: Any], in webView: WKWebView) async throws -> String {
-    enum Reply: Sendable { case json(String), failed(String), none }
+func scriptJSON(
+    _ script: String, _ arguments: [String: Any] = [:], in webView: WKWebView, world: WKContentWorld = UserScripts.world
+) async throws -> String {
     let wrapped = "return JSON.stringify(await (async () => {\n\(script)\n})()) ?? 'undefined';"
-    let reply = await withWebKitTimeout(fallback: Reply.none, timeout: webKitWait) { done in
-        webView.callAsyncJavaScript(wrapped, arguments: arguments, in: nil, in: UserScripts.world) { result in
+    let box = ReplyBox()
+    let reply = await withWebKitTimeout(fallback: ScriptReply.none, timeout: webKitWait) { done in
+        box.deliver = done
+        webView.callAsyncJavaScript(wrapped, arguments: arguments, in: nil, in: world) { result in
             switch result {
-            case .success(let value): done((value as? String).map(Reply.json) ?? .failed("not text: \(String(describing: value))"))
-            case .failure(let error): done(.failed("\(error)"))
+            case .success(let value):
+                box.deliver?((value as? String).map(ScriptReply.json) ?? .failed("not text: \(String(describing: value))"))
+            case .failure(let error): box.deliver?(.failed("\(error)"))
             }
         }
     }
@@ -543,6 +549,14 @@ func engineWorldJSON(_ script: String, _ arguments: [String: Any], in webView: W
     case .failed(let why): throw ScriptFailure(why: why)
     case .none: throw ScriptFailure(why: "no answer in \(webKitWait)")
     }
+}
+
+enum ScriptReply: Sendable { case json(String), failed(String), none }
+
+/// Holds `scriptJSON`'s delivery on the main actor, so WebKit's completion can reach it.
+@MainActor
+final class ReplyBox {
+    var deliver: ((ScriptReply) -> Void)?
 }
 
 struct ScriptFailure: Error, CustomStringConvertible {

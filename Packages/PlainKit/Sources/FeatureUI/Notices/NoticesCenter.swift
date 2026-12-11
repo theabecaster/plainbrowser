@@ -53,6 +53,11 @@ public final class NoticesCenter {
     @ObservationIgnored private var ledger = NoticeLedger()
     /// The entry a toast is being claimed for: kept on the list while the server is asked.
     @ObservationIgnored private var claimPin: String?
+    /// Where each entry the list does not place was last shown: the placed entry it followed (nil:
+    /// first). Kept while someone still sees the entry, even while the server's newest word is that
+    /// it went, so an entry gone for a moment (a 404 while Notices were off) and then said to stand
+    /// comes back to its place; the list on screen is never read back to find it (`derive`).
+    @ObservationIgnored private var places: [String: String?] = [:]
     /// One entry's own read under way, by entry: a second caller waits for it (`probe`).
     @ObservationIgnored private var probing: [String: Task<Void, Never>] = [:]
     /// Toasts owed to a later open, gravest first. One the server agreed to that could not show
@@ -472,6 +477,7 @@ public final class NoticesCenter {
         availability = .unknown
         ledger = NoticeLedger()
         notices = []
+        places = [:]
         next = nil
         claimPin = nil
         probing.values.forEach { $0.cancel() }
@@ -1221,14 +1227,32 @@ public final class NoticesCenter {
         pruneAppeals()
         let placed = ledger.placed
         let ids = Set(placed.map(\.id))
-        var first: [ModerationNotice] = []
-        var after: [String: [ModerationNotice]] = [:]
+        // Each shown entry the list does not place notes the placed entry it followed; then only
+        // the places of entries someone still sees, and does not see placed, stay.
+        var order: [String] = []
         var anchor: String?
         for old in notices {
             if ids.contains(old.id) {
                 anchor = old.id
-            } else if isPinned(old.id), let now = ledger.entry(old.id) {
-                if let anchor { after[anchor, default: []].append(now) } else { first.append(now) }
+            } else {
+                places[old.id] = .some(anchor)
+                order.append(old.id)
+            }
+        }
+        places = places.filter { !ids.contains($0.key) && isPinned($0.key) }
+        // Entries shown last first, in their order; then those gone for a moment, by id.
+        let shownLast = Set(order)
+        order += places.keys.filter { !shownLast.contains($0) }.sorted()
+        var first: [ModerationNotice] = []
+        var after: [String: [ModerationNotice]] = [:]
+        var last: [ModerationNotice] = []
+        for id in order {
+            guard let place = places[id], let now = ledger.entry(id) else { continue }
+            if let anchor = place {
+                // An anchor the list no longer places: the entry goes after every placed one.
+                if ids.contains(anchor) { after[anchor, default: []].append(now) } else { last.append(now) }
+            } else {
+                first.append(now)
             }
         }
         var list = first
@@ -1236,6 +1260,7 @@ public final class NoticesCenter {
             list.append(entry)
             list += after[entry.id] ?? []
         }
+        list += last
         if list != notices { notices = list }
         if next != ledger.next { next = ledger.next }
     }
@@ -1256,6 +1281,7 @@ public final class NoticesCenter {
             availability = .unavailable
             ledger = NoticeLedger()
             notices = []
+            places = [:]
             next = nil
             appeals = [:]
             probing.values.forEach { $0.cancel() }

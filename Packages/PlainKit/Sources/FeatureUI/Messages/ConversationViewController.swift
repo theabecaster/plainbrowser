@@ -170,6 +170,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var lastModelChange: Duration = .zero
     /// Tests: the main thread's time for the last look at uploads and downloads (`updateTransfers`).
     private(set) var lastTransfers: Duration = .zero
+    /// Tests: when the last rows were shown, and a measuring window other than
+    /// `FixedChoices.messagesMeasureWindow` (the cost of measuring a mid-size history off the
+    /// main thread instead of on it).
+    private(set) var lastShownAt: ContinuousClock.Instant?
+    var measureWindowForTests: Int?
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
     /// to run UIKit's animation, so it lands the scroll itself).
     private(set) var lastScrollTarget: CGFloat?
@@ -676,7 +681,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func measure(_ messages: [ChatMessage], width: CGFloat) {
         measuredWidth = width
-        Self.retire(measuredMessages)
+        if measuredMessages.count > FixedChoices.messagesMeasureWindow { Self.retire(measuredMessages) }
         measuredMessages = messages
         measureGeneration += 1
         let generation = measureGeneration
@@ -687,7 +692,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Who a held message waits for: a DM's other person, by first name (the header has the
         // whole one), as the notifications line names them.
         let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
-        let window = FixedChoices.messagesMeasureWindow
+        var window = FixedChoices.messagesMeasureWindow
+        #if DEBUG
+        if let measureWindowForTests { window = measureWindowForTests }
+        #endif
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || messages.count <= window {
             let recent = Array(messages.suffix(window))
@@ -750,6 +758,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Signposts.signposter.endInterval(Signposts.messagesApply, interval)
             #if DEBUG
             lastApply = ContinuousClock.now - started
+            lastShownAt = ContinuousClock.now
             #endif
         }
         // Under a message's menu no row comes or goes: those rows show when the message has
@@ -807,7 +816,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         rows = new
         rowsVersion += 1
-        Self.retire(old)
+        // A short history is freed here at no cost worth a task.
+        if old.count > FixedChoices.messagesMeasureWindow { Self.retire(old) }
         // Accept worked once the engine shows its row settled: the haptic says so then.
         if keyAccepts.confirm(plan.keyChanges) {
             Haptic.success.play(in: view)

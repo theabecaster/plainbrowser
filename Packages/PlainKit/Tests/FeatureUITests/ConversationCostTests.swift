@@ -165,6 +165,35 @@ import UIKit
         Self.expectFlat("a message coming in", medians)
     }
 
+    /// A mid-size history (180 messages, two pages read up and a third) is measured on the main
+    /// thread so a message, a send above all, shows in the same moment as the change
+    /// (`FixedChoices.messagesMeasureWindow`, 200). The same arrivals measured off the main thread
+    /// instead (a window of 60): the main thread's time, and how long until the row shows (from
+    /// the model's change, the observation's hop included). Printed for the choice's record.
+    @Test func aMessageComingInMidHistoryOnOrOffTheMainThread() async throws {
+        let count = 180
+        for (mode, window) in [("on", nil), ("off", 60)] as [(String, Int?)] {
+            let all = Self.history(count + 5)
+            var shown = Array(all.prefix(count))
+            let screen = try await open(shown)
+            screen.controller.measureWindowForTests = window
+            var main: [Double] = [], visible: [Double] = []
+            for step in 0..<5 {
+                shown = Array(shown.dropFirst()) + [all[count + step]]
+                let start = ContinuousClock.now
+                screen.model.replaceHistory(shown, in: conversation)
+                try await settle(screen, showing: shown)
+                let shownAt = try #require(screen.controller.lastShownAt)
+                visible.append(Self.milliseconds(shownAt - start))
+                let change = Self.milliseconds(screen.controller.lastModelChange)
+                let apply = window == nil ? 0 : Self.milliseconds(screen.controller.lastApply)
+                main.append(change + apply + Self.milliseconds(screen.controller.lastTransfers))
+            }
+            Self.report("mid.\(mode).main", count, main)
+            Self.report("mid.\(mode).visible", count, visible)
+        }
+    }
+
     /// Near the top, an earlier page comes in: the window grows by 60 above what is on screen.
     @Test func anEarlierPageComingIn() async throws {
         for count in Self.sizes {

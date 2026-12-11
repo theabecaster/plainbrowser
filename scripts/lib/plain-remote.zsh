@@ -589,11 +589,24 @@ cleanup() {
 asking=0 pending=0
 on_signal() { (( asking )) && { pending=$1; return 0; }; exit $1; }
 waiting_traps() { trap 'on_signal 129' HUP; trap 'on_signal 130' INT; trap 'on_signal 142' ALRM; trap 'on_signal 143' TERM; }
-# Asks the gate on a host (on_host's arguments) and sets v to its answer. A signal that came
-# meanwhile ends the job at signalled, once the caller has counted what the gate did (its host
-# answers again, a priority job's mark there), so cleanup removes that too.
-ask_gate() { asking=1; v=$(on_host "$@"); asking=0; return 0; }
-signalled() { (( pending )) && exit $pending; return 0; }
+# Asks the gate on host $1 and sets v to its answer, then counts what the gate did: the host
+# answers (down), a priority job's mark there (marked), its ticket withdrawn there (withdrawn).
+# A signal that came meanwhile ends the job only after that, so cleanup removes all of it.
+ask_gate() {
+  local h=$1
+  asking=1
+  if [[ $h == local ]]; then v=$(on_host $h "$gate" $ticket local$local_slots $stale "$colock" $local_cap)
+  else
+    v=$(on_host $h "$gate" $ticket sim $stale "" ${cap[$h]})
+    if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
+  fi
+  # The gate of a priority job writes its mark there: it is cleaned up with the others.
+  (( prio )) && [[ -n $v ]] && ! (( ${marked[(Ie)$h]} )) && marked+=($h)
+  if [[ $v == (held|busy) ]]; then (( ${withdrawn[(Ie)$h]} )) || withdrawn+=($h); else withdrawn=(${withdrawn:#$h}); fi
+  asking=0
+  (( pending )) && exit $pending
+  return 0
+}
 running_traps() { trap - HUP INT ALRM TERM; }
 # The pause between polling rounds; a signal ends it at once. After a lost race (the gate said go
 # but the slot was taken, often by another job's brief slot check) the next round comes in 2 s.
@@ -604,7 +617,9 @@ if (( prio )); then
   # The mark holds this job's ticket: older queue copies see a mark; this version reads the ticket.
   # This Mac's now; a test Mac's from its first gate (which writes it), so a test Mac that does
   # not answer never holds up a free slot here.
-  if [[ $host == auto:* || $host == local ]]; then on_host local "$mark_sh" $lane $ticket; marked+=(local); fi
+  # Counted before it is written, and the caller's alarm handled too: a signal meanwhile still
+  # removes it (cleanup).
+  if [[ $host == auto:* || $host == local ]]; then waiting_traps; marked+=(local); on_host local "$mark_sh" $lane $ticket; fi
 fi
 # This Mac's slots (plain-local.lock, logged as slot "local", and with PLAIN_LOCAL_SLOTS=2
 # plain-local-2.lock, slot "local-2"), nice'd, in the worktree itself: the first free one (a
@@ -700,15 +715,7 @@ while true; do
       on_host $h "$mark_sh" $lane $ticket && unmarked_off=(${unmarked_off:#$h})
     fi
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
-    if [[ $h == local ]]; then ask_gate $h "$gate" $ticket local$local_slots $stale "$colock" $local_cap
-    else
-      ask_gate $h "$gate" $ticket sim $stale "" ${cap[$h]}
-      if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
-    fi
-    # The gate of a priority job writes its mark there: it is cleaned up with the others.
-    (( prio )) && [[ -n $v ]] && ! (( ${marked[(Ie)$h]} )) && marked+=($h)
-    if [[ $v == (held|busy) ]]; then (( ${withdrawn[(Ie)$h]} )) || withdrawn+=($h); else withdrawn=(${withdrawn:#$h}); fi
-    signalled
+    ask_gate $h
     [[ $v == go ]] || continue
     # PLAIN_REMOTE_WAIT is the latest start: a go after it starts nothing (give_up says so).
     (( wait_limit && EPOCHSECONDS - queued >= wait_limit )) && break
@@ -750,8 +757,7 @@ while true; do
       # older than its sync.
       put_tickets
       remark
-      ask_gate $h "$gate" $ticket sim $stale "" ${cap[$h]}
-      signalled
+      ask_gate $h
       [[ $v == go ]] || continue
     fi
     drop_tickets_bg $h

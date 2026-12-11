@@ -132,6 +132,12 @@ func (a assistAdapter) Grade(ctx context.Context, account string, body []byte) (
 		Question string `json:"question"`
 		Reply    string `json:"reply"`
 		Rubric   string `json:"rubric"`
+		// A faithfulness grade (assist/faith.go): the check, the question's
+		// build, the articles its trace named and the owner's replies.
+		Check    string   `json:"check"`
+		Build    int64    `json:"build"`
+		Articles []string `json:"articles"`
+		Abe      []string `json:"abe"`
 	}
 	if err := json.Unmarshal(body, &g); err != nil {
 		if !a.s.EvalAllowed(account) {
@@ -140,7 +146,7 @@ func (a assistAdapter) Grade(ctx context.Context, account string, body []byte) (
 		return map[string]any{"error": assist.GradeErrMalformed}, true
 	}
 	r, ok := a.s.Grade(ctx, assist.GradeRequest{Account: account, Run: g.Run, Tier: g.Tier, Lang: g.Lang,
-		Question: g.Question, Reply: g.Reply, Rubric: g.Rubric})
+		Question: g.Question, Reply: g.Reply, Rubric: g.Rubric, Check: g.Check, Build: g.Build, Articles: g.Articles, Abe: g.Abe})
 	if !ok {
 		return nil, false
 	}

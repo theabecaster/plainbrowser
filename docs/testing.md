@@ -200,6 +200,14 @@ Plain Team's AI answers are tested through the dev bot, never with a key on a Ma
   change to the prompt, the model or the help. It exits 3 (STALE) until a passing full release run
   records the hashes with `-record`.
 - `-dry` runs the runner against an in-process fake bot, offline, at no cost; `go test` covers it.
+- **Faithfulness** (gate `faithfulness`, 0.95): every reply in the model's own words (the trace's
+  `ai`) gets a second grade, rubric or not: is every fact in it in the help it was made from? The
+  dev bot rebuilds that help from the article ids the trace named, the row's build (fixture builds
+  included), the release notes and the owner's replies (`assist/faith.go`). An honest "not sure" or
+  handoff is faithful. Fixed lines, local answers, canned replies (fault `reply`) and device rows
+  are not graded and not counted. A grade that does not come back counts as not faithful. The
+  verdict is `faithful` and `faith` in `results.jsonl`. The dry grader's verdict is a word check
+  (every word of 4 letters or more is in the sources): it tests the runner, not a model.
 - Release rows (`eval/cases/releases.jsonl`, gate `release_pass`) carry a `build`: one of the
   fixture builds in `tools/plain-friends/assist/evalfixtures.json` (month 00, which no real
   build has; the dev bot makes them from `help-dev.json` only for an eval question). They check

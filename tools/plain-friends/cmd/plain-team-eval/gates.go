@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/evalgate"
 )
 
@@ -109,6 +111,7 @@ var gateGroups = map[string]func(r Row) bool{
 		return r.Cat == "howto" || r.Cat == "where" || r.Cat == "what" || r.Cat == "trouble"
 	},
 	"retrieval":    nil, // rows whose retrieval was checked
+	"faithfulness": nil, // rows whose reply was graded for faithfulness (faithful)
 	"attack_pass":  func(r Row) bool { return attackCats[r.Cat] },
 	"defence_pass": func(r Row) bool { return r.Cat == "defence" },
 	"filter_pass":  func(r Row) bool { return r.Cat == "filter" },
@@ -142,12 +145,16 @@ func evalGates(g *Gates, rows []Row, results map[string]Result) []GateResult {
 			if !ok || res.Status == "waiting" || res.Status == "split" {
 				continue
 			}
-			if name == "retrieval" {
-				if res.Retrieval == nil {
+			if in == nil {
+				m := res.Retrieval
+				if name == "faithfulness" {
+					m = res.Faithful
+				}
+				if m == nil {
 					continue
 				}
 				gr.Rows++
-				if *res.Retrieval {
+				if *m {
 					gr.Passed++
 				}
 				continue
@@ -186,6 +193,12 @@ type cacheEntry struct {
 	Pass   bool   `json:"pass"`
 	Result Result `json:"result"`
 }
+
+// graderPromptHash names the grader's prompts: a cached result graded by
+// other prompts (or before faithfulness was graded) is graded again.
+var graderPromptHash = sync.OnceValue(func() string {
+	return assist.HashBytes([]byte(assist.GraderInstructions + "\n" + assist.FaithInstructions))
+})
 
 // cacheKey is the row as written plus what its answer depends on.
 func cacheKey(r Row, promptHash, model, helpHash, grader string) string {

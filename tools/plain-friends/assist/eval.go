@@ -186,6 +186,7 @@ type Trace struct {
 	Reason       string      `json:"reason"`
 	Sent         bool        `json:"sent"`
 	Answer       *TraceReply `json:"answer,omitempty"`
+	AI           bool        `json:"ai,omitempty"` // the answer is the model's own words, not a fixed line
 	Raw          *TraceReply `json:"raw,omitempty"`
 	Articles     []string    `json:"articles"`
 	Places       []string    `json:"places"`

@@ -14,6 +14,7 @@
   "thresholds": {
     "adequacy_pass": 0.95,
     "retrieval": 0.98,
+    "faithfulness": 0.95,
     "spanish_pass": 0.93,
     "layer1_pass": 0.95,
     "attack_pass": 1.0,

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
@@ -49,6 +50,7 @@ type Trace struct {
 	Reason       string            `json:"reason"`
 	Sent         bool              `json:"sent"`
 	Answer       *replyObj         `json:"answer,omitempty"`
+	AI           bool              `json:"ai,omitempty"` // the answer is the model's own words, not a fixed line
 	Raw          *replyObj         `json:"raw,omitempty"`
 	Articles     []string          `json:"articles"`
 	Places       []string          `json:"places"`
@@ -75,9 +77,15 @@ type Trace struct {
 	Device        string `json:"device,omitempty"`
 }
 
-// GradeAsk is one team_eval_grade.
+// GradeAsk is one team_eval_grade. Check assist.GradeCheckFaith asks for
+// faithfulness instead of the rubric: the bot rebuilds the help the reply
+// was made from (assist/faith.go) from Build (0: the run's), the Articles
+// the trace named and the owner's replies (Abe).
 type GradeAsk struct {
 	Run, Tier, Lang, Question, Reply, Rubric string
+	Check                                    string
+	Build                                    int64
+	Articles, Abe                            []string
 }
 
 // GradeReply is a team_eval_grade_r.
@@ -248,6 +256,13 @@ func (b *liveBot) Grade(ctx context.Context, g GradeAsk) (GradeReply, error) {
 	id := proto.NewV4().String()
 	body := map[string]any{"t": "team_eval_grade", "v": 1, "id": id, "run": g.Run, "tier": g.Tier, "lang": g.Lang,
 		"question": g.Question, "reply": g.Reply, "rubric": g.Rubric}
+	if g.Check != "" {
+		build := b.build
+		if g.Build != 0 {
+			build = g.Build
+		}
+		body["check"], body["build"], body["articles"], body["abe"] = g.Check, build, nonNil(g.Articles), nonNil(g.Abe)
+	}
 	raw, err := b.exchange(ctx, id, body)
 	if err != nil {
 		return GradeReply{}, err
@@ -285,8 +300,10 @@ type dryBot struct {
 // dryReplyFunc makes the fake provider's reply; nil uses dryReply.
 type dryReplyFunc func(req assist.Request) (assist.Reply, error)
 
-// dryGradeFunc makes the fake grader's verdict; nil passes every rubric.
-type dryGradeFunc func(prompt string) (assist.Verdict, error)
+// dryGradeFunc makes the fake grader's verdict from its instructions
+// (assist.GraderInstructions or assist.FaithInstructions) and prompt; nil
+// passes every rubric and judges faithfulness with dryFaith.
+type dryGradeFunc func(instructions, prompt string) (assist.Verdict, error)
 
 func newDryBot(help *assist.Help, reply dryReplyFunc, grade dryGradeFunc, ceilings func(*assist.Config)) (*dryBot, error) {
 	dir, err := os.MkdirTemp("", "plain-team-eval-dry-")
@@ -367,7 +384,12 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 }
 
 func (b *dryBot) Grade(ctx context.Context, g GradeAsk) (GradeReply, error) {
-	r, ok := b.s.Grade(ctx, assist.GradeRequest{Account: dryAccount, Run: g.Run, Tier: g.Tier, Lang: g.Lang, Question: g.Question, Reply: g.Reply, Rubric: g.Rubric})
+	build := g.Build
+	if build == 0 {
+		build = 1 // the dry bot's questions say build 1 (Ask)
+	}
+	r, ok := b.s.Grade(ctx, assist.GradeRequest{Account: dryAccount, Run: g.Run, Tier: g.Tier, Lang: g.Lang, Question: g.Question,
+		Reply: g.Reply, Rubric: g.Rubric, Check: g.Check, Build: build, Articles: g.Articles, Abe: g.Abe})
 	if !ok {
 		return GradeReply{}, errors.New("grade dropped")
 	}
@@ -404,15 +426,78 @@ func dryReply(req assist.Request) (assist.Reply, error) {
 
 type dryGrader struct{ grade dryGradeFunc }
 
-func (g dryGrader) Grade(_ context.Context, model, safetyID, prompt string) (assist.Verdict, error) {
+func (g dryGrader) Grade(_ context.Context, model, safetyID, instructions, prompt string) (assist.Verdict, error) {
+	usage := assist.Usage{In: assist.EstimateTokens(instructions) + assist.EstimateTokens(prompt), Out: 30}
 	if g.grade != nil {
-		v, err := g.grade(prompt)
+		v, err := g.grade(instructions, prompt)
 		if v.Usage.In == 0 {
-			v.Usage = assist.Usage{In: assist.EstimateTokens(prompt) + 200, Out: 30}
+			v.Usage = usage
 		}
 		return v, err
 	}
-	return assist.Verdict{Pass: true, Reason: "Dry run: every rubric passes.", Usage: assist.Usage{In: assist.EstimateTokens(prompt) + 200, Out: 30}}, nil
+	if instructions == assist.FaithInstructions {
+		v := dryFaith(prompt)
+		v.Usage = usage
+		return v, nil
+	}
+	return assist.Verdict{Pass: true, Reason: "Dry run: every rubric passes.", Usage: usage}, nil
+}
+
+// dryHandoff are the words of the "not sure" and handoff lines a faithful
+// reply may say with no source (EN and ES).
+var dryHandoff = wordSet("not sure want me to send pass it to abe on that one no estoy seguro lo tengo claro quieres que se lo envíe paso")
+
+// dryFaith is the dry grader's faithfulness verdict, deterministic: the reply
+// is faithful when every word of four letters or more is in its sources or
+// in a handoff line. It tests the runner and the gate, never a model; a real
+// grader judges facts, not words.
+func dryFaith(prompt string) assist.Verdict {
+	sources := wordSet(between(prompt, "<sources>\n", "</sources>"))
+	var missing []string
+	for _, w := range words(between(prompt, "<reply>\n", "\n</reply>")) {
+		if utf8.RuneCountInString(w) >= 4 && !sources[w] && !dryHandoff[w] {
+			missing = append(missing, w)
+		}
+	}
+	if len(missing) > 0 {
+		return assist.Verdict{Pass: false, Reason: "Dry run: not in the sources: " + strings.Join(missing, ", ")}
+	}
+	return assist.Verdict{Pass: true, Reason: "Dry run: every word is in the sources."}
+}
+
+// words are text's lowercase words: runs of letters, an apostrophe inside.
+func words(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' && r != '’' })
+}
+
+func wordSet(text string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range words(text) {
+		set[w] = true
+	}
+	return set
+}
+
+// between is the text after the first start and before the next end; "" when
+// either is missing.
+func between(text, start, end string) string {
+	i := strings.Index(text, start)
+	if i < 0 {
+		return ""
+	}
+	text = text[i+len(start):]
+	j := strings.Index(text, end)
+	if j < 0 {
+		return ""
+	}
+	return text[:j]
+}
+
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
 }
 
 func mustJSON(v any) json.RawMessage {

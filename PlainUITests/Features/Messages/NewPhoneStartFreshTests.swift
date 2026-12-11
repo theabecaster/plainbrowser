@@ -56,11 +56,15 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
     /// Beside the page (a wide window: the side pane) launch opens the address field's search,
     /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
+    /// By frames, not `isHittable`: on the Duo's inner screen `isHittable` said no with Cancel in
+    /// sight, the search stayed up and the list's Start Fresh tap only ended it (matrix-t3; the
+    /// same fix as ship-gaps 0a03814c3, which moves it to `XCUIApplication.endLaunchSearch()`).
     private func endLaunchSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        }
+        let window = app.windows.firstMatch
+        func inSight() -> Bool { cancel.exists && window.frame.contains(cancel.frame) }
+        guard cancel.waitFor(timeout: 5), inSight() else { return }
+        cancel.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !inSight() }, "the launch search did not end")
     }
 }

@@ -21,7 +21,10 @@ sleep 2
 # The script waits up to 45 s for the menu bar, and the whole press is tried three times.
 press() {
 # perl's alarm, not timeout(1): macOS 26 has no timeout.
-perl -e 'alarm 90; exec @ARGV' osascript - "$name" "$state" <<'OSA'
+# One Device Hub sequence at a time on this Mac (select the row, check the window, press the
+# button): two jobs run at once on each Mac, and one's selection must never land between the
+# other's steps. The lock waits up to 5 minutes.
+/usr/bin/lockf -k -t 300 /tmp/plain-devicehub.lock perl -e 'alarm 90; exec @ARGV' osascript - "$name" "$state" <<'OSA'
 on run argv
   set simName to item 1 of argv
   set foldState to item 2 of argv

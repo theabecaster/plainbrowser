@@ -169,13 +169,13 @@ public final class BrowserSession {
         // of a profile whose deletion the app could not finish; once per app, since the tab list
         // and the profiles are the app's.
         if stores.claimFilePruning() {
+            // Only after a launch whose read worked: a read that works later (`retrySessionRead`)
+            // finishes its own deletions.
+            let areProfilesKnown = tabs.areProfilesKnown
             Task(priority: .background) { [tabs, profileData] in
                 await tabs.pruneFiles()
-                if tabs.areProfilesKnown {
-                    // The live list is read when each cleanup decides, never a snapshot from before.
-                    await profileData.removeLeftovers { tabs.profiles.map(\.id) }
-                    await AppWebsiteData.removeLeftoverProfileData(keeping: tabs.profiles.map(\.id))
-                }
+                guard areProfilesKnown else { return }
+                await Self.removeDeletedProfilesData(tabs: tabs, profileData: profileData)
             }
         }
         // A restored page loads only with its rules attached: lookups of compiled lists take
@@ -195,12 +195,43 @@ public final class BrowserSession {
 
     /// Writes the tab list now, with archived tabs past their 30 days cleared, and the private
     /// tabs kept for the next launch. The pool saves each regular tab's page state on its own
-    /// when the app resigns active.
+    /// when the app resigns active. Runs in a background task of its own: the write may wait for
+    /// the saved session's first read (`AppTabs.flush`), longer than the pool's task lasts. When
+    /// the system's time runs out first, the wait stops (the write still goes once the read is
+    /// in); nothing half-written is left either way.
     public func saveTabs() async {
-        tabs.pruneArchive()
-        await tabs.flush()
-        // The private tabs with their history as they are now, for the next launch.
-        await tabs.app.privateTabs.saveNow()
+        let save = Task {
+            tabs.pruneArchive()
+            await tabs.flush()
+            // The private tabs with their history as they are now, for the next launch.
+            await tabs.app.privateTabs.saveNow()
+        }
+        let background = BackgroundWork.begin("Plain.saveTabList") { save.cancel() }
+        defer { background?.end() }
+        await save.value
+    }
+
+    /// Back in the foreground: a saved session whose first read failed is read again, and the
+    /// tabs opened since launch join it and are written (`AppTabs.retryLoad`). The read runs off
+    /// the main thread; nothing waits for it. `loaded` runs once a read here brings it in.
+    public func retrySessionRead(loaded: @escaping @MainActor () -> Void) {
+        Task {
+            if await tabs.app.retryLoad() { loaded() }
+        }
+    }
+
+    /// Deletes the data of profiles gone from the list (a deletion the app could not finish). A
+    /// profile keeps its data while the database still lists it (a deletion not yet written: a
+    /// relaunch brings it back whole). The live list is read when each cleanup decides, never a
+    /// snapshot from before.
+    static func removeDeletedProfilesData(
+        tabs: EngineTabs, profileData: ProfileDatabases,
+        websiteData: ([ProfileID]) async -> Void = { await AppWebsiteData.removeLeftoverProfileData(keeping: $0) }
+    ) async {
+        guard let saved = await tabs.savedProfileIDs() else { return }
+        let keeping = { Array(saved.union(tabs.profiles.map(\.id))) }
+        await profileData.removeLeftovers(keeping: keeping)
+        await websiteData(keeping())
     }
 
     /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).

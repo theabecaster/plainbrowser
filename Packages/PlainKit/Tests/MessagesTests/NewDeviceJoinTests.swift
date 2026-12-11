@@ -1589,6 +1589,60 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
     }
 
+    /// A phone let in under the account's second key signs out offline with history; the server
+    /// then shows the account's older list, signed by the first key (review adv14). That replay
+    /// proves nothing about the second key: the sealed records wait, and go once the real list
+    /// shows.
+    @Test func anOlderListNeverDropsAJoinedPhonesHistory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        // The account's first key, then a Start Fresh to a second.
+        let (first, starter) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
+        await server.rememberList(of: "ana")
+        try await starter.engine.replaceAccountKey()
+        try await eventually("the second key") { await starter.probe.account.isReady }
+        await first.engine.setActive(false)
+        await starter.engine.reportJoinCapable()
+        // A phone let in under the second key.
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await starter.engine.allowJoin(try await starter.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await starter.engine.setActive(false)
+        // Only the joined phone hears the message, and it cannot send it up.
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        await new.engine.setActive(true)
+        try await eventually("the stream") { await new.probe.connection == .connected }
+        await server.fail("/v1/history", times: 1000)
+        let ana = try await ben.engine.lookUp(handle: "ana")
+        let chat = try await ben.engine.openConversation(withAccount: ana.id)
+        _ = await ben.send("hi", in: chat)
+        try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
+
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.read(.localAccountKey(account)) == nil)
+        for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        // The first key's list, shown again.
+        await server.restoreList(of: "ana", shown: true)
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty ?? true, "history went under a replayed list")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a replayed list ended the sign-out, its records dropped")
+        await server.showRealList(of: "ana")
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+    }
+
     /// Records a phone accepted and has not sent up yet.
     static func unsent(_ d: TestDevice) async -> Int {
         let store = await d.engine.store
@@ -1680,15 +1734,16 @@ struct NewDeviceJoinTests {
     /// server never takes leaves that key as it was; one it takes makes the new key this
     /// phone's own, naming the joined key as the one it replaced.
     /// A Start Fresh the server refused, then the key comes through iCloud Keychain after all: the
-    /// phone sets up with it, and nothing of the refused key stays behind.
-    @Test func aRefusedStartFreshLeavesNoKeyBehind() async throws {
+    /// phone sets up with it, and the refused key leaves every slot where it could pass for the
+    /// account's. It is kept apart, never dropped: a refusal is the server's word.
+    @Test func aRefusedStartFreshKeyIsKeptApart() async throws {
         let server = FakeServer()
         let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
         let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
         let account = try #require(ID16(uuidString: await new.accountID))
         await server.refuse("/v1/account/identity/replace", times: 1, status: 400, code: "malformed")
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
-        #expect(try new.secrets.read(.pendingAccountKey(account)) != nil)
+        let refused = try #require(try new.secrets.pendingAccountKey(account)).key
 
         // The account's key reaches this phone's iCloud Keychain after all.
         try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
@@ -1696,6 +1751,7 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
         #expect(try new.secrets.localAccountKey(account) == nil)
         #expect(try new.secrets.read(.replacedAccountKey(account)) == nil)
+        #expect(try new.secrets.keptAccountKey(account, signing: refused.publicKey) == refused, "the refused key went on the server's word")
     }
 
     @Test func aRefusedStartFreshKeepsTheJoinedKey() async throws {

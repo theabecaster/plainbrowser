@@ -1286,6 +1286,7 @@ extension MessagesEngine {
                 settings.settings = leftovers.settings
                 settings.settingsKnown = leftovers.settingsKnown
                 settings.accountKey = leftovers.accountKey
+                settings.listVersion = leftovers.listVersion
                 unsaved = settings.isEmpty ? nil : settings
             }
         }
@@ -1380,6 +1381,10 @@ extension MessagesEngine {
         /// The account key they were made under (its public key): every write of them uses that
         /// key alone, and only while it is still the account's. Nil in older builds' files.
         var accountKey: Data?
+        /// The version of the account's list this phone last trusted under that key. A list signed
+        /// by another key shows the key replaced only when it is newer: an older one is a replay
+        /// (review adv14). Nil in files from before it was kept.
+        var listVersion: UInt64?
 
         struct SealedRecord: Codable, Sendable, Equatable {
             var id: Data
@@ -1394,6 +1399,7 @@ extension MessagesEngine {
         guard let store, let own, let keys = accountDataKeys(), let key = ownAccountKey(own.account) else { return nil }
         var left = SignOutLeftovers(account: own.account.uuidString)
         left.accountKey = key.publicKey.raw
+        left.listVersion = trust[own.account]?.head.list.version
         left.settings = await pendingSettings()
         if !left.settings.isEmpty, let known = await knownSettings() { left.settingsKnown = Self.settingsData(known) }
         let waiting = (try? await store.read { db in
@@ -1474,6 +1480,14 @@ extension MessagesEngine {
             do {
                 let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 let head = try? answer.list?.parsed()
+                // A list signed by another key, older than the one this phone last trusted under
+                // this key, is a replay: it proves nothing, so everything waits for the next try
+                // (review adv14). Files from before the version was kept compare nothing.
+                if let head, head.isSignedByOwnKey, head.list.accountID == account, head.list.accountKey != made,
+                   let seen = left.listVersion, head.list.version <= seen
+                {
+                    return false
+                }
                 if key == nil {
                     // Without the key, only the account's own list signed by another key shows
                     // it replaced. No list, a broken one or another account's proves nothing: the

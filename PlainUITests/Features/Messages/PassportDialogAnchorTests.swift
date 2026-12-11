@@ -29,6 +29,8 @@ final class PassportDialogAnchorTests: XCTestCase {
 
     private static let signOutTitle = "Messages on this"
     private static let deleteTitle = "Your Passport, username and messages are deleted."
+    /// Start Fresh's warning, its own words under the title (MessagesWording.startFreshWarning).
+    static let startFreshWarning = "Earlier messages stay on your other devices"
 
     /// Asked, cancelled, asked again (nothing left stuck), then answered: the account signs out.
     func testSignOutAsksFromItsRow() {
@@ -68,7 +70,7 @@ final class PassportDialogAnchorTests: XCTestCase {
         for round in 0..<2 {
             button.tap()
             assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
-                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertAtLargeText: true)
+                         shot: round == 0 ? "passport-startfresh-confirm" : nil, message: Self.startFreshWarning, alertAtLargeText: true)
         }
         XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
     }
@@ -80,7 +82,7 @@ final class PassportDialogAnchorTests: XCTestCase {
         XCTAssertTrue(button.isHittable, "Start Fresh can't be reached")
         button.tap()
         assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
-                     shot: "passport-startfresh-plain-confirm", alertAtLargeText: true)
+                     shot: "passport-startfresh-plain-confirm", message: Self.startFreshWarning, alertAtLargeText: true)
         XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
     }
 
@@ -132,7 +134,8 @@ extension XCTestCase {
     /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
-                      answer: Bool = false, alertAtLargeText: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+                      message: String? = nil, answer: Bool = false, alertAtLargeText: Bool = true,
+                      file: StaticString = #filePath, line: UInt = #line) {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
         // At the accessibility text sizes every question (Start Fresh, Sign Out, Delete Account)
@@ -164,6 +167,9 @@ extension XCTestCase {
                 pause(0.15)
             }
             if let name { attachScreens(name) }
+            // The whole warning readable: its start in sight above the answers, and its end
+            // scrolled there where it does not fit (ship-gaps' condition, every text size).
+            assertWordsReadable(in: app, question: question, answers: [answerButton, cancelButton], message: message, file: file, line: line)
             // Both answers whole inside the question, on the screen: the words may scroll, never them.
             let window = app.windows.firstMatch.frame
             for button in [answerButton, cancelButton] {
@@ -176,8 +182,12 @@ extension XCTestCase {
             XCTAssertFalse(answerButton.frame.intersects(cancelButton.frame), "the answers overlap", file: file, line: line)
             (answer ? answerButton : cancelButton).tap()
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the question stayed after its answer", file: file, line: line)
-            if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
+            if !answer { assertUsable(app, source, file: file, line: line) }
             return
+        }
+        if let message {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", message)).firstMatch.exists,
+                          "the confirmation lacks its warning \"\(message)…\"", file: file, line: line)
         }
         XCTAssertFalse(alertAtLargeText && isAccessibilitySize, "the question from its control at \(textSize), where Plain's question sheet is the form",
                        file: file, line: line)
@@ -263,7 +273,55 @@ extension XCTestCase {
                 .withOffset(CGVector(dx: screen.width / 2, dy: y - screen.minY)).tap()
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)
+        assertUsable(app, source, file: file, line: line)
+    }
+
+    /// After Cancel the control is there, enabled, and can be tapped again (scrolled to only when
+    /// it cannot: at the largest text on the Duo's inner screen the plain Start Fresh sits whole
+    /// in sight at the list's foot, its tap area past the window's edge, and scrolling for a wholly
+    /// visible frame swiped the Passport away; matrix-t4).
+    @MainActor
+    func assertUsable(_ app: XCUIApplication, _ source: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)
+        if !source.isHittable { scrollUntilHittable(app, source) }
+        XCTAssertTrue(source.isHittable, "the control can't be tapped after Cancel: \(source.frame)", file: file, line: line)
+    }
+
+    /// Plain's question sheet: the title and words start in sight above the answers, and their end
+    /// comes into sight there once the words are dragged (they scroll under the pinned answers
+    /// where they do not fit). `message`, when given, is a separate warning that must be there.
+    /// Dragged in window space, held at the end: on the Duo's inner screen a swipe's direction
+    /// follows the device, and a swipe down would dismiss the sheet.
+    @MainActor
+    func assertWordsReadable(in app: XCUIApplication, question: XCUIElement, answers: [XCUIElement], message: String?,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let texts = question.staticTexts.allElementsBoundByIndex.filter { text in
+            // By label, not frame: words scrolled under the pinned answers are still the words.
+            text.exists && !text.label.isEmpty && !answers.contains { $0.label == text.label }
+        }
+        XCTAssertFalse(texts.isEmpty, "the question shows no words", file: file, line: line)
+        if let message {
+            XCTAssertTrue(texts.contains { $0.label.hasPrefix(message) }, "the question lacks its warning \"\(message)…\"", file: file, line: line)
+        }
+        func answersTop() -> CGFloat { answers.map(\.frame.minY).min() ?? question.frame.maxY }
+        guard let first = texts.min(by: { $0.frame.minY < $1.frame.minY }),
+              let last = texts.max(by: { $0.frame.maxY < $1.frame.maxY }) else { return }
+        let report = { "words \(texts.map(\.frame)), question \(question.frame), answers' top \(answersTop())" }
+        XCTAssertGreaterThanOrEqual(first.frame.minY, question.frame.minY - 1, "the words start above the question: \(report())", file: file, line: line)
+        XCTAssertLessThan(first.frame.minY + 20, answersTop(), "the words start under the answers: \(report())", file: file, line: line)
+        let window = app.windows.firstMatch
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - window.frame.minX, dy: y - window.frame.minY))
+        }
+        var drags = 0
+        while last.frame.maxY > answersTop() + 1, drags < 10 {
+            let top = max(question.frame.minY, window.frame.minY) + 24, bottom = answersTop() - 12
+            guard bottom - top > 24 else { break }
+            point(question.frame.midX, bottom).press(forDuration: 0.05, thenDragTo: point(question.frame.midX, top),
+                                                     withVelocity: .slow, thenHoldForDuration: 0.2)
+            drags += 1
+        }
+        XCTAssertLessThanOrEqual(last.frame.maxY, answersTop() + 1, "the warning's end can't be brought into sight: \(report())", file: file, line: line)
     }
 
     /// Swipes the Passport's list until `element` can be tapped (across the screen: a swipe within

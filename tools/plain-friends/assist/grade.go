@@ -119,6 +119,9 @@ func (s *Service) Grade(ctx context.Context, g GradeRequest) (GradeResult, bool)
 		s.count(ctx, now, CountGrade+GradeErrMalformed)
 		return GradeResult{Error: GradeErrMalformed}, true
 	}
+	// The grader is a provider: it gets the words as the model did,
+	// normalized and masked (providerText, mask.go), Abe's included.
+	g.Question, g.Reply, g.Abe = providerText(g.Question), providerText(g.Reply), maskAll(g.Abe)
 	instructions, prompt := GraderInstructions, ""
 	if faith {
 		sources, ok := s.gradeSources(g)

@@ -529,6 +529,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 	tr.Sent = out.Send
 	if out.Send {
 		tr.Answer = &TraceReply{Kind: out.Kind, Text: out.Text, Place: out.Place, Offer: out.Offer, Reason: out.Reason}
+		tr.AI = out.AI
 	}
 	if tr.Stage == "" {
 		tr.Stage = StageOff

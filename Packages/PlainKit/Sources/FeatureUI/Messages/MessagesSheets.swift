@@ -116,8 +116,9 @@ struct ChatInfoView: View {
                     // Plain Team's chat holds no photos or links (design §2.1): nothing to hide.
                     if let team = model.team(in: conversation) {
                         // Only once the person has been asked: the way to change their answer,
-                        // on the chat it acts on (design §10.5).
-                        if team.consent != nil { aiAnswersRow(team) }
+                        // on the chat it acts on (design §10.5), and only while the server offers
+                        // cloud answers (`showsAIAnswers`).
+                        if team.showsAIAnswers { aiAnswersRow(team) }
                     } else {
                         hideMediaRow(summary)
                     }

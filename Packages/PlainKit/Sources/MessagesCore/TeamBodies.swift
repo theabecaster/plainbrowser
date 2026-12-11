@@ -209,9 +209,11 @@ public enum TeamBodies {
     ///   question was asked: Plain Team keeps it and its answer for him.
     /// `can`: the cards this build can show beyond an answer's (`device`: the device card), so
     /// Plain Team never asks a build for something it cannot show.
+    /// `storefront`: the App Store storefront (the EU gate, design §10.7). Plain Team never asks
+    /// the model for a listed one, a malformed one or none, so nil (unknown) leaves it out.
     public static func question(
         id: String, text: String, build: Int, lang: String, provider: String, epoch: Int, expires: Int, max: Int, log: Bool = false,
-        can: [String] = []
+        can: [String] = [], storefront: String? = nil
     ) -> Data {
         var body: [String: Any] = [
             "t": "team_q", "v": 1, "id": id, "text": clean(text, max: max), "build": build, "lang": lang, "provider": provider,
@@ -219,6 +221,7 @@ public enum TeamBodies {
         ]
         if log { body["log"] = true }
         if !can.isEmpty { body["can"] = can }
+        if let code = TeamAssistOffer.storefrontCode(storefront) { body["storefront"] = code }
         return json(body)
     }
 
@@ -247,8 +250,11 @@ public enum TeamBodies {
 
     public enum ConsentState: String, Sendable { case yes, no, off }
 
-    public static func consent(provider: String, cardVersion: Int, state: ConsentState, epoch: Int) -> Data {
-        json(["t": "team_consent", "v": 1, "provider": provider, "card_v": cardVersion, "state": state.rawValue, "epoch": epoch])
+    /// `storefront` as in `question`: Plain Team keeps no yes from a storefront on the EU gate's list.
+    public static func consent(provider: String, cardVersion: Int, state: ConsentState, epoch: Int, storefront: String? = nil) -> Data {
+        var body: [String: Any] = ["t": "team_consent", "v": 1, "provider": provider, "card_v": cardVersion, "state": state.rawValue, "epoch": epoch]
+        if let code = TeamAssistOffer.storefrontCode(storefront) { body["storefront"] = code }
+        return json(body)
     }
 
     /// The kinds Plain Team's bodies use, for the receive path's checks.

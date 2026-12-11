@@ -86,7 +86,7 @@ final class ServiceTeamTransport: TeamChatTransport {
     }
 
     func isTrusted() async -> Bool { await service.plainTeamTrusted() }
-    func assistProvider() async -> String? { await service.teamAssistProvider() }
+    func assistOffer(storefront: String?) async -> TeamAssistOffer? { await service.teamAssist(storefront: storefront) }
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
         try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
     }

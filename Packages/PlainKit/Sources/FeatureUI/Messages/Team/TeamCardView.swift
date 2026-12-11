@@ -199,6 +199,9 @@ nonisolated enum TeamCardMetrics {
         var body: CGRect
         /// The small Privacy Policy link, its own line under the words (owner, 2026-12-10).
         var policy: CGRect
+        /// "Processed by <company>." right under the link, small and grey (owner, 2026-12-10);
+        /// zero height on a card with no company.
+        var processor: CGRect
         var buttons: CGRect
     }
 
@@ -215,15 +218,19 @@ nonisolated enum TeamCardMetrics {
         let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
         let policy = CGRect(x: pad, y: body.maxY + gap / 2, width: inner,
                             height: ChatMeasurer.height(of: TeamWording.consentLink, font: fonts.cardMeta, width: inner))
+        // The processor's line sits with the link, as close as two lines of one small note.
+        let processor = card.processor.map {
+            CGRect(x: pad, y: policy.maxY, width: inner, height: ChatMeasurer.height(of: TeamWording.processedBy($0), font: fonts.cardMeta, width: inner))
+        } ?? CGRect(x: pad, y: policy.maxY, width: inner, height: 0)
         // The buttons' room, which the answer ("AI Answers: On") takes over once given.
         let buttons = CGRect(
-            x: pad, y: policy.maxY + gap * 2, width: inner,
+            x: pad, y: processor.maxY + gap * 2, width: inner,
             height: max(
                 buttons(quiet: TeamWording.noThanks, filled: TeamWording.consentYes, width: inner, fonts: fonts).height,
                 card.answer.map { ChatMeasurer.height(of: consentState($0), font: fonts.cardMeta, width: inner) } ?? 0
             )
         )
-        return Consent(height: buttons.maxY + pad, title: title, body: body, policy: policy, buttons: buttons)
+        return Consent(height: buttons.maxY + pad, title: title, body: body, policy: policy, processor: processor, buttons: buttons)
     }
 
     struct Device {
@@ -613,13 +620,16 @@ final class TeamReportCard: UIView {
 
 /// The one moment the person decides about AI answers (§10.5), in the chat, not a modal. Under
 /// its words, a small Privacy Policy link (owner, 2026-12-10): the policy names who processes
-/// questions and what is kept.
+/// questions and what is kept. Under the link, one small grey line with the company that
+/// processes them, as the server names it ("Processed by <company>.").
 final class TeamConsentCardView: UIView {
     var onAction: ((TeamCardAction) -> Void)?
     private let title = UILabel()
     private let body = UILabel()
     /// Draws the link's words; `policy` over it takes the taps.
     private let policyWords = UILabel()
+    /// "Processed by <company>.": the server's company in the app's template.
+    private let processor = UILabel()
     private let state = UILabel()
     private let no = TeamCapsule(filled: false)
     private let yes = TeamCapsule(filled: true)
@@ -639,7 +649,10 @@ final class TeamConsentCardView: UIView {
         state.textColor = Palette.inkSecondary
         policyWords.numberOfLines = 0
         policyWords.isAccessibilityElement = false
-        for view in [title, body, policyWords, state, no, yes, policy] { addSubview(view) }
+        processor.numberOfLines = 0
+        processor.textColor = Palette.inkSecondary
+        processor.accessibilityIdentifier = "team.consent.processor"
+        for view in [title, body, policyWords, processor, state, no, yes, policy] { addSubview(view) }
         no.addAction(UIAction { [weak self] _ in self?.onAction?(.consent(false)) }, for: .touchUpInside)
         yes.addAction(UIAction { [weak self] _ in self?.onAction?(.consent(true)) }, for: .touchUpInside)
         policy.addAction(UIAction { [weak self] _ in self?.onAction?(.privacy) }, for: .touchUpInside)
@@ -678,6 +691,11 @@ final class TeamConsentCardView: UIView {
         policyWords.frame = metrics.policy
         policy.place(TeamTextLink.rects(of: NSRange(location: 0, length: words.length), in: words, width: metrics.policy.width),
                      over: policyWords, title: TeamWording.consentLink)
+        processor.font = fonts.cardMeta
+        processor.text = card.processor.map { TeamWording.processedBy($0) }
+        processor.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+        processor.frame = metrics.processor
+        processor.isHidden = card.processor == nil
         no.set(TeamWording.noThanks, font: fonts.cardCaption)
         yes.set(TeamWording.consentYes, font: fonts.cardAuthor)
         layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.consentYes, in: metrics.buttons, fonts: fonts)
@@ -698,8 +716,10 @@ final class TeamConsentCardView: UIView {
         }
         no.isEnabled = open
         yes.isEnabled = open
-        // The link right after the words it is under, then the buttons: VoiceOver reaches each.
-        accessibilityElements = open ? [body, policy, no, yes] : [body, policy, state]
+        // The link right after the words it is under, then who processes them, then the buttons:
+        // VoiceOver reaches each.
+        let note: [UIView] = card.processor == nil ? [] : [processor]
+        accessibilityElements = open ? [body, policy] + note + [no, yes] : [body, policy] + note + [state]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

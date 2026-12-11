@@ -7,19 +7,21 @@ import MessagesCore
 @MainActor
 final class FixtureTeamTransport: TeamChatTransport {
     private let trusted: Bool
-    private let provider: String?
+    private let offer: TeamAssistOffer?
     private let asksDevice: Bool
     private var inFlight: Set<String> = []
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
 
-    init(trusted: Bool, provider: String?, asksDevice: Bool = false) {
+    /// - Parameter offer: what the made-up server offers; nil is articles only (no processor name
+    ///   among the launch arguments fails closed, as the real server's answer does).
+    init(trusted: Bool, offer: TeamAssistOffer?, asksDevice: Bool = false) {
         self.trusted = trusted
-        self.provider = provider
+        self.offer = offer
         self.asksDevice = asksDevice
     }
 
     func isTrusted() async -> Bool { trusted }
-    func assistProvider() async -> String? { provider }
+    func assistOffer(storefront: String?) async -> TeamAssistOffer? { offer }
 
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
         guard stillWanted() else { throw CancellationError() }

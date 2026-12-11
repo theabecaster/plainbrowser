@@ -79,12 +79,14 @@ extension MessagesEngine {
         return (raw ?? nil).map { Base64URL.encode($0) }
     }
 
-    /// The provider cloud answers use when the server lets them run (`team_assist`, §8.6), else
-    /// nil. A missing field, an old server or no answer means nil: layer 2 is never on by accident.
-    func teamAssistProvider() async -> String? {
+    /// The provider and processor cloud answers use when the server lets them run (`team_assist`,
+    /// §8.6), else nil. The App Store storefront goes with the read (the EU gate, §10.7): the server
+    /// answers `articles` for a listed one or none. A missing field, an old server, no processor
+    /// name or no answer means nil: layer 2 is never on by accident.
+    func teamAssist(storefront: String?) async -> TeamAssistOffer? {
         guard let token else { return nil }
-        let status: AuthWire.Status? = try? await api.call("GET", "/v1/account/status", token: token)
-        guard status?.team_assist == "on", let provider = status?.team_ai_provider, !provider.isEmpty else { return nil }
-        return provider
+        let query = TeamAssistOffer.storefrontCode(storefront).map { "?storefront=\($0)" } ?? ""
+        let status: AuthWire.Status? = try? await api.call("GET", "/v1/account/status" + query, token: token)
+        return TeamAssistOffer(assist: status?.team_assist, provider: status?.team_ai_provider, processor: status?.team_ai_processor)
     }
 }

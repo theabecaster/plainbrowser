@@ -12,8 +12,8 @@ import Messages
     func postComment(
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Comment
     ) async throws(CommentsError) -> Comment
-    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome
-    func removeMyName(fromComment id: UUID) async throws(CommentsError)
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date, as account: String?) async -> CommentDeleteOutcome
+    func removeMyName(fromComment id: UUID, as account: String?) async throws(CommentsError)
 }
 
 extension MessagesService: SiteCommentMentionsOwner {}
@@ -100,15 +100,26 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
     }
 
     func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
+        try await removeMyName(from: comment, as: nil)
+    }
+
+    /// Remove My Name as `account`, the account that tapped: Messages sends it only while that
+    /// account is signed in.
+    func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
         do {
-            try await mentions.removeMyName(fromComment: comment)
+            try await mentions.removeMyName(fromComment: comment, as: account)
         } catch {
             throw Self.actionError(error)
         }
     }
 
     func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
-        switch await mentions.deleteComment(comment, host: host, tappedAt: tappedAt) {
+        await deleteWithinWindow(comment, host: host, tappedAt: tappedAt, as: nil)
+    }
+
+    /// The Delete within the window as `account`, the account that tapped Delete.
+    func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
+        switch await mentions.deleteComment(comment, host: host, tappedAt: tappedAt, as: account) {
         case .outsideWindow: .outsideWindow
         case .deleted: .deleted
         case .pending: .pending

@@ -81,10 +81,15 @@ nonisolated public protocol SiteCommentsClient: Sendable {
     ) async throws(SiteCommentsPostFailure) -> SiteComment
     /// Remove My Name (design §1.4): this account's mention leaves the comment, for good.
     func removeMyName(from comment: UUID) async throws(SiteCommentsActionError)
+    /// Remove My Name as `account`, the account that tapped (its id; nil when the sheet does not
+    /// know it): the client sends it only while that account is signed in.
+    func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError)
     /// A Delete of one's own comment (design §2.2 step 5, D5): within 2 minutes of the comment's
     /// own time Messages owns it and takes its mention cards back; `.outsideWindow` leaves it to
     /// `delete`.
     func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome
+    /// The Delete within the window as `account`, the account that tapped Delete.
+    func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome
 }
 
 extension SiteCommentsClient {
@@ -108,6 +113,15 @@ extension SiteCommentsClient {
 
     public func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
         .outsideWindow
+    }
+
+    /// A client that does not bind them to an account (the fixtures) sends them as before.
+    public func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
+        try await removeMyName(from: comment)
+    }
+
+    public func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
+        await deleteWithinWindow(comment, host: host, tappedAt: tappedAt)
     }
 }
 
@@ -1163,12 +1177,14 @@ public struct SiteCommentPerson: Identifiable {
         refusalsShown.remove(comment.id)
         let generation = generation
         let tappedAt = now()
+        // The account that tapped Delete: Messages sends it only while that account is signed in.
+        let account = ownAccountID()?.lowercased()
         run { [weak self] in
             guard let self else { return }
             // Within 2 minutes of the comment's own time Messages owns the delete and takes its
             // mention cards back (design §2.2 step 5, D5).
             var failure: SiteCommentsActionError?
-            switch await self.client.deleteWithinWindow(comment.id, host: self.host, tappedAt: tappedAt) {
+            switch await self.client.deleteWithinWindow(comment.id, host: self.host, tappedAt: tappedAt, as: account) {
             case .deleted:
                 return
             case .pending:
@@ -1519,13 +1535,15 @@ public struct SiteCommentPerson: Identifiable {
         guard canRemoveMyName(comment) else { return }
         let id = comment.id
         let asker = accountKey
+        // The account that tapped: the request goes only while it is signed in.
+        let account = ownAccountID()?.lowercased()
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         run { [weak self] in
             guard let self else { return }
             var failed = false
             do throws(SiteCommentsActionError) {
-                try await self.client.removeMyName(from: id)
+                try await self.client.removeMyName(from: id, as: account)
             } catch {
                 failed = true
             }

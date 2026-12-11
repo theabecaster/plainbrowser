@@ -580,12 +580,20 @@ extension MessagesEngine {
         return tappedAtMs <= made || tappedAtMs - made <= UInt64(FixedChoices.commentMentionDeleteWindow * 1000)
     }
 
-    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome {
+    /// `account`: the account that tapped Delete (its id). The Delete is bound to it, checked
+    /// before anything is written: once another account (or none) is signed in, nothing is sent.
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String? = nil) async -> CommentDeleteOutcome {
         let tap = UInt64(max(0, tappedAt.timeIntervalSince1970 * 1000))
         guard Self.withinDeleteWindow(id, tappedAtMs: tap) else { return .outsideWindow }
         // Its own task, as a post's: the delete is the engine's from here, whatever the sheet does.
         // One at a time per comment: a second tap (another sheet) joins the one under way.
-        return await coalescedDelete(Self.commentKey(id)) { await self.runDelete(id, host: host, tappedAtMs: tap) }
+        return await coalescedDelete(Self.commentKey(id)) { await self.runDelete(id, host: host, tappedAtMs: tap, account: account) }
+    }
+
+    /// `account` (an account id), when given, is the one signed in now. Nil asks nothing.
+    func isSignedIn(as account: String?) -> Bool {
+        guard let account else { return true }
+        return session?.accountID.lowercased() == account.lowercased()
     }
 
     /// Runs `work`, the one Delete of `key` under way, or joins the one already running. The
@@ -606,9 +614,10 @@ extension MessagesEngine {
         return outcome
     }
 
-    private func runDelete(_ id: UUID, host: String, tappedAtMs tap: UInt64) async -> CommentDeleteOutcome {
+    private func runDelete(_ id: UUID, host: String, tappedAtMs tap: UInt64, account: String?) async -> CommentDeleteOutcome {
         await boot()
-        guard let session = commentWorkSession() else { return .notDeleted(.notSignedIn) }
+        // The account that tapped, checked in the turn the work is bound to its store.
+        guard isSignedIn(as: account), let session = commentWorkSession() else { return .notDeleted(.notSignedIn) }
         let store = session.store
         let key = Self.commentKey(id)
         // What the first claim read of an earlier request: a claim made again after a Clear
@@ -1153,15 +1162,21 @@ extension MessagesEngine {
     /// The mark is written only to the store of the account that asked: an answer that comes
     /// back after a Sign Out, or once another account is signed in, is not that account's (its
     /// own name may still be in the comment), so it writes nothing and reports no success.
-    func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError> {
+    /// `account`: the account that tapped (its id). The request goes only while it is signed
+    /// in: checked in the turn the request starts, so it is never sent as another account.
+    func removeMyName(fromComment id: UUID, account: String? = nil) async -> Result<Void, CommentsError> {
         await boot()
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.commentsMentionRemove, interval) }
-        guard let session = commentWorkSession() else { return .failure(.notSignedIn) }
+        guard isSignedIn(as: account), let session = commentWorkSession() else { return .failure(.notSignedIn) }
+        // A Clear History and Data from here on removes every mark: one begun before the
+        // answer is written leaves none (the card offers it again; a repeat is a harmless 204).
+        let clears = commentClearGeneration
         let result = await sendRemoveMention(id)
         guard isCurrent(session) else { return .failure(.notSignedIn) }
         guard case .success = result else { return result }
+        guard clears == commentClearGeneration, commentClearsRunning == 0 else { return result }
         let store = session.store
         let key = Self.commentKey(id)
         let now = nowMs

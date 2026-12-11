@@ -95,13 +95,18 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
             return try await post()
         }
 
-        func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome {
+        var deleteAccounts: [String?] = []
+        var removeAccounts: [String?] = []
+
+        func deleteComment(_ id: UUID, host: String, tappedAt: Date, as account: String?) async -> CommentDeleteOutcome {
             deletes.append((id, host))
+            deleteAccounts.append(account)
             return deleteAnswer
         }
 
-        func removeMyName(fromComment id: UUID) async throws(CommentsError) {
+        func removeMyName(fromComment id: UUID, as account: String?) async throws(CommentsError) {
             removed.append(id)
+            removeAccounts.append(account)
             if let removeFailure { throw removeFailure }
         }
     }
@@ -252,6 +257,13 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(owner.removed == [Self.comment])
         owner.removeFailure = .offline
         await #expect(throws: SiteCommentsActionError.offline) { try await client.removeMyName(from: Self.comment) }
+        // Review C13 item 1: the account that tapped reaches Messages with each of them.
+        owner.removeFailure = nil
+        owner.deleteAnswer = .deleted
+        #expect(await client.deleteWithinWindow(Self.comment, host: Self.host, tappedAt: tapped, as: Self.ana) == .deleted)
+        try await client.removeMyName(from: Self.comment, as: Self.ana)
+        #expect(owner.deleteAccounts.last == .some(Self.ana))
+        #expect(owner.removeAccounts.last == .some(Self.ana))
     }
 
     // MARK: Finding 4: the adapter's conversion and Remove My Name on a card

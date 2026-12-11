@@ -52,8 +52,10 @@ protocol MessagesBackend: Sendable {
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError>
     func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int]
-    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome
-    func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError>
+    /// `account`: the account that tapped (its id), as a post's draft carries it: the request
+    /// goes only while it is signed in. Nil: the account signed in when it reaches Messages.
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome
+    func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError>
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget?
     /// A fresh catch-up for a mention row's tap: the queue, the block list, the settings and the
     /// history log, read now. False when the server could not be reached.
@@ -218,9 +220,9 @@ extension MessagesBackend {
 
     func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int] { [:] }
 
-    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome { .outsideWindow }
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome { .outsideWindow }
 
-    func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError> { .success(()) }
+    func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError> { .success(()) }
 
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? { nil }
 

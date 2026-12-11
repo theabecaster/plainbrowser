@@ -1607,6 +1607,53 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C13 item 1: Remove My Name and the Delete within the window were bound to
+    /// whichever account was signed in when they reached Messages, not to the one that tapped.
+    /// Ben taps, Cara is signed in before the engine runs it: nothing is sent, nothing written.
+    @Test func test51i_c13_1_anActionReachingMessagesAfterAnAccountSwitchSendsNothing() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let ben = friends[0]
+        let benRemote = Remote()
+        await ben.device.engine.setCommentsRemote(benRemote)
+        try await switchToCara(ben.device)
+        let removed = await ben.device.engine.removeMyName(fromComment: id, account: ben.id)
+        #expect({ if case .failure(.notSignedIn) = removed { true } else { false } }(), "not Ben's to send as Cara")
+        #expect(benRemote.count("remove") == 0)
+        #expect(await removedMarks(ben.device).isEmpty)
+        // Ana's Delete, with Dora signed in on Ana's phone.
+        let anaID = await ana.accountID
+        await ana.engine.signOut()
+        await ana.engine.leavingTask?.value
+        try await ana.signUp(name: "dora", handle: "dora")
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now), account: anaID) == .notDeleted(.notSignedIn))
+        #expect(remote.count("delete") == 0)
+        #expect(await retraction(ana, id) == nil, "nothing written in the other account's store")
+        await stop([ana, ben.device])
+    }
+
+    /// Review C13 item 2: a Remove My Name answer that came after a Clear History and Data wrote
+    /// its mark again. A Clear begun before the answer is written leaves no mark.
+    @Test func test51j_c13_2_aRemovalAnsweredAfterAClearLeavesNoMark() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let benRemote = Remote()
+        let gate = Gate()
+        benRemote.removeGate = gate
+        await ben.device.engine.setCommentsRemote(benRemote)
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let engine = ben.device.engine
+        let remove = Task { await engine.removeMyName(fromComment: id, account: ben.id) }
+        try await eventually("the request is on its way") { benRemote.count("remove") == 1 }
+        #expect(await engine.clearCommentMentions())
+        await gate.open()
+        #expect((try? await remove.value.get()) != nil, "the server removed the name")
+        #expect(await removedMarks(ben.device).isEmpty, "no mark outlives the Clear")
+        await stop([ana, ben.device])
+    }
+
     /// Review C11 item 1: the upkeep read its pending Deletes once, then repeated each across
     /// suspensions; a Clear while the first was on its way removed the rest, yet their claims
     /// (an update of no row) still sent DELETEs. A repeat needs its row still pending.

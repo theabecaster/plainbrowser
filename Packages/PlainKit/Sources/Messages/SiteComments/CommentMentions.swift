@@ -95,14 +95,16 @@ extension MessagesService {
     /// Deletes one's own comment. Within 2 minutes of the comment's own time the delete is
     /// Messages' (design §2.2 step 5): it repeats until the server answers for certain, and a
     /// deleted comment's mention cards are taken back. Outside the window: `.outsideWindow`.
-    public func deleteComment(_ id: UUID, host: String, tappedAt: Date = Date()) async -> CommentDeleteOutcome {
-        await backend.deleteComment(id, host: host, tappedAt: tappedAt)
+    /// `account`: the account that tapped Delete; the DELETE goes only while it is signed in.
+    public func deleteComment(_ id: UUID, host: String, tappedAt: Date = Date(), as account: String? = nil) async -> CommentDeleteOutcome {
+        await backend.deleteComment(id, host: host, tappedAt: tappedAt, account: account)
     }
 
     /// Remove My Name from a comment, from an incoming mention card's menu (design §1.4). On the
     /// server's yes the card's menu no longer offers it (`CommentMentionCard.nameRemoved`).
-    public func removeMyName(fromComment id: UUID) async throws(CommentsError) {
-        try await backend.removeMyName(fromComment: id).get()
+    /// `account`: the account that tapped; the request goes only while it is signed in.
+    public func removeMyName(fromComment id: UUID, as account: String? = nil) async throws(CommentsError) {
+        try await backend.removeMyName(fromComment: id, account: account).get()
     }
 
     /// The tap's check (design §3 step 3): the stored card a mention row names, when it is still

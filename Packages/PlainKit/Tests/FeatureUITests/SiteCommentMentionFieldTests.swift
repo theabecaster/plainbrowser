@@ -70,6 +70,9 @@ import UIKit
         var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
         var posts: [Post] { lock.withLock { _posts } }
         var removed: [UUID] { lock.withLock { _removed } }
+        /// The account each Remove My Name and each Delete within the window was sent as.
+        private var _actionAccounts: [String?] = []
+        var actionAccounts: [String?] { lock.withLock { _actionAccounts } }
         var deletes: [UUID] { lock.withLock { _deletes } }
         var windowDeletes: [UUID] { lock.withLock { _windowDeletes } }
 
@@ -130,6 +133,16 @@ import UIKit
         func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
             lock.withLock { _windowDeletes.append(comment) }
             return deleteOutcome
+        }
+
+        func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
+            lock.withLock { _actionAccounts.append(account) }
+            try await removeMyName(from: comment)
+        }
+
+        func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
+            lock.withLock { _actionAccounts.append(account) }
+            return await deleteWithinWindow(comment, host: host, tappedAt: tappedAt)
         }
     }
 
@@ -1046,6 +1059,7 @@ import UIKit
         model.removeMyName(from: comment)
         await until { model.threads.first?.root.mentions.count == 1 }
         #expect(client.removed == [comment.id])
+        #expect(client.actionAccounts == [Self.me.lowercased()], "review C13 item 1: sent as the account that tapped")
         #expect(model.threads.first?.root.mentions == [robinMention], "only one's own name went")
         #expect(!model.removeNameFailed)
         model.close()

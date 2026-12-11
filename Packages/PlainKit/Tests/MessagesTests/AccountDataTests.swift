@@ -1090,6 +1090,8 @@ import Testing
         await ana2.engine.setPinned(true, conversationID: chat)
         await ana2.signOut()
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        // The old engine's flush and its hand-off to the next engine end, both offline.
+        await ana2.owner.leavingsDone()
         #expect(await ana1.probe.conversations.first { $0.id == chat }?.isPinned != true)
 
         // Back online: the next start sends them, then ends the session.
@@ -1122,6 +1124,7 @@ import Testing
         #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
         await server.release("/v1/account/settings")
+        await ana2.owner.leavingsDone()
         await ana2.engine.retryPendingSignOut()
         try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
         await stop(ana1, ana2, ben)

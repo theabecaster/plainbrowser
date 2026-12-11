@@ -13,9 +13,11 @@ import Testing
 
     enum Reply: String, CaseIterable, Sendable { case text, card, photo, video, file }
 
-    /// A request for Ben, with Ana's one message in it.
-    private func request() async throws -> Pair {
-        let pair = try await Pair.make(requests: true)
+    /// A request for Ben, with Ana's one message in it. `clockFollowsSleeps: false` for a link
+    /// card: it waits for its picture on a clock the engines' own waits do not jump (`Pair.make`),
+    /// else a slow upload lets the card go without its picture (the batch flake of 2026-12-10).
+    private func request(clockFollowsSleeps: Bool = true) async throws -> Pair {
+        let pair = try await Pair.make(requests: true, clockFollowsSleeps: clockFollowsSleeps)
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben's request") { await pair.ben.probe.requests.contains { $0.id == pair.conversation && $0.direction == .incoming } }
         return pair
@@ -56,7 +58,7 @@ import Testing
     }
 
     @Test(arguments: Reply.allCases) func aReplyOfEveryKindAcceptsTheRequest(_ reply: Reply) async throws {
-        let pair = try await request()
+        let pair = try await request(clockFollowsSleeps: reply != .card)
         let picks = MediaTests.Picks()
         #expect(await state(pair.ben, pair.conversation) == StoredConversationState.request.rawValue)
         let line = try await send(reply, pair, picks)

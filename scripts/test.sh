@@ -156,11 +156,11 @@ keep_failed() {
     { rm -rf $dest.part; } 2>/dev/null || true
     print -r -- "  could not keep the evidence of ${1:t} (a copy failed)"
   fi
-  local kept=($root/*~*.part(N/On)) stale=($root/*.part(N/mh+1))
+  local kept=($root/*~*.part(N/On)) stale=($root/*.part(N/ms+3600))
   if (( ${#kept} > n )); then
     { rm -rf ${kept[$((n + 1)),-1]}; } 2>/dev/null || true
   fi
-  (( ${#stale} )) && { rm -rf $stale; } 2>/dev/null
+  (( ${#stale} )) && { rm -rf $stale; } 2>/dev/null || true
   { find build/test-kept -mindepth 1 -maxdepth 1 -type d -mmin +1440 ! -path "$root" -exec rm -rf {} + ; } 2>/dev/null || true
   return 0
 }

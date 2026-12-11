@@ -140,6 +140,8 @@ for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
 done
+# The job's last step marks its evidence folder complete: only then is it removed on the host.
+cmd+="; mkdir -p build/test-kept && touch build/test-kept/$keep_id.complete"
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
 # so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
@@ -183,13 +185,22 @@ rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
 # This job's kept evidence of failing and FLAKY runs (scripts/test.sh keep_failed): brought back,
 # then removed there only once the copy is whole. Best effort: never changes the verdict.
-if ssh "$ssh_host" "test -d plain-lanes/$lane/build/test-kept/$keep_id" 2>/dev/null; then
-  if rsync -az "$ssh_host:plain-lanes/$lane/build/test-kept/$keep_id/" "$out/kept/" 2>/dev/null; then
-    ssh "$ssh_host" "rm -rf plain-lanes/$lane/build/test-kept/$keep_id" 2>/dev/null || true
+# Removed there only when the job marked it complete (a job the queue lost track of may still be
+# adding to it) and the copy is whole.
+kept_dir=plain-lanes/$lane/build/test-kept/$keep_id
+if ssh "$ssh_host" "test -d $kept_dir" 2>/dev/null; then
+  if rsync -az "$ssh_host:$kept_dir/" "$out/kept/" 2>/dev/null; then
     print "check.sh: failure evidence in $out/kept/"
+    if ssh "$ssh_host" "test -e $kept_dir.complete" 2>/dev/null; then
+      ssh "$ssh_host" "rm -rf $kept_dir $kept_dir.complete" 2>/dev/null || true
+    else
+      print -u2 "check.sh: the job did not mark its evidence complete; left on $host in $kept_dir"
+    fi
   else
-    print -u2 "check.sh: could not bring back the failure evidence; it stays on $host in plain-lanes/$lane/build/test-kept/$keep_id"
+    print -u2 "check.sh: could not bring back the failure evidence; it stays on $host in $kept_dir"
   fi
+else
+  ssh "$ssh_host" "rm -f $kept_dir.complete" 2>/dev/null || true
 fi
 ln -sfn ${out:t} build/check/latest
 if [[ -s $out/flaky.txt ]]; then

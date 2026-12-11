@@ -138,11 +138,17 @@ for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
+# The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
+# so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
+jobkind=build
+for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
+  jq -e 'index("--no-ui") != null and index("--package-ios") == null' <<<$r >/dev/null || jobkind=sim
+done
 
 if (( dry )); then
   print "why:"
   jq -r '.reasons[] | "  " + .' <<<$plan
-  print "job on $host, lane $lane:"
+  print "job on $host, lane $lane, kind ${PLAIN_REMOTE_KIND:-$jobkind}:"
   print -r -- "  $cmd"
   exit 0
 fi
@@ -160,7 +166,7 @@ rc=0
 joblog=$(mktemp -t plain-check)
 trap 'rm -f $joblog' EXIT
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
-$queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+PLAIN_REMOTE_KIND=${PLAIN_REMOTE_KIND:-$jobkind} $queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 

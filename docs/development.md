@@ -123,22 +123,34 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
   job right after one ended took the slot ahead of jobs that had waited for hours). Before its
   first try a job puts a ticket in `/tmp/plain-queue` (this Mac's own slots: `/tmp/plain-queue/local`)
-  on every host it may use and refreshes it
-  each round; it takes a slot only when the jobs with live tickets ahead of it there, plus itself,
-  fit in the free slots. A priority job goes ahead of the others (priority jobs in arrival order).
+  on every host it may use and refreshes it each round; it takes a slot only when the jobs with
+  live tickets ahead of it there, oldest first, each taking a free slot they can use, leave one it
+  can use. A priority job goes ahead of the others (priority jobs in arrival order).
   The arrival time comes from the clock of the Mac that queues the job; every lane queues from this
   Mac, so one clock orders them all.
   A both-slot job (`PLAIN_REMOTE_SLOTS=2`) at the front keeps later one-slot jobs off that host
   until both slots are free, so it is never starved. A ticket not refreshed for 90 s is dead (its
   job was killed) and the next job removes it. A job removes its tickets when it starts or ends,
-  on a signal too (a caller's time limit, SIGALRM: exit 142). The slot locks still decide who
-  runs, so a job never runs twice. A go is used only while the job's ticket is live (checked
-  inside the slot): a job held up after the answer (more than 90 s) asks again. There is no lock
-  around a line, so a suspended job holds nothing but its ticket, which runs out. Copies of the queue from before 2026-12-10 that
+  on a signal too (a caller's time limit, SIGALRM: exit 142). The answer a job polls while it
+  waits only says when to try: the one that decides is asked again from inside the slot once the
+  job holds it, so a job whose go is old, or that an older job lined up behind meanwhile, lets the
+  slot go and waits again. The slot locks still decide who runs, so a job never runs twice. There
+  is no lock around a line, so a suspended job holds nothing but its ticket, which runs out.
+  Copies of the queue from before 2026-12-10 that
   are still waiting have no ticket and take any free slot, as they did: they can go ahead of newer
   jobs until each has run or hit its caller's time limit (not every caller sets one), and an old
   both-slot waiter (perf A/B) can wait as long as one-slot jobs keep a slot busy, as before. Arrival
   order holds fully once those have drained.
+- Simulator slots (2026-12-10): `PLAIN_SIM_SLOTS` in the main checkout's `scripts/local.env` (or
+  the environment), alias=count pairs (`"mac2=1"`; `local` is this Mac), says how many of a host's
+  slots may run a simulator job; a host it does not name runs one in every slot. Test Mac 2 (16 GB)
+  swaps with two simulators, so it gets `mac2=1`: its first slot runs any job, its second only
+  build jobs. A job is a simulator job unless it says `PLAIN_REMOTE_KIND=build` (no simulator:
+  builds, macOS package tests, lint); `scripts/check.sh` says so itself for a run of macOS package
+  tests only. A build job takes the build-only slot first and may go past an older simulator job
+  that waits for a simulator slot (it never needs that slot). Copies of the queue from before
+  2026-12-10 know no kinds: until they have drained, one of them may still run a simulator in the
+  second slot.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with

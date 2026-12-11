@@ -40,10 +40,12 @@ public final class BackgroundWork {
     static let isInApp = Bundle.main.bundleURL.pathExtension == "app"
     private var identifier = UIBackgroundTaskIdentifier.invalid
 
-    public static func begin(_ name: String) -> BackgroundWork? {
+    /// `onExpire` runs when the system's time runs out first, before the task ends.
+    public static func begin(_ name: String, onExpire: (@MainActor @Sendable () -> Void)? = nil) -> BackgroundWork? {
         guard isInApp else { return nil }
         let work = BackgroundWork()
         work.identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak work] in
+            onExpire?()
             work?.end()
         }
         return work

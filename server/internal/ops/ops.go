@@ -592,15 +592,22 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 		if err := modevents.LockLogShared(ctx, q, *account); err != nil {
 			return err
 		}
-		_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
-			VALUES ($1, $2, (SELECT a.id FROM accounts a WHERE a.id = $3), $4, $5, $6)`,
+		_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
+			SELECT $1::timestamptz, $2::text, (SELECT a.id FROM accounts a WHERE a.id = $3::uuid), $4::uuid, $5::integer, $6::text FROM own`,
 			e.Clock.Now(), command, account, report, rule, n)
 		return err
 	}
-	_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES ($1, $2, $3, $4, $5, $6)`,
+	_, err := q.Exec(ctx, ownLog+`INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
+		SELECT $1::timestamptz, $2::text, $3::uuid, $4::uuid, $5::integer, $6::text FROM own`,
 		e.Clock.Now(), command, account, report, rule, n)
 	return err
 }
+
+// ownLog marks the statement's transaction as this build's (plain.own_log):
+// 0031's ops_log_moved counts the previous build's comment hold, remove and
+// restore rows as changes of the comment, never this build's, whose rows
+// are written with their decision (review 76).
+const ownLog = `WITH own AS (SELECT set_config('plain.own_log', 'on', true)) `
 
 // reportsClose records the owner's decision. --outcome banned is refused
 // unless at least one of the report's reported accounts is banned. --rev

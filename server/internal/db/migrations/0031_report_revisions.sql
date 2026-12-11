@@ -105,6 +105,26 @@ CREATE TRIGGER comments_changed AFTER INSERT OR DELETE ON comments FOR EACH ROW 
 CREATE TRIGGER comments_state_changed AFTER UPDATE OF state, body ON comments FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR (OLD.body IS NULL) <> (NEW.body IS NULL)
           OR NEW.state IN ('held', 'removed')) EXECUTE FUNCTION target_changed();
+-- The previous build writes a comment's hold, remove or restore and its log
+-- row (note: the comment's id; the rule a removal's) in two transactions
+-- (review 76). The log row is a change of the comment too: a backfill that
+-- ran between the two read the state with the earlier log row's rule, and
+-- the count moving again makes it decide again with the right one. This
+-- build's own log rows go with their decision and mark their transaction
+-- (plain.own_log, ops.logRowIn); the previous build never sets it.
+CREATE FUNCTION ops_log_moved() RETURNS trigger AS $$
+BEGIN
+    IF current_setting('plain.own_log', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    IF NEW.command IN ('comments hold', 'comments remove', 'comments restore')
+       AND NEW.note ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        INSERT INTO target_changes (target, n, last) VALUES ('c:' || NEW.note, 1, 'update')
+        ON CONFLICT (target) DO UPDATE SET n = target_changes.n + 1, last = 'update';
+    END IF;
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ops_log_moved AFTER INSERT ON ops_log FOR EACH ROW EXECUTE FUNCTION ops_log_moved();
 CREATE TRIGGER accounts_ban_changed AFTER UPDATE OF banned_at, ban_rule ON accounts FOR EACH ROW
     WHEN (OLD.banned_at IS DISTINCT FROM NEW.banned_at OR OLD.ban_rule IS DISTINCT FROM NEW.ban_rule) EXECUTE FUNCTION target_changed();
 

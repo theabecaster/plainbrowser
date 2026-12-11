@@ -809,8 +809,15 @@ extension MessagesEngine {
         // Another session's retry, or one called off: it ends, and leaves the current one's alone.
         guard sessionEpoch == epoch, !Task.isCancelled else { return }
         blocksRetry = nil
-        // Away from Plain, the owed sync waits for the next connect (`didConnect`).
-        guard active, blocksSyncOwed, let token else { return }
+        guard blocksSyncOwed else { return }
+        // The session file does not hold the owed sync yet: written again, and again after a
+        // rest until it holds, so a relaunch still sends it.
+        if !blocksOwedSaved { blocksOwedSaved = saveSession() }
+        // Away from Plain, the owed sync itself waits for the next connect (`didConnect`).
+        guard active, let token else {
+            if !blocksOwedSaved { retryBlocksSyncLater() }
+            return
+        }
         await syncBlocks(token: token)
     }
 

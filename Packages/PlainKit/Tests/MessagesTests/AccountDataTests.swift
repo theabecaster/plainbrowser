@@ -1065,7 +1065,7 @@ import Testing
         // Reads work again; the sync's own retry puts the block back up and keeps it here.
         try await ana.healReads(of: "block")
         try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
-        #expect(await ana.probe.blocked == [cyID], "the block holds on the phone")
+        try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(ana, are: [cyID]) }
         await stop(ana, cy)
     }
 
@@ -1109,8 +1109,52 @@ import Testing
         try await eventually("back after the relaunch") { await back.probe.account.isReady }
         try await online(back)
         try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
-        #expect(await back.probe.blocked == [cyID], "the block holds on the phone")
+        try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(back, are: [cyID]) }
         await stop(back, cy)
+    }
+
+    /// The phone's database holds exactly these blocks, and has seen the server's restores so far.
+    private func blocksHeld(_ d: TestDevice, are ids: [String]) async -> Bool {
+        let restores = String(await server.restores)
+        guard let store = await d.engine.store else { return false }
+        let held = try? await store.read { db in
+            let seen = try db.engineValue("blocks.restores").map { String(decoding: $0, as: UTF8.self) }
+            return try String.fetchAll(db, sql: "SELECT account_id FROM block ORDER BY account_id") == ids.sorted() && seen == restores
+        }
+        return held == true
+    }
+
+    /// An owed block sync whose first write to the session file failed is written again, also
+    /// while Plain is away, so a relaunch still sends it.
+    @Test func anOwedBlocksSyncIsWrittenAgainAfterASessionWriteFails() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+        let owedInFile: @Sendable () -> Bool = {
+            guard let data = try? Data(contentsOf: sessionFile) else { return false }
+            return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
+        }
+
+        // The session file cannot be written (a folder stands in its place), and the blocks
+        // cannot be read.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block RENAME TO block_away") }
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        #expect(!owedInFile(), "not in the file yet")
+
+        // Plain goes away; the file can be written again.
+        await ana.engine.setActive(false)
+        try FileManager.default.removeItem(at: sessionFile)
+        try await eventually("the owed sync is in the session file") { owedInFile() }
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
+        await stop(ana)
     }
 
     /// A settings write and a history upload that failed go again with the next connection, not

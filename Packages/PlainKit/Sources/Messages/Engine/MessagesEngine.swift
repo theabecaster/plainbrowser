@@ -356,7 +356,7 @@ actor MessagesEngine: MessagesBackend {
             blocksOwedSaved = saveSession()
         }
     }
-    /// The session file holds `blocksSyncOwed` as it is now.
+    /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.
     var blocksOwedSaved = true
     var blocksRetry: Task<Void, Never>?
     /// The pass over pending sign-outs in progress: passes run one after another, and an
@@ -515,7 +515,11 @@ actor MessagesEngine: MessagesBackend {
         memorySession = data
         guard let sessionURL, let directory = config.directory else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        do { try data.write(to: sessionURL, options: [.atomic]) } catch { return false }
+        do { try data.write(to: sessionURL, options: [.atomic]) } catch {
+            blocksOwedSaved = false
+            return false
+        }
+        blocksOwedSaved = true
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: sessionURL.path

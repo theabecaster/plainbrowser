@@ -50,7 +50,7 @@ final class ChatSendScrollTests: XCTestCase {
     /// went or sprang back, the next send shows whole above the field.
     func testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0"]
+        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
@@ -67,6 +67,18 @@ final class ChatSendScrollTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: into, withVelocity: .slow, thenHoldForDuration: 1.8)
         pause(1)
         shot("send-drag-released", app)
+        // The row at the eye through every change of rows under the finger (the app measures it:
+        // XCUITest cannot look during a gesture): it never moved (Codex rounds on the real-finger
+        // test: only the next send was checked).
+        let report = (history.value as? String) ?? ""
+        let fields = Dictionary(uniqueKeysWithValues: report.split(separator: " ").compactMap { field -> (String, Double)? in
+            let parts = field.split(separator: "=")
+            guard parts.count == 2, let value = Double(parts[1]) else { return nil }
+            return (String(parts[0]), value)
+        })
+        let changes = fields["changes"] ?? 0, drift = fields["drift"] ?? .infinity
+        XCTAssertGreaterThanOrEqual(changes, 1, "no message came in under the finger: \(report)")
+        XCTAssertLessThanOrEqual(drift, 0.5, "the history moved under the finger: \(report)")
         if !keyboard.exists { tap(field, in: app) }
         let text = "Sent after the drag"
         field.typeText(text)

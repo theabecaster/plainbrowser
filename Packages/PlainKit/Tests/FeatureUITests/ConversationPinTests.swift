@@ -653,31 +653,148 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
-    /// Jump to Latest, and a finger comes down on the history while the glide is on its way and
-    /// stays still after it ends: the next message leaves what is under the finger where it is
-    /// (Codex review on 6f6f4909e: the glide's end left the history free under the finger).
-    @Test func aStillFingerThroughAJumpKeepsTheHistoryUnderIt() async throws {
+    /// Jump to Latest, and a finger comes down on the history while the glide is on its way: the
+    /// glide stops where it is, as a throw the finger catches (the screen never moves the history
+    /// under a finger); a message coming in leaves what is under the finger where it is, and the
+    /// lift leaves the view where it rests (Codex reviews on 6f6f4909e, a73b766ea: a glide that
+    /// ended or was cut short under a still finger left the history free).
+    @Test func aFingerCatchesAJumpAndHoldsTheHistory() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 900)
         screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        #expect(screen.controller.scrollAnimates, "Jump to Latest glides")
         screen.controller.fingerDown()
-        landGlide(screen)
+        #expect(!screen.controller.scrollAnimates, "the glide goes on under the finger")
+        let (under, top) = try rowUnderTheEye(screen)
         let window = screen.model.messages(in: conversation)
-        let under = try #require(window.last?.id)
-        func onScreen() -> CGFloat? {
-            guard let index = screen.controller.indexByMessage[under], let frame = screen.controller.layout.frame(at: index) else { return nil }
-            return frame.minY - screen.list.contentOffset.y
-        }
-        let top = try #require(onScreen())
         let theirs = incoming(31)
         screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
-        let moved = try #require(onScreen()) - top
-        #expect(abs(moved) < 0.5, "the history moved \(moved) pt under a still finger: \(describe(screen))")
+        #expect(abs(try position(screen, under) - top) < 0.5, "the history moved under the finger: \(describe(screen))")
+        screen.controller.fingerUp()
+        #expect(!screen.controller.scrollAnimates && abs(try position(screen, under) - top) < 0.5, "the lift moved the history: \(describe(screen))")
+        #expect(!screen.controller.followsNewest, "caught far from the end, it follows the newest message")
+    }
+
+    /// The same, the glide caught near its end: the lift settles on the newest message.
+    @Test func aFingerCatchingAJumpNearTheEndFollowsOnTheLift() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 900)
+        screen.controller.jumpButton.sendActions(for: .touchUpInside)
+        // Most of the way (a package test has no display to run the animation).
+        screen.list.contentOffset.y = screen.controller.layout.contentHeight - screen.list.bounds.height - 20
+        screen.controller.fingerDown()
+        let window = screen.model.messages(in: conversation)
+        let theirs = incoming(32)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
         screen.controller.fingerUp()
         landGlide(screen)
         try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
         #expect(shows(screen, theirs.id), "after the lift, the newest message is not in sight: \(describe(screen))")
+    }
+
+    /// The row at the middle of the view, and where its top stands in the view.
+    private func rowUnderTheEye(_ screen: Screen) throws -> (UUID, CGFloat) {
+        let list = screen.list
+        let point = CGPoint(x: list.bounds.midX, y: list.contentOffset.y + list.bounds.height / 2)
+        let index = try #require(list.indexPathForItem(at: point)?.item)
+        let id = screen.controller.rows[index].id.message
+        return (id, try position(screen, id))
+    }
+
+    private func position(_ screen: Screen, _ id: UUID) throws -> CGFloat {
+        let index = try #require(screen.controller.indexByMessage[id])
+        let frame = try #require(screen.controller.layout.frame(at: index))
+        return frame.minY - screen.list.contentOffset.y
+    }
+
+    /// How the person holds the history.
+    enum PersonHold: String, CaseIterable, CustomTestStringConvertible {
+        /// A finger resting, before UIKit calls it a drag.
+        case stillFinger
+        /// UIKit's drag, the finger moving.
+        case drag
+        /// The throw after the finger left.
+        case coastingThrow
+        /// A finger that came down during Jump to Latest's glide.
+        case fingerOnAGlide
+        var testDescription: String { rawValue }
+    }
+
+    /// What used to move the history by itself.
+    enum ScreenMove: String, CaseIterable, CustomTestStringConvertible {
+        /// Someone's message comes in (the window slides).
+        case arrival
+        /// The user's own message comes in from their other device.
+        case ownArrival
+        /// A jump to a message further up (a quote's original found, the gallery's Show in Chat).
+        case jump
+        var testDescription: String { rawValue }
+    }
+
+    /// The class rule for who moves the history (lead, 2026-12-11, after six Codex rounds on
+    /// finger and glide cases): while the person holds it (a still finger, a drag, a throw, a finger
+    /// on a glide), nothing of this screen's own moves what is under the eye; a move asked for
+    /// meanwhile under a finger waits and runs on the release; one asked for during a throw (no
+    /// finger) takes the history over at once, as the person's newest wish.
+    @Test(arguments: PersonHold.allCases, ScreenMove.allCases)
+    func whileThePersonHoldsTheHistoryNothingMovesIt(_ held: PersonHold, _ move: ScreenMove) async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller, list = screen.list
+        scroll(screen, toDistanceFromEnd: 300)
+        switch held {
+        case .stillFinger:
+            controller.fingerDown()
+        case .drag:
+            controller.scrollViewWillBeginDragging(list)
+        case .coastingThrow:
+            controller.scrollViewWillBeginDragging(list)
+            controller.scrollViewDidEndDragging(list, willDecelerate: true)
+        case .fingerOnAGlide:
+            controller.jumpButton.sendActions(for: .touchUpInside)
+            controller.fingerDown()
+        }
+        let (under, top) = try rowUnderTheEye(screen)
+        let window = screen.model.messages(in: conversation)
+        let target = window[20].id
+        switch move {
+        case .arrival:
+            let theirs = incoming(33)
+            screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+            try await settle(screen, until: lastRowIs(theirs.id))
+        case .ownArrival:
+            let mine = ChatMessage(
+                id: MessagesFixtureModel.id(71_200), sender: me, isOwn: true, text: "From my other phone", date: Date(), delivery: .sent
+            )
+            screen.model.replaceHistory(Array(window.dropFirst()) + [mine], in: conversation)
+            try await settle(screen, until: lastRowIs(mine.id))
+        case .jump:
+            controller.jumpForTests(to: target)
+        }
+        let takesOver = held == .coastingThrow && move == .jump
+        if takesOver {
+            #expect(controller.scrollAnimates, "a jump asked for during a throw did not take it over")
+        } else {
+            #expect(!controller.scrollAnimates, "a move of the screen's own runs while the person holds the history")
+            #expect(abs(try position(screen, under) - top) < 0.5, "the history moved under the person's hold: \(describe(screen))")
+        }
+        // The release.
+        switch held {
+        case .stillFinger, .fingerOnAGlide:
+            controller.fingerUp()
+        case .drag:
+            controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        case .coastingThrow:
+            controller.scrollViewDidEndDecelerating(list)
+        }
+        if move == .jump {
+            // The jump waited for the release (or took the throw over): it runs.
+            landGlide(screen)
+            #expect(shows(screen, target), "the jump asked for under the hold never ran: \(describe(screen))")
+        } else {
+            #expect(!controller.scrollAnimates && abs(try position(screen, under) - top) < 0.5, "the release moved the history: \(describe(screen))")
+        }
     }
 
     /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,

@@ -15538,6 +15538,24 @@ and performant bad message scrolling shows bad quality right off the bat."
   decided there, at once), and the made-up data of the tests reads its whole history. The device's Release
   number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
   (budget `chatScrollHitchMsPerS`, device only) in the device pass.
+- **Who moves the history: the person's hold, the screen's glide, one rule (lead, 2026-12-11,
+  after six Codex rounds on finger and glide cases).** `mover` had mixed two facts, a finger on
+  the history and the screen moving it, and a dozen places set it: each one that forgot a finger
+  (a glide's end, a keyboard or typing change that cut a glide short, a tap's reveal) moved the
+  history under it. Now `ChatTouchWatch` alone says a finger is on the history (`fingerOn`); the
+  person's `hold` runs from the touch (or UIKit's drag) through the drag and its throw until all
+  are over, in whichever order UIKit and the watch report them; the screen's own `glide` is apart,
+  and a finger that comes down stops it where it is, as a caught throw. Every follow, anchor and
+  cut reads one rule, `mayMove` (no hold, no glide). Moves asked for meanwhile (a jump to a
+  message, a grid's reveal, Jump to Latest under a finger) wait in one queue and run from one
+  place, `runWaiting`, when the rule turns true (the release, a glide's end, rows shown); the
+  earlier pages' cut runs from there too once nothing waits. A drag still replaces what waits (the
+  person moved away on purpose); a still finger does not. During a throw with no finger, a move on
+  the person's wish (a tap's jump, Jump to Latest) takes the history over. The place is decided in
+  one spot, the release. Tested as a class: `whileThePersonHoldsTheHistoryNothingMovesIt` (a still
+  finger, a drag, a throw, a finger on a glide, against an arrival, the user's own from another
+  device and a jump); the keyboard-drag UI test reads, from the app, how far the row at the eye
+  moved through every change under the real finger (`-PlainReportHoldDrift`).
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
   in a row found new holes).** A measure off the main thread takes the history as it shows and
   what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had

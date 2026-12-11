@@ -122,6 +122,47 @@ import Testing
         #expect(visit.apply([oldest] + loaded, hidesMedia: false).map(\.isCovered) == [true, false, false])
     }
 
+    /// A message the server has not confirmed (the engine's key from `1 << 62`) is never the
+    /// boundary: with only such messages loaded there is no reach, and none is ever within one
+    /// (Codex round 32).
+    @Test func pendingMessagesAreNeitherTheBoundaryNorWithinIt() {
+        let pending = Self.text("sending", at: HiddenVisit.pendingKeys + 7)
+        var visit = HiddenVisit()
+        #expect(visit.reachAtTap([pending], marked: [], hidesMedia: true) == nil)
+        let loaded = [Self.text("b", at: 100), pending]
+        Self.showAll(&visit, loaded, hidesMedia: true)
+        #expect(visit.showAllBefore == 100)
+        let arriving = Self.photo(at: 150)
+        #expect(visit.apply(loaded + [arriving], hidesMedia: true).map(\.isCovered) == [false, false, true])
+    }
+
+    /// Unhidden after the tap and hidden again (on another device, never loaded here): the Hide
+    /// is new, so it covers where it is read; the same for Hide Media turned off and on (Codex
+    /// round 32).
+    @Test func aMarkLostSinceTheTapLeavesTheReach() {
+        let loaded = [Self.text("b", at: 100)]
+        let older = Self.text("a", at: 50), photo = Self.photo(at: 40)
+        var visit = HiddenVisit()
+        Self.showAll(&visit, loaded, marked: [older.id], hidesMedia: true)
+        #expect(visit.apply([photo, older] + loaded, hidesMedia: true).map(\.isCovered) == [false, false, false])
+        // The store's marks lose `older`, Hide Media goes off; then both come back.
+        visit.noteHiding(marks: [], in: loaded, hidesMedia: false)
+        visit.noteHiding(marks: [older.id], in: loaded, hidesMedia: true)
+        #expect(visit.apply([photo, older] + loaded, hidesMedia: true).map(\.isCovered) == [true, true, false])
+    }
+
+    /// A second Show All shows again what an earlier cover took out of the first one's reach.
+    @Test func aSecondShowAllRenewsWhatItFindsHidden() {
+        let loaded = [Self.text("b", at: 100), Self.text("c", at: 200)]
+        let older = Self.text("a", at: 50)
+        var visit = HiddenVisit()
+        Self.showAll(&visit, loaded, marked: [older.id])
+        visit.hide(older.id)
+        #expect(visit.apply([older] + loaded, hidesMedia: false).map(\.isCovered) == [true, false, false])
+        Self.showAll(&visit, loaded, marked: [older.id])
+        #expect(visit.apply([older] + loaded, hidesMedia: false).map(\.isCovered) == [false, false, false])
+    }
+
     /// A quote of an older message within the reach reads it once that message is here.
     @Test func aQuoteOfAMessageWithinTheReachShowsIt() {
         let loaded = [Self.text("b", at: 100)]

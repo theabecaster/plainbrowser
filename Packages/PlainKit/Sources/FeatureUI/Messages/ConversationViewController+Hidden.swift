@@ -27,6 +27,7 @@ extension ConversationViewController {
             return raw
         }
         hiddenVisit.settle(raw)
+        hiddenVisit.noteHiding(marks: summary?.hiddenMessageIDs ?? [], in: raw, hidesMedia: hidesMedia)
         hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
         hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
         // Nothing hidden shows any more: the chat is covered again, and the next show asks.

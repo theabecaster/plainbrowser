@@ -87,6 +87,10 @@ nonisolated struct HiddenVisit: Equatable {
 
     /// The store's key below which Show All's reach shows what was hidden at the tap.
     var showAllBefore: Int64? { reach?.before }
+
+    /// A message not yet confirmed by the server has a key from here up (the engine's
+    /// `(1 << 62) + id`): never a boundary, and within no reach; it shows by its id only.
+    static let pendingKeys: Int64 = 1 << 62
     /// Hide or Unhide done here, before the model says so: the conversation answers at once.
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
@@ -120,7 +124,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// and hidden already at the tap (`reach`).
     func isShown(_ id: UUID, sortKey: Int64, carriesMedia: Bool) -> Bool {
         if shown.contains(id) { return true }
-        guard let reach, sortKey > 0, sortKey < reach.before, !outOfReach.contains(id) else { return false }
+        guard let reach, sortKey > 0, sortKey < reach.before, sortKey < Self.pendingKeys, !outOfReach.contains(id) else { return false }
         return reach.hiddenAtTap.contains(id) || (reach.hidesMediaAtTap && carriesMedia)
     }
 
@@ -176,7 +180,8 @@ nonisolated struct HiddenVisit: Equatable {
     /// in during it is still older than the loaded history was): `messages` is the history
     /// loaded then, oldest first; `marked` the chat's marks then, loaded or not.
     func reachAtTap(_ messages: [ChatMessage], marked: Set<UUID>, hidesMedia: Bool) -> Reach? {
-        guard let before = messages.lazy.map(\.sortKey).first(where: { $0 > 0 }) else { return nil }
+        // The oldest confirmed message: a pending one's key is past every server key.
+        guard let before = messages.lazy.map(\.sortKey).first(where: { $0 > 0 && $0 < Self.pendingKeys }) else { return nil }
         var hidden = marked.union(messages.lazy.filter(\.isHidden).map(\.id))
         for (id, mark) in marks { if mark { hidden.insert(id) } else { hidden.remove(id) } }
         return Reach(before: before, hiddenAtTap: hidden, hidesMediaAtTap: hidesMedia)
@@ -187,6 +192,8 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func showAll(_ ids: some Sequence<UUID>, in messages: [ChatMessage], hidesMedia: Bool, reach: Reach?) {
         show(ids, in: messages, hidesMedia: hidesMedia)
         guard let reach else { return }
+        // What this tap found hidden shows again, whatever an earlier cover of it said.
+        outOfReach.subtract(reach.hiddenAtTap)
         if let old = self.reach {
             // A second Show All: the farther reach, and what either found hidden.
             self.reach = Reach(
@@ -196,6 +203,19 @@ nonisolated struct HiddenVisit: Equatable {
         } else {
             self.reach = reach
         }
+    }
+
+    /// The chat's marks now, loaded or not (`marks`: the store's, `messages`: the loaded history),
+    /// and its Hide Media: a message that lost its mark since the tap, or media once Hide Media
+    /// went off, leaves the reach for good, so a Hide of it afterwards (here or on another device,
+    /// read here or in the gallery) is new and covers (Codex round 32).
+    mutating func noteHiding(marks stored: Set<UUID>, in messages: [ChatMessage], hidesMedia: Bool) {
+        guard var reach else { return }
+        var marked = stored.union(messages.lazy.filter(\.isHidden).map(\.id))
+        for (id, mark) in marks { if mark { marked.insert(id) } else { marked.remove(id) } }
+        reach.hiddenAtTap.formIntersection(marked)
+        if !hidesMedia { reach.hidesMediaAtTap = false }
+        if reach != self.reach { self.reach = reach }
     }
 
     /// The user's own messages sent in this visit stay shown here: they just chose them.

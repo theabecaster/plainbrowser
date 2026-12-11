@@ -937,8 +937,10 @@ account's before the first of them, and someone who has only the email inbox mus
   (`reset-proof.<account>.<kept at>.<id>` and `reset-ask.…`: app group only, this device only
   after first unlock, like the session they were, never synced, never logged).
   - **Its rule.** A token that may be a proof leaves the phone only on the server's word that it
-    is not one, past 90 days (the server's rows live as long; a clock set back is not age), as
-    the oldest past 8, on Delete Account, or when another account signs in. Until the vault has
+    is not one, as the oldest past 8, on Delete Account, or when another account signs in; never
+    on the phone's clock, which can be set wrong and then right (past the server's 90 days the
+    server answers that it is no proof). A failed lookup on the server answers 503, never a bare
+    `session_invalid`, so the phone keeps the token and asks again. Until the vault has
     recorded it, the token stays where it was (the session's item, or a pending sign-out); a
     vault that cannot record it throws, and the caller keeps it there. A Keychain error is
     never read as "no proof".
@@ -971,8 +973,7 @@ account's before the first of them, and someone who has only the email inbox mus
   2. A stolen phone of the owner's that holds the token qualifies.
   3. One more in any 24 hours, not one each.
   4. A takeover run kept going every day (each Start Fresh less than 24 hours after the last)
-     for more than 90 days outlives the proof: the server's rows and the phone's tokens last
-     90 days. On any day the intruder does not use all 3, the owner's Start Fresh needs no proof.
+     for more than 90 days outlives the proof: the server's rows last 90 days. On any day the intruder does not use all 3, the owner's Start Fresh needs no proof.
 - Tests: Go `TestEveryRefusalAtTheLimitTakesTheSameWork`, `TestTheOwnerGetsOneMoreStartFresh`,
   `TestTheOneMoreIsOnceInAnyDay`, `TestTheIntruderWhoStartedTheRunCannotWin`, `TestTheRunsFirstStartFreshStaysTheAnchor`,
   `TestAnotherAccountsTokenProvesNothing`, `TestAProofUnderTheLimitIsIgnored`; Swift

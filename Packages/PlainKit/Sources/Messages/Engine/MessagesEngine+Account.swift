@@ -1685,7 +1685,10 @@ extension MessagesEngine {
             if enrollTask == running { break }
         }
         for id in pendingSignOutIDs() {
-            let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
+            // A token the Keychain refused to read is not a token that is gone: it and its id stay
+            // for the next try (it may be a reset proof's only copy, review rx-adv4).
+            let raw: Data?
+            do { raw = try config.secrets.read(.signOutToken(id)) } catch { continue }
             // A key only this phone may hold is settled while the token still works; without an
             // answer the sign-out waits for the next try (its token is the way to ask).
             if let raw, !(await settleUnresolvedKeys(token: Base64URL.encode(raw))) { continue }

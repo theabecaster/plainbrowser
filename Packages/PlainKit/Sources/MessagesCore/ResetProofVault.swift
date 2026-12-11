@@ -5,8 +5,9 @@ import Foundation
 /// to ask about (`SecretItem.resetProof`). No other code reads, writes or deletes those items.
 ///
 /// Its rule: a token that may be a proof leaves the device only on the server's word that it is
-/// not one, past its 90 days, as the oldest past 8, on Delete Account, or when another account
-/// signs in. Every function either does all it says or throws having lost nothing; its caller
+/// not one, as the oldest past 8, on Delete Account, or when another account signs in. Never on
+/// the phone's clock: a clock set wrong, then right, would drop a proof the server still takes
+/// (review rx-adv4); a proof past the server's 90 days is one the server answers "no" to. Every function either does all it says or throws having lost nothing; its caller
 /// then keeps the token where it is (the session's item, a pending sign-out) and tries again.
 /// A Keychain error is never read as "no proof".
 public struct ResetProofVault: Sendable {
@@ -75,16 +76,9 @@ public struct ResetProofVault: Sendable {
 
     // MARK: Private
 
-    /// The names still within their life; the rest are deleted. A clock set back is not age: a
-    /// name dated after now is kept, as if kept now.
+    /// Every name kept. Age is never read here: the time a name was kept only orders the room.
     private func live(nowMs: UInt64) throws -> [ResetProofName] {
-        try secrets.resetProofNames().filter { name in
-            let age = nowMs > name.keptAtMs ? nowMs - name.keptAtMs : 0
-            guard age > ResetProofName.lifeMs else { return true }
-            // Past the server's 90 days it proves nothing: a delete that fails loses nothing.
-            try? secrets.delete(.resetProof(name))
-            return false
-        }
+        try secrets.resetProofNames()
     }
 
     /// Writes a name's token, the oldest of its kind going first when the room is full. The

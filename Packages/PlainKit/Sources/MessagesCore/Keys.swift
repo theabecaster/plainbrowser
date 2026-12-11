@@ -231,7 +231,6 @@ public struct ResetProofName: Hashable, Sendable {
     public let id: ID16
 
     public static let limit = FixedChoices.messagesResetProofLimit
-    public static let lifeMs = UInt64(FixedChoices.messagesResetProofLife * 1000)
 
     public init(_ kind: Kind = .proof, account: ID16, keptAtMs: UInt64, id: ID16) {
         self.kind = kind

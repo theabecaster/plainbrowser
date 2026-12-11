@@ -337,7 +337,10 @@ const (
 func (s *Service) endedSession(ctx context.Context, hash []byte) error {
 	answer, err := endedAnswer(ctx, s.Pool, hash)
 	if err != nil {
+		// A lookup that failed says nothing about the token: the phone keeps it and asks again,
+		// where a bare session_invalid would read as a token that is no proof (review rx-adv4).
 		s.Log.Error("ended session lookup", "err", err)
+		return httpx.ErrUnavailable
 	}
 	return answer
 }

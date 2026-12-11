@@ -189,6 +189,34 @@ struct ResetProofTests {
         #expect(try proofs(old, account) == [oldToken])
     }
 
+    /// The owner signs out before hearing the session ended (the token kept as a pending
+    /// sign-out), and the retry meets a Keychain that refuses to read it (review rx-adv4): a
+    /// refused read is not a token that is gone, so it and its id stay, and the next retry keeps
+    /// the proof.
+    @Test func aRefusedReadOfAPendingSignOutLosesNothing() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        // Offline: the sign-out waits as pending.
+        await server.fail("/v1/devices/me/push", times: 1000)
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        let pending = await old.engine.pendingSignOutIDs()
+        #expect(pending.count == 1)
+        await server.fail("/v1/devices/me/push", times: 0)
+        old.secrets.refusesRead = Self.refusing(["signOut"])
+        await old.engine.retryPendingSignOut()
+        old.secrets.refusesRead = nil
+        #expect(await old.engine.pendingSignOutIDs() == pending, "the refused read dropped the pending sign-out")
+        #expect(try pending.allSatisfy { try old.secrets.read(.signOutToken($0)) != nil }, "the refused read deleted the token")
+        await old.engine.retryPendingSignOut()
+        #expect(try proofs(old, account) == [oldToken])
+    }
+
     /// An answer that cannot say why (a stream connect racing the Start Fresh answers a bare
     /// `session_invalid`): the token is kept to ask about, and the next start's answer keeps the
     /// proof, even when the person signed in again first.
@@ -352,7 +380,7 @@ struct ResetProofTests {
         #expect(try store.resetProofNames().isEmpty)
     }
 
-    @Test func theVaultKeepsEightForNinetyDays() async throws {
+    @Test func theVaultKeepsEightWhateverTheClockSays() async throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)
         let account = ID16.random()
@@ -371,15 +399,14 @@ struct ResetProofTests {
         try vault.record(tokens[7], .proof(account), nowMs: 20 * day)
         try vault.record(tokens[7], .unknown(account), nowMs: 20 * day)
         #expect(try store.resetProofNames().count == 8)
-        // Ninety days on, reading alone drops every older one.
-        #expect(try vault.proofs(account, nowMs: 101 * day).isEmpty)
-        #expect(try store.resetProofNames().isEmpty)
-        // And keeping one again first drops what expired, even the same token.
+        // A clock far ahead (set wrong, or 90 days on) drops nothing: the phone's clock never
+        // decides, only the server's word or the room (review rx-adv4).
+        #expect(try vault.proofs(account, nowMs: 400 * day) == tokens.reversed())
+        #expect(try store.resetProofNames().count == 8)
+        // A new one takes the oldest's place, whatever the clock.
         let late = Crypto.random32()
-        try vault.record(late, .proof(account), nowMs: 101 * day)
-        try vault.record(late, .proof(account), nowMs: 200 * day)
-        #expect(try vault.proofs(account, nowMs: 200 * day) == [late])
-        #expect(try store.resetProofNames().map(\.keptAtMs) == [200 * day])
+        try vault.record(late, .proof(account), nowMs: 400 * day)
+        #expect(try vault.proofs(account, nowMs: 1 * day) == [late] + Array(tokens.dropFirst().reversed()))
         // Not in an extension's reach.
         #expect(throws: SecretStoreError.appOnly) { try store.view(as: .appExtension).resetProofNames() }
     }

@@ -9,10 +9,10 @@ enum NoticesWire {
         var kind: String
         var phase: String?
         var rule: Int?
-        var auto: Bool?
+        var auto: Bool
         var basis: String?
         var at: Double
-        var changed_at: Double?
+        var changed_at: Double
         var host: String?
         var text: String?
         var state: String
@@ -21,7 +21,8 @@ enum NoticesWire {
         var appeal: Appeal?
         var can_appeal: Bool
         var appeal_until: Double?
-        // Always sent (api §12b): an answer without them is not used (reviews 110-3, 116-2), so
+        // Always sent (api §12b), as are `auto` and `changed_at` above: an answer without one is
+        // not used (reviews 110-3, 116-2, 118-3; no default invents an attribution or a date), so
         // a missing `claimed` never lets a second phone show the toast, a missing `seen` make a
         // row drawable, nor a missing `can_appeal` close the field for good.
         var seen: Bool
@@ -91,7 +92,7 @@ enum NoticesWire {
     static func value(_ wire: Notice) -> ModerationNotice {
         ModerationNotice(
             id: wire.id.lowercased(), rev: wire.rev, kind: kind(wire.kind), phase: wire.phase.map(phase), rule: wire.rule,
-            auto: wire.auto ?? false, basis: wire.basis.map(basis), at: date(wire.at), changedAt: wire.changed_at.map(date),
+            auto: wire.auto, basis: wire.basis.map(basis), at: date(wire.at), changedAt: date(wire.changed_at),
             host: wire.host, text: wire.text, state: state(wire.state), restored: wire.restored,
             outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal,
             appealUntil: wire.appeal_until.map(date), seen: wire.seen, toast: wire.toast,

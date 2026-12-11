@@ -4,9 +4,9 @@ import Foundation
 import Testing
 
 /// Another entry than the one asked about, on the wire.
-private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
 /// The entry asked about, with no appeal.
-private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
 /// Acknowledgment answers naming an entry not asked for, and one entry twice.
 private let strayAcknowledgments: [String] = [
     #"{"notices":["# + otherEntry + "]}",
@@ -64,7 +64,8 @@ private let mismatchedAnswers: [(Int, String)] = [
     @Test func unknownValuesAreKeptAndMarkTheEntryNotUnderstood() throws {
         for (member, value) in [("kind", "strike"), ("phase", "muted"), ("state", "frozen")] {
             var object: [String: Any] = ["id": "x", "rev": 1, "kind": "comment", "phase": "removed", "at": 0, "state": "active",
-                                         "seen": false, "toast": false, "claimed": false, "can_appeal": false]
+                                         "seen": false, "toast": false, "claimed": false, "can_appeal": false,
+                                         "auto": false, "changed_at": 0]
             object[member] = value
             let wire = try JSONDecoder().decode(NoticesWire.Notice.self, from: JSONSerialization.data(withJSONObject: object))
             #expect(!NoticesWire.value(wire).isUnderstood, "\(member)=\(value)")
@@ -247,8 +248,8 @@ private let mismatchedAnswers: [(Int, String)] = [
             let apiBaseURL = URL(string: "https://api.example")!
             let clientHeader = "ios/1/1"
             func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
-                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
                 let body = Data(("{\"notices\":[" + one + "," + other + "],\"unseen\":0,\"next\":null}").utf8)
                 return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }
@@ -277,7 +278,7 @@ private let mismatchedAnswers: [(Int, String)] = [
 
     /// An entry without `seen`, `toast` or `claimed` (always sent) is not used: a missing
     /// `claimed` never lets a second phone show the toast (review 110-3).
-    @Test(arguments: ["seen", "toast", "claimed", "can_appeal"])
+    @Test(arguments: ["seen", "toast", "claimed", "can_appeal", "auto", "changed_at"])
     func anEntryWithoutAMemberItAlwaysHasIsNotUsed(member: String) async {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!
@@ -352,12 +353,12 @@ private let mismatchedAnswers: [(Int, String)] = [
     /// it; an entry without it is not read (review 110-3: no default lets a second phone toast).
     @Test func claimedIsReadAndRequired() throws {
         func decode(_ extra: String) throws -> ModerationNotice {
-            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"can_appeal":false"# + extra + "}"
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"can_appeal":false"# + extra + "}"
             return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
         }
         #expect(throws: DecodingError.self) { try decode("") }
-        #expect(try decode(#","claimed":true,"can_appeal":false"#).claimed)
-        #expect(try !decode(#","claimed":false,"can_appeal":false"#).claimed)
+        #expect(try decode(#","claimed":true"#).claimed)
+        #expect(try !decode(#","claimed":false"#).claimed)
     }
 
     /// The live transport keeps a transport error as it is: a timeout on a working connection is

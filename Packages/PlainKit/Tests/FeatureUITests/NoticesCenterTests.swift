@@ -223,6 +223,30 @@ import Testing
 
     // MARK: The toast
 
+    /// The decision changes to one with no toast (the comment deleted: closed) while the claim's
+    /// acknowledgment is on its way: the claim does not acknowledge the closed revision, which
+    /// nobody saw; it shows nothing (review 118-2).
+    @Test func aClaimDoesNotAcknowledgeARevisionWithoutAToast() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        await server.holdSeen(true)
+        let claim = Task { await center.claimToast() }
+        do {
+            #expect(try await Self.held(server, 1), "the claim's acknowledgment went")
+            await server.operatorChanges("r1") { $0.state = .closed }
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        #expect(await claim.value == nil)
+        #expect(await server.acknowledged.map(\.rev) == [1], "revision 2 is not acknowledged by the claim")
+        #expect(center.notice("r1")?.rev == 2)
+    }
+
     @Test func theToastShowsOnceTheServerAgreesAndNeverAgain() async {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -847,7 +871,8 @@ import Testing
     }
 
     /// A row drawn while Plain is not in front is not told: it is told when Plain comes back with
-    /// the row still on screen, and not at all if it left meanwhile (review 116-3).
+    /// the row still on screen, and not at all if it left meanwhile (review 116-3). The app's
+    /// activation calls `beginOpen` (review 118-1).
     @Test func aRowDrawnWhilePlainIsAwayIsToldWhenItComesBack() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(id: "a"), seen: true)
@@ -867,7 +892,7 @@ import Testing
         #expect(told.isEmpty, "told while Plain was away")
         center.rowDisappeared("b")
         front.value = true
-        await center.becameActive()
+        center.beginOpen()
         #expect(told == [[a]], "the row still on screen is told when Plain comes back; the one that left is not")
     }
 
@@ -1554,7 +1579,7 @@ import Testing
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
         let box = CenterBox()
-        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}]}"#.utf8)
+        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}]}"#.utf8)
         let transport = Stale(server: server, seen: stale, box: box)
         let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
@@ -1768,7 +1793,7 @@ import Testing
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, at: Self.now,
                                           host: "example.com", text: "Buy now"), seen: true)
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6; $0.auto = false }
-        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":true,"appeal":{"state":"waiting","at":0},"can_appeal":false}"#
+        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":true,"appeal":{"state":"waiting","at":0},"can_appeal":false}"#
         let body = status == 200 ? #"{"notice":"# + old + "}" : #"{"error":"appeal_exists","message":"x","notice":"# + old + "}"
         let center = NoticesCenter(client: NoticesClient(transport: OtherAppeal(server: server, status: status, body: body), now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)

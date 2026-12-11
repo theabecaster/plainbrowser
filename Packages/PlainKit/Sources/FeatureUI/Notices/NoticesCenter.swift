@@ -280,16 +280,17 @@ public final class NoticesCenter {
     /// Plain became active with a session: read the list once (design §7: "each activation reads
     /// once") and allow one toast.
     public func becameActive() async {
-        // Rows drawn while Plain was away, still on screen at the revision drawn: told now.
-        let later = toldLater.filter { isShown($0.id) && ledger.entry($0.id)?.rev == $0.rev }
-        toldLater = []
-        if !later.isEmpty { told(later) }
         beginOpen()
         await refresh(force: true)
     }
 
     /// A new open: one toast may show again. Only an activation calls it, never an account change.
     public func beginOpen() {
+        // Rows drawn while Plain was away, still on screen at the revision drawn: told now, before
+        // this open's toast is chosen (review 118-1: the app's activation calls this).
+        let later = toldLater.filter { isShown($0.id) && ledger.entry($0.id)?.rev == $0.rev }
+        toldLater = []
+        if !later.isEmpty { told(later) }
         toldThisOpen = tapOpensNext.map { now().timeIntervalSince($0) <= Double(NotificationChoices.openWait) } ?? false
         tapOpensNext = nil
         // What was read before this open may have changed since.
@@ -902,7 +903,11 @@ public final class NoticesCenter {
         var sent = candidate.key
         // Each later round too: a sheet or Plain leaving the front while a round was on its way
         // stops the newer revision's acknowledgment (its window would start unseen).
-        let answer = await acknowledging([candidate], stillShown: { _ in eligible() }) { [self] keys in
+        // A newer revision that gets no toast (the comment deleted meanwhile: closed) is not
+        // acknowledged by the claim: nobody sees it here; its row asks when drawn (review 118-2).
+        let answer = await acknowledging([candidate], stillShown: { [self] id in
+            eligible() && ledger.entry(id).map { NoticeRules.toastKind($0) != nil } == true
+        }) { [self] keys in
             guard generation == self.generation else { return }
             if let spending { release(spending) }
             spending = nil

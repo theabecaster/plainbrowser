@@ -162,6 +162,9 @@ struct HiddenRevealCaptionTests {
             try await tick()
         }
         #expect(started, "the reveal was seen running")
+        // The move ended, as a move: none running, the outline gone (Codex round 40).
+        #expect(controller.coverMovesRunning == 0, "the reveal never ended")
+        #expect(cell(photo.id, controller)?.debugRevealOutline().outline == nil, "the outline is gone once it ends")
         // Two points of room: the frames between the last sample and the show.
         #expect(smallest >= closing.height - 2, "the outline snapped toward the closed cover: drawn \(closing) at the show, smallest \(smallest)\n\(samples.joined(separator: "\n"))")
     }
@@ -189,15 +192,22 @@ struct HiddenRevealCaptionTests {
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
         let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
 
-        var last: CGRect?, jumps: [String] = []
+        var last: CGRect?, jumps: [String] = [], ended = false
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             let drawn = cell(photo.id, controller)?.debugRevealOutline()
-            guard let outline = drawn?.outline else { break }
+            guard let outline = drawn?.outline else {
+                ended = true
+                break
+            }
             if let last, outline.height - last.height > 40 { jumps.append("\(last) to \(outline)") }
             last = outline
             try await tick()
         }
+        // The carried move ended, as a move: the outline went, nothing runs (Codex round 40).
+        #expect(ended, "the outline never went")
+        try await until("the move ends") { controller.coverMovesRunning == 0 }
+        #expect(controller.coverMovesRunning == 0, "the move never ended")
         let reached = try #require(last, "the outline was seen after the edit")
         // The outline's last drawn shape before it went: the new size, not the old one.
         #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target) (it was \(before))")

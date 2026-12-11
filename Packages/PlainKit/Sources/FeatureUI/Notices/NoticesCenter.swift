@@ -211,6 +211,13 @@ public final class NoticesCenter {
         }
     }
 
+    /// Clear History and Data: every unsent appeal's words go, here and as kept. A field still
+    /// open stays open, empty, on the decision it was opened against.
+    public func clearDrafts() {
+        targets = targets.filter { appeals[$0.key] != nil }
+        drafts = [:]
+    }
+
     /// Keeps the drafts for after a quit: the non-empty ones, each with its decision.
     private func saveDrafts() {
         guard let defaults else { return }

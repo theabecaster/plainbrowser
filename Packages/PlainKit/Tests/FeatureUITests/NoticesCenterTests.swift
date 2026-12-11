@@ -1560,6 +1560,21 @@ import Testing
         #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil)
     }
 
+    /// Clear History and Data takes the unsent words, here and as kept.
+    @Test func clearingTakesTheDrafts() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        center.startAppeal("r1")
+        center.drafts["r1"] = "It was my own shop, not spam."
+        center.clearDrafts()
+        #expect(center.drafts.isEmpty && center.appeals["r1"] == .editing)
+        #expect(Self.relaunch(server, defaults).drafts.isEmpty)
+    }
+
     /// Sent, the words are not kept.
     @Test func aSentAppealKeepsNoDraft() async throws {
         let (defaults, name) = Self.scratchDefaults()

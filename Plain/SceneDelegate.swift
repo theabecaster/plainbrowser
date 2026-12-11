@@ -366,7 +366,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             services.settingsSaved(settings, by: addressBarData)
         }
         // Read when a clear runs: the sync starts once the database is open.
-        sheets.didClearBrowsingData = { [services] in await services.systemSync?.browsingDataCleared() }
+        // An appeal's unsent words go with the clear too (review 105-1).
+        sheets.didClearBrowsingData = { [services] in
+            await services.systemSync?.browsingDataCleared()
+            await MainActor.run { services.notices?.clearDrafts() }
+        }
         let browser = BrowserViewController(
             session: self.session, data: addressBarData, sheets: sheets, launch: launch
         ) { [weak self] in

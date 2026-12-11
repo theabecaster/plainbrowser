@@ -137,6 +137,9 @@ extension BrowserViewController {
 
     func performBack() {
         guard let tab = currentTab else { return }
+        // Another page is on its way: a card's post still waiting on iOS does not open over it
+        // (Codex r52).
+        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         // A post tab on its first page zooms back into its card (after Reader, the page's own
         // history and a summary's source, as the chain below orders them).

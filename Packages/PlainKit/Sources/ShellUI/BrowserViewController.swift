@@ -2043,6 +2043,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func goForward() {
         guard let tab = currentTab, !isShowingReader, tab.canGoForward else { return Haptic.nothingThere.play() }
         Signposts.signposter.emitEvent(Signposts.navForward)
+        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         tab.goForward()
     }

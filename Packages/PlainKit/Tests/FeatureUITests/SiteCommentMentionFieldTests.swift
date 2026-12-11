@@ -1091,6 +1091,32 @@ import UIKit
         model.close()
     }
 
+    /// Review C10 item 1: a refusal this sheet put back from Messages' word was remembered past
+    /// its attempt, so the next Delete's own definite failure was taken as already shown and the
+    /// comment stayed hidden. Each attempt starts clean: the second failure puts it back too.
+    @Test func row52f4_c10_1_aSecondDeletesFailureIsShownAfterARefusalWasPutBack() async {
+        let client = Client()
+        let own = ownComment()
+        client.page = SiteCommentsPage(comments: [own], mentionsOn: true)
+        client.deleteOutcome = .pending
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        defer { model.close() }
+        await model.load()
+        model.delete(own)
+        var refused = false
+        await until {
+            refused = refused || model.deleteRefused(own.id)
+            return refused
+        }
+        #expect(model.threads.map(\.id) == [own.id], "the first attempt's refusal put it back")
+        // A second tap; this time the answer itself is a definite failure.
+        client.deleteOutcome = .notDeleted(.server)
+        model.delete(own)
+        await until { client.windowDeletes.count == 2 && model.threads.map(\.id) == [own.id] }
+        #expect(model.threads.map(\.id) == [own.id], "the second failure puts it back too")
+        #expect(model.toast != nil)
+    }
+
     @Test func aDeleteOutsideTheWindowIsTheSheetsOwn() async {
         let client = Client()
         let own = ownComment()

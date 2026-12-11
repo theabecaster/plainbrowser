@@ -1151,6 +1151,8 @@ public struct SiteCommentPerson: Identifiable {
         } else {
             withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
         }
+        // A new attempt: an earlier refusal this sheet put back says nothing about it.
+        refusalsShown.remove(comment.id)
         let generation = generation
         let tappedAt = now()
         run { [weak self] in

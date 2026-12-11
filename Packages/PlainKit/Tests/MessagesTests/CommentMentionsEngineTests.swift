@@ -1564,6 +1564,49 @@ import Testing
         await finish(ticker, [ana, friends[0].device])
     }
 
+    /// Review C10 item 2, independent round 7 item 1: a banned account's pending Delete settled
+    /// only while an armed wait survived; after Plain went to the background, or a relaunch,
+    /// nothing ran it again (Messages does not connect while banned). Each activation runs it.
+    @Test func test52f11_c10_2_aBannedAccountsDeleteSettlesOnEachActivation() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let engine = ana.engine
+        remote.script(deletes: [.unknown, .refused(.banned)])
+        #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        let token = await engine.token
+        await engine.handleSessionError(APIError.http(status: 403, code: "account_banned", body: Data(), retryAfter: nil), token: token)
+        await engine.setActive(false)
+        // Back in front, still banned: the repeat goes, is refused, and `/mine` will decide.
+        await engine.setActive(true)
+        try await eventually("the repeat was refused: /mine decides") { await retraction(ana, id)?.needsMine == 1 }
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        remote.setMine(false)
+        await engine.setActive(false)
+        await engine.setActive(true)
+        try await eventually("the Delete is settled") { await retraction(ana, id)?.phase == 1 }
+        await stop([ana, friends[0].device])
+    }
+
+    /// Independent round 7 item 2: Remove My Name's answer was a success even when this phone
+    /// could not keep it, so the card went on offering it. It is a failure the person can try
+    /// again; the server's removal answers the same each time, and the next try keeps it.
+    @Test func test51h_i7_2_aRemovalThisPhoneCouldNotKeepIsAFailureToTryAgain() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        await ben.device.engine.setCommentsRemote(Remote())
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        try await ben.device.failWrites(.insert, on: "comment_mention_removed")
+        let failed = await ben.device.engine.removeMyName(fromComment: id)
+        #expect({ if case .failure = failed { true } else { false } }(), "not kept: a failure")
+        #expect(await removedMarks(ben.device).isEmpty)
+        try await ben.device.healWrites(.insert, on: "comment_mention_removed")
+        #expect((try? await ben.device.engine.removeMyName(fromComment: id).get()) != nil)
+        #expect(await removedMarks(ben.device) == [id.uuidString.lowercased()])
+        await stop([ana, ben.device])
+    }
+
     /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
     /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {

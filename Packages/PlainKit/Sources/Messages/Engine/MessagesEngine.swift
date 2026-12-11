@@ -646,7 +646,13 @@ actor MessagesEngine: MessagesBackend {
             // A sign-out the server never heard of, and a ban that may have been lifted: both
             // asked once per activation, beside everything else (review M15, account minors).
             Task { await self.retryPendingSignOut() }
-            if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
+            if session?.banned == true, token != nil {
+                Task { _ = try? await self.banRule() }
+                // Messages does not connect while banned, so the connect's comment upkeep never
+                // runs: each activation (a relaunch's first included) runs it here, and it arms
+                // its own next run while a Delete is still pending.
+                Task { await self.commentMentionsUpkeep() }
+            }
             // "Sign in again": was the account deleted since (review N15)?
             if session?.invalid == true { Task { await self.checkEndedAccount() } }
             // The Share extension heard the server refuse the session: Plain asks it too.

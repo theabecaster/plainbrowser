@@ -1112,7 +1112,11 @@ extension MessagesEngine {
                 sql: "SELECT DISTINCT c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.card_url LIKE ?",
                 arguments: ["%/" + key]
             )
-        } ?? []
+        }
+        // The server removed the name, but this phone could not keep that: a failure the person
+        // can try again (the server's removal answers the same every time), never a success the
+        // card would not show.
+        guard let conversations else { return .failure(.server) }
         for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }
         return result
     }

@@ -578,8 +578,10 @@ const releaseGrace = 7 * 24 * time.Hour
 // previous build, still running during a deploy, knows nothing of that
 // table but skips a report released from a hold less than releaseGrace ago,
 // so hold_released_at moves to releaseGrace before the cap (never earlier
-// than it was). report_keeps remembers the value it had; Expire puts it
-// back once no decision rests on the report. It locks the report rows, so
+// than it was). report_keeps remembers the value it had, or a release
+// either build writes later (0031's report_kept trigger keeps the moved
+// time in place); Expire puts it back once no decision rests on the
+// report. It locks the report rows, so
 // it runs before the decision's own row is written (the package's order).
 func KeepReports(ctx context.Context, tx pgx.Tx, kind string, reports []ids.ID, decided time.Time) error {
 	if len(reports) == 0 {

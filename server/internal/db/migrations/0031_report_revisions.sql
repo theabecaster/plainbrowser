@@ -37,6 +37,10 @@
 -- the locks this migration takes anyway and before any decision exists, so
 -- every id is guarded from the moment mod_notices commits its first
 -- decision; until those tables exist they let every insert through.
+--
+-- The keep trigger (review 64) holds a kept report's release time in place
+-- against either build's release (below, beside the id triggers), so the
+-- previous build's retention never deletes a report a decision rests on.
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
@@ -134,3 +138,43 @@ CREATE TRIGGER comment_reports_id_unused BEFORE INSERT ON comment_reports FOR EA
     EXECUTE FUNCTION mod_id_unused('comment', 'comment_reports_pkey');
 CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
     EXECUTE FUNCTION mod_id_unused('message', 'reports_id');
+
+-- A kept report's release time (review 64): while a decision rests on a
+-- report, report_keeps holds its hold_released_at at kept_until, so the
+-- previous build's retention (which skips a report released less than 7
+-- days ago) keeps it too. Any write of an earlier release time, by either
+-- build (the previous build's `reports hold <id> off` writes now), leaves
+-- kept_until in place and is remembered as the report's own release
+-- (prev_released_at), which the retention job puts back once nothing rests
+-- on the report (modevents.releaseKeeps deletes the keep row first, so its
+-- write goes through). Under the report row's lock, then the keep row's:
+-- the package's order. Here beside the id triggers, on the lock this
+-- migration takes anyway; until mod_notices has made report_keeps it lets
+-- every write through.
+CREATE FUNCTION report_kept() RETURNS trigger AS $$
+DECLARE
+    rid uuid;
+    kept timestamptz;
+BEGIN
+    IF to_regclass('report_keeps') IS NULL THEN
+        RETURN NEW;
+    END IF;
+    -- Each table names its report id its own way (a field read only on its own table).
+    IF TG_ARGV[0] = 'message' THEN
+        rid := NEW.report_id;
+    ELSE
+        rid := NEW.id;
+    END IF;
+    UPDATE report_keeps k SET prev_released_at = NEW.hold_released_at
+    WHERE k.kind = TG_ARGV[0] AND k.report_id = rid
+      AND (NEW.hold_released_at IS NULL OR NEW.hold_released_at < k.kept_until)
+    RETURNING k.kept_until INTO kept;
+    IF FOUND THEN
+        NEW.hold_released_at := kept;
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER comment_reports_kept BEFORE UPDATE OF hold_released_at ON comment_reports FOR EACH ROW
+    WHEN (OLD.hold_released_at IS DISTINCT FROM NEW.hold_released_at) EXECUTE FUNCTION report_kept('comment');
+CREATE TRIGGER reports_kept BEFORE UPDATE OF hold_released_at ON reports FOR EACH ROW
+    WHEN (OLD.hold_released_at IS DISTINCT FROM NEW.hold_released_at) EXECUTE FUNCTION report_kept('message');

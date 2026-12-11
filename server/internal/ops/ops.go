@@ -781,33 +781,13 @@ func (e *Env) reportsHold(ctx context.Context, id, onOff, reason, kind string) e
 
 // releaseHold lifts a report's hold: retention may delete it 7 days after
 // the release. A report a moderation decision still rests on stays kept
-// until that hold's own date (modevents.KeepReports, report_keeps), which
-// the release does not shorten; the release time becomes what the keep
-// puts back when the decision no longer needs the report.
+// until that hold's own date: the database keeps its release time at the
+// keep's (0031's report_kept trigger, for either build's write) and
+// remembers this release as the one to put back when the decision no
+// longer needs the report.
 func releaseHold(ctx context.Context, pool *pgxpool.Pool, table, idColumn string, id ids.ID, now time.Time) error {
-	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		var keep *time.Time
-		if err := tx.QueryRow(ctx, `SELECT hold_released_at FROM `+table+` WHERE `+idColumn+` = $1 AND hold FOR UPDATE`, id).Scan(new(*time.Time)); errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		kind := "message"
-		if table == "comment_reports" {
-			kind = "comment"
-		}
-		if err := tx.QueryRow(ctx, `UPDATE report_keeps SET prev_released_at = $3 WHERE kind = $1 AND report_id = $2 RETURNING kept_until`,
-			kind, id, now).Scan(&keep); err != nil &&
-			!errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		at := now
-		if keep != nil && keep.After(now) {
-			at = *keep
-		}
-		_, err := tx.Exec(ctx, `UPDATE `+table+` SET hold = false, hold_released_at = $2 WHERE `+idColumn+` = $1`, id, at)
-		return err
-	})
+	_, err := pool.Exec(ctx, `UPDATE `+table+` SET hold = false, hold_released_at = $2 WHERE `+idColumn+` = $1 AND hold`, id, now)
+	return err
 }
 
 // The rules of docs/terms.md: 1 to 9 everywhere, 10 and 11 in Site

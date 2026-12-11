@@ -123,6 +123,7 @@ applelocalization.com (bundles named per row).
 | Post View | Vista de publicación | Plain |
 | Split Tabs, Close Split | Dividir pestañas, Cerrar división | Plain |
 | Report (noun) | reporte | Plain: matches "Reportar" |
+| AI Answers (Plain Team chat switch), Answers with AI (its header label) | Respuestas de IA, Responde con IA | spanish lane, 2026-12-11: controls are translated like every other; to confirm at the team-friend-design merge |
 | Pop-ups row value Allowed / Blocked | Permitidas / Bloqueadas | Plain: agrees with "ventanas emergentes" |
 
 ## Legal pages

@@ -120,7 +120,8 @@ extension BrowserViewController {
 
     static func languageName(_ language: Locale.Language) -> String? {
         guard let code = language.languageCode?.identifier else { return nil }
-        return Locale.current.localizedString(forLanguageCode: code)?.capitalized(with: .current)
+        // As the language writes it: "French" in English, "francés" in Spanish (no forced capital).
+        return Locale.current.localizedString(forLanguageCode: code)
     }
 
     /// The one quiet hint (`FixedChoices.translateHintShownOnce`): the first time ever a page in a

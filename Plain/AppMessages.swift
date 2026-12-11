@@ -27,11 +27,9 @@ extension AppServices {
         MessagesUpdateEligibility.probe = .live(service: { service })
         // A mention row's tap (docs/research/comment-mentions-design.md §3): a new tab on the
         // page with Site Comments at the comment, after a fresh catch-up and the check; else the
-        // chat, as any row.
-        let route = CommentMentionRoute(.live(
-            service: service, window: { [weak self] in self?.frontBrowser },
-            openChat: { [weak self] tap in self?.openFromNotification(tap.conversationID, service: service) }
-        ))
+        // chat, as any row, through the route's own chat path, so its checks hold until the chat
+        // opens (Codex code round 6, item 3).
+        let route = CommentMentionRoute(.live(service: service, window: { [weak self] in self?.frontBrowser }))
         // A UI test's made-up route (`-PlainTestCommentMentionTap`) keeps its place.
         if commentMentionRoute == nil { commentMentionRoute = route }
         MessagesPushWiring.install(
@@ -164,10 +162,7 @@ extension AppServices {
     /// each time the test posts `CommentMentionRoute.testTapNotification`.
     func startTestCommentMentionTapIfRequested() {
         guard let test = CommentMentionRoute.testTap else { return }
-        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(
-            target: test.target, window: { [weak self] in self?.frontBrowser },
-            openChat: { [weak self] _ in self?.frontBrowser?.openMessagesFromNotification(conversationID: nil) }
-        ))
+        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(target: test.target, window: { [weak self] in self?.frontBrowser }))
         commentMentionRoute = route
         guard CommentMentionRoute.testTapComesLater else { return route.take(test.tap) }
         CFNotificationCenterAddObserver(

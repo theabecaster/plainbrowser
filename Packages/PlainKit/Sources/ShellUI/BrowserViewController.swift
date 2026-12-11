@@ -316,6 +316,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         buildButtons()
         // The bar's Messages button follows Messages' full-screen surface coming and going.
         messagesUI.onSurfaceChange = { [weak self] in self?.updateButtons() }
+        // A mention row's tap waiting for the window takes its mark in the turn it is ready.
+        messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()
         updateButtons()
         layOut()
@@ -340,6 +342,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
+        session.tabs.onSessionLoadedLate = { [weak self] in self?.noteCommentMentionReadiness() }
         // Another window's "Switch to Tab" picked one of this window's tabs.
         session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id) ?? false }
         // Another window's tab loaded a page or got its title: this window's search follows.
@@ -866,6 +869,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         claimScreenshotService()
         // What the person starts in the window, for a mention row's tap waiting meanwhile.
         watchPersonActivity()
+        noteCommentMentionReadiness()
         guard !didWarmUp else { return }
         didWarmUp = true
         // A dispatch to the main queue can run before Core Animation commits the first frame.

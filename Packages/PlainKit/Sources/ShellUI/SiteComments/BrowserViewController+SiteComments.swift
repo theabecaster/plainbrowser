@@ -63,6 +63,8 @@ import WebEngine
     var personActions = 0
     /// Counts the window's taps and presses (`watchPersonActivity`).
     var activityWatcher: PersonActivityWatcher?
+    /// Mention routes waiting for the window's ready turn (`whenReadyForCommentMention`).
+    var mentionReadyWaiters: [@MainActor () -> Void] = []
 }
 
 extension BrowserViewController {

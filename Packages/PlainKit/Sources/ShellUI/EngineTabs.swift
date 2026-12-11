@@ -43,6 +43,8 @@ final class EngineTabs {
     /// A tab of another window changed its address or title (`AppTabs.pageChanged`), once per
     /// turn of the run loop however many did.
     var onPagesChangedElsewhere: (() -> Void)?
+    /// The saved session came in late (`sessionLoadedLate`), in that turn.
+    var onSessionLoadedLate: (() -> Void)?
     private var pagesChangedElsewhereScheduled = false
 
     func pagesChangedElsewhere() {
@@ -737,6 +739,7 @@ final class EngineTabs {
         checkProfile()
         refreshArchiveState()
         scheduleChange()
+        onSessionLoadedLate?()
     }
 
     /// Deletes files no tab row names any more: state files left by a crash between two writes,

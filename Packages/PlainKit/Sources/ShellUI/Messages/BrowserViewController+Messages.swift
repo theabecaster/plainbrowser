@@ -99,7 +99,11 @@ final class MessagesShellState {
     /// buttons resting): set by the window.
     var onSurfaceChange: () -> Void = {}
     /// The card-to-tab zoom running now.
-    var zoom: TabGalleryTransition?
+    var zoom: TabGalleryTransition? {
+        didSet { if zoom == nil, oldValue != nil { onZoomEnd() } }
+    }
+    /// A zoom ended: the window may be ready for a mention row's tap again (set by the window).
+    var onZoomEnd: () -> Void = {}
     var zoomSource: MessagesZoomSource?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
@@ -187,7 +191,7 @@ extension BrowserViewController {
     }
 
     /// Runs `open` once whatever sheet is up has closed, and the address field has ended.
-    private func afterSheetsClose(_ open: @escaping () -> Void) {
+    func afterSheetsClose(_ open: @escaping () -> Void) {
         let root = navigationController ?? self
         if isEditingAddress { endAddressEditing() }
         guard root.presentedViewController != nil else { return open() }

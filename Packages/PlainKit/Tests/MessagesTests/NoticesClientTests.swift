@@ -292,6 +292,19 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await client.list() }
     }
 
+    /// A page without the unseen total is not used: it decides whether the toast reads on
+    /// (review 114-3).
+    @Test func aPageWithoutTheUnseenTotalIsNotUsed() async {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(#"{"notices":[],"next":"c1"}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        await #expect(throws: NoticesError.server) { try await NoticesClient(transport: Answer(), now: { Self.now }).list() }
+    }
+
     /// A page without its `next` member is not complete (§12b sends `null` on the last page):
     /// not used, so it never takes the entries it leaves out for gone (review 104-3).
     @Test func aPageWithoutItsNextIsNotUsed() async throws {

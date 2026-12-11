@@ -214,6 +214,9 @@ private final class NoticesModel {
         await check()
         syncView()
         await settle()
+        // Again after the view caught up: a placeholder handing its entry to its row must not
+        // drop it (review 114-2).
+        await check()
         remember()
     }
 

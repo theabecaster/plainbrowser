@@ -186,6 +186,10 @@ public final class NoticesCenter {
     @ObservationIgnored private var askingID = 0
     /// Placeholders on screen now, by entry id.
     @ObservationIgnored private var onScreen: Set<String> = []
+    /// Placeholders that left because their entry became drawable: their row takes the pin in
+    /// the same update, so the entry stays pinned until the next main-actor turn (review 114-1:
+    /// the placeholder's disappearance can run before the row's appearance).
+    @ObservationIgnored private var handing: Set<String> = []
     /// An acknowledgment stopped because Plain left the front: the next read asks again for the
     /// placeholders still on screen.
     @ObservationIgnored private var heldBack = false
@@ -557,6 +561,7 @@ public final class NoticesCenter {
         listEpoch += 1
         asked = []
         onScreen = []
+        handing = []
         heldBack = false
         // Rows of the account that left: a late callback from one finds nothing to undo.
         rowsShown = [:]
@@ -637,6 +642,13 @@ public final class NoticesCenter {
     public func entryDisappeared(_ id: String, on screen: UUID? = nil) {
         onScreen.remove(id)
         asked.remove(id)
+        if let entry = notice(id), isDrawable(entry), handing.insert(id).inserted {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                handing.remove(id)
+                derive()
+            }
+        }
         // A placeholder scrolled away before it was shown: its row no longer takes the keyboard
         // back (one shown already is the row replacing it, which does). Only on its own screen.
         if typingIn == screen.map({ TypingIn(screen: $0, id: id) }), let entry = notice(id), !isDrawable(entry) {
@@ -788,7 +800,8 @@ public final class NoticesCenter {
         }
         // Shown only once the server agreed it was seen: a toast kept from a claim whose answer
         // was lost is not, if the server never got it.
-        return now.rev == toast.rev && NoticeRules.toastKind(now) == toast.kind && isDrawable(now)
+        // Still claimed by this phone: a newer answer that no longer claims it ends it (115-1).
+        return now.rev == toast.rev && now.claimed && NoticeRules.toastKind(now) == toast.kind && isDrawable(now)
     }
 
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
@@ -880,8 +893,11 @@ public final class NoticesCenter {
         // at the revision this claim sent, counted by this phone's acknowledgment (another
         // phone's counted it first: that phone shows the toast), and a decision that gets one.
         // A newer word since (the entry moved on, or went) ends it.
+        // The ledger's entry, every answer reconciled, must still be claimed: a newer answer at the
+        // same revision that no longer claims it (its target changed: the account banned again
+        // after the unban this toast tells) ends it (review 115-1).
         guard let now = answer.said[candidate.id], now.rev == sent.rev, now.seen, now.claimed,
-              let kind = NoticeRules.toastKind(now), ledger.entry(now.id)?.rev == now.rev
+              let kind = NoticeRules.toastKind(now), let held = ledger.entry(now.id), held.rev == now.rev, held.claimed
         else {
             return nil
         }
@@ -1103,9 +1119,10 @@ public final class NoticesCenter {
         do {
             let answer = try await call { () async throws(NoticesError) in try await client.appeal(id, text: text, phase: phase, rev: rev) }
             guard generation == self.generation else { return }
-            // The server answers with this entry and its appeal (its contract): anything else
-            // keeps the words, and the arrow tries again.
-            guard answer.id == id, answer.appeal != nil else {
+            // The server answers with this entry and its appeal, at the decision the words were
+            // sent against (its contract: an appeal moves no revision): anything else keeps the
+            // words, and the arrow tries again (review 115-2).
+            guard answer.id == id, answer.appeal != nil, answer.rev == rev, answer.appealPhase == phase else {
                 appeals[id] = .failed(.couldNotSend)
                 return
             }
@@ -1145,7 +1162,13 @@ public final class NoticesCenter {
                     appeals[id] = nil
                 }
             case .appealExists(let entry):
-                // A lost answer: the appeal is in.
+                // A lost answer: the appeal is in, on the decision the words were sent against
+                // (the server checks the decision first). An answer about another decision is
+                // not used: the words stay and the arrow tries again (review 115-2).
+                guard entry.id == id, entry.appeal != nil, entry.rev == rev, entry.appealPhase == phase else {
+                    appeals[id] = .failed(.couldNotSend)
+                    return
+                }
                 targets[id] = nil
                 apply(.entry(entry), at: started)
                 await acknowledge([entry], stillShown: { [weak self] in self?.isShown($0) ?? false })
@@ -1293,7 +1316,7 @@ public final class NoticesCenter {
 
     /// Someone still sees the entry: a row in view, a placeholder on screen, its open field, or
     /// its toast being claimed.
-    private func isPinned(_ id: String) -> Bool { appeals[id] != nil || isShown(id) || claimPin == id }
+    private func isPinned(_ id: String) -> Bool { appeals[id] != nil || isShown(id) || handing.contains(id) || claimPin == id }
 
     /// The list the screens show, from the ledger: the list's entries that stand, in the server's
     /// order, and each entry it no longer places that someone still sees, as the server last had

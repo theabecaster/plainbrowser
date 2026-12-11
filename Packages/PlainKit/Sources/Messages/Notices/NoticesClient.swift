@@ -67,7 +67,10 @@ public actor NoticesClient {
         let notices = page.notices.map(NoticesWire.value)
         // One row per entry (the server's contract): a page naming one twice is not used.
         guard Set(notices.map(\.id)).count == notices.count else { throw .server }
-        return NoticesPage(notices: notices, unseen: page.unseen ?? notices.count(where: { !$0.seen }), next: page.next)
+        // The account's unseen total is always sent (it decides whether the toast reads on): a page
+        // without it is not used (review 114-3).
+        guard let unseen = page.unseen else { throw .server }
+        return NoticesPage(notices: notices, unseen: unseen, next: page.next)
     }
 
     /// `GET /v1/account/notices/{id}`.

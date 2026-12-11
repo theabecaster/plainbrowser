@@ -755,6 +755,42 @@ import Testing
         #expect(center.notice("a") == nil, "the late answer brought back a retracted entry")
     }
 
+    /// A placeholder the list no longer places (an incomplete first page left it out) becomes its
+    /// row when its acknowledgment's answer arrives: the placeholder's disappearance may run
+    /// before the row's appearance, and the entry stays through the handoff (review 114-1).
+    @Test func anUnplacedPlaceholderHandsItsPinToItsRow() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "a"))
+        let lost = Endless(server: server, again: true)
+        let center = NoticesCenter(client: NoticesClient(transport: lost, now: { Self.now }), now: { Self.now })
+        await center.becameActive()
+        await server.holdSeenAnswers(true)
+        do {
+            center.entryAppeared(try #require(center.notice("a")))
+            #expect(try await Self.held(server, 1), "the acknowledgment was answered, the answer held")
+            await lost.start()
+            await center.refresh(force: true)
+            #expect(center.notice("a") != nil, "the placeholder on screen keeps it")
+        } catch {
+            await server.holdSeenAnswers(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeenAnswers(false)
+        await server.releaseSeen()
+        await center.settled()
+        let entry = try #require(center.notice("a"))
+        #expect(center.isDrawable(entry))
+        // The placeholder leaves before its row comes.
+        center.entryDisappeared("a")
+        center.rowAppeared("a")
+        #expect(center.notice("a") != nil, "the handoff dropped a standing entry")
+        for _ in 0..<20 { await Task.yield() }
+        #expect(center.notice("a") != nil, "the row holds it")
+        center.rowDisappeared("a")
+        #expect(center.notice("a") == nil, "unplaced, it goes with its last view")
+    }
+
     /// A toast's acknowledgment answered, its answer late, while a first page asked for after it
     /// no longer holds the entry (it moved further down, behind 50 newer ones): the server is
     /// asked about the entry, and the toast owed is told, not lost.
@@ -781,6 +817,32 @@ import Testing
         await server.holdSeenAnswers(false)
         await server.releaseSeen()
         #expect(await claim.value?.id == "a", "the toast owed was lost")
+    }
+
+    /// A toast's acknowledgment answered, its answer late, while a newer answer at the same
+    /// revision no longer claims the entry (its target changed since): no toast, now or kept
+    /// for a later open (review 115-1).
+    @Test func aToastANewerAnswerNoLongerClaimsIsNotShown() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"), toast: true)
+        await center.becameActive()
+        await server.holdSeenAnswers(true)
+        let claim = Task { await center.claimToast() }
+        do {
+            #expect(try await Self.held(server, 1), "the claim's acknowledgment was answered, the answer held")
+            await server.seenOnAnotherPhone("a")
+            await center.refresh(force: true)
+            #expect(center.notice("a")?.claimed == false)
+        } catch {
+            await server.holdSeenAnswers(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeenAnswers(false)
+        await server.releaseSeen()
+        #expect(await claim.value == nil, "a toast the server no longer claims for this phone")
+        center.beginOpen()
+        #expect(await center.claimToast() == nil, "nor kept for a later open")
     }
 
     /// As above (review 100), and a second first page leaves the entry out again while the claim
@@ -1624,6 +1686,29 @@ import Testing
         #expect(center.drafts["h1"] == "It was my own shop, not spam.")
     }
 
+    /// A broken server answers a removal's appeal with the earlier hold's entry and its appeal,
+    /// as a success or as `appeal_exists`: the words were not taken for this decision, so they
+    /// stay and the arrow tries again (review 115-2).
+    @Test(arguments: [200, 409])
+    func anAppealAnswerAboutAnotherDecisionKeepsTheWords(status: Int) async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, at: Self.now,
+                                          host: "example.com", text: "Buy now"), seen: true)
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6; $0.auto = false }
+        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"at":0,"state":"active","seen":true,"toast":false,"claimed":true,"appeal":{"state":"waiting","at":0},"can_appeal":false}"#
+        let body = status == 200 ? #"{"notice":"# + old + "}" : #"{"error":"appeal_exists","message":"x","notice":"# + old + "}"
+        let center = NoticesCenter(client: NoticesClient(transport: OtherAppeal(server: server, status: status, body: body), now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        await center.acknowledgeAll()
+        #expect(center.notice("h1")?.canAppeal == true)
+        center.startAppeal("h1")
+        center.drafts["h1"] = "It was my own shop, not spam."
+        await center.sendAppeal("h1")
+        #expect(center.drafts["h1"] == "It was my own shop, not spam.", "the words went with no appeal of this decision")
+        #expect(center.appeals["h1"] == .failed(.couldNotSend))
+        #expect(center.canSend("h1"), "the arrow tries again")
+    }
+
     /// Sent, the words are not kept.
     @Test func aSentAppealKeepsNoDraft() async throws {
         let (defaults, name) = Self.scratchDefaults()
@@ -2440,25 +2525,51 @@ private actor Stuck: NoticesTransport {
     }
 }
 
-/// The fixture server until started; then every list page is empty and points at a new page.
+/// The fixture server until started; then every list page is empty and points at a new page
+/// (`again`: always the same one, so the list stops at Try Again).
 private actor Endless: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
     nonisolated var clientHeader: String { server.clientHeader }
+    private let again: Bool
     private var on = false
     /// Later pages asked since started.
     private(set) var pages = 0
 
-    init(server: NoticesFixtureServer) { self.server = server }
+    init(server: NoticesFixtureServer, again: Bool = false) {
+        self.server = server
+        self.again = again
+    }
 
     func start() { on = true }
 
     func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard on, request.url?.path.hasSuffix("/notices") == true else { return try await server.accountData(for: request) }
         if request.url?.query?.contains("before") == true { pages += 1 }
-        let body = try JSONSerialization.data(withJSONObject: ["notices": [Any](), "unseen": 0, "next": "p\(pages)"])
+        let body = try JSONSerialization.data(withJSONObject: ["notices": [Any](), "unseen": 0, "next": again ? "p" : "p\(pages)"])
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         return (body, response)
+    }
+}
+
+/// The fixture server, with the appeal answered by a fixed status and body.
+private actor OtherAppeal: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private let status: Int
+    private let body: String
+
+    init(server: NoticesFixtureServer, status: Int, body: String) {
+        self.server = server
+        self.status = status
+        self.body = body
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard request.url?.path.hasSuffix("/appeal") == true else { return try await server.accountData(for: request) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (Data(body.utf8), response)
     }
 }
 

@@ -1507,10 +1507,13 @@ public enum FixedChoices {
     public static let pillGrabberWidth: Double = 36
     public static let pillGrabberHeight: Double = 4
     /// From the glass's top edge to the grabber: inside the surface, as a sheet's grabber is, clear
-    /// of the glass's curved rim.
-    public static let pillGrabberInset: Double = 4.5
+    /// of the glass's curved rim. 4 pt keeps it at every text size: the host's font stops growing at
+    /// XXXL, where its line's top is 2.3 pt below the grabber (4.5 pt left 1.8, and it hid; lead,
+    /// 2026-12-11: large-text users keep the sign).
+    public static let pillGrabberInset: Double = 4.0
     /// The least room between the grabber and the top of the host's line. Tighter, the two read
-    /// as one crowded mark: the grabber hides instead (the largest text sizes).
+    /// as one crowded mark: the grabber hides instead. With the 4 pt inset and the host's font
+    /// capped at XXXL no size on the phone bar reaches it; it guards a taller font.
     public static let pillGrabberClearance: Double = 2
     /// A finger moving up from the bar starts the page toward its card after this much travel,
     /// before the pan's own start (about 10 pt): enough to ignore a tap's jitter, small enough

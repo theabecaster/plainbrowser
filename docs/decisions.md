@@ -15410,9 +15410,13 @@ the iPad.
 - **More's hold is the tabs menu** where the grabber stands for Tabs: More had no hold, and the
   menu needs a home without a Tabs button. Its confirmations (Close All, Close Others) point from
   More (`tabsSlotSourceItem`).
-- **The grabber yields to the host's text.** It hides where the host's line at the user's text size
-  would come within 2 pt of it (`FixedChoices.pillGrabberClearance`), measured from the font: the
-  largest sizes.
+- **The grabber shows at every text size** (lead, 2026-12-11: large-text users keep the sign). The
+  phone bar's pill is a fixed 48 pt and the host's font stops growing at XXXL. At 4 pt below the
+  glass's top (`FixedChoices.pillGrabberInset`) the host line's top is 2.3 pt below it at XXXL,
+  5.85 pt at the default size; at 4.5 pt it was 1.8 pt at XXXL and the grabber hid. Rejected:
+  growing the pill (it moves the bar's geometry and the page's inset). A guard remains: where a
+  host's line would come within 2 pt of it (`pillGrabberClearance`), it hides, measured from the
+  font, never by device.
 - **TabsMenuTip does not show on the phone bar.** There is no button to point at, and new words
   would be the opposite of the brief. The grabber, the sheet item and the taught motion teach.
 - **The collapse is untouched in kind.** The grabber is in the pill's glass, so the pill's own

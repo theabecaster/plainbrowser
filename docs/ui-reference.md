@@ -239,8 +239,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
   glass at its top inner edge, as a sheet's grabber sits inside the surface it moves. In the bar's
   own ink at low contrast, on its material, never over the page, so it never reads as a mark
   through the page's words, and it costs no page. It takes no touch: the swipe up from the bar is
-  the switcher, More's hold the tabs menu, the page sheet's Show All Tabs the tap. It hides where
-  the host's text at the largest sizes would crowd it. The Duo's bars and the top bar keep Tabs.
+  the switcher, More's hold the tabs menu, the page sheet's Show All Tabs the tap. It shows at
+  every text size. The Duo's bars and the top bar keep Tabs.
 - **Compact height (an iPhone on its side) is one bottom row,** as Safari keeps one row there:
   Back and Forward in a capsule at the leading end (both slots kept; Forward hides in place), the
   pill in a fixed place, Messages and More in a capsule at the trailing end, the grabber inside the pill. About 17% of the height at rest, nothing while reading.

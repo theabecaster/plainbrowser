@@ -108,12 +108,16 @@ nonisolated struct HiddenVisit: Equatable {
         // A quote's target that is here is judged as it is now, whatever the quote was told when
         // it was made (a reply sent before its target was hidden, Hide Media turned on since).
         let covered = Set(messages.lazy.filter { self.isCovered($0, hidesMedia: hidesMedia) }.map(\.id))
+        // A target loaded here is judged as it is here; the gallery's word counts only for one
+        // that is not (Codex round 51).
+        let here: Set<UUID> = hiddenElsewhere.isEmpty ? [] : Set(messages.lazy.map(\.id))
         return messages.map { message in
             if covered.contains(message.id) { return HiddenMessages.covered(message) }
             var message = message
             if let mark = marks[message.id] { message.isHidden = mark }
             if let quote = message.quote, !shown.contains(quote.messageID),
-               quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID) || hiddenElsewhere.contains(quote.messageID) {
+               quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID)
+                || (hiddenElsewhere.contains(quote.messageID) && !here.contains(quote.messageID)) {
                 message.quote = HiddenMessages.coveredQuote(quote)
             }
             return message

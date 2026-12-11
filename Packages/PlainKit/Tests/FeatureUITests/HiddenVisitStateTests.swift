@@ -137,6 +137,10 @@ import Testing
         #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
         visit.noteElsewhere([])
         #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == true)
+        // Paged into the history and not hidden there: the history's word wins (Codex round 51).
+        var loaded = Self.text("the target", hidden: false)
+        loaded.id = target
+        #expect(visit.apply([loaded, reply], hidesMedia: false).last?.quote.map(HiddenMessages.isCoveredQuote) == false)
         // Told unhidden: the quote reads again.
         visit.noteElsewhere([(target, false, false)])
         #expect(visit.apply([reply], hidesMedia: false).first?.quote.map(HiddenMessages.isCoveredQuote) == false)

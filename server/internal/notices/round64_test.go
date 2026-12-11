@@ -1,6 +1,7 @@
 package notices_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -145,8 +146,8 @@ func TestOldBuildHoldOffKeepsAKeptReport(t *testing.T) {
 
 // Review 64-2: the previous build lifts a ban and bans again during the
 // deploy overlap. Until the backfill decides again, an appeal of the old
-// decision is refused (503 moved: the app keeps the words and offers Try
-// Again), stores nothing and counts as a read; after it, the replacement
+// decision is refused (409 moved with the entry: the app keeps the words
+// and offers Try Again), stores nothing and counts as a read; after it, the replacement
 // ban's decision takes the appeal.
 func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	e := newEnv(t)
@@ -163,7 +164,10 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 		return e.count(`SELECT coalesce(sum(n), 0)::int FROM rate_limits WHERE key = $1 AND bucket = 'notices_read'`, ana.id[:])
 	}
 	before := reads()
-	e.want(e.appeal(ana, old.ID, "ban", old.Rev, "I never sent spam to anyone."), 503, "moved")
+	r := e.want(e.appeal(ana, old.ID, "ban", old.Rev, "I never sent spam to anyone."), 409, "moved")
+	if r.Body["notice"] == nil || r.Body["notice"].(map[string]any)["id"] != old.ID {
+		t.Fatalf("the refusal does not name the entry: %s", r.Raw)
+	}
 	if e.count(`SELECT count(*) FROM mod_appeals`) != 0 || e.count(`SELECT count(*) FROM rate_limits WHERE key = $1 AND bucket = 'appeal_account'`, ana.id[:]) != 0 {
 		t.Fatal("a refused appeal was stored or counted as an appeal")
 	}
@@ -177,4 +181,77 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	}
 	e.seen(ana, cur.ID, cur.Rev)
 	e.want(e.appeal(ana, cur.ID, "ban", cur.Rev, "I never sent spam to anyone."), 200, "")
+}
+
+// Review 65-1: an acknowledgment of a decision that is not its target's
+// claims no toast, and does not spend it either. An unseen removal's
+// comment is changed by the previous build, then its thread expires; the
+// app acknowledges the toast it read before: seen, nothing claimed. Once the
+// backfill takes the decision as it stands, its toast is owed again, and
+// the next acknowledgment claims it.
+func TestAnUnclaimedAcknowledgmentKeepsTheToast(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "removed, then gone")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	if n := e.one(ana, ev.ID); n["toast"] != true {
+		t.Fatalf("the removal asks for no toast: %v", n)
+	}
+	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, c)
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
+	e.exec(`DELETE FROM comments WHERE id = $1`, c) // the thread expired
+	if n := e.seen(ana, ev.ID, ev.Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false {
+		t.Fatalf("the acknowledgment of a moved decision: %v", n)
+	}
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "taken as they stand 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	if n := e.one(ana, ev.ID); n["state"] != "active" || n["toast"] != true || n["seen"] != false {
+		t.Fatalf("the decision taken as it stands owes no toast: %v", n)
+	}
+	if n := e.seen(ana, ev.ID, e.commentEvent(c).Rev); n["seen"] != true || n["claimed"] != true {
+		t.Fatalf("the owed toast is not claimed: %v", n)
+	}
+}
+
+// Review 65-2: an operator's release later than a keep's end is
+// remembered too. A held comment's report keeps through day 173; its
+// hold is released on day 174; the comment is removed on day 175 (the keep
+// goes on) and restored on day 176. Once nothing rests on the report, it
+// has the day-174 release, and the previous build's purge keeps it the 7
+// days after that release, then deletes it.
+func TestALateReleaseOutlivesTheKeep(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "reported, held")
+	cr := e.report(ben, c)
+	e.mustOps("reports", "hold", cr.String(), "on", "--reason", "lawyer")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	if e.count(`SELECT count(*) FROM report_keeps WHERE report_id = $1`, cr) != 1 {
+		t.Fatal("the hold keeps no report")
+	}
+	e.clock.Advance(174 * day)
+	e.mustOps("reports", "hold", cr.String(), "off", "--reason", "done")
+	released := e.str(`SELECT hold_released_at::text FROM comment_reports WHERE id = $1`, cr)
+	e.clock.Advance(day)
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--rev", itoa(e.commentEvent(c).Rev))
+	e.clock.Advance(day)
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", itoa(e.commentEvent(c).Rev))
+	e.runJob("expire_mod_events")
+	if e.count(`SELECT count(*) FROM report_keeps`) != 0 {
+		t.Fatal("the keep outlived its decision")
+	}
+	if got := e.str(`SELECT hold_released_at::text FROM comment_reports WHERE id = $1`, cr); got != released {
+		t.Fatalf("the report's release is %s, not the operator's %s", got, released)
+	}
+	e.oldPurge()
+	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, cr) != 1 {
+		t.Fatal("the previous build's purge deleted the report 2 days after its release")
+	}
+	e.clock.Advance(6 * day)
+	e.oldPurge()
+	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, cr) != 0 {
+		t.Fatal("the report outlived its release's 7 days")
+	}
 }
